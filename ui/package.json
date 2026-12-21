@@ -3,11 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -H 127.0.0.1",
-    "build": "next build --webpack",
-    "start": "next start",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
     "e2e": "playwright test",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@atom/database": "workspace:*",
@@ -20,29 +20,30 @@
     "emblor": "^1.4.8",
     "lucide-react": "catalog:",
     "luxon": "^3.7.2",
-    "next": "16.4.6",
     "next-themes": "^0.4.6",
     "radix-ui": "^1.4.3",
     "react": "catalog:",
     "react-dom": "catalog:",
     "react-hook-form": "catalog:",
+    "react-router": "^8.5.5",
     "recharts": "3.8.0",
     "reflect-metadata": "^0.2.2",
     "sonner": "catalog:",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4",
+    "@tailwindcss/vite": "^4.3.5",
     "@testing-library/react": "catalog:",
     "@testing-library/user-event": "catalog:",
     "@types/luxon": "^3.7.1",
     "@types/node": "^20",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
-    "babel-plugin-react-compiler": "1.0.0",
+    "@vitejs/plugin-react": "catalog:",
     "playwright": "^1.59.1",
     "tailwindcss": "catalog:",
     "typescript": "catalog:",
+    "vite": "catalog:",
     "vitest": "catalog:"
   }
 }

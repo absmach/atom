@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": true,
-    "includes": ["ui/**", "packages/**", "*.ts", "*.json", "!**/next-env.d.ts"]
+    "includes": ["ui/**", "packages/**", "*.ts", "*.json"]
   },
   "formatter": {
     "enabled": true,
@@ -23,7 +23,6 @@
       }
     },
     "domains": {
-      "next": "recommended",
       "react": "recommended"
     }
   },

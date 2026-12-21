@@ -1,3 +1,5 @@
+import { renewed } from "@/lib/auth/session";
+
 // Stable GraphQL error contract (issue #101). Every Atom-generated GraphQL
 // error carries `extensions.code`/`retryable`/`requestId`; see
 // `api/v1/graphql-error-contract.md` for the full contract this file
@@ -148,8 +150,7 @@ function isGraphqlError(value: unknown): value is GraphqlError {
 }
 
 /**
- * Shared transport for both the browser and server GraphQL clients (issue
- * #101 requires identical decoding behavior for each) — issues `fetch`,
+ * Issues `fetch`,
  * parses the JSON body, and normalizes it to `{data, errors}`, never
  * throwing on a GraphQL-level (as opposed to network-level) error.
  */
@@ -198,7 +199,7 @@ export async function fetchGraphqlRaw<TData>(
  * Executes a GraphQL request and returns `{data, errors}` without throwing —
  * for callers that deliberately consume partial data alongside errors in the
  * same response (issue #101). Prefer `graphqlClient` for the common
- * all-or-nothing case.
+ * all-or-nothing case. A session that ran out is renewed once.
  */
 export async function graphqlClientRaw<TData>({
   query,
@@ -206,13 +207,19 @@ export async function graphqlClientRaw<TData>({
   operationName,
   signal,
 }: GraphqlRequest): Promise<GraphqlRawResult<TData>> {
-  return fetchGraphqlRaw<TData>("/api/graphql", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    credentials: "same-origin",
-    body: JSON.stringify({ query, variables, operationName }),
-    signal,
-  });
+  const send = () =>
+    fetchGraphqlRaw<TData>("/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ query, variables, operationName }),
+      signal,
+    });
+  const result = await send();
+  const refused = result.errors.some(
+    (error) => error.extensions?.code === "UNAUTHENTICATED",
+  );
+  return refused && (await renewed()) ? send() : result;
 }
 
 /**
@@ -228,12 +235,4 @@ export async function graphqlClient<TData>(
     throw new AtomGraphqlError(errors);
   }
   return data as TData;
-}
-
-export function getGraphqlEndpoint() {
-  return process.env.ATOM_GRAPHQL_URL ?? "http://localhost:8080/graphql";
-}
-
-export function getBackendBaseUrl() {
-  return getGraphqlEndpoint().replace(/\/graphql\/?$/, "");
 }

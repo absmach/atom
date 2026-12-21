@@ -23,8 +23,7 @@ use serde_json::{json, Value};
 
 use crate::{
     auth::{
-        authenticate_token, require_trusted_origin, token_from_headers, AuthContext,
-        AuthTokenSource,
+        authenticate_token, require_listed_origin, token_from_headers, AuthContext, AuthTokenSource,
     },
     build_info,
     error::AppError,
@@ -52,7 +51,7 @@ pub async fn mcp_handler(
     // DNS-rebinding guard required by the transport spec: a browser-originated
     // request must come from a configured origin. Native clients send no Origin.
     if headers.contains_key(header::ORIGIN) {
-        if let Err(err) = require_trusted_origin(&headers, &state.config.cors_allowed_origins) {
+        if let Err(err) = require_listed_origin(&headers, &state.config.cors_allowed_origins) {
             return err.into_response();
         }
     }

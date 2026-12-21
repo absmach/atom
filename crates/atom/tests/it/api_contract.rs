@@ -446,7 +446,11 @@ async fn contract_mcp_route_requires_bearer_auth_and_a_trusted_origin() {
             .uri("/mcp")
             .header(header::CONTENT_TYPE, "application/json");
         if let Some(origin) = origin {
-            request = request.header(header::ORIGIN, origin);
+            // Its name leads to Atom, so to the browser it asks itself.
+            request = request
+                .header(header::ORIGIN, origin)
+                .header(header::HOST, origin.trim_start_matches("https://"))
+                .header("sec-fetch-site", "same-origin");
         }
         if let Some(cookie) = cookie {
             request = request.header(header::COOKIE, cookie);

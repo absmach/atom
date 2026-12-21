@@ -6,7 +6,7 @@ proton/target
 docs/.next
 docs/out
 docs/dist
-ui/.next
+ui/dist
 ui/test-results
 **/*.tsbuildinfo
 *.log

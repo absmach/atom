@@ -45,7 +45,7 @@ describe("AppDataPage", () => {
     mocks.push.mockReset();
     mocks.search = "";
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-      if (url === "/api/app/models")
+      if (url === "/app/models")
         return Response.json({ tenant_model: "Workspace", items: models });
       queries.push(JSON.parse(String(init.body)));
       return Response.json({ items: records, total });

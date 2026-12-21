@@ -18,7 +18,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
-import type { DevLogin } from "@/lib/auth/dev-login";
+import { afterSignIn } from "@/lib/auth/after-sign-in";
+import type { Prefill } from "@/lib/auth/prefill";
+import { signIn } from "@/lib/auth/session";
 
 const loginSchema = z.object({
   identifier: z.string().min(1, "Email or username is required"),
@@ -27,38 +29,29 @@ const loginSchema = z.object({
 
 type LoginValues = z.infer<typeof loginSchema>;
 
-export function LoginForm({ devLogin }: { devLogin?: DevLogin }) {
+export function LoginForm({ prefill }: { prefill?: Prefill }) {
   const { search, navigate } = useNavigation();
   const queryClient = useQueryClient();
 
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      identifier: devLogin?.identifier ?? "",
-      password: devLogin?.password ?? "",
+      identifier: prefill?.identifier ?? "",
+      password: prefill?.password ?? "",
     },
   });
 
   async function onSubmit(values: LoginValues) {
-    const response = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        identifier: values.identifier,
-        secret: values.password,
-      }),
-    });
-
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      form.setError("root", {
-        message: payload.message ?? "Unable to sign in",
-      });
+    try {
+      await signIn(values.identifier, values.password);
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "";
+      form.setError("root", { message: message || "Unable to sign in" });
       return;
     }
-
+    // What the last caller could read is not this one's.
     queryClient.clear();
-    navigate(search.get("next") ?? "/dashboard", { replace: true });
+    navigate(afterSignIn(search.get("next")), { replace: true });
   }
 
   return (

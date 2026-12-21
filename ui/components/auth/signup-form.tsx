@@ -18,6 +18,7 @@ import { Loader2, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import * as z from "zod";
+import { signUp } from "@/lib/auth/session";
 
 const signupSchema = z
   .object({
@@ -33,15 +34,7 @@ const signupSchema = z
 
 type SignupValues = z.infer<typeof signupSchema>;
 
-type SignupFormProps = {
-  emailVerificationRequired: boolean;
-  devAllowUnverifiedEmailLogin: boolean;
-};
-
-export function SignupForm({
-  emailVerificationRequired,
-  devAllowUnverifiedEmailLogin,
-}: SignupFormProps) {
+export function SignupForm({ signInAtOnce }: { signInAtOnce: boolean }) {
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
   const form = useForm<SignupValues>({
     resolver: zodResolver(signupSchema),
@@ -54,40 +47,28 @@ export function SignupForm({
   });
 
   async function onSubmit(values: SignupValues) {
-    const response = await fetch("/api/auth/register", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name: values.name,
-        email: values.email,
-        password: values.password,
-      }),
-    });
-
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      form.setError("root", {
-        message: payload.message ?? "Unable to create account",
-      });
+    const { name, email, password } = values;
+    try {
+      await signUp({ name, email, password });
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "";
+      form.setError("root", { message: message || "Unable to create account" });
       return;
     }
 
-    setRegisteredEmail(payload.email ?? values.email);
+    setRegisteredEmail(email);
     form.reset();
   }
 
   if (registeredEmail) {
-    const canSignInNow =
-      !emailVerificationRequired || devAllowUnverifiedEmailLogin;
-
     return (
       <div className="grid gap-4">
         <Alert>
           <AlertTitle>
-            {canSignInNow ? "Account created" : "Check your email"}
+            {signInAtOnce ? "Account created" : "Check your email"}
           </AlertTitle>
           <AlertDescription>
-            {canSignInNow
+            {signInAtOnce
               ? `${registeredEmail} can sign in now.`
               : `Verify ${registeredEmail} before signing in.`}
           </AlertDescription>

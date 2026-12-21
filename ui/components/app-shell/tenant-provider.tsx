@@ -23,24 +23,21 @@ export function useTenant() {
   return React.useContext(TenantContext);
 }
 
-export function TenantProvider({ children }: { children: React.ReactNode }) {
-  const [selection, setSelection] =
-    React.useState<TenantSelection>(GLOBAL_OPTION);
+/** The tenant picked last; the switcher finds its name once tenants load. */
+function remembered(): TenantSelection {
+  const id = document.cookie
+    .split("; ")
+    .find((row) => row.startsWith(`${TENANT_COOKIE}=`))
+    ?.split("=")[1];
+  return id && id !== GLOBAL_TENANT ? { id, name: id } : GLOBAL_OPTION;
+}
 
-  // Seed from cookie on mount — name will be resolved by TenantSwitcher once tenants load.
-  React.useEffect(() => {
-    const storedId = document.cookie
-      .split("; ")
-      .find((row) => row.startsWith(`${TENANT_COOKIE}=`))
-      ?.split("=")[1];
-    if (storedId && storedId !== GLOBAL_TENANT) {
-      setSelection({ id: storedId, name: storedId });
-    }
-  }, []);
+export function TenantProvider({ children }: { children: React.ReactNode }) {
+  const [selection, setSelection] = React.useState(remembered);
 
   const setTenant = React.useCallback((next: TenantSelection) => {
     setSelection(next);
-    // biome-ignore lint/suspicious/noDocumentCookie: non-sensitive tenant context persisted for server-side query filtering.
+    // biome-ignore lint/suspicious/noDocumentCookie: non-sensitive tenant context kept for the next visit.
     document.cookie = `${TENANT_COOKIE}=${next.id}; path=/; sameSite=lax`;
   }, []);
 

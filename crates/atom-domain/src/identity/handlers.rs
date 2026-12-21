@@ -94,7 +94,7 @@ pub async fn refresh(
     let refresh_token = cookie(headers, REFRESH_COOKIE_NAME)
         .ok_or_else(|| AppError::unauthorized("missing refresh token"))?
         .to_owned();
-    require_trusted_origin(headers, &state.config.cors_allowed_origins)?;
+    require_trusted_origin(headers, &state.config)?;
     let req = super::sign_in::Refresh { refresh_token };
     let pair = match super::sign_in::refresh_token(&state, &auth, req).await {
         Ok(pair) => pair,

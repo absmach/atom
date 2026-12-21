@@ -23,6 +23,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { Laptop, LogOut, Moon, Sun, User } from "lucide-react";
 import { useTheme } from "next-themes";
+import { toast } from "sonner";
+import { signOut } from "@/lib/auth/session";
 
 function initials(name: string): string {
   const parts = name.split(/[-_\s]+/).filter(Boolean);
@@ -47,7 +49,12 @@ export function UserNav({
   const abbr = initials(entityName);
 
   async function logout() {
-    await fetch("/api/auth/logout", { method: "POST" });
+    try {
+      await signOut();
+    } catch (caught) {
+      toast.error(caught instanceof Error ? caught.message : "Still signed in");
+      return;
+    }
     navigate("/login", { replace: true });
     // What this caller could read is not the next one's.
     queryClient.clear();

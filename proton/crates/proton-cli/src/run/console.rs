@@ -24,20 +24,22 @@ pub fn start(atom: String, log: Log, ready: impl Fn(Result<String>) + Send + 'st
 fn serve(atom: &str, log: &Log, stopping: &AtomicBool) -> Result<(Process, String)> {
     let dir = process::console()?;
     let port = process::free_port()?;
-    let mut c = process::command(&dir.join("node_modules/.bin/next"));
-    c.args(["dev", "-H", "127.0.0.1", "-p", &port.to_string()])
+    let mut c = process::command(&dir.join("node_modules/.bin/vite"));
+    c.args(["--strictPort", "--port", &port.to_string()])
         .current_dir(&dir)
-        .env("ATOM_GRAPHQL_URL", format!("{atom}/graphql"))
-        .env("ATOM_UI_DEV_PASSWORD", PASSWORD)
-        .env("NEXT_TELEMETRY_DISABLED", "1");
+        .env("ATOM_URL", atom);
     let mut p = Process::start(c, log)?;
-    p.ready(port, "/login", Duration::from_secs(120), stopping)?;
-    Ok((p, format!("http://127.0.0.1:{port}")))
+    p.ready(port, "/console/", Duration::from_secs(120), stopping)?;
+    Ok((p, format!("http://127.0.0.1:{port}/console")))
 }
 
 /// The console's sign-in page, filled in for `who`, whoever is signed in now.
 pub fn sign_in_url(console: &str, who: &str) -> String {
-    format!("{console}/login?reauth=1&as={}", escape(who))
+    format!(
+        "{console}/login?reauth=1#as={}&password={}",
+        escape(who),
+        escape(PASSWORD)
+    )
 }
 
 /// `text` as part of an address.
@@ -61,7 +63,7 @@ mod tests {
     fn a_name_is_escaped_in_the_address() {
         assert_eq!(
             sign_in_url("http://c", "Ana & Žo"),
-            "http://c/login?reauth=1&as=Ana%20%26%20%C5%BDo"
+            "http://c/login?reauth=1#as=Ana%20%26%20%C5%BDo&password=atom-development"
         );
     }
 }

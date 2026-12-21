@@ -5,7 +5,6 @@ import { TooltipProvider } from "@atom/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
 import * as React from "react";
-import { NextNavigation } from "@/components/app-shell/next-navigation";
 import { isDecided } from "@/lib/graphql/client";
 
 export function Providers({ children }: { children: React.ReactNode }) {
@@ -23,12 +22,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="system"
+      enableSystem
+      // Its script is for pages a server renders; in the browser React warns of it.
+      scriptProps={{ type: "text/plain" }}
+    >
       <TooltipProvider delayDuration={150}>
         <QueryClientProvider client={queryClient}>
-          <React.Suspense>
-            <NextNavigation>{children}</NextNavigation>
-          </React.Suspense>
+          {children}
         </QueryClientProvider>
         <Toaster richColors />
       </TooltipProvider>

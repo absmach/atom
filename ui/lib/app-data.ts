@@ -1,3 +1,4 @@
+import { atomFetch, failure } from "@/lib/auth/session";
 export type AppField = {
   name: string;
   /** A scalar such as `text` or `timestamp`, or `enum`, `ref`, `principal`, `roles`. */
@@ -86,22 +87,14 @@ export async function appRequest<T>(
   path: "models" | "list",
   init: { body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
-  const response = await fetch(`/api/app/${path}`, {
+  const response = await atomFetch(`/app/${path}`, {
     method: init.body ? "POST" : "GET",
     headers: { "content-type": "application/json" },
-    credentials: "same-origin",
     body: init.body ? JSON.stringify(init.body) : undefined,
     signal: init.signal,
   });
-  const answer = await response.json().catch(() => null);
-  if (!response.ok) {
-    throw new Error(
-      answer?.error ??
-        answer?.errors?.[0]?.message ??
-        `Atom answered ${response.status}`,
-    );
-  }
-  return answer as T;
+  if (!response.ok) throw await failure(response);
+  return (await response.json()) as T;
 }
 
 /** A data browser bound to one selection. The key and request always agree. */

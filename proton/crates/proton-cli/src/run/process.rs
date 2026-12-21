@@ -39,7 +39,7 @@ pub fn atom() -> Result<PathBuf> {
 pub fn console() -> Result<PathBuf> {
     let dir =
         std::env::var_os("ATOM_UI_DIR").map_or_else(|| repository().join("ui"), PathBuf::from);
-    if !dir.join("node_modules/.bin/next").exists() {
+    if !dir.join("node_modules/.bin/vite").exists() {
         bail!(
             "no console at {}: run `pnpm install` there, or set ATOM_UI_DIR to Atom's `ui` folder",
             dir.display()

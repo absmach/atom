@@ -29,24 +29,23 @@ import {
 import { TenantSwitcher } from "@/components/app-shell/tenant-switcher";
 import { ThemeToggle } from "@/components/app-shell/theme-toggle";
 import { UserNav } from "@/components/app-shell/user-nav";
+import type { Session } from "@/lib/auth/session";
 import { GLOBAL_TENANT, tenantLabel } from "@/lib/tenant/context";
 
 export function AppShell({
   children,
-  entityName,
-  entityKind,
-  sessionExpiresAt,
+  caller,
 }: {
   children: React.ReactNode;
-  entityName: string;
-  entityKind?: string;
-  sessionExpiresAt: string;
+  caller: { session: Session; name: string; kind?: string };
 }) {
   return (
     <TenantProvider>
-      <SessionRefresh expiresAt={sessionExpiresAt} />
+      {caller.session.expiresAt ? (
+        <SessionRefresh expiresAt={caller.session.expiresAt} />
+      ) : null}
       <SidebarProvider>
-        <AppSidebar entityName={entityName} entityKind={entityKind} />
+        <AppSidebar entityName={caller.name} entityKind={caller.kind} />
         <SidebarInset className="wash min-w-0">
           <header className="flex h-12 shrink-0 items-center gap-2 px-3 lg:px-5">
             <SidebarTrigger />

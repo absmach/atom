@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { atomFetch } from "@/lib/auth/session";
 
 const DEFAULT_QUERY = `query HealthCheck {
   health
@@ -175,7 +176,7 @@ export function GraphqlPlayground() {
   }, [operationName, query, variables]);
 
   const fetchSnippet = useMemo(
-    () => `const response = await fetch("/api/graphql", {
+    () => `const response = await fetch("${window.location.origin}/graphql", {
   method: "POST",
   headers: { "content-type": "application/json" },
   body: JSON.stringify(${JSON.stringify(requestPayload, null, 2)}),
@@ -186,9 +187,9 @@ const payload = await response.json();`,
   );
 
   const curlSnippet = useMemo(
-    () => `curl -X POST http://localhost:3000/api/graphql \\
+    () => `curl -X POST ${window.location.origin}/graphql \\
   -H 'content-type: application/json' \\
-  -H 'cookie: atom_session=<session-cookie>' \\
+  -H 'authorization: Bearer <access-token>' \\
   --data '${JSON.stringify(requestPayload)}'`,
     [requestPayload],
   );
@@ -269,7 +270,7 @@ const payload = await response.json();`,
     setIsRunning(true);
     const startedAt = performance.now();
     try {
-      const response = await fetch("/api/graphql", {
+      const response = await atomFetch("/graphql", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -314,7 +315,7 @@ const payload = await response.json();`,
     setIsLoadingSchema(true);
     setSchemaError(null);
     try {
-      const response = await fetch("/api/graphql", {
+      const response = await atomFetch("/graphql", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ query: INTROSPECTION_QUERY }),

@@ -1,5 +1,5 @@
 node_modules/
-.next/
+dist/
 .agents/
 .codex/
 test-results/
@@ -9,4 +9,3 @@ coverage/
 .env.local
 .env.*.local
 tsconfig.tsbuildinfo
-next-env.d.ts

@@ -4,7 +4,7 @@ use crate::db::Database;
 use axum::{
     async_trait,
     extract::{FromRef, FromRequestParts},
-    http::{header, request::Parts, HeaderMap, Method},
+    http::{header, request::Parts, HeaderMap, HeaderName, HeaderValue, Method},
 };
 use chrono::Utc;
 use jsonwebtoken::{
@@ -20,6 +20,7 @@ use crate::{
         },
         keys as cache_keys, CacheCategory, Lookup,
     },
+    config::Config,
     error::AppError,
     keys::{ActiveKeys, LoadedKey},
     models::enums::{CredentialStatus, EntityStatus, TenantStatus},
@@ -909,7 +910,18 @@ pub fn is_unsafe_method(method: &Method) -> bool {
     !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
-pub fn require_trusted_origin(
+/// A request that changes something with a cookie comes from one of Atom's own
+/// pages, or from an origin the deployment lists.
+pub fn require_trusted_origin(headers: &HeaderMap, config: &Config) -> Result<(), AppError> {
+    if is_same_origin(headers, config) {
+        return Ok(());
+    }
+    require_listed_origin(headers, &config.cors_allowed_origins)
+}
+
+/// A page's origin is one the deployment lists. The page's own address does
+/// not count: another site can have its name lead to Atom.
+pub fn require_listed_origin(
     headers: &HeaderMap,
     allowed_origins: &[String],
 ) -> Result<(), AppError> {
@@ -937,6 +949,26 @@ pub fn require_trusted_origin(
     }
 
     Err(AppError::Forbidden)
+}
+
+/// Whether the page that asks is served from the address it asks. Browsers say
+/// so in `Sec-Fetch-Site`, which no page can set. They leave it out over plain
+/// HTTP to another machine: there the origin must be the host asked, and only
+/// where cookies go over plain HTTP at all.
+fn is_same_origin(headers: &HeaderMap, config: &Config) -> bool {
+    let text = |name| {
+        headers
+            .get(name)
+            .and_then(|v: &HeaderValue| v.to_str().ok())
+    };
+    match text(HeaderName::from_static("sec-fetch-site")) {
+        Some(site) => site == "same-origin",
+        None if config.auth_cookie_secure => false,
+        None => match (text(header::ORIGIN), text(header::HOST)) {
+            (Some(origin), Some(host)) => origin.strip_prefix("http://") == Some(host),
+            _ => false,
+        },
+    }
 }
 
 fn check_allowed_origin(origin: &str, allowed_origins: &[String]) -> Result<(), AppError> {
@@ -1100,7 +1132,7 @@ where
         let (token, source) = token_from_headers(&parts.headers)?
             .ok_or_else(|| AppError::unauthorized("missing authentication"))?;
         if source == AuthTokenSource::Cookie && is_unsafe_method(&parts.method) {
-            require_trusted_origin(&parts.headers, &app_state.config.cors_allowed_origins)?;
+            require_trusted_origin(&parts.headers, &app_state.config)?;
         }
 
         auth_from_token(&app_state, token).await
@@ -1156,7 +1188,57 @@ mod tests {
     use serde_json::Value;
     use uuid::Uuid;
 
-    use super::{make_api_key, parse_api_key, Claims};
+    use super::{make_api_key, parse_api_key, require_trusted_origin, Claims};
+    use crate::config::Config;
+    use axum::http::HeaderMap;
+
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.parse().unwrap(), v.parse().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn only_atoms_own_pages_and_listed_origins_may_write_with_a_cookie() {
+        let mut config = Config::for_tests();
+        config.cors_allowed_origins = vec!["https://app.example.com".into()];
+        let ok = |config: &Config, h: &[(&'static str, &str)]| {
+            require_trusted_origin(&headers(h), config).is_ok()
+        };
+
+        config.auth_cookie_secure = true;
+        let host = ("host", "atom.example.com");
+        assert!(ok(&config, &[host, ("sec-fetch-site", "same-origin")]));
+        for site in ["same-site", "cross-site", "none"] {
+            assert!(!ok(
+                &config,
+                &[
+                    host,
+                    ("sec-fetch-site", site),
+                    ("origin", "https://evil.test")
+                ]
+            ));
+        }
+        assert!(ok(
+            &config,
+            &[
+                host,
+                ("sec-fetch-site", "cross-site"),
+                ("origin", "https://app.example.com")
+            ]
+        ));
+        // A page over plain HTTP is not the one over HTTPS.
+        assert!(!ok(&config, &[host, ("origin", "http://atom.example.com")]));
+
+        // A machine on the local network, over plain HTTP.
+        config.auth_cookie_secure = false;
+        let host = ("host", "10.0.0.5:8080");
+        assert!(ok(&config, &[host, ("origin", "http://10.0.0.5:8080")]));
+        assert!(!ok(&config, &[host, ("origin", "http://10.0.0.5:9090")]));
+        assert!(!ok(&config, &[host, ("origin", "null")]));
+        assert!(!ok(&config, &[host]));
+    }
 
     #[test]
     fn api_key_encoding_matches_the_v1_persisted_contract() {

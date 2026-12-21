@@ -55,9 +55,7 @@ pub async fn graphql_handler(
     let auth = match token_from_headers(&headers) {
         Ok(Some((token, source))) => {
             if source == AuthTokenSource::Cookie {
-                if let Err(err) =
-                    require_trusted_origin(&headers, &state.config.cors_allowed_origins)
-                {
+                if let Err(err) = require_trusted_origin(&headers, &state.config) {
                     return graphql_error(err, &request_id);
                 }
             }

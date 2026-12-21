@@ -1,79 +1,34 @@
-import { getBackendBaseUrl } from "@/lib/graphql/client";
+import { failure } from "@/lib/auth/session";
 
-export type PublicAuthConfig = {
-  signup_enabled?: boolean;
+type PublicAuthConfig = {
   self_registration_enabled?: boolean;
-  oauth_providers: string[];
   email_verification_required: boolean;
   dev_allow_unverified_email_login: boolean;
 };
 
-export type RegistrationAvailability = {
-  uiRegistrationEnabled: boolean;
-  selfRegistrationEnabled: boolean;
+export type Registration = {
   enabled: boolean;
-  configLoaded: boolean;
-  emailVerificationRequired: boolean;
-  devAllowUnverifiedEmailLogin: boolean;
+  /** A new account may sign in before its email address is verified. */
+  signInAtOnce: boolean;
 };
 
-export function isUiRegistrationEnabled() {
-  return envBoolDefault("ATOM_UI_REGISTRATION_ENABLED", true);
-}
-
-export async function getRegistrationAvailability(): Promise<RegistrationAvailability> {
-  const uiRegistrationEnabled = isUiRegistrationEnabled();
-  if (!uiRegistrationEnabled) {
-    return disabledAvailability({ uiRegistrationEnabled, configLoaded: false });
-  }
-
-  try {
-    const config = await getPublicAuthConfig();
-    const selfRegistrationEnabled =
-      config.self_registration_enabled ?? config.signup_enabled ?? false;
-
-    return {
-      uiRegistrationEnabled,
-      selfRegistrationEnabled,
-      enabled: uiRegistrationEnabled && selfRegistrationEnabled,
-      configLoaded: true,
-      emailVerificationRequired: config.email_verification_required,
-      devAllowUnverifiedEmailLogin: config.dev_allow_unverified_email_login,
-    };
-  } catch {
-    return disabledAvailability({ uiRegistrationEnabled, configLoaded: false });
-  }
-}
-
-async function getPublicAuthConfig(): Promise<PublicAuthConfig> {
-  const response = await fetch(`${getBackendBaseUrl()}/auth/public-config`, {
-    cache: "no-store",
-  });
-  if (!response.ok) {
-    throw new Error("Unable to load auth configuration");
-  }
-  return response.json() as Promise<PublicAuthConfig>;
-}
-
-function disabledAvailability({
-  uiRegistrationEnabled,
-  configLoaded,
-}: {
-  uiRegistrationEnabled: boolean;
-  configLoaded: boolean;
-}): RegistrationAvailability {
+/** Whether people may create accounts here themselves. */
+export async function fetchRegistration(
+  signal?: AbortSignal,
+): Promise<Registration> {
+  const response = await fetch("/auth/public-config", { signal });
+  if (!response.ok) throw await failure(response);
+  const config = (await response.json()) as PublicAuthConfig;
   return {
-    uiRegistrationEnabled,
-    selfRegistrationEnabled: false,
-    enabled: false,
-    configLoaded,
-    emailVerificationRequired: true,
-    devAllowUnverifiedEmailLogin: false,
+    enabled: config.self_registration_enabled ?? false,
+    signInAtOnce:
+      !config.email_verification_required ||
+      config.dev_allow_unverified_email_login,
   };
 }
 
-function envBoolDefault(name: string, defaultValue: boolean) {
-  const value = process.env[name]?.trim().toLowerCase();
-  if (!value) return defaultValue;
-  return ["1", "true", "yes", "on"].includes(value);
-}
+export const registrationQuery = {
+  queryKey: ["registration"],
+  queryFn: ({ signal }: { signal: AbortSignal }) => fetchRegistration(signal),
+  staleTime: Number.POSITIVE_INFINITY,
+};
