@@ -120,22 +120,29 @@ driver instructions.
 
 ### Install and launch Studio
 
-On [GitHub Releases](https://github.com/absmach/atom/releases), choose a
-`proton-vX.Y.Z` release and download `proton-X.Y.Z-linux-x86_64.tar.gz`.
-From the download directory, replace `X.Y.Z` with the version you downloaded
-and run the following commands.
+After installing the [Linux dependencies](#linux-dependencies), paste this
+block into a terminal. It uses `curl` to fetch the installer and the
+[Proton 2.0.0-rc.1 release](https://github.com/absmach/atom/releases/tag/proton-v2.0.0-rc.1),
+checks the archive with `sha256sum`, installs into `~/.local`, and opens Studio.
 
 ```bash
-version=X.Y.Z
-tar -xzf "proton-${version}-linux-x86_64.tar.gz"
-cd "proton-${version}-linux-x86_64"
-./install.sh
-~/.local/bin/proton-studio
+(
+  set -e
+  installer="$HOME/.local/share/proton/install.sh"
+  mkdir -p "$(dirname "$installer")"
+  curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh -o "$installer"
+  sh "$installer" --download
+  ~/.local/bin/proton-studio
+)
 ```
 
-The installer uses `~/.local` by default and adds Proton Studio to your
-desktop application menu. To uninstall, run `./install.sh --uninstall` from
-the extracted directory.
+To open Studio again, use the desktop application menu or run
+`~/.local/bin/proton-studio`. To remove Studio, the CLI, and the bundled plugin,
+run the following command.
+
+```bash
+sh ~/.local/share/proton/install.sh --uninstall
+```
 
 See the [Proton README](proton/README.md) for Studio usage and source builds.
 

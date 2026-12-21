@@ -3,11 +3,34 @@
 # the Claude Code plugin in share/proton, and Studio's icon and menu entry.
 #
 #   ./install.sh [PREFIX]              install
+#   ./install.sh --download [PREFIX]   fetch and install the Linux release
 #   ./install.sh --uninstall [PREFIX]  remove what it installed
 #
 # It runs from a release archive (binaries in bin/) or from the source tree
 # after `cargo build --release` (binaries in target/release/).
 set -eu
+
+if [ "${1:-}" = "--download" ]; then
+	shift
+	if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then
+		echo "The prebuilt Proton package requires Linux x86_64." >&2
+		exit 1
+	fi
+	version=2.0.0-rc.1
+	base=https://github.com/absmach/atom/releases/download/proton-v$version
+	dir=proton-$version-linux-x86_64
+	tmp=$(mktemp -d)
+	trap 'rm -rf "$tmp"' EXIT
+	(
+		cd "$tmp"
+		curl -fSL "$base/$dir.tar.gz" -o "$dir.tar.gz"
+		curl -fsSL "$base/$dir.tar.gz.sha256" -o "$dir.tar.gz.sha256"
+		sha256sum -c "$dir.tar.gz.sha256"
+		tar -xzf "$dir.tar.gz"
+	)
+	"$tmp/$dir/install.sh" "$@"
+	exit 0
+fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 remove=false
