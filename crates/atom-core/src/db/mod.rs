@@ -6,6 +6,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
     Acquire, PgPool, Postgres, Sqlite, Transaction,
 };
+use tracing::Instrument as _;
 
 use crate::config::DbPoolConfig;
 
@@ -96,6 +97,23 @@ pub async fn create_pool(url: &str, cfg: &DbPoolConfig) -> anyhow::Result<PgPool
     .await
     .map_err(|_| anyhow::anyhow!("database connect timed out"))??;
     Ok(pool)
+}
+
+/// Begins a transaction whether or not the caller goes on waiting for it.
+///
+/// SQLx counts a transaction only once PostgreSQL has answered `BEGIN`. When
+/// the caller is dropped before that, as with a client that hangs up, it does
+/// not roll back, and the pool hands the open transaction to the next caller,
+/// whose writes then fail or are lost. A task of its own always gets the
+/// answer; if nobody takes the transaction it is dropped, which ends it.
+async fn begin_pg(
+    pool: &PgPool,
+    statement: &'static str,
+) -> Result<Transaction<'static, Postgres>, sqlx::Error> {
+    let conn = pool.acquire().await?;
+    tokio::spawn(Transaction::begin(conn, Some(statement.into())).in_current_span())
+        .await
+        .map_err(|e| sqlx::Error::Io(std::io::Error::other(e)))?
 }
 
 /// A sanitized, log-safe summary of where a [`Database`] is connected — host,
@@ -240,7 +258,7 @@ impl Database {
     /// [`DbTransaction`] via [`DbTransaction::begin`].
     pub async fn begin(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
         match self {
-            Database::Postgres(pool) => Ok(DbTransaction::Postgres(pool.begin().await?)),
+            Database::Postgres(pool) => begin_pg(pool, "BEGIN").await.map(DbTransaction::Postgres),
             Database::Sqlite(db) => Ok(DbTransaction::Sqlite(
                 db.pool.begin_with("BEGIN IMMEDIATE").await?,
             )),
@@ -252,10 +270,11 @@ impl Database {
     pub async fn read_snapshot(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
         let timer = crate::metrics::AppTimer::start(self.kind(), "read_snapshot");
         timer.finish(match self {
-            Database::Postgres(pool) => pool
-                .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                .await
-                .map(DbTransaction::Postgres),
+            Database::Postgres(pool) => {
+                begin_pg(pool, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                    .await
+                    .map(DbTransaction::Postgres)
+            }
             Database::Sqlite(db) => db.pool.begin().await.map(DbTransaction::Sqlite),
         })
     }
@@ -266,8 +285,7 @@ impl Database {
     pub async fn write_snapshot(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
         let timer = crate::metrics::AppTimer::start(self.kind(), "write_snapshot");
         timer.finish(match self {
-            Database::Postgres(pool) => pool
-                .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ")
+            Database::Postgres(pool) => begin_pg(pool, "BEGIN ISOLATION LEVEL REPEATABLE READ")
                 .await
                 .map(DbTransaction::Postgres),
             Database::Sqlite(_) => self.begin().await,

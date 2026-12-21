@@ -6,6 +6,7 @@
 mod common;
 
 mod api_contract;
+mod cancelled_requests;
 mod m11_graphql_primitives;
 mod m12_graphql_identity;
 mod m14_api_endpoints;
