@@ -18,7 +18,7 @@ const UI_SKIPPED: &str = ".proton/ui-skipped";
 const BURST: Duration = Duration::from_millis(150);
 
 /// One input file of the project, with what it is for.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct InputFile {
     /// Relative to the project: `schema/app.cedarschema`.
     pub name: String,
@@ -26,6 +26,7 @@ pub struct InputFile {
     pub text: String,
 }
 
+#[derive(Clone)]
 pub struct Open {
     pub dir: PathBuf,
     pub project: Option<Project>,
@@ -118,6 +119,11 @@ impl Open {
         };
         open.set(read(&open.dir));
         open
+    }
+
+    /// Read the project again now, not when its watcher tells.
+    pub fn reload(&mut self) {
+        self.set(read(&self.dir));
     }
 
     /// The compiled schema, when the sources compile.

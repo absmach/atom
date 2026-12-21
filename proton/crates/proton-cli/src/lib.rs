@@ -1,5 +1,5 @@
-//! The `proton` command line and its hosts: the Studio server (run by the
-//! desktop app), the MCP server and the SQLite and Postgres sandboxes.
+//! The `proton` command line, the MCP server and the SQLite and Postgres
+//! sandboxes.
 
 pub mod catalog;
 pub mod db;
@@ -21,5 +21,5 @@ pub mod reset;
 pub mod run;
 pub mod sandbox;
 pub mod seeds;
-pub mod studio;
+pub mod shared;
 pub mod ui;

@@ -57,7 +57,7 @@ pub fn command(kind: &str, dir: &Path, begin: Begin) -> Result<Command, String> 
     let (exe, dir_s) = (exe.display().to_string(), dir.display().to_string());
     let program = find(kind)
         .ok_or_else(|| format!("`{kind}` is not installed, or not on PATH or in ~/.local/bin"))?;
-    let plugin = proton_cli::studio::plugin_dir();
+    let plugin = proton_cli::shared::plugin_dir();
     let mut env = HashMap::from([
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),

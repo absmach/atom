@@ -92,7 +92,7 @@ impl AgentPane {
     ) -> [Subscription; 2] {
         let started = cx.subscribe_in(new_app, window, |this, _, _: &StartNewApp, window, cx| {
             let dir = this.workspace.read(cx).dir.clone();
-            let text = brief::new_app(&dir, &proton_cli::studio::plugin_dir());
+            let text = brief::new_app(&dir, &proton_cli::shared::plugin_dir());
             this.start(Some(&text), window, cx);
         });
         let from_spec = cx.subscribe_in(
@@ -100,7 +100,7 @@ impl AgentPane {
             window,
             |this, _, spec: &StartFromSpec, window, cx| {
                 let dir = this.workspace.read(cx).dir.clone();
-                let plugin = proton_cli::studio::plugin_dir();
+                let plugin = proton_cli::shared::plugin_dir();
                 let text = brief::from_spec(&dir, &plugin, &spec.0);
                 this.start(Some(&text), window, cx);
             },

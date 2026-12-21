@@ -47,6 +47,7 @@ pub fn matrix(schema: &Schema) -> Matrix {
     Verifier::new(schema, &Z3::default()).matrix()
 }
 
+#[derive(serde::Serialize)]
 pub struct Run {
     pub results: Vec<CaseResult>,
     /// The `[[list]]` cases, by the evaluator.

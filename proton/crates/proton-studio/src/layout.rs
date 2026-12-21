@@ -12,7 +12,8 @@ const PAD: f32 = 6.;
 const GAP_X: f32 = 110.;
 const GAP_Y: f32 = 40.;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Tone {
     /// The tenant model.
     Root,
@@ -21,14 +22,14 @@ pub enum Tone {
     Global,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct FieldRow {
     pub name: String,
     pub ty: String,
     pub implicit: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct NodeBox {
     pub name: String,
     pub x: f32,
@@ -49,7 +50,7 @@ impl NodeBox {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Edge {
     pub from: usize,
     pub to: usize,
@@ -61,7 +62,8 @@ pub struct Edge {
 }
 
 /// Where a model comes from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Made {
     /// The project declares it, or adds to a built-in one.
     Project,
@@ -78,7 +80,7 @@ pub struct Show {
     pub generated: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct Layout {
     pub nodes: Vec<NodeBox>,
     pub edges: Vec<Edge>,

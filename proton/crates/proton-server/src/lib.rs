@@ -1,0 +1,208 @@
+//! A project over HTTP, for Proton Studio on the same machine: what it says,
+//! the checks on it, its database, and the app as it runs. What each call
+//! does is in `proton-studio`; here is only who may ask, and the JSON.
+//!
+//! `/api/database` and `/api/database/query` answer as Atom's `/database`
+//! does, so one explorer shows both.
+
+mod api;
+mod files;
+mod guard;
+
+use anyhow::{Context as _, Result};
+use axum::http::{header, HeaderValue};
+use axum::{middleware, Router};
+use proton_cli::db::Conn;
+use proton_cli::run::{self, Runner};
+use proton_studio::project::{self, News, Open};
+use proton_studio::run::Heard;
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard};
+use tokio::sync::broadcast;
+use tower_http::services::{ServeDir, ServeFile};
+
+/// What one project's Studio shares: every call takes what it needs.
+struct App {
+    dir: PathBuf,
+    /// The project as it was read last; whoever works on it keeps that one.
+    open: Mutex<Arc<Open>>,
+    /// The project's database, once something asked for it.
+    conn: Mutex<Option<Conn>>,
+    runner: Mutex<Option<Runner>>,
+    heard: Mutex<Heard>,
+    /// What changed, for every window: see [`App::tell`].
+    news: broadcast::Sender<Value>,
+}
+
+impl App {
+    fn open(&self) -> Arc<Open> {
+        self.open.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Change the project that is open, and say so.
+    fn reopen(&self, change: impl FnOnce(&mut Open)) {
+        let version = {
+            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            change(Arc::make_mut(&mut open));
+            open.version
+        };
+        self.tell("project", json!({ "version": version }));
+    }
+
+    fn reload(&self) {
+        self.reopen(Open::reload);
+    }
+
+    fn conn(&self) -> MutexGuard<'_, Option<Conn>> {
+        self.conn.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn heard(&self) -> MutexGuard<'_, Heard> {
+        self.heard.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn runner(&self) -> MutexGuard<'_, Option<Runner>> {
+        self.runner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Say that `what` changed: `project`, `screens`, `database` or `run`.
+    fn tell(&self, what: &str, more: Value) {
+        // Nobody listens while no window is open.
+        let _ = self.news.send(json!({ "what": what, "more": more }));
+    }
+
+    /// Take in what the running app says.
+    fn hear(&self, e: run::Event) {
+        // It may be another database now.
+        if matches!(e, run::Event::Database(_) | run::Event::People(_)) {
+            *self.conn() = None;
+            self.tell("database", Value::Null);
+        }
+        let said = json!(e);
+        self.heard().hear(e);
+        self.tell("run", said);
+    }
+}
+
+/// A server bound to its address, not yet serving.
+pub struct Server {
+    addr: SocketAddr,
+    token: String,
+    listener: tokio::net::TcpListener,
+    router: Router,
+    app: Arc<App>,
+    /// Tells of changes to the folder for as long as it is kept.
+    _watcher: Option<notify::RecommendedWatcher>,
+}
+
+/// Where Studio's built pages are: `PROTON_STUDIO_DIR`; next to an installed
+/// program, `<prefix>/share/proton/studio`; or this repository's build.
+fn pages() -> PathBuf {
+    proton_cli::shared::folder(
+        "PROTON_STUDIO_DIR",
+        "studio",
+        "apps/studio/dist",
+        "index.html",
+    )
+}
+
+impl Server {
+    /// Bind the project in `dir` to 127.0.0.1:`port` (0 takes any free port).
+    pub async fn bind(dir: PathBuf, port: u16) -> Result<Self> {
+        let dir = dir
+            .canonicalize()
+            .with_context(|| format!("opening {}", dir.display()))?;
+        anyhow::ensure!(dir.is_dir(), "{} is not a folder", dir.display());
+        let (news, _) = broadcast::channel(256);
+        let app = Arc::new(App {
+            open: Mutex::new(Arc::new(Open::new(dir.clone()))),
+            conn: Mutex::new(None),
+            runner: Mutex::new(None),
+            heard: Mutex::new(Heard::default()),
+            news,
+            dir: dir.clone(),
+        });
+        let told = Arc::downgrade(&app);
+        let watcher = project::watch(&dir, move |news| {
+            let Some(app) = told.upgrade() else { return };
+            match news {
+                News::Screens => app.tell("screens", Value::Null),
+                News::Project(p) => app.reopen(|open| open.set(*p)),
+            }
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+        let addr = listener.local_addr()?;
+        let guard = Arc::new(guard::Guard {
+            token: guard::token()?,
+            addr,
+        });
+        let known = middleware::from_fn_with_state(guard.clone(), guard::known);
+        let api = api::routes().with_state(app.clone()).route_layer(known);
+        let pages = pages();
+        let index = ServeFile::new(pages.join("index.html"));
+        let router = Router::new()
+            .nest("/api", api)
+            .fallback_service(ServeDir::new(&pages).fallback(index))
+            .layer(middleware::map_response(protected))
+            .layer(middleware::from_fn_with_state(guard.clone(), guard::local));
+        Ok(Self {
+            addr,
+            token: guard.token.clone(),
+            listener,
+            router,
+            app,
+            _watcher: watcher,
+        })
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.app.dir
+    }
+
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    /// The address that opens Studio. The token is behind `#`, which a
+    /// browser neither sends nor names to other sites.
+    pub fn url(&self) -> String {
+        format!("http://{}/#token={}", self.addr, self.token)
+    }
+
+    /// Serve until `stop`, then end what was started for the project.
+    pub async fn run(self, stop: impl std::future::Future<Output = ()>) -> Result<()> {
+        // Windows keep listening for news, so there is no waiting for them.
+        tokio::select! {
+            served = async { axum::serve(self.listener, self.router).await } => served?,
+            () = stop => {}
+        }
+        let app = self.app;
+        tokio::task::spawn_blocking(move || {
+            let runner = app.runner().take();
+            drop(runner);
+            app.conn().take();
+        })
+        .await?;
+        Ok(())
+    }
+}
+
+/// What a page of Studio may load: its own files, and only it itself.
+async fn protected<B>(mut response: axum::http::Response<B>) -> axum::http::Response<B> {
+    const POLICY: &str = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+    let headers = response.headers_mut();
+    for (name, value) in [
+        (header::CONTENT_SECURITY_POLICY, POLICY),
+        (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        (header::REFERRER_POLICY, "no-referrer"),
+    ] {
+        headers.insert(name, HeaderValue::from_static(value));
+    }
+    response
+}

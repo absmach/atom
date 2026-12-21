@@ -570,6 +570,7 @@ pub fn snake(name: &str) -> String {
 }
 
 /// One source file: name and contents.
+#[derive(Clone)]
 pub struct Source {
     pub name: String,
     pub text: String,

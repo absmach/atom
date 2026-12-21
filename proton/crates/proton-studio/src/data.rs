@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// The SQL that the rules of a model become, for one action.
+#[derive(serde::Serialize)]
 pub struct Filter {
     pub model: String,
     pub target: String,
@@ -21,6 +22,7 @@ pub struct Filter {
 }
 
 /// What the project says of its data.
+#[derive(serde::Serialize)]
 pub struct Data {
     /// The rules may be Postgres row-level security too.
     pub rls: bool,

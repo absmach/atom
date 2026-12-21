@@ -6134,10 +6134,8 @@ name = "proton-cli"
 version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
- "axum",
  "base64 0.22.1",
  "clap",
- "notify 8.2.2",
  "postgres",
  "proton-core",
  "proton-z3",
@@ -6147,9 +6145,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokio",
- "tokio-stream",
  "toml 0.8.23",
- "tower-http",
 ]
 
 [[package]]
@@ -6184,6 +6180,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "proton-server"
+version = "2.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "getrandom 0.3.4",
+ "notify 8.2.2",
+ "proton-cli",
+ "proton-core",
+ "proton-studio",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-stream",
+ "tower-http",
+]
+
+[[package]]
 name = "proton-studio"
 version = "2.0.0-rc.1"
 dependencies = [
@@ -6193,6 +6207,7 @@ dependencies = [
  "proton-core",
  "proton-z3",
  "quick-xml",
+ "serde",
  "serde_json",
  "zip",
 ]

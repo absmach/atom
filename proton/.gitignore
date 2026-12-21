@@ -1,8 +1,7 @@
 /target
 /.tools
 node_modules/
-/apps/studio/.svelte-kit/
-/apps/studio/build/
+/apps/studio/dist/
 *.db
 *.sqlite
 .DS_Store

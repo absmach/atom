@@ -8,7 +8,7 @@ use proton_core::sql::{self, Origin};
 use proton_core::Schema;
 
 /// An index as a database has it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Found {
     pub table: String,
     pub name: String,
@@ -19,7 +19,7 @@ pub struct Found {
     pub constraint: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
 pub struct Row {
     pub table: String,
     /// The model of the table; `None` for a table that only a migration makes.

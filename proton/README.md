@@ -800,12 +800,12 @@ entity Project in [Workspace] { ... };
 | `crates/proton-z3` | Z3 as the solver (the system libz3, or compiled in with `bundled`) |
 | `crates/proton-cli` | the `proton` binary, the MCP server, the SQLite and Postgres sandboxes |
 | `crates/proton-studio` | what Studio does, without the windows: the project and its changes on disk, the checks, the database, migrations and seeds, starting the agents and what they are asked. It knows of no UI toolkit |
+| `crates/proton-server` | `proton serve`: the same over HTTP, for a Studio in a browser or a web view on this machine |
 | `apps/gpui` | Proton Studio, the native desktop app (GPUI, GPUI Kit): it shows what `proton-studio` finds and calls it on background threads |
 | `plugin` | the Claude Code plugin: its skills and the MCP server |
 
 `cargo test` runs the tests of the default crates, `make test` those of the
-app too. `apps/studio` and `apps/desktop` hold the earlier web UI and Tauri
-shell while their views move to the native app; they are no longer built.
+app too.
 
 ## Licence
 

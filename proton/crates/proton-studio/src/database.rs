@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 /// A list query's plan on the database, and the lines that scan a whole
 /// table.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize)]
 pub struct Plan {
     pub model: String,
     pub lines: Vec<String>,
@@ -26,7 +26,7 @@ pub struct Plan {
 }
 
 /// What there is to know of a database that is open.
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone, Debug, serde::Serialize)]
 pub struct State {
     /// The migrations it has not applied, and a draft that changed since.
     pub pending: Vec<String>,

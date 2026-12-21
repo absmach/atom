@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "apps/gpui"]
-default-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio"]
+members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server", "apps/gpui"]
+default-members = ["crates/proton-core", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server"]
 
 [workspace.package]
 version = "2.0.0-rc.1"
@@ -26,6 +26,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "net",
 tokio-stream = { version = "0.1", features = ["sync"] }
 tower-http = { version = "0.6", features = ["fs"] }
 notify = "8"
+getrandom = "0.3"
 sha2 = "0.10"
 base64 = "0.22"
 rusqlite = { version = "0.37", features = ["bundled", "functions", "hooks"] }

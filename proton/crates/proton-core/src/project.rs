@@ -16,6 +16,7 @@ use crate::sql::Dialect;
 use crate::verify::{parse_props, Props};
 use std::path::{Path, PathBuf};
 
+#[derive(Clone)]
 pub struct Project {
     pub root: PathBuf,
     /// What the project is compiled for (`proton.toml`).

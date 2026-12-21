@@ -1,0 +1,196 @@
+//! The server as a program on this machine meets it: who may ask, which files
+//! it touches, and a project's database from nothing to rows.
+
+use proton_server::Server;
+use serde_json::{json, Value};
+use std::io::{Read as _, Write as _};
+use std::net::{SocketAddr, TcpStream};
+use std::path::PathBuf;
+
+struct Studio {
+    addr: SocketAddr,
+    token: String,
+    dir: PathBuf,
+}
+
+/// Serve a small app in a folder of its own.
+async fn studio(name: &str) -> Studio {
+    let dir = std::env::temp_dir().join(format!("proton-server-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("schema")).unwrap();
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+    write(
+        "schema/app.cedarschema",
+        "@tenant entity Shop { admin: Role };\nentity Tag in [Shop] { shop: Shop, owner: Human, name: String };",
+    );
+    write(
+        "schema/app.cedar",
+        "@id(\"read\") permit (principal, action == Action::\"read\", resource is Tag) when { resource.owner == principal };",
+    );
+    let server = Server::bind(dir.clone(), 0).await.unwrap();
+    let studio = Studio {
+        addr: server.addr(),
+        token: server.token().to_string(),
+        dir: server.dir().to_path_buf(),
+    };
+    tokio::spawn(server.run(std::future::pending()));
+    studio
+}
+
+impl Studio {
+    /// Send a request as it is written here, with nothing added to it.
+    fn raw(&self, line: &str, headers: &[String], body: &str) -> (u16, Value) {
+        let mut stream = TcpStream::connect(self.addr).unwrap();
+        let mut text = format!("{line} HTTP/1.1\r\nconnection: close\r\n");
+        for h in headers {
+            text.push_str(&format!("{h}\r\n"));
+        }
+        text.push_str(&format!(
+            "content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+            body.len()
+        ));
+        stream.write_all(text.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let status = answer[9..12].parse().unwrap();
+        let body = answer.split_once("\r\n\r\n").map_or("", |a| a.1);
+        // Chunked, or not.
+        let json = body.find(['{', '[', 'n']).map_or("", |i| &body[i..]);
+        let mut each = serde_json::Deserializer::from_str(json).into_iter();
+        (status, each.next().and_then(Result::ok).unwrap_or_default())
+    }
+
+    fn own(&self) -> [String; 2] {
+        [
+            format!("host: {}", self.addr),
+            format!("authorization: Bearer {}", self.token),
+        ]
+    }
+
+    async fn ask(&self, line: &str, body: Value) -> (u16, Value) {
+        let body = match body.is_null() {
+            true => String::new(),
+            false => body.to_string(),
+        };
+        tokio::task::block_in_place(|| self.raw(line, &self.own(), &body))
+    }
+
+    async fn good(&self, line: &str, body: Value) -> Value {
+        let (status, answer) = self.ask(line, body).await;
+        assert_eq!(status, 200, "{line}: {answer}");
+        answer
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_studio_itself_is_answered() {
+    let s = studio("guard").await;
+    let [host, token] = s.own();
+    let get = |headers: &[&str]| {
+        let headers: Vec<String> = headers.iter().map(|h| h.to_string()).collect();
+        tokio::task::block_in_place(|| s.raw("GET /api/project", &headers, "").0)
+    };
+    let origin = format!("origin: http://{}", s.addr);
+    assert_eq!(get(&[&host, &token]), 200);
+    assert_eq!(get(&[&host, &token, &origin]), 200);
+    assert_eq!(get(&[&host]), 401);
+    assert_eq!(get(&[&host, "authorization: Bearer 00"]), 401);
+    assert_eq!(get(&[&host, &token, "origin: https://evil.test"]), 403);
+    assert_eq!(get(&[&host, &token, "origin: null"]), 403);
+    let port = s.addr.port();
+    assert_eq!(get(&[&format!("host: evil.test:{port}"), &token]), 403);
+    assert_eq!(get(&[&token]), 403);
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_projects_own_files_are_read_and_written() {
+    let s = studio("files").await;
+    let outside = s.dir.with_extension("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.toml"), "a = 1").unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, s.dir.join("seeds")).unwrap();
+        std::os::unix::fs::symlink(outside.join("secret.toml"), s.dir.join("link.toml")).unwrap();
+        std::os::unix::fs::symlink(outside.join("new.toml"), s.dir.join("dangling.toml")).unwrap();
+    }
+    let up = format!(
+        "../{}/secret.toml",
+        outside.file_name().unwrap().to_string_lossy()
+    );
+    let absolute = outside.join("secret.toml").display().to_string();
+    for name in [
+        &up,
+        "schema/../../secret.toml",
+        &absolute,
+        "seeds/secret.toml",
+        "seeds/new/deep.toml",
+        "link.toml",
+        "dangling.toml",
+        ".git/config.toml",
+        "run.sh",
+        "",
+    ] {
+        let encoded = name.replace('/', "%2F");
+        let (status, answer) = s
+            .ask(&format!("GET /api/files?name={encoded}"), Value::Null)
+            .await;
+        assert_eq!(status, 400, "read {name}: {answer}");
+        let body = json!({ "name": name, "text": "x" });
+        let (status, answer) = s.ask("PUT /api/files", body).await;
+        assert_eq!(status, 400, "wrote {name}: {answer}");
+    }
+    assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 1);
+    let kept = std::fs::read_to_string(outside.join("secret.toml")).unwrap();
+    assert_eq!(kept, "a = 1");
+
+    let body = json!({ "name": "schema/more.cedar", "text": "// more" });
+    s.good("PUT /api/files", body).await;
+    let read = s
+        .good("GET /api/files?name=schema%2Fmore.cedar", Value::Null)
+        .await;
+    assert_eq!(read["text"], "// more");
+    std::fs::remove_dir_all(&s.dir).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_project_goes_from_its_model_to_rows_as_someone_sees_them() {
+    let s = studio("rows").await;
+    let project = s.good("GET /api/project", Value::Null).await;
+    assert_eq!(project["database"], "sqlite");
+    assert!(project["schema"]["models"]["Tag"].is_object(), "{project}");
+    assert_eq!(s.ask("GET /api/database", Value::Null).await.0, 400);
+    let wrote = s.good("POST /api/migrations", Value::Null).await;
+    assert_eq!(wrote["wrote"], "migrations/sqlite/0001_init.sql");
+    s.good("POST /api/database/open", Value::Null).await;
+    for (table, count) in [("tenants", 1), ("human", 2), ("tag", 6)] {
+        let more = json!({ "table": table, "count": count });
+        s.good("POST /api/database/rows", more).await;
+    }
+    let state = s.good("GET /api/database/state", Value::Null).await;
+    assert_eq!(state["state"]["pending"], json!([]));
+
+    let tables = s.good("GET /api/database", Value::Null).await;
+    let items = tables["items"].as_array().unwrap();
+    let tag = items.iter().find(|t| t["name"] == "tag").unwrap();
+    assert_eq!((&tag["app"], &tag["rows"]), (&json!(true), &json!(6)));
+
+    let ask = |q: Value| s.good("POST /api/database/query", q);
+    let all = ask(json!({ "sql": "SELECT owner_id, (SELECT id FROM tenants) FROM tag" })).await;
+    let who = json!({ "caller": all["rows"][0][0], "tenant": all["rows"][0][1] });
+    let seen = json!({ "sql": "SELECT count(*) FROM tag", "as": who });
+    let (status, seen) = s.ask("POST /api/database/query", seen).await;
+    // Whether made-up people are active members is the seeds' choice.
+    assert!(
+        status == 200 || seen["error"].to_string().contains("not active"),
+        "{seen}"
+    );
+    let gone = json!({ "sql": "DELETE FROM tag" });
+    assert_eq!(ask(gone).await, json!({ "writes": true }));
+    let gone = json!({ "sql": "DELETE FROM tag", "write": true });
+    assert_eq!(ask(gone).await["changed"], 6);
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}

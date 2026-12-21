@@ -1,0 +1,423 @@
+//! The calls. Those that work do so on a thread that may block.
+
+use crate::{files, App};
+use anyhow::{anyhow, Context as _, Result};
+use axum::extract::{Query, State};
+use axum::http::StatusCode;
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use proton_cli::db::Conn;
+use proton_cli::explore::{self, Refusal, Refused};
+use proton_cli::run::{Options, Runner};
+use proton_cli::{explain, reset};
+use proton_core::explore::listed;
+use proton_core::project::Project;
+use proton_core::sql::Dialect;
+use proton_core::Schema;
+use proton_studio::project::Open;
+use proton_studio::{checks, data, database};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::convert::Infallible;
+use std::sync::Arc;
+use tokio_stream::wrappers::BroadcastStream;
+use tokio_stream::{Stream, StreamExt as _};
+
+pub struct Error(anyhow::Error);
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let why = json!({ "error": format!("{:#}", self.0), "code": "BAD_REQUEST" });
+        (StatusCode::BAD_REQUEST, Json(why)).into_response()
+    }
+}
+
+impl<E: Into<anyhow::Error>> From<E> for Error {
+    fn from(e: E) -> Self {
+        Self(e.into())
+    }
+}
+
+type Answer = Result<Json<Value>, Error>;
+type Shared = State<Arc<App>>;
+
+pub fn routes() -> Router<Arc<App>> {
+    Router::new()
+        .route("/events", get(events))
+        .route("/project", get(project))
+        .route("/files", get(read_file).put(write_file))
+        .route("/checks", get(proofs))
+        .route("/matrix", get(matrix))
+        .route("/tests", get(tests))
+        .route("/explain", post(explained))
+        .route("/data", get(of_data))
+        .route("/migrations", post(migrate))
+        .route("/kind", put(set_kind))
+        .route("/database", get(tables))
+        .route("/database/query", post(query))
+        .route("/database/state", get(state))
+        .route("/database/open", post(open))
+        .route("/database/apply", post(apply))
+        .route("/database/seed", post(seed))
+        .route("/database/rows", post(rows))
+        .route("/database/reset", post(start_over))
+        .route("/database/plans", get(plans))
+        .route("/run", get(running).post(run).delete(stop))
+        .route("/run/reset", post(rerun))
+}
+
+/// Answer with what `work` gives, on a thread that may block.
+async fn work<T: Serialize + Send + 'static>(
+    app: Arc<App>,
+    work: impl FnOnce(&Arc<App>) -> Result<T> + Send + 'static,
+) -> Answer {
+    let done = tokio::task::spawn_blocking(move || {
+        Ok::<_, anyhow::Error>(serde_json::to_value(work(&app)?)?)
+    });
+    Ok(Json(done.await??))
+}
+
+fn compiled(open: &Open) -> Result<(&Project, &Schema)> {
+    let p = open.project.as_ref();
+    let p = p.with_context(|| open.error.clone().unwrap_or("no project".into()))?;
+    let s = p.schema.as_ref().context("the sources do not compile")?;
+    Ok((p, s))
+}
+
+/// What changed, as it does.
+async fn events(State(app): Shared) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
+    let news = BroadcastStream::new(app.news.subscribe()).map(|news| {
+        // One that fell behind reads everything again.
+        let news = news.unwrap_or_else(|_| json!({ "what": "all", "more": null }));
+        Ok(Event::default().data(news.to_string()))
+    });
+    Sse::new(news).keep_alive(KeepAlive::default())
+}
+
+async fn project(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        let p = open.project.as_ref();
+        Ok(json!({
+            "dir": open.dir,
+            "name": open.dir.file_name().map(|n| n.to_string_lossy()),
+            "version": open.version,
+            "error": open.error,
+            "empty": open.is_empty(),
+            "database": open.database(),
+            "runtime": p.map(|p| p.runtime),
+            "skips_ui": open.skips_ui(),
+            "diagnostics": p.map(|p| &p.diagnostics),
+            "schema": open.schema(),
+            "inputs": open.inputs(),
+        }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+async fn read_file(State(app): Shared, Query(f): Query<Named>) -> Answer {
+    work(app, move |app| {
+        Ok(json!({ "text": files::read(&app.dir, &f.name)?, "name": f.name }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct File {
+    name: String,
+    text: String,
+}
+
+async fn write_file(State(app): Shared, Json(f): Json<File>) -> Answer {
+    work(app, move |app| {
+        files::write(&app.dir, &f.name, &f.text)?;
+        app.reload();
+        Ok(json!({ "name": f.name }))
+    })
+    .await
+}
+
+async fn proofs(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        let (p, s) = compiled(&open)?;
+        let (solver, findings) = checks::prove(s, &p.props);
+        Ok(json!({ "solver": solver, "findings": findings }))
+    })
+    .await
+}
+
+async fn matrix(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        Ok(json!(checks::matrix(compiled(&open)?.1)))
+    })
+    .await
+}
+
+async fn tests(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        let (p, s) = compiled(&open)?;
+        let Some(suite) = p.suite.clone() else {
+            return Ok(json!({ "missing": checks::why_no_cases(p) }));
+        };
+        let run = checks::cases(&app.dir, s, suite);
+        let ok: Vec<bool> = (0..run.results.len()).map(|i| run.ok(i)).collect();
+        Ok(json!({ "ok": ok, "failing": run.failing(), "run": run }))
+    })
+    .await
+}
+
+async fn explained(State(app): Shared, Json(ask): Json<explain::Ask>) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        let (p, s) = compiled(&open)?;
+        explain::explain(s, &p.suite.clone().unwrap_or_default(), ask)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Role {
+    role: Option<String>,
+}
+
+async fn of_data(State(app): Shared, Query(of): Query<Role>) -> Answer {
+    work(app, move |app| {
+        data::load(&app.open(), of.role.as_deref()).map_err(|e| anyhow!(e))
+    })
+    .await
+}
+
+async fn migrate(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let wrote = {
+            let open = app.open();
+            data::generate(&app.dir, compiled(&open)?.1, open.database())?
+        };
+        app.reload();
+        Ok(json!({ "wrote": wrote }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Kind {
+    database: Dialect,
+}
+
+async fn set_kind(State(app): Shared, Json(k): Json<Kind>) -> Answer {
+    work(app, move |app| {
+        app.open().set_database(k.database)?;
+        app.reload();
+        *app.conn() = None;
+        app.tell("database", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+/// Work on the project's database as it is; none is made for it.
+fn on<T>(app: &App, work: impl FnOnce(&mut Conn) -> T) -> Result<T> {
+    let mut held = app.conn();
+    if held.is_none() {
+        *held = reset::find(&app.dir, app.open().database())?;
+    }
+    let c = held.as_mut().context("the project has no database yet")?;
+    Ok(work(c))
+}
+
+/// As [`on`], then say that the database is another.
+fn change<T>(app: &App, work: impl FnOnce(&mut Conn) -> Result<T>) -> Result<T> {
+    let done = on(app, work)?;
+    app.tell("database", Value::Null);
+    done
+}
+
+async fn tables(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let (d, tables) = on(app, |c| (c.dialect(), explore::tables(c)))?;
+        let open = app.open();
+        Ok(listed(tables?, compiled(&open)?.1, d))
+    })
+    .await
+}
+
+async fn query(State(app): Shared, Json(q): Json<explore::Query>) -> Answer {
+    work(app, move |app| {
+        let (write, asked) = {
+            let open = app.open();
+            (q.write, on(app, |c| explore::ask(c, open.schema(), &q))?)
+        };
+        match asked {
+            Ok(page) => {
+                if write {
+                    app.tell("database", Value::Null);
+                }
+                Ok(json!(page))
+            }
+            Err(Refused::Refusal(Refusal::Writes)) => Ok(json!({ "writes": true })),
+            Err(Refused::Refusal(Refusal::Statement(why))) => Err(anyhow!(why)),
+            Err(Refused::Broken(e)) => {
+                // The next call opens it again.
+                *app.conn() = None;
+                Err(e)
+            }
+        }
+    })
+    .await
+}
+
+async fn state(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let mut held = app.conn();
+        let d = app.open().database();
+        if held.is_none() {
+            *held = reset::find(&app.dir, d)?;
+        }
+        let of = held.as_mut();
+        Ok(json!({
+            "dialect": d,
+            "about": reset::describe(&app.dir, d),
+            "state": of.map(|c| database::state(c, &app.dir)),
+        }))
+    })
+    .await
+}
+
+/// Open the database, first making and filling it when there is none.
+async fn open(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let d = app.open().database();
+        let mut held = app.conn();
+        *held = None;
+        let (c, filled) = reset::open(&app.dir, d)?;
+        *held = Some(c);
+        drop(held);
+        app.tell("database", Value::Null);
+        Ok(json!({ "filled": filled.map(|f| f.summary()) }))
+    })
+    .await
+}
+
+async fn apply(State(app): Shared) -> Answer {
+    work(app, |app| change(app, |c| database::apply(c, &app.dir))).await
+}
+
+async fn seed(State(app): Shared) -> Answer {
+    work(app, |app| change(app, |c| database::load_new(c, &app.dir))).await
+}
+
+#[derive(Deserialize)]
+struct More {
+    table: String,
+    count: usize,
+}
+
+async fn rows(State(app): Shared, Json(more): Json<More>) -> Answer {
+    work(app, move |app| {
+        let file = {
+            let open = app.open();
+            let s = compiled(&open)?.1;
+            change(app, |c| {
+                database::add_rows(c, &app.dir, s, &more.table, more.count)
+            })?
+        };
+        Ok(json!({ "file": file }))
+    })
+    .await
+}
+
+/// Wipe, migrate and seed. A running app does so itself, as it has to stop.
+async fn start_over(State(app): Shared) -> Answer {
+    work(app, |app| {
+        if let Some(runner) = &*app.runner() {
+            *app.conn() = None;
+            runner.reset();
+            return Ok(json!({ "said": "The app starts over with its database." }));
+        }
+        let d = app.open().database();
+        let mut held = app.conn();
+        *held = None;
+        let (conn, said) = database::reset(&app.dir, d);
+        *held = conn?;
+        drop(held);
+        app.tell("database", Value::Null);
+        Ok(json!({ "said": said }))
+    })
+    .await
+}
+
+async fn plans(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        let s = compiled(&open)?.1;
+        on(app, |c| database::explain(c, s))?
+    })
+    .await
+}
+
+async fn running(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let on = app.runner().is_some();
+        let heard = app.heard();
+        Ok(json!({ "on": on, "up": heard.up(), "heard": &*heard }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Start {
+    #[serde(default)]
+    fresh: bool,
+}
+
+async fn run(State(app): Shared, Json(how): Json<Start>) -> Answer {
+    work(app, move |app| {
+        let mut runner = app.runner();
+        if runner.is_none() {
+            app.heard().start();
+            let told = Arc::downgrade(app);
+            let options = Options {
+                fresh: how.fresh,
+                no_console: false,
+            };
+            *runner = Some(Runner::start(&app.dir, options, move |e| {
+                if let Some(app) = told.upgrade() {
+                    app.hear(e);
+                }
+            })?);
+        }
+        Ok(Value::Null)
+    })
+    .await
+}
+
+async fn stop(State(app): Shared) -> Answer {
+    work(app, |app| {
+        // Waits for Atom to end, which may still have something to say.
+        let runner = app.runner().take();
+        drop(runner);
+        app.heard().state = None;
+        app.tell("run", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+async fn rerun(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let runner = app.runner();
+        runner.as_ref().context("the app does not run")?.reset();
+        Ok(Value::Null)
+    })
+    .await
+}

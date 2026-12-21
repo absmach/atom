@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 /// The most people to look as.
 const PEOPLE: usize = 6;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Seen {
     /// Who looked, as what, and how many records of each model they saw.
     pub people: Vec<(String, Vec<(String, i64)>)>,

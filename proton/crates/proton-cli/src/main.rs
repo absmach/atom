@@ -138,6 +138,14 @@ enum Cmd {
         #[arg(long, short)]
         verbose: bool,
     },
+    /// Serve the project to Proton Studio in a browser on this machine.
+    Serve {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// 0 takes any free port.
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+    },
     /// Run access.tests.toml through the evaluator (and SQLite with --sql,
     /// Postgres with --pg).
     Test {
@@ -750,6 +758,17 @@ fn run(cli: Cli) -> Result<bool> {
                 }
             }
             Ok(true)
+        }
+        Cmd::Serve { dir, port } => {
+            // A program of its own, built on what this one is made of.
+            let name = format!("proton-server{}", std::env::consts::EXE_SUFFIX);
+            let server = std::env::current_exe()?.with_file_name(name);
+            let ran = std::process::Command::new(&server)
+                .arg(dir)
+                .arg(port.to_string())
+                .status()
+                .with_context(|| format!("starting {}", server.display()))?;
+            Ok(ran.success())
         }
         Cmd::Mcp { dir } => {
             mcp::serve(dir)?;

@@ -9,7 +9,8 @@ use std::collections::VecDeque;
 const LOG_LINES: usize = 200;
 
 /// Atom's console.
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Console {
     #[default]
     Starting,
@@ -18,7 +19,8 @@ pub enum Console {
 }
 
 /// The app's own UI.
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Web {
     #[default]
     None,
@@ -27,7 +29,7 @@ pub enum Web {
     Missing(String),
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize)]
 pub struct Heard {
     /// What Atom does: starting, running at an address, or why not.
     pub state: Option<Event>,

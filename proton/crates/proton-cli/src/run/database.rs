@@ -11,7 +11,7 @@ use std::path::Path;
 pub const PASSWORD: &str = "atom-development";
 
 /// Someone to sign in as.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Person {
     /// What the sign-in form takes.
     pub identifier: String,
@@ -20,7 +20,7 @@ pub struct Person {
     pub tenants: Vec<Membership>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Membership {
     pub id: String,
     pub name: String,
