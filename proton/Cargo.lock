@@ -7076,6 +7076,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "getrandom 0.3.4",
  "postgres",
  "proton-core",
  "proton-harness",

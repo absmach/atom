@@ -3,6 +3,7 @@
 //! result in a browser.
 
 pub mod browser;
+pub mod canvas;
 pub mod contract;
 pub mod guide;
 pub mod plan;

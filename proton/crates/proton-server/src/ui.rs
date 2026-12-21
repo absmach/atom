@@ -7,6 +7,7 @@ use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use proton_cli::run::gateway;
 use proton_cli::ui::settings::{Settings, COLORS, DEVICES, STYLES, TECHNOLOGIES};
 use proton_cli::ui::test::{self, Report, SIGN_IN};
 use proton_core::screens::{choices, fix_all, suggest, Level, Rules, Screen, Screens, FILE};
@@ -275,4 +276,49 @@ pub async fn picture(State(app): Shared, Query(of): Query<Visited>) -> Result<Re
     }
     let bytes = tokio::fs::read(file).await?;
     Ok(([(header::CONTENT_TYPE, "image/png")], bytes).into_response())
+}
+
+#[derive(Deserialize)]
+pub struct Board {
+    role: String,
+}
+
+/// The screens a role opens, on the canvas: each at its address behind the
+/// canvas's gateway, signed in as someone with the role.
+pub async fn canvas(State(app): Shared, Query(of): Query<Board>) -> Answer {
+    work(app, move |app| {
+        let (url, token, web) = {
+            let heard = app.heard();
+            let (url, token) = heard.canvas.clone().context("the app's UI does not run")?;
+            let proton_studio::run::Web::Ready(web) = &heard.web else {
+                anyhow::bail!("the app's UI does not run");
+            };
+            (url, token, web.clone())
+        };
+        let board = proton_cli::ui::canvas::board(&app.dir, &web, &of.role)?;
+        let device = Settings::load(&app.dir)
+            .map(|s| s.device)
+            .unwrap_or_default();
+        let size = match device.as_str() {
+            "phone" => [390, 844],
+            _ => [1280, 800],
+        };
+        let who = board.person.as_ref().map(|p| p.0.clone());
+        let screens: Vec<Value> = (board.screens.iter())
+            .map(|t| {
+                let src = match (&t.path, &who) {
+                    (Some(path), Some(who)) => Some(gateway::sign_in_url(&url, who, path)),
+                    _ => None,
+                };
+                json!({ "id": t.id, "title": t.title, "kind": t.kind, "src": src, "why": t.why })
+            })
+            .collect();
+        Ok(json!({
+            "token": token,
+            "size": size,
+            "person": board.person.map(|p| p.1),
+            "screens": screens,
+        }))
+    })
+    .await
 }

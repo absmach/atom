@@ -280,12 +280,14 @@ impl Server {
 }
 
 /// What a page of Studio may load: its own files, and only it itself. A web
-/// view may not count a socket on the same address as its own.
+/// view may not count a socket on the same address as its own. The canvas
+/// frames the app's UI, which runs on this machine too.
 fn policy(addr: SocketAddr) -> HeaderValue {
     let port = addr.port();
     let text = format!(
         "default-src 'self'; connect-src 'self' ws://127.0.0.1:{port} ws://localhost:{port}; \
          img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; \
+         frame-src http://127.0.0.1:*; \
          frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
     );
     HeaderValue::from_str(&text).expect("a policy is a header's text")

@@ -3,6 +3,7 @@ import { useWork } from "../data";
 import { ask } from "../server";
 import { useView, Views } from "../views";
 import { Build } from "./build";
+import { Canvas } from "./canvas";
 import { Look } from "./look";
 import { Screens } from "./screens";
 
@@ -96,6 +97,7 @@ const VIEWS = {
   screens: { label: "Screens", View: Screens },
   look: { label: "Look", View: Look },
   build: { label: "Build", View: Build },
+  canvas: { label: "Canvas", View: Canvas },
 };
 
 /** The app's own UI: what it needs, how it looks, and having it built. */
@@ -110,7 +112,9 @@ export function UiTab() {
       <div className="border-b bg-card px-3 py-1.5">
         <Views label="The app's UI" path="/ui" views={VIEWS} />
       </div>
-      <div className="min-h-0 grow overflow-y-auto">
+      <div
+        className={`min-h-0 grow ${View === Canvas ? "flex flex-col" : "overflow-y-auto"}`}
+      >
         {error ? (
           <p role="alert" className="p-6 text-sm text-destructive">
             {error.message}

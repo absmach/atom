@@ -16,6 +16,34 @@ use std::time::Duration;
 
 pub const WAIT: Duration = Duration::from_secs(20);
 
+/// Everyone who can sign in, in each of their tenants; whoever has fewest
+/// roles first, who shows best what a role does.
+pub fn visitors(people: &[Person], schema: &Schema, rules: &Rules) -> Vec<Visitor> {
+    let mut all = Vec::new();
+    for p in people {
+        let someone = |tenant: Option<String>, mut roles: Vec<String>| {
+            // Everyone is a member, whatever else they are.
+            if rules.has_member() && !roles.iter().any(|r| r == MEMBER) {
+                roles.insert(0, MEMBER.into());
+            }
+            Visitor {
+                identifier: p.identifier.clone(),
+                name: p.name.clone(),
+                tenant,
+                roles,
+            }
+        };
+        for t in &p.tenants {
+            all.push(someone(Some(t.id.clone()), t.roles.clone()));
+        }
+        if schema.tenant.is_none() {
+            all.push(someone(None, Vec::new()));
+        }
+    }
+    all.sort_by_key(|v| v.roles.len());
+    all
+}
+
 pub struct Check<'a> {
     pub schema: &'a Schema,
     pub rules: Rules<'a>,
@@ -32,32 +60,8 @@ pub const DESKTOP: [u32; 2] = [1280, 800];
 pub const PHONE: [u32; 2] = [390, 844];
 
 impl Check<'_> {
-    /// Everyone who can sign in, in each of their tenants.
     pub fn visitors(&self) -> Vec<Visitor> {
-        let mut all = Vec::new();
-        for p in &self.people {
-            let someone = |tenant: Option<String>, mut roles: Vec<String>| {
-                // Everyone is a member, whatever else they are.
-                if self.rules.has_member() && !roles.iter().any(|r| r == MEMBER) {
-                    roles.insert(0, MEMBER.into());
-                }
-                Visitor {
-                    identifier: p.identifier.clone(),
-                    name: p.name.clone(),
-                    tenant,
-                    roles,
-                }
-            };
-            for t in &p.tenants {
-                all.push(someone(Some(t.id.clone()), t.roles.clone()));
-            }
-            if self.schema.tenant.is_none() {
-                all.push(someone(None, Vec::new()));
-            }
-        }
-        // Whoever has a role and no other shows best what the role does.
-        all.sort_by_key(|v| v.roles.len());
-        all
+        visitors(&self.people, self.schema, &self.rules)
     }
 
     pub fn screen(&mut self, s: &Screen) -> Result<Vec<Visit>> {

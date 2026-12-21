@@ -1,0 +1,577 @@
+/**
+ * `<atom-canvas>`: the screens of an app on one board. Plain DOM, so any page
+ * can use it: Studio through React, Atomic from a LiveView hook.
+ *
+ * Smooth by keeping work out of the frame: the board moves by one transform,
+ * written once a frame; nothing is measured while it moves; only screens in
+ * view are live, a few at a time, and the rest show a picture.
+ */
+
+import type { Element, FromPage, Pin, Rect, ToPage } from "./protocol";
+
+export type * from "./protocol";
+
+export type Tile = {
+  key: string;
+  title: string;
+  /** Its address; none when it cannot be opened, with why. */
+  src: string | null;
+  why?: string;
+  /** What it looked like, to show while it is not live. */
+  picture?: string | null;
+};
+
+export type Mode = "move" | "use" | "point";
+
+/** How smooth it was while it moved: frames, those over 20 ms, the worst. */
+export type Smooth = { frames: number; slow: number; worst: number };
+
+type Live = {
+  frame: HTMLIFrameElement;
+  ready: boolean;
+  /** When it was last in view. */
+  seen: number;
+};
+
+const GAP = 160;
+const HEAD = 40;
+const STYLE = `
+:host { display: block; position: relative; overflow: hidden; contain: strict; background: var(--canvas-background, #f1f1ee); color: var(--canvas-foreground, #1d1d1b); font: 13px/1.4 system-ui, sans-serif; touch-action: none; user-select: none; }
+.board { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.tile { position: absolute; }
+.head { position: absolute; left: 0; right: 0; bottom: 100%; height: ${HEAD}px; display: flex; align-items: flex-end; gap: 8px; padding-bottom: 8px; transform-origin: 0 100%; font-size: 20px; white-space: nowrap; overflow: hidden; cursor: pointer; }
+.head small { color: var(--canvas-muted, #6b6b66); }
+.screen { position: absolute; inset: 0; border-radius: 10px; overflow: hidden; background: var(--canvas-card, #fff); box-shadow: 0 1px 3px #0002, 0 12px 32px #0001; }
+.tile[aria-selected="true"] .screen { outline: 4px solid var(--canvas-accent, #6d5dfc); }
+iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; pointer-events: none; background: #fff; }
+.tile[aria-selected="true"][data-mode="use"] iframe, .tile[aria-selected="true"][data-mode="point"] iframe { pointer-events: auto; }
+.picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.none { position: absolute; inset: 0; display: grid; place-items: center; padding: 48px; text-align: center; font-size: 28px; color: var(--canvas-muted, #6b6b66); }
+.cover { position: absolute; inset: 0; cursor: pointer; }
+.tile[aria-selected="true"][data-mode="use"] .cover, .tile[aria-selected="true"][data-mode="point"] .cover { display: none; }
+.pins { position: absolute; inset: 0; pointer-events: none; }
+.pin { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50% 50% 50% 4px; background: var(--canvas-accent, #6d5dfc); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 12px; pointer-events: auto; cursor: pointer; transform-origin: 13px 13px; box-shadow: 0 1px 4px #0004; }
+.pin[data-done] { background: var(--canvas-muted, #6b6b66); }
+`;
+
+export class AtomCanvas extends HTMLElement {
+  /** What the page's half answers to. */
+  token = "";
+  /** The size each screen is drawn at. */
+  size: [number, number] = [1280, 800];
+  /** How many screens are live at once; the selected one is one of them. */
+  capacity = 12;
+  /** How many load at the same time. */
+  loading = 3;
+
+  #tiles: Tile[] = [];
+  #at = new Map<string, { x: number; y: number }>();
+  #nodes = new Map<string, HTMLElement>();
+  #live = new Map<string, Live>();
+  #selected: string | null = null;
+  #mode: Mode = "move";
+  #pins: Pin[] = [];
+  #view = { x: 0, y: 0, zoom: 0.25 };
+  #frame = 0;
+  #board: HTMLDivElement;
+  #smooth: Smooth = { frames: 0, slow: 0, worst: 0 };
+  #last = 0;
+  #moving = 0;
+  #watch = 0;
+  #size = { width: 0, height: 0 };
+  #fitted = false;
+
+  constructor() {
+    super();
+    const root = this.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent = STYLE;
+    this.#board = document.createElement("div");
+    this.#board.className = "board";
+    root.append(style, this.#board);
+    this.#listen();
+  }
+
+  connectedCallback() {
+    this.setAttribute("role", "application");
+    this.setAttribute("aria-roledescription", "canvas");
+    if (!this.hasAttribute("tabindex")) this.tabIndex = 0;
+    addEventListener("message", this.#heard);
+    new ResizeObserver(([e]) => {
+      this.#size = { width: e.contentRect.width, height: e.contentRect.height };
+      if (!this.#fitted && this.#tiles.length) this.fit();
+      else this.#draw();
+    }).observe(this);
+  }
+
+  disconnectedCallback() {
+    removeEventListener("message", this.#heard);
+    cancelAnimationFrame(this.#frame);
+  }
+
+  get tiles() {
+    return this.#tiles;
+  }
+
+  /** The screens to show. A screen kept by key keeps its frame. */
+  set tiles(tiles: Tile[]) {
+    const old = new Map(this.#tiles.map((t) => [t.key, t]));
+    this.#tiles = tiles;
+    const columns = Math.max(1, Math.round(Math.sqrt(tiles.length * 1.2)));
+    const [w, h] = this.size;
+    tiles.forEach((t, i) => {
+      this.#at.set(t.key, {
+        x: (i % columns) * (w + GAP),
+        y: Math.floor(i / columns) * (h + GAP + HEAD),
+      });
+    });
+    for (const [key, node] of this.#nodes) {
+      if (!tiles.some((t) => t.key === key)) {
+        node.remove();
+        this.#nodes.delete(key);
+        this.#drop(key);
+      }
+    }
+    for (const t of tiles) {
+      const was = old.get(t.key);
+      if (was && was.src !== t.src) this.#drop(t.key);
+      this.#node(t);
+    }
+    if (!tiles.some((t) => t.key === this.#selected)) this.#selected = null;
+    if (!this.#fitted && this.#size.width) this.fit();
+    this.#draw();
+  }
+
+  get mode() {
+    return this.#mode;
+  }
+
+  set mode(mode: Mode) {
+    this.#mode = mode;
+    for (const node of this.#nodes.values()) node.dataset.mode = mode;
+    this.#tell("pick", { on: mode === "point" });
+  }
+
+  get selected() {
+    return this.#selected;
+  }
+
+  set selected(key: string | null) {
+    if (key === this.#selected) return;
+    if (this.#selected) this.#tell("pick", { on: false });
+    this.#selected = key;
+    for (const [k, node] of this.#nodes)
+      node.setAttribute("aria-selected", String(k === key));
+    this.#tell("pick", { on: this.#mode === "point" });
+    this.#sendPins();
+    this.#draw();
+    this.#emit("select", { key });
+  }
+
+  /** What is pinned, on any screen: shown on the selected one. */
+  set pins(pins: Pin[]) {
+    this.#pins = pins;
+    this.#sendPins();
+  }
+
+  /** How smooth it was since this was last read. */
+  smooth(): Smooth {
+    const s = this.#smooth;
+    this.#smooth = { frames: 0, slow: 0, worst: 0 };
+    return s;
+  }
+
+  /** Say something to the selected screen's page. */
+  say(message: ToPage, key = this.#selected) {
+    const live = key ? this.#live.get(key) : undefined;
+    if (!live?.ready || !live.frame.contentWindow) return;
+    const origin = live.frame.src ? new URL(live.frame.src).origin : "*";
+    live.frame.contentWindow.postMessage(
+      { atom: "canvas", v: 1, token: this.token, ...message },
+      origin,
+    );
+  }
+
+  /** Load a screen again, as after its source changed. */
+  reload(key: string) {
+    this.#drop(key);
+    this.#draw();
+  }
+
+  /** Every screen in view, or one. */
+  fit(key?: string) {
+    const { width, height } = this.#size;
+    if (!width || !this.#tiles.length) return;
+    this.#fitted = true;
+    const [w, h] = this.size;
+    const boxes = (key ? [key] : this.#tiles.map((t) => t.key)).map((k) =>
+      this.#at.get(k),
+    );
+    const xs = boxes.flatMap((b) => (b ? [b.x, b.x + w] : []));
+    const ys = boxes.flatMap((b) => (b ? [b.y - HEAD, b.y + h] : []));
+    const box = {
+      x: Math.min(...xs),
+      y: Math.min(...ys),
+      w: Math.max(...xs) - Math.min(...xs),
+      h: Math.max(...ys) - Math.min(...ys),
+    };
+    const zoom = Math.min(2, (width - 64) / box.w, (height - 64) / box.h);
+    this.#view = {
+      zoom,
+      x: (width - box.w * zoom) / 2 - box.x * zoom,
+      y: (height - box.h * zoom) / 2 - box.y * zoom,
+    };
+    this.#draw();
+  }
+
+  /** Zoom by `factor` about a point of the element, its middle by default. */
+  zoom(factor: number, at?: { x: number; y: number }) {
+    const p = at ?? { x: this.#size.width / 2, y: this.#size.height / 2 };
+    const v = this.#view;
+    const zoom = Math.min(2, Math.max(0.03, v.zoom * factor));
+    const k = zoom / v.zoom;
+    this.#view = { zoom, x: p.x - (p.x - v.x) * k, y: p.y - (p.y - v.y) * k };
+    this.#draw();
+  }
+
+  get zoomLevel() {
+    return this.#view.zoom;
+  }
+
+  #emit(type: string, detail: unknown) {
+    this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+
+  #tell(type: "pick", m: { on: boolean }) {
+    this.say({ type, ...m });
+  }
+
+  #sendPins() {
+    if (!this.#selected) return;
+    const pins = this.#pins.filter((p) => p.tile === this.#selected);
+    this.say({ type: "pins", pins });
+    if (!pins.length) this.#placePins({});
+  }
+
+  #node(t: Tile) {
+    let node = this.#nodes.get(t.key);
+    if (!node) {
+      node = document.createElement("div");
+      node.className = "tile";
+      node.dataset.key = t.key;
+      node.dataset.mode = this.#mode;
+      node.setAttribute("aria-selected", "false");
+      node.innerHTML = `<div class="head"></div><div class="screen"><div class="pins"></div><div class="cover"></div></div>`;
+      this.#board.append(node);
+      this.#nodes.set(t.key, node);
+    }
+    const [w, h] = this.size;
+    const at = this.#at.get(t.key) ?? { x: 0, y: 0 };
+    Object.assign(node.style, {
+      left: `${at.x}px`,
+      top: `${at.y}px`,
+      width: `${w}px`,
+      height: `${h}px`,
+    });
+    const head = node.querySelector(".head") as HTMLElement;
+    head.textContent = t.title;
+    if (!t.src && t.why) {
+      const small = document.createElement("small");
+      small.textContent = t.why;
+      head.append(small);
+    }
+    const screen = node.querySelector(".screen") as HTMLElement;
+    screen.querySelector(".picture, .none")?.remove();
+    const still = t.picture
+      ? Object.assign(document.createElement("img"), {
+          className: "picture",
+          src: t.picture,
+          alt: "",
+        })
+      : Object.assign(document.createElement("div"), {
+          className: "none",
+          textContent: t.src ? "" : (t.why ?? ""),
+        });
+    screen.prepend(still);
+  }
+
+  #drop(key: string) {
+    const live = this.#live.get(key);
+    live?.frame.remove();
+    this.#live.delete(key);
+  }
+
+  /** Count the frames while it moves, and how long each took. */
+  #measure() {
+    this.#moving = performance.now();
+    if (this.#watch) return;
+    const tick = (now: number) => {
+      if (this.#last) {
+        const took = now - this.#last;
+        this.#smooth.frames++;
+        if (took > 20) this.#smooth.slow++;
+        this.#smooth.worst = Math.max(this.#smooth.worst, took);
+      }
+      this.#last = now;
+      if (now - this.#moving > 300) {
+        this.#watch = 0;
+        this.#last = 0;
+        return;
+      }
+      this.#watch = requestAnimationFrame(tick);
+    };
+    this.#watch = requestAnimationFrame(tick);
+  }
+
+  /** Move the board, and decide which screens are live: once a frame. */
+  #draw() {
+    this.#measure();
+    if (this.#frame) return;
+    this.#frame = requestAnimationFrame((now) => {
+      this.#frame = 0;
+      const { x, y, zoom } = this.#view;
+      this.#board.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
+      // Titles stay the size to read.
+      this.style.setProperty("--unzoom", String(1 / zoom));
+      for (const node of this.#nodes.values()) {
+        (node.firstElementChild as HTMLElement).style.transform =
+          `scale(${Math.min(4, 0.6 / zoom)})`;
+      }
+      for (const pin of this.#board.querySelectorAll<HTMLElement>(".pin"))
+        pin.style.scale = String(Math.min(6, 1 / zoom));
+      this.#choose(now);
+    });
+  }
+
+  /** Which screens have frames: those in view, nearest the middle first. */
+  #choose(now: number) {
+    const { width, height } = this.#size;
+    const { x, y, zoom } = this.#view;
+    const [w, h] = this.size;
+    const middle = { x: (width / 2 - x) / zoom, y: (height / 2 - y) / zoom };
+    const view = {
+      left: -x / zoom,
+      top: -y / zoom,
+      right: (width - x) / zoom,
+      bottom: (height - y) / zoom,
+    };
+    const wanted = this.#tiles
+      .filter((t) => t.src)
+      .map((t) => {
+        const at = this.#at.get(t.key) ?? { x: 0, y: 0 };
+        const shown =
+          at.x < view.right &&
+          at.x + w > view.left &&
+          at.y < view.bottom &&
+          at.y + h > view.top;
+        const far = Math.hypot(
+          at.x + w / 2 - middle.x,
+          at.y + h / 2 - middle.y,
+        );
+        return { t, shown, far: t.key === this.#selected ? -1 : far };
+      })
+      .filter((c) => c.shown || c.t.key === this.#selected)
+      // Too small to see is not worth a live page, unless all are live anyway.
+      .filter(
+        (c) =>
+          zoom * w > 160 ||
+          c.t.key === this.#selected ||
+          this.#tiles.length <= this.capacity,
+      )
+      .sort((a, b) => a.far - b.far)
+      .slice(0, this.capacity);
+    for (const { t } of wanted) {
+      const live = this.#live.get(t.key);
+      if (live) live.seen = now;
+    }
+    // Kept a while after it leaves the view, so that panning back is free.
+    for (const [key, live] of this.#live) {
+      const gone = !this.#tiles.some((t) => t.key === key && t.src);
+      if (gone || (now - live.seen > 20000 && this.#live.size > this.capacity))
+        this.#drop(key);
+    }
+    const loading = [...this.#live.values()].filter((l) => !l.ready).length;
+    let room = this.loading - loading;
+    for (const { t } of wanted) {
+      if (room <= 0) break;
+      if (this.#live.has(t.key) || !t.src) continue;
+      room--;
+      const frame = document.createElement("iframe");
+      frame.title = t.title;
+      frame.setAttribute(
+        "sandbox",
+        "allow-scripts allow-same-origin allow-forms allow-popups",
+      );
+      const live: Live = { frame, ready: false, seen: now };
+      frame.addEventListener("load", () => {
+        live.ready = true;
+        this.say({ type: "hello" }, t.key);
+        this.#draw();
+      });
+      frame.src = t.src;
+      this.#live.set(t.key, live);
+      this.#nodes.get(t.key)?.querySelector(".screen")?.prepend(frame);
+    }
+  }
+
+  #which(source: MessageEventSource | null) {
+    for (const [key, live] of this.#live)
+      if (live.frame.contentWindow === source) return key;
+    return null;
+  }
+
+  #heard = (e: MessageEvent) => {
+    const m = e.data as (FromPage & { atom?: string; token?: string }) | null;
+    if (m?.atom !== "canvas" || m.token !== this.token) return;
+    const key = this.#which(e.source);
+    if (!key) return;
+    switch (m.type) {
+      case "ready":
+        if (key === this.#selected) {
+          this.#tell("pick", { on: this.#mode === "point" });
+          this.#sendPins();
+        }
+        this.#emit("ready", { key, path: m.path, marks: m.marks });
+        break;
+      case "picked":
+        this.#emit("pick", { key, element: m.element satisfies Element });
+        break;
+      case "rects":
+        if (key === this.#selected) this.#placePins(m.rects);
+        break;
+      case "moved":
+        this.#emit("moved", { key, path: m.path });
+        break;
+      case "tried":
+        this.#emit("tried", { key, change: m.key, ok: m.ok });
+        break;
+    }
+  };
+
+  #placePins(rects: Record<string, Rect | null>) {
+    for (const node of this.#nodes.values()) {
+      const layer = node.querySelector(".pins") as HTMLElement;
+      const mine = node.dataset.key === this.#selected;
+      layer.replaceChildren(
+        ...(mine ? this.#pins : [])
+          .filter((p) => p.tile === node.dataset.key && rects[p.key])
+          .map((p) => {
+            const r = rects[p.key] as Rect;
+            const pin = document.createElement("button");
+            pin.className = "pin";
+            pin.textContent = p.label;
+            pin.setAttribute("aria-label", `Note ${p.label}`);
+            if (p.done) pin.dataset.done = "";
+            pin.style.left = `${r.x + r.width}px`;
+            pin.style.top = `${r.y}px`;
+            pin.style.scale = String(Math.min(6, 1 / this.#view.zoom));
+            pin.addEventListener("click", () =>
+              this.#emit("pin", { key: p.key }),
+            );
+            return pin;
+          }),
+      );
+    }
+  }
+
+  #tileAt(x: number, y: number) {
+    const under = (this.shadowRoot as ShadowRoot).elementsFromPoint(x, y);
+    const tile = under.find((n) => n.classList.contains("tile"));
+    return (tile as HTMLElement | undefined)?.dataset.key ?? null;
+  }
+
+  #listen() {
+    let drag: { x: number; y: number; id: number } | null = null;
+    let moved = false;
+    this.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        const r = this.getBoundingClientRect();
+        if (e.ctrlKey || e.metaKey) {
+          // A pinch comes as a wheel with Ctrl.
+          this.zoom(Math.exp(-e.deltaY / (e.deltaMode ? 20 : 300)), {
+            x: e.clientX - r.left,
+            y: e.clientY - r.top,
+          });
+        } else {
+          const lines = e.deltaMode ? 30 : 1;
+          this.#view.x -= (e.shiftKey ? e.deltaY : e.deltaX) * lines;
+          this.#view.y -= (e.shiftKey ? 0 : e.deltaY) * lines;
+          this.#draw();
+        }
+      },
+      { passive: false },
+    );
+    this.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.button !== 1) return;
+      drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      moved = false;
+      this.setPointerCapture(e.pointerId);
+    });
+    this.addEventListener("pointermove", (e) => {
+      if (!drag || drag.id !== e.pointerId) return;
+      const dx = e.clientX - drag.x;
+      const dy = e.clientY - drag.y;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      moved = true;
+      this.#view.x += dx;
+      this.#view.y += dy;
+      drag = { ...drag, x: e.clientX, y: e.clientY };
+      this.#draw();
+    });
+    this.addEventListener("pointerup", (e) => {
+      if (!drag) return;
+      drag = null;
+      if (moved) return;
+      // A click: on a screen selects it. The pointer is captured, so the
+      // event says only the board.
+      this.selected = this.#tileAt(e.clientX, e.clientY);
+    });
+    this.addEventListener("dblclick", (e) => {
+      const key = this.#tileAt(e.clientX, e.clientY);
+      if (key) this.fit(key);
+    });
+    this.addEventListener("keydown", (e) => {
+      const step = e.shiftKey ? 200 : 60;
+      const keys: Record<string, () => void> = {
+        ArrowLeft: () => {
+          this.#view.x += step;
+        },
+        ArrowRight: () => {
+          this.#view.x -= step;
+        },
+        ArrowUp: () => {
+          this.#view.y += step;
+        },
+        ArrowDown: () => {
+          this.#view.y -= step;
+        },
+        "+": () => this.zoom(1.25),
+        "=": () => this.zoom(1.25),
+        "-": () => this.zoom(0.8),
+        "0": () => this.fit(),
+        "1": () => {
+          if (this.#selected) this.fit(this.#selected);
+        },
+        Escape: () => {
+          this.selected = null;
+        },
+      };
+      const act = keys[e.key];
+      if (!act || e.target !== this) return;
+      e.preventDefault();
+      act();
+      this.#draw();
+    });
+  }
+}
+
+if (!customElements.get("atom-canvas"))
+  customElements.define("atom-canvas", AtomCanvas);
+
+declare global {
+  interface HTMLElementTagNameMap {
+    "atom-canvas": AtomCanvas;
+  }
+}

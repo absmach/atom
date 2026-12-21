@@ -21,6 +21,7 @@ const INSTALLED: &str = ".proton/ui-installed";
 
 pub struct Web {
     gateway: Gateway,
+    canvas: Gateway,
     atom: u16,
     port: u16,
     /// The commands it runs with, and the server they started.
@@ -34,6 +35,7 @@ impl Web {
         let port = process::free_port()?;
         Ok(Self {
             gateway: Gateway::start(atom, port)?,
+            canvas: Gateway::canvas(atom, port, &dir.join("ui"))?,
             atom,
             port,
             commands: Default::default(),
@@ -62,6 +64,10 @@ impl Web {
         }
         tell(Event::UiStarting);
         let (dir, tell, url) = (dir.to_path_buf(), tell.clone(), self.address());
+        let canvas = Event::Canvas {
+            url: self.canvas.address(),
+            token: self.canvas.token.clone().unwrap_or_default(),
+        };
         let (atom, port, address) = (self.atom, self.port, self.address.clone());
         self.server = Some(Beside::start(move |stopping| {
             let heard = tell.clone();
@@ -71,6 +77,7 @@ impl Web {
                 Ok(mut p) => {
                     let _ = fs::write(&address, &url);
                     tell(Event::Ui(url.clone()));
+                    tell(canvas.clone());
                     if let Some(why) = p.stay(stopping) {
                         forget(&address, &url);
                         tell(Event::NoUi(why));

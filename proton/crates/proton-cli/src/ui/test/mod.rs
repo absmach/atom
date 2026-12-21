@@ -1,10 +1,10 @@
 //! `proton ui test`: open each screen as a person of each role, in a browser,
 //! and compare what they see with the plan and with what Atom allows them.
 
-mod api;
+pub(crate) mod api;
 mod page;
 mod sign_in;
-mod visits;
+pub(crate) mod visits;
 
 use super::browser::Browser;
 use super::settings::Settings;

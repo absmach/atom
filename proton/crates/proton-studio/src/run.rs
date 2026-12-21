@@ -35,6 +35,8 @@ pub struct Heard {
     pub state: Option<Event>,
     pub console: Console,
     pub web: Web,
+    /// Where the canvas shows the UI, and the token its pages answer to.
+    pub canvas: Option<(String, String)>,
     pub people: Vec<Person>,
     /// What some of them see of the seeds, once a database was filled.
     pub seen: Option<Seen>,
@@ -76,9 +78,16 @@ impl Heard {
             Event::OldSeeds => self.old_seeds = true,
             Event::Console(url) => self.console = Console::Ready(url),
             Event::NoConsole(why) => self.console = Console::Missing(why),
-            Event::UiStarting => self.web = Web::Starting,
+            Event::Canvas { url, token } => self.canvas = Some((url, token)),
+            Event::UiStarting => {
+                self.web = Web::Starting;
+                self.canvas = None;
+            }
             Event::Ui(url) => self.web = Web::Ready(url),
-            Event::NoUi(why) => self.web = Web::Missing(why),
+            Event::NoUi(why) => {
+                self.web = Web::Missing(why);
+                self.canvas = None;
+            }
             Event::Log(line) => {
                 self.log.push_back(line);
                 if self.log.len() > LOG_LINES {

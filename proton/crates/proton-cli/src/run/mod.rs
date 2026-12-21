@@ -53,6 +53,12 @@ pub enum Event {
     UiStarting,
     /// The app's own UI is ready at this address, with Atom under `/atom`.
     Ui(String),
+    /// The canvas shows the UI at this address, to a page that knows the
+    /// token.
+    Canvas {
+        url: String,
+        token: String,
+    },
     /// The app's UI does not run, why.
     NoUi(String),
     /// A line Atom or the console printed, or a step of the run.
