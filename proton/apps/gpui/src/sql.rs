@@ -16,6 +16,7 @@ use gpui_kit::component::{
     Disableable as _, IndexPath, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_cli::draft::{self, Draft};
 use proton_cli::indexes::{self, Row};
 use proton_cli::migrations::{self, Migrations};
 use proton_cli::seeds::{self, Seed};
@@ -24,7 +25,7 @@ use proton_core::policy::{Action, Target};
 use proton_core::schema::{FieldType, Schema};
 use proton_core::sql::{self, Dialect, Origin};
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const NO_ROLE: &str = "none";
 
@@ -83,7 +84,10 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
             });
         }
     }
-    let migrations = migrations::load(&ws.dir, s, d).map_err(|e| format!("{e:#}"))?;
+    // An open draft follows the model.
+    let migrations = draft::follow(&ws.dir, s, d)
+        .and_then(|_| migrations::load(&ws.dir, s, d))
+        .map_err(|e| format!("{e:#}"))?;
     Ok(Data {
         // Atom applies the rules in the SQL it runs; Postgres's row-level
         // security is for Proton's own runtime.
@@ -185,6 +189,8 @@ pub struct SqlView {
     open: HashSet<&'static str>,
     /// Squash was clicked once: the next click squashes.
     squash_asked: bool,
+    /// So was Discard, of the draft.
+    discard_asked: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -243,6 +249,7 @@ impl SqlView {
             index,
             note: "".into(),
             squash_asked: false,
+            discard_asked: false,
             schema,
             show_schema: false,
             scroll: ScrollHandle::new(),
@@ -343,26 +350,33 @@ impl SqlView {
         cx.notify();
     }
 
+    /// Do `what` to the migrations, and say what came of it.
+    fn change_migrations(
+        &mut self,
+        what: impl FnOnce(&Path, &Schema, Dialect) -> anyhow::Result<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ws = self.workspace.read(cx);
+        let schema = ws.project.as_ref().and_then(|p| p.schema.as_ref());
+        self.note = match schema.map(|s| what(&ws.dir, s, self.dialect)) {
+            Some(Ok(done)) => done.into(),
+            Some(Err(e)) => format!("{e:#}").into(),
+            None => "the sources do not compile; see Design".into(),
+        };
+        self.discard_asked = false;
+        self.refresh(window, cx);
+    }
+
+    /// Write the pending changes, as a draft that follows the model.
     fn generate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().to_string();
-        let ws = self.workspace.read(cx);
-        let written = (|| {
-            let s = ws
-                .project
-                .as_ref()
-                .and_then(|p| p.schema.as_ref())
-                .ok_or("no schema")?;
-            migrations::load(&ws.dir, s, self.dialect)
-                .and_then(|m| m.write(&ws.dir, s, &name))
-                .map_err(|e| format!("{e:#}"))
-        })();
-        self.note = match written {
-            Ok(Some(f)) => format!("wrote {f}").into(),
-            Ok(None) => "up to date".into(),
-            Err(e) => e.into(),
+        let write = |dir: &Path, s: &Schema, d| {
+            let written = migrations::load(dir, s, d)?.draft(dir, s, &name)?;
+            Ok(written.map_or("up to date".into(), |f| format!("wrote {f}")))
         };
+        self.change_migrations(write, window, cx);
         self.name.update(cx, |n, cx| n.set_value("", window, cx));
-        self.refresh(window, cx);
     }
 
     /// The migration and seed files, with what the open database has applied.
@@ -374,6 +388,7 @@ impl SqlView {
         let pending: Option<Vec<String>> = (db.dialect() == Some(self.dialect))
             .then(|| db.pending().map(|p| p.to_vec()))
             .flatten();
+        let stuck = db.stuck();
         let open_folder = |path: PathBuf, shown: String, cx: &mut Context<Self>| {
             let id = SharedString::from(format!("dir-{shown}"));
             div()
@@ -445,7 +460,14 @@ impl SqlView {
                 true => format!("{} ✎", f.name),
                 false => f.name.clone(),
             };
+            let draft = d.migrations.draft.as_ref();
+            let draft = draft.is_some_and(|draft| draft.file == f.name);
+            let shown = match draft {
+                true => format!("{shown} (draft)"),
+                false => shown,
+            };
             let says = pending.as_ref().map(|p| match p.contains(&f.name) {
+                false if draft && stuck => ("an older version applied", theme.warning),
                 true => ("pending", theme.warning),
                 false => ("✓ applied", theme.success),
             });
@@ -646,6 +668,78 @@ impl SqlView {
         )
     }
 
+    /// The open draft: what it changes, and finishing or discarding it.
+    fn draft(&self, draft: &Draft, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let asked = self.discard_asked;
+        let cards = draft.changes.iter().map(|c| change_card(c, cx));
+        let changes = div().flex().flex_col().gap_2().children(cards);
+        let (color, says) = match draft.by_hand {
+            true => (
+                theme.warning,
+                "Changed by hand, so it no longer follows the model. Finish it, and what the model changes since goes in the next one.",
+            ),
+            false => (
+                theme.muted_foreground,
+                "It follows the model as you change it. Finish it when the change is done, and always before you deploy it.",
+            ),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.primary)
+            .child(
+                div()
+                    .flex()
+                                        .items_center()
+                    .gap_2()
+                    .child(crate::ui::pill("draft", theme.primary))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(format!("{}, {} change(s)", draft.file, draft.changes.len())))
+                    .child(
+                        Button::new("draft-finish")
+                            .small()
+                            .primary()
+                            .label("Finish")
+                            .tooltip("Keep it as it is: later changes go in the next migration")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let finish = |dir: &Path, s: &Schema, d| {
+                                    Ok(format!("finished {}", draft::finish(dir, s, d)?))
+                                };
+                                this.change_migrations(finish, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("draft-discard")
+                            .small()
+                            .map(|b| if asked { b.danger() } else { b.outline() })
+                            .label(if asked { "Delete the file? Click again" } else { "Discard" })
+                            .tooltip("Delete this file, with any SQL you added to it. The model keeps its changes, which wait for a migration again")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if !this.discard_asked {
+                                    this.discard_asked = true;
+                                    return cx.notify();
+                                }
+                                let discard = |dir: &Path, s: &Schema, d| {
+                                    Ok(format!("discarded {}", draft::discard(dir, s, d, true)?))
+                                };
+                                this.change_migrations(discard, window, cx)
+                            })),
+                    ),
+            )
+            .child(div().text_sm().text_color(color).child(says))
+            .child(self.fold(
+                "draft-changes",
+                "What it changes".into(),
+                || changes.into_any_element(),
+                cx,
+            ))
+            .into_any_element()
+    }
+
     /// Table changes not in a migration yet.
     fn pending(&self, d: &Data, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
@@ -656,6 +750,7 @@ impl SqlView {
             .flex_col()
             .gap_2()
             .map(|el| {
+                let el = el.children(m.draft.as_ref().map(|draft| self.draft(draft, cx)));
                 if m.up_to_date() {
                     return el.child(div().text_sm().text_color(theme.success).child("● Nothing waits for a migration"));
                 }
@@ -677,27 +772,16 @@ impl SqlView {
                                 .gap_2()
                                 .child(div().flex_1().min_w(px(120.)).child(Input::new(&self.name).small()))
                                 .child(
-                                    Button::new("generate").tooltip("Write these changes as the next migration file")
+                                    Button::new("generate").tooltip("Write these changes as the next migration, a draft that follows the model until you finish it")
                                         .primary()
                                         .small()
+                                        // Changed by hand, the draft is to be finished first.
+                                        .disabled(m.draft.is_some())
                                         .label(if m.files.is_empty() { "Create first migration" } else { "Generate migration" })
                                         .on_click(cx.listener(|this, _, window, cx| this.generate(window, cx))),
                                 ),
                         )
-                        .children(m.pending.iter().map(|c| {
-                            let (verb, on) = describe(c);
-                            let color = if c.note.is_some() { theme.warning } else { theme.primary };
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_1()
-                                .child(div().flex().items_center().gap_2().text_sm()
-                                    .child(crate::ui::pill(if c.note.is_some() { "review" } else { verb }, color))
-                                    .child(div().font_family(mono.clone()).child(on)))
-                                .when_some(c.note.clone(), |d, n| d.child(div().text_xs().text_color(theme.warning).child(n)))
-                                .when(c.commented, |d| d.child(div().text_xs().text_color(theme.muted_foreground).child("Left commented out: Proton will not run it; edit the file to decide.")))
-                                .child(crate::ui::sql(&change_text(c), false, cx))
-                        }))
+                        .children(m.pending.iter().map(|c| change_card(c, cx)))
                         .when_some(m.view_change(), |d, view| {
                             d.child(div().flex().flex_col().gap_1()
                                 .child(div().flex().items_center().gap_2().text_sm()
@@ -939,6 +1023,41 @@ impl SqlView {
             }))
             .into_any_element()
     }
+}
+
+/// A change of the tables: what it does, why to look at it, and its SQL.
+fn change_card(c: &Change, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (verb, on) = describe(c);
+    let (verb, color) = match c.note.is_some() {
+        true => ("review", theme.warning),
+        false => (verb, theme.primary),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .child(crate::ui::pill(verb, color))
+                .child(div().font_family(theme.mono_font_family.clone()).child(on)),
+        )
+        .when_some(c.note.clone(), |d, n| {
+            d.child(div().text_xs().text_color(theme.warning).child(n))
+        })
+        .when(c.commented, |d| {
+            d.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("Left commented out: Proton will not run it; edit the file to decide."),
+            )
+        })
+        .child(crate::ui::sql(&change_text(c), false, cx))
 }
 
 /// The section's name, with what wants a look in it.

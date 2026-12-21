@@ -12,6 +12,7 @@ use gpui_kit::component::{
     Disableable as _, Sizable as _,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use proton_cli::draft;
 use proton_cli::indexes::Found;
 use proton_cli::reset;
 use proton_cli::run::database::give_passwords;
@@ -53,7 +54,10 @@ struct Plan {
 
 #[derive(Default, Clone)]
 struct State {
+    /// The migrations it has not applied, and a draft that changed since.
     pending: Vec<String>,
+    /// Why it cannot go on with the migrations there are.
+    stuck: Option<String>,
     /// The seed files for this database that it does not have yet.
     seeds: Vec<String>,
     /// Seed files changed, or went, since they were loaded.
@@ -130,6 +134,11 @@ impl DatabaseView {
     /// The migrations not applied yet, when a database is open.
     pub fn pending(&self) -> Option<&[String]> {
         self.conn.as_ref().map(|_| self.state.pending.as_slice())
+    }
+
+    /// Whether it cannot go on with the migrations there are.
+    pub fn stuck(&self) -> bool {
+        self.conn.is_some() && self.state.stuck.is_some()
     }
 
     /// What the agent should know about the database, when one is open.
@@ -358,11 +367,17 @@ impl DatabaseView {
         let job = cx.background_spawn(async move {
             let mut c = conn.lock().ok()?;
             let applied = c.applied().unwrap_or_default();
-            let pending = db::sql_files(&mig)
-                .into_iter()
-                .map(|f| f.0)
+            let files = db::sql_files(&mig).into_iter().map(|f| f.0);
+            let mut pending: Vec<String> = files
                 .filter(|n| !applied.iter().any(|a| a.0 == *n))
                 .collect();
+            let stuck = match draft::step(&dir, dialect, &applied) {
+                Ok(step) => {
+                    pending.splice(0..0, step.map(|s| s.name));
+                    None
+                }
+                Err(e) => Some(format!("{e:#}")),
+            };
             // Seeds that are wrong are shown as such with the files.
             let files = seeds::sql(&dir, dialect).unwrap_or_default();
             let (files, loaded) = (db::checksums(&files), c.seeded().unwrap_or_default());
@@ -385,6 +400,7 @@ impl DatabaseView {
             let indexes = c.indexes().ok();
             Some(State {
                 pending,
+                stuck,
                 seeds,
                 old_seeds,
                 counts,
@@ -406,15 +422,18 @@ impl DatabaseView {
         let Some(dir) = self.migrations(cx) else {
             return;
         };
-        let pending = self.state.pending.clone();
+        let root = self.workspace.read(cx).dir.clone();
         self.run(
             "Apply migrations",
             move |c| {
-                for (name, text) in db::sql_files(&dir)
-                    .into_iter()
-                    .filter(|f| pending.contains(&f.0))
-                {
-                    c.apply(&name, &text)?;
+                if let Some(step) = draft::step(&root, c.dialect(), &c.applied()?)? {
+                    c.follow(&step)?;
+                }
+                let applied = c.applied()?;
+                for (name, text) in db::sql_files(&dir) {
+                    if !applied.iter().any(|a| a.0 == name) {
+                        c.apply(&name, &text)?;
+                    }
                 }
                 Ok(None)
             },
@@ -667,7 +686,7 @@ impl Render for DatabaseView {
                             d.child(Button::new("back").small().outline().label("Back to the project's").on_click(cx.listener(|this, _, _, cx| this.find(cx))))
                         })
                         .child(
-                            Button::new("apply").tooltip(if self.running { "The running app applies them itself" } else { "Run the migrations this database has not applied yet, each in a transaction" }).small().primary().disabled(self.busy || self.running || s.pending.is_empty())
+                            Button::new("apply").tooltip(if self.running { "The running app applies them itself" } else { "Run the migrations this database has not applied yet, each in a transaction" }).small().primary().disabled(self.busy || self.running || s.stuck.is_some() || s.pending.is_empty())
                                 .label(if s.pending.is_empty() { "Migrations applied".to_string() } else { format!("Apply {} migration(s)", s.pending.len()) })
                                 .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
                         )
@@ -709,6 +728,9 @@ impl Render for DatabaseView {
                         None => format!("{t} –"),
                     })
                 })))
+            })
+            .when_some(s.stuck.filter(|_| self.own()), |d, why| {
+                d.child(div().text_sm().text_color(theme.warning).child(why))
             })
             .when(connected && s.old_seeds, |d| {
                 d.child(div().text_sm().text_color(theme.warning).child(
