@@ -1,7 +1,7 @@
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
-const SUMMARY_IDS = ["h", "e", "t", "r", "p", "ro", "a", "cr"];
+const SUMMARY_IDS = ["tenants", "entities", "audit", "credentials"];
 const CHART_PAIR_1 = ["entity-mix", "status"];
 const CHART_PAIR_2 = ["risk", "resource-kinds"];
 const POSTURE_METRICS = ["m1", "m2", "m3", "m4"];
