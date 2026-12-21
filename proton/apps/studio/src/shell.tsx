@@ -16,11 +16,13 @@ import { toast } from "sonner";
 import { DataTab } from "./data";
 import { Overview } from "./overview";
 import { type Project, useNews, useProject } from "./project";
+import { RunTab } from "./run";
 import { ask } from "./server";
 
 const TABS = [
   { path: "/", label: "Project", Page: Overview },
   { path: "/data", label: "Data", Page: DataTab },
+  { path: "/run", label: "Run", Page: RunTab },
 ];
 
 export function Shell() {

@@ -10,13 +10,15 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use proton_cli::db::Conn;
 use proton_cli::explore::{self, Refusal, Refused};
-use proton_cli::run::{Options, Runner};
+use proton_cli::run::database::{Person, PASSWORD};
+use proton_cli::run::{self, gateway, Options, Runner};
 use proton_cli::{explain, reset};
 use proton_core::explore::listed;
 use proton_core::project::Project;
 use proton_core::sql::Dialect;
 use proton_core::Schema;
 use proton_studio::project::Open;
+use proton_studio::run::{Console, Web};
 use proton_studio::{checks, data, database, recent};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -65,7 +67,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/database/rows", post(rows))
         .route("/database/reset", post(start_over))
         .route("/database/plans", get(plans))
-        .route("/run", get(running).post(run).delete(stop))
+        .route("/run", get(running).post(start).delete(stop))
         .route("/run/reset", post(rerun))
 }
 
@@ -403,7 +405,27 @@ async fn running(State(app): Shared) -> Answer {
     work(app, |app| {
         let on = app.runner().is_some();
         let heard = app.heard();
-        Ok(json!({ "on": on, "up": heard.up(), "heard": &*heard }))
+        // The pages where each person signs in, with the form filled in.
+        let to = |p: &Person| {
+            json!({
+                "app": match &heard.web {
+                    Web::Ready(url) => Some(gateway::sign_in_url(url, &p.identifier, "/")),
+                    _ => None,
+                },
+                "console": match &heard.console {
+                    Console::Ready(url) => Some(run::sign_in_url(url, &p.identifier)),
+                    _ => None,
+                },
+            })
+        };
+        let links: Vec<Value> = heard.people.iter().map(to).collect();
+        Ok(json!({
+            "on": on,
+            "up": heard.up(),
+            "heard": &*heard,
+            "links": links,
+            "password": PASSWORD,
+        }))
     })
     .await
 }
@@ -414,7 +436,7 @@ struct Start {
     fresh: bool,
 }
 
-async fn run(State(app): Shared, Json(how): Json<Start>) -> Answer {
+async fn start(State(app): Shared, Json(how): Json<Start>) -> Answer {
     work(app, move |app| {
         let mut runner = app.runner();
         if runner.is_none() {
