@@ -124,6 +124,7 @@ pub fn create_router(state: AppState) -> Router {
         // The database under the app, where the SQL console is on
         .route("/database", get(crate::rest::database::tables))
         .route("/database/query", post(crate::rest::database::query))
+        .route("/database/access", post(crate::rest::database::access))
         // Auth
         .route("/auth/public-config", get(identity::public_auth_config))
         .route(

@@ -2,7 +2,7 @@
 use super::Json;
 use crate::{
     auth::AuthContext,
-    database::{self, Answer, Query, Tables},
+    database::{self, Access, Answer, Ask, Query, Tables},
     error::AppError,
     state::AppState,
 };
@@ -21,4 +21,12 @@ pub async fn query(
     Json(q): Json<Query>,
 ) -> Result<axum::Json<Answer>, AppError> {
     Ok(axum::Json(database::query(&state, &auth, q).await?))
+}
+
+pub async fn access(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(ask): Json<Ask>,
+) -> Result<axum::Json<Access>, AppError> {
+    Ok(axum::Json(database::access(&state, &auth, ask).await?))
 }

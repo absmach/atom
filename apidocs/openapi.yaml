@@ -3906,6 +3906,7 @@ paths:
                       properties:
                         name: { type: string }
                         app: { type: boolean, description: "A model of the app is kept in it or names it" }
+                        model: { type: string, nullable: true, description: "The model whose records it holds" }
                         rows: { type: integer, nullable: true }
                         estimated: { type: boolean, description: "`rows` is an estimate: the table is large" }
                         columns:
@@ -3936,6 +3937,77 @@ paths:
           $ref: "#/components/responses/NotFound"
         "408":
           $ref: "#/components/responses/RequestTimeout"
+
+  /database/access:
+    post:
+      tags: [Database]
+      operationId: databaseAccess
+      summary: What a caller may do with a record, and why
+      description: >
+        For who runs the platform, where `ATOM_SQL_CONSOLE_ENABLED` is true
+        (404 otherwise). Not for a scoped access token. Every action the
+        app's rules know, with each step of its rule and whether it holds,
+        and every field. The caller has all it may do itself, not what a
+        token of its would leave it. Audited as `authz.explain`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [caller, model, id]
+              properties:
+                caller: { type: string, format: uuid }
+                tenant: { type: [string, "null"], format: uuid, description: "Where it works; none is outside any tenant" }
+                model: { type: string }
+                id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The answer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [found, actions, fields]
+                properties:
+                  found: { type: boolean, description: "Whether there is such a record" }
+                  actions:
+                    type: array
+                    items:
+                      type: object
+                      required: [action, allowed, steps]
+                      properties:
+                        action: { type: string }
+                        allowed: { type: boolean }
+                        steps:
+                          type: array
+                          items:
+                            type: object
+                            required: [kind, rule, holds]
+                            properties:
+                              kind: { type: string, enum: [guard, allow, deny] }
+                              rule: { type: string }
+                              holds: { type: boolean }
+                  fields:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, read, update, ruled]
+                      properties:
+                        name: { type: string }
+                        read: { type: boolean }
+                        update: { type: boolean }
+                        ruled: { type: boolean, description: "It has a rule of its own, on top of the record's" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /database/query:
     post:

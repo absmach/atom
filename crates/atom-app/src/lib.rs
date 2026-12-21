@@ -18,6 +18,7 @@ mod sight;
 mod sqlite;
 mod writes;
 
+pub use proton_core::access;
 pub use writes::{values as write_values, REFUSED};
 
 pub use grants::{GrantError, NewGrant, RecordRef, MANAGE_ACCESS};

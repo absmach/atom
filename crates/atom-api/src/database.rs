@@ -4,6 +4,7 @@
 //! turns it on, takes a caller with every right of its own, and records each
 //! statement.
 
+pub use atom_app::access::{Access, Ask};
 use atom_app::{App, ListError, Who, PLATFORM_MODEL};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -78,9 +79,9 @@ pub async fn tables(state: &AppState, auth: &AuthContext) -> Result<Tables, AppE
     Ok(listed(tables, app()?.schema(), dialect))
 }
 
-/// The app's tables as a caller reads them: with all it may do itself, not
-/// what a token of its would leave it.
-async fn sights(state: &AppState, of: &SeenAs) -> Result<Vec<Sight>, AppError> {
+/// Who `of` names, with all it may do itself, not what a token of its would
+/// leave it, and where it works.
+fn whom(of: &SeenAs) -> Result<(Who, Option<Uuid>), AppError> {
     let id = |id: &str| {
         Uuid::parse_str(id).map_err(|_| AppError::bad_request(format!("`{id}` is not an id")))
     };
@@ -88,12 +89,61 @@ async fn sights(state: &AppState, of: &SeenAs) -> Result<Vec<Sight>, AppError> {
         caller: id(&of.caller)?,
         token: None,
     };
-    let tenant = of.tenant.as_deref().map(id).transpose()?;
-    let sights = app()?.sight(state.pool(), who, tenant).await;
-    sights.map_err(|e| match e {
+    Ok((who, of.tenant.as_deref().map(id).transpose()?))
+}
+
+fn refused(e: ListError) -> AppError {
+    match e {
         ListError::Database(e) => AppError::Database(e),
         e => AppError::bad_request(e.to_string()),
-    })
+    }
+}
+
+/// The app's tables as a caller reads them.
+async fn sights(state: &AppState, of: &SeenAs) -> Result<Vec<Sight>, AppError> {
+    let (who, tenant) = whom(of)?;
+    let sights = app()?.sight(state.pool(), who, tenant).await;
+    sights.map_err(refused)
+}
+
+/// `POST /database/access`: what a caller may do with a record, and why.
+pub async fn access(state: &AppState, auth: &AuthContext, ask: Ask) -> Result<Access, AppError> {
+    let target_id = Uuid::parse_str(&ask.id).ok();
+    let meta = AuditMeta {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: None,
+        target_kind: "record",
+        target_id,
+        event: "authz.explain",
+    };
+    let details = json!({ "as": ask.of, "model": ask.model, "id": ask.id });
+    let ran = async {
+        admit(state, auth).await?;
+        let (who, tenant) = whom(&ask.of)?;
+        let survey = app()?.survey(state.pool(), who, tenant, &ask.model, &ask.id);
+        let survey = survey.await.map_err(refused)?;
+        let db = state.pool();
+        match explore::run(db, &survey.sql, false, (0, 1), &[], None).await {
+            Ok(page) => survey.answer(&page.rows).map_err(AppError::bad_request),
+            Err(Refused::Database(e)) => Err(AppError::Database(e)),
+            Err(e) => Err(AppError::Internal(anyhow::anyhow!(
+                "asking the rules: {e:?}"
+            ))),
+        }
+    }
+    .await;
+    let access = audited(state, meta, details.clone(), ran).await?;
+    let event = AuditEvent {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: None,
+        target_kind: Some("record"),
+        target_id,
+        event: "authz.explain",
+        outcome: AuditOutcome::Allow,
+        details,
+    };
+    audit::write(state.pool(), state.config.events.enabled(), event).await;
+    Ok(access)
 }
 
 /// `POST /database/query`: run SQL. What would change the database runs only

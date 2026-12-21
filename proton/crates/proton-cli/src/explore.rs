@@ -6,6 +6,8 @@
 use crate::db::Conn;
 use anyhow::{Context as _, Result};
 use postgres::SimpleQueryMessage as Message;
+use proton_core::access::{self, Access, Ask};
+use proton_core::contract::AccessContext;
 use proton_core::explore::{self as shared, Cells, Reading, Veil, LONGEST, MOST_ROWS};
 pub use proton_core::explore::{
     Column, Index, Name, Naming, Page, Query, Refusal, SeenAs, Sight, Table,
@@ -395,22 +397,44 @@ pub fn ask(c: &mut Conn, schema: Option<&Schema>, q: &Query) -> Result<Page, Ref
     }
 }
 
-/// What stands before the tables for `of`.
-fn veil(c: &mut Conn, schema: Option<&Schema>, of: &SeenAs, q: &Query) -> Result<Veil, Refused> {
+/// The access context of a caller of the app, from the database itself.
+fn whom(
+    c: &mut Conn,
+    schema: &Schema,
+    of: &SeenAs,
+    relations: &[Cells],
+) -> Result<AccessContext, Refused> {
     let d = c.dialect();
     let no = |why: String| Refused::from(Refusal::Statement(why));
-    let schema = schema.ok_or_else(|| no("the app's rules do not compile".into()))?;
     if schema.runtime != Runtime::Atom {
         return Err(no("only an app on Atom has callers to see as".into()));
     }
-    let relations = all(c, shared::relations(d))?;
     let platform = (relations.iter()).any(|r| r[1].as_deref() == Some("platform_roles"));
     let who = shared::caller_sql(schema, of, platform, d).map_err(no)?;
     let who = all(c, &who)?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let ctx = shared::context(schema, of, &who, now).map_err(no)?;
+    shared::context(schema, of, &who, now).map_err(no)
+}
+
+/// What a caller of the app may do with a record, and why.
+pub fn access(c: &mut Conn, schema: &Schema, ask: &Ask) -> Result<Access, Refused> {
+    let no = |why: String| Refused::from(Refusal::Statement(why));
+    let relations = all(c, shared::relations(c.dialect()))?;
+    let ctx = whom(c, schema, &ask.of, &relations)?;
+    let survey = access::survey(schema, &ask.model, &ask.id, &ctx, c.dialect()).map_err(no)?;
+    let rows = all(c, &survey.sql)?;
+    survey.answer(&rows).map_err(no)
+}
+
+/// What stands before the tables for `of`.
+fn veil(c: &mut Conn, schema: Option<&Schema>, of: &SeenAs, q: &Query) -> Result<Veil, Refused> {
+    let d = c.dialect();
+    let no = |why: String| Refused::from(Refusal::Statement(why));
+    let schema = schema.ok_or_else(|| no("the app's rules do not compile".into()))?;
+    let relations = all(c, shared::relations(d))?;
+    let ctx = whom(c, schema, of, &relations)?;
     let sights = shared::sights(schema, &ctx, d).map_err(no)?;
     Ok(shared::veil(
         &sights,

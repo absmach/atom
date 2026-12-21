@@ -219,6 +219,47 @@ async fn as_someone_else_sql_sees_what_the_app_lists_for_them() {
                 ids.sort_by_key(Value::to_string);
             }
             assert_eq!(ran, listed, "{caller} in {tenant:?}: {}", model.name);
+            // Asked about one record, read among them or not, the rules say
+            // the same, and of changing it what Atom's own explanation says.
+            let sql = format!("SELECT id FROM \"{table}\" ORDER BY id DESC LIMIT 3");
+            let some = ask(state, &admin, json!({"sql": sql})).await.expect("ids");
+            for row in some["rows"].as_array().expect("rows") {
+                let id = &row[0];
+                let about =
+                    json!({"caller": caller, "tenant": tenant, "model": model.name, "id": id});
+                let about = serde_json::from_value(about).expect("a question");
+                let access = atom::database::access(state, &admin, about).await;
+                let access = access.unwrap_or_else(|e| panic!("{}: {e:?}", model.name));
+                assert!(access.found);
+                let read = &access.actions[0];
+                assert_eq!(
+                    read.allowed,
+                    listed.contains(id),
+                    "{caller}: {} {id}",
+                    model.name
+                );
+                let id = id.as_str().and_then(|i| i.parse().ok()).expect("an id");
+                let own = app.explain(
+                    &db,
+                    caller,
+                    tenant,
+                    &model.name,
+                    id,
+                    "update",
+                    Default::default(),
+                );
+                let own = own.await.expect("an explanation");
+                assert_eq!(
+                    json!(access.actions[1].allowed),
+                    own["allowed"],
+                    "{}",
+                    model.name
+                );
+                assert_eq!(
+                    access.actions[1].steps.len(),
+                    own["steps"].as_array().map_or(0, Vec::len)
+                );
+            }
             seen += ran.len();
         }
     }

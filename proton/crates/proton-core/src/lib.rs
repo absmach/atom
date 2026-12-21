@@ -1,6 +1,7 @@
 //! Proton core: schema compiler, Cedar access rules, the policy IR and its backends
 //! (evaluator, SQL, SMT), plus the verification built on them.
 
+pub mod access;
 pub mod advise;
 pub mod cases;
 pub mod cedar;

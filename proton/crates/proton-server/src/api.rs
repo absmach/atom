@@ -13,6 +13,7 @@ use proton_cli::explore::{self, Refusal, Refused};
 use proton_cli::run::database::{Person, PASSWORD};
 use proton_cli::run::{self, gateway, Options, Runner};
 use proton_cli::{explain, reset};
+use proton_core::access::Ask;
 use proton_core::explore::listed;
 use proton_core::project::Project;
 use proton_core::sql::Dialect;
@@ -60,6 +61,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/kind", put(set_kind))
         .route("/database", get(tables))
         .route("/database/query", post(query))
+        .route("/database/access", post(access))
         .route("/database/state", get(state))
         .route("/database/open", post(open))
         .route("/database/apply", post(apply))
@@ -310,6 +312,20 @@ async fn query(State(app): Shared, Json(q): Json<explore::Query>) -> Answer {
                 *app.conn() = None;
                 Err(e)
             }
+        }
+    })
+    .await
+}
+
+async fn access(State(app): Shared, Json(ask): Json<Ask>) -> Answer {
+    work(app, move |app| {
+        let open = app.open();
+        let schema = compiled(&open)?.1;
+        match on(app, |c| explore::access(c, schema, &ask))? {
+            Ok(access) => Ok(access),
+            Err(Refused::Refusal(Refusal::Statement(why))) => Err(anyhow!(why)),
+            Err(Refused::Refusal(Refusal::Writes)) => unreachable!("it only asks"),
+            Err(Refused::Broken(e)) => Err(e),
         }
     })
     .await

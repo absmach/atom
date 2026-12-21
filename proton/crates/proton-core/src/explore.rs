@@ -137,6 +137,8 @@ pub struct TableInfo {
     pub table: Table,
     /// Whether the app keeps a model in it, or a model of the app names it.
     pub app: bool,
+    /// The model whose records it holds.
+    pub model: Option<String>,
 }
 
 /// Why a statement did not run.
@@ -362,6 +364,9 @@ pub fn listed(tables: Vec<Table>, schema: &Schema, dialect: Dialect) -> Tables {
     let own = app_tables(schema, &tables);
     let items = tables.into_iter().map(|table| TableInfo {
         app: own.contains(&table.name),
+        model: (schema.models.values())
+            .find(|m| m.table == table.name && !m.join)
+            .map(|m| m.name.clone()),
         table,
     });
     Tables {
@@ -600,7 +605,7 @@ pub fn sights(schema: &Schema, ctx: &AccessContext, d: Dialect) -> Result<Vec<Si
 }
 
 /// A plan's value as SQL, of the type it would be bound as.
-fn bound(b: &Bind, d: Dialect) -> Result<String, String> {
+pub(crate) fn bound(b: &Bind, d: Dialect) -> Result<String, String> {
     let pg = d == Dialect::Postgres;
     let id = matches!(
         b.ty,
@@ -796,7 +801,7 @@ pub fn quoted(text: &str, d: Dialect) -> String {
 }
 
 /// A UUID as SQL, or `None` where it is not one.
-fn id_literal(id: &str, d: Dialect) -> Option<String> {
+pub(crate) fn id_literal(id: &str, d: Dialect) -> Option<String> {
     let hex = hex_of(id)?;
     Some(match d {
         Dialect::Postgres => format!("'{id}'"),
