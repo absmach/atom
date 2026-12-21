@@ -18,7 +18,7 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
          storage annotations), schema/*.cedar the access policies, access.props.cedar the properties to \
          prove (never weaken them to make a proof pass), access.tests.toml the fixtures and expected \
          decisions, migrations/<dialect>/ the SQL migrations (editable), seeds/NNNN_name.toml seed data as fixtures ([fixtures] and [[grant]], as access.tests.toml has them, \
-         for any database; the seeds tool checks them). Any sample data goes there, never in a script or a database directly. \
+         for any database, and [[generate]] blocks for many records; the seeds tool checks them). Any sample data goes there, never in a script or a database directly. \
          Use the proton MCP tools (check, prove, test, explain, matrix, list, advise, migrate, seeds, rls, materialize, cedar; ui_check, ui_prepare and ui_test for the app's own UI in ui/, which \
          ui/AGENTS.md describes) to check \
          your work; in Claude Code the proton-cedar skill describes the format. Access lives in the \

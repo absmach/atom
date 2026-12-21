@@ -469,7 +469,8 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
     }
 }
 
-fn value(schema: &Schema, ty: &FieldType, v: &Value) -> Option<Val> {
+/// `v` as a value of a field of type `ty`, if it is one.
+pub fn value(schema: &Schema, ty: &FieldType, v: &Value) -> Option<Val> {
     Some(match (ty, v) {
         (FieldType::Ref { .. }, Value::Integer(i)) => Val::Int(*i),
         (FieldType::PrincipalRef, Value::String(s)) => Val::Ent(parse_principal(schema, s)?),

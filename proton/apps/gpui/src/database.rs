@@ -28,6 +28,7 @@ const SEED_TASK: &str = "Write sample data for this project in seeds/0001_demo.t
      holding every role, one member with no role, and someone who belongs only to the other tenant; records of \
      every model, owned by and shared with different people, including the cases the policies single out \
      (statuses, owners, members, optional fields set and unset). Use names and texts a person would recognise. \
+     Where a list would hold more than a handful, add [[generate]] blocks instead of writing the records out. \
      Then call the seeds tool (or run `proton seeds`), which checks it, and fix what it reports. Do not change the schema, \
      policies, properties or migrations. When it passes, say what the data holds and that Reset and reseed \
      loads it.";

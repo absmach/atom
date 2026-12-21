@@ -9,6 +9,7 @@ pub mod drift;
 pub mod equivalence;
 pub mod explain;
 pub mod fuzz;
+pub mod generate;
 pub mod indexes;
 pub mod mcp;
 pub mod migrations;

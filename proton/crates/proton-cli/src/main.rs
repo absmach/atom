@@ -24,8 +24,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Check the sample data in seeds/NNNN_name.toml, which holds [fixtures]
-    /// and [[grant]] as a tests file does: each file against the schema, and
-    /// every reference must point at a record of that file or an earlier one.
+    /// and [[grant]] as a tests file does, and [[generate]] blocks for many
+    /// records: each file against the schema, and every reference must point
+    /// at a record of that file or an earlier one.
     Seeds {
         #[arg(default_value = ".")]
         dir: PathBuf,
@@ -941,7 +942,7 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Cmd::Seeds { dir, sql } => {
             let p = load(&dir)?;
-            let problems = seeds::problems(&dir, schema_of(&p)?);
+            let seeds::Checked { problems, records } = seeds::check(&dir, schema_of(&p)?);
             for e in &problems {
                 eprintln!("\x1b[31m✗ {e}\x1b[0m");
             }
@@ -949,7 +950,12 @@ fn run(cli: Cli) -> Result<bool> {
                 return Ok(false);
             }
             match sql {
-                None => println!("{} seed file(s), nothing wrong", seeds::list(&dir).len()),
+                None => {
+                    println!("{} seed file(s), nothing wrong", seeds::list(&dir).len());
+                    for (model, n) in records {
+                        println!("  {n} {model}");
+                    }
+                }
                 Some(d) => {
                     let d = Dialect::parse(&d).context("--sql is postgres or sqlite")?;
                     for (name, text) in seeds::sql(&dir, d)? {

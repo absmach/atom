@@ -239,6 +239,30 @@ the top of `access.tests.toml` makes the seeds' records fixtures too, ahead
 of the file's own; an id both give one model is P0410. Cases then check the
 demo data against the rules.
 
+For more than a handful of records, write `[[generate]]` blocks in a seed file
+instead of the records, never a script:
+
+```toml
+[[generate]]
+model = "Order"
+count = 5000                       # or { from = 1, to = 8 }
+# each = "customer"                # count for each record this reference may name
+[generate.fields]                  # only what must differ from what fits
+customer = { role = "customer" }   # a member of the tenant with this role
+status = ["open", "paid", "paid"]  # one of these
+total = { from = 500, to = 90000 } # numbers, days (2026-01-31), or a set's size
+note = { of = "{sentence}", share = 0.2 }
+```
+
+Order the blocks so that what a record points at comes first: tenants, callers,
+`Membership` (`each = "principal"`, `roles = ["member", "admin"]`), then the
+app's models. References stay in the tenant by themselves. Text may hold `{n}`,
+`{i}`, `{first}`, `{last}`, `{adjective}`, `{noun}`, `{sentence}`,
+`{paragraph}`, `{hex}`; a unique one needs `{n}`. Name enums and times to vary
+them: a field with a default keeps it. Grants: `grant`, `resource`, `principal`
+(models), `count` and `each = "resource"`. Keep the people to sign in as in
+`[fixtures]`, by name, one in each role.
+
 A rule about what people find ("nobody finds notes not shared with them")
 is a list case: the ids a caller finds listing a model, optionally searching.
 The evaluator checks it, and with `--sql` the list query itself does too.

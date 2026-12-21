@@ -1,18 +1,22 @@
 //! Sample data. `seeds/NNNN_name.toml` holds `[fixtures]` and `[[grant]]` as
 //! a tests file does, for any database; each file is checked against the
 //! schema, and every reference must point at a record of this file or an
-//! earlier one. They become SQL only when a database is filled. SQL written
+//! earlier one. `[[generate]]` blocks make many records (see `generate`).
+//! They become SQL only when a database is filled. SQL written
 //! by hand, in `seeds/<dialect>/`, loads into that database alone.
 
 use crate::db;
+use crate::generate::Generator;
 use crate::sandbox::{inserts, Insert, V};
 use anyhow::{Context, Result};
 use proton_core::cases::{self, Suite};
 use proton_core::eval::Val;
 use proton_core::schema::{FieldType, Runtime, Schema, GRANT};
 use proton_core::sql::{ident, Dialect};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// The project's seed files in the fixture format, in the order they load.
 pub fn files(dir: &Path) -> Vec<PathBuf> {
@@ -68,6 +72,7 @@ pub fn read(dir: &Path, schema: &Schema) -> Result<Vec<(PathBuf, Suite)>, Vec<St
     let mut errors = Vec::new();
     // The records the files so far hold, by model.
     let mut known: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
+    let mut generator = Generator::new(schema);
     for path in files(dir) {
         let name = format!(
             "seeds/{}",
@@ -80,7 +85,7 @@ pub fn read(dir: &Path, schema: &Schema) -> Result<Vec<(PathBuf, Suite)>, Vec<St
                 continue;
             }
         };
-        let suite = match cases::parse(schema, &name, &text) {
+        let mut suite = match cases::parse(schema, &name, &text) {
             Ok(s) => s,
             Err(ds) => {
                 errors.extend(
@@ -90,6 +95,9 @@ pub fn read(dir: &Path, schema: &Schema) -> Result<Vec<(PathBuf, Suite)>, Vec<St
                 continue;
             }
         };
+        if let Err(es) = generator.file(&name, &text, &mut suite) {
+            errors.extend(es.into_iter().map(|e| format!("{name}: {e}")));
+        }
         for (model, recs) in &suite.world.records {
             known.entry(model.clone()).or_default().extend(recs.keys());
         }
@@ -163,14 +171,21 @@ fn dangling(
     out
 }
 
+/// The most rows one statement inserts.
+const ROWS: usize = 1000;
+
 /// The SQL that loads `suite` on `d`.
 fn render(schema: &Schema, suite: &Suite, d: Dialect) -> Result<String> {
     let atom = schema.runtime == Runtime::Atom;
     let mut out = String::new();
     // Rows of one table, in the order they come, go in one statement.
     let mut groups: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
+    let mut kinds: HashMap<String, HashMap<String, Column>> = HashMap::new();
     for r in inserts(schema, suite)? {
         let Insert { table, cols, vals } = r;
+        let kinds = kinds
+            .entry(table.clone())
+            .or_insert_with(|| columns(schema, &table));
         // A grant's id and a link's are the database's to give.
         let generated_id = table == schema.models.get(GRANT).map_or("", |g| g.table.as_str())
             || schema.models.values().any(|m| m.join && m.table == table);
@@ -181,13 +196,18 @@ fn render(schema: &Schema, suite: &Suite, d: Dialect) -> Result<String> {
                 continue;
             }
             let bare = c.trim_matches('"');
-            let id = matches!(v, V::Int(_)) && holds_id(schema, &table, bare);
-            let array = atom && d == Dialect::Postgres && holds_roles(schema, &table, bare);
+            let kind = kinds.get(bare).copied().unwrap_or_default();
+            // A time the database gives: a test fixture has 0 in its place.
+            if kind == Column::Stamp && matches!(v, V::Int(0)) {
+                continue;
+            }
+            let id = kind == Column::Id && matches!(v, V::Int(_));
+            let array = atom && d == Dialect::Postgres && kind == Column::Roles;
             names.push(c.clone());
             row.push(literal(v, id && atom, array, d));
         }
         match groups.last_mut() {
-            Some((t, n, rows)) if *t == table && *n == names => {
+            Some((t, n, rows)) if *t == table && *n == names && rows.len() < ROWS => {
                 rows.push(format!("({})", row.join(", ")))
             }
             _ => groups.push((table, names, vec![format!("({})", row.join(", "))])),
@@ -204,39 +224,42 @@ fn render(schema: &Schema, suite: &Suite, d: Dialect) -> Result<String> {
     Ok(out)
 }
 
-/// Whether column `col` of `table` holds a record's id: its key, a
-/// reference, or one of a grant's.
-fn holds_id(schema: &Schema, table: &str, col: &str) -> bool {
-    if col == "id" {
-        return true;
-    }
-    if schema.models.get(GRANT).is_some_and(|g| g.table == table) {
-        return matches!(
-            col,
-            "tenant_id" | "role_id" | "principal_id" | "group_id" | "resource_id"
-        );
-    }
-    schema
-        .models
-        .values()
-        .filter(|m| m.table == table)
-        .any(|m| {
-            m.fields.values().any(|f| {
-                f.column == col && matches!(f.ty, FieldType::Ref { .. } | FieldType::PrincipalRef)
-            })
-        })
+/// What a column holds, where it matters to how a value is written.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Column {
+    #[default]
+    Plain,
+    /// A record's id: its key, a reference, or one of a grant's.
+    Id,
+    Roles,
+    /// A time set as the record is written.
+    Stamp,
 }
 
-fn holds_roles(schema: &Schema, table: &str, col: &str) -> bool {
-    schema
-        .models
-        .values()
-        .filter(|m| m.table == table)
-        .any(|m| {
-            m.fields
-                .values()
-                .any(|f| f.column == col && f.ty == FieldType::Roles)
-        })
+fn columns(schema: &Schema, table: &str) -> HashMap<String, Column> {
+    let mut out = HashMap::from([("id".to_string(), Column::Id)]);
+    if schema.models.get(GRANT).is_some_and(|g| g.table == table) {
+        let ids = [
+            "tenant_id",
+            "role_id",
+            "principal_id",
+            "group_id",
+            "resource_id",
+        ];
+        out.extend(ids.map(|c| (c.to_string(), Column::Id)));
+        return out;
+    }
+    let models = schema.models.values().filter(|m| m.table == table);
+    for f in models.flat_map(|m| m.fields.values()) {
+        let kind = match &f.ty {
+            FieldType::Ref { .. } | FieldType::PrincipalRef => Column::Id,
+            FieldType::Roles => Column::Roles,
+            _ if f.stamp.is_some() => Column::Stamp,
+            _ => continue,
+        };
+        out.insert(f.column.clone(), kind);
+    }
+    out
 }
 
 /// `v` as SQL: an id as the UUID it stands for where ids are UUIDs, roles
@@ -273,19 +296,57 @@ fn literal(v: &V, uuid: bool, array: bool, d: Dialect) -> String {
     }
 }
 
+/// The fixtures of the seeds, looked through.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Checked {
+    /// What is wrong with them.
+    pub problems: Vec<String>,
+    /// How many records they hold and generate, by model.
+    pub records: BTreeMap<String, usize>,
+}
+
+/// Check the seeds written as fixtures. Studio asks at each change of the
+/// project, so the last answer is kept.
+pub fn check(dir: &Path, schema: &Schema) -> Checked {
+    static LAST: Mutex<Option<(u64, Checked)>> = Mutex::new(None);
+    let mut of = DefaultHasher::new();
+    for path in files(dir) {
+        std::fs::read(&path).unwrap_or_default().hash(&mut of);
+        path.hash(&mut of);
+    }
+    serde_json::to_string(schema)
+        .unwrap_or_default()
+        .hash(&mut of);
+    let of = of.finish();
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, checked)) = last.as_ref().filter(|l| l.0 == of) {
+        return checked.clone();
+    }
+    let mut out = Checked::default();
+    match read(dir, schema) {
+        Ok(seeds) => {
+            for (path, suite) in &seeds {
+                if let Err(e) = inserts(schema, suite) {
+                    out.problems.push(format!("{}: {e}", path.display()));
+                }
+                let world = &suite.world;
+                let counts = world.records.iter().map(|(m, r)| (m.as_str(), r.len()));
+                for (model, n) in counts.chain([(GRANT, world.grants.len())]) {
+                    if n > 0 {
+                        *out.records.entry(model.into()).or_default() += n;
+                    }
+                }
+            }
+        }
+        Err(errors) => out.problems = errors,
+    }
+    *last = Some((of, out.clone()));
+    out
+}
+
 /// What is wrong with the seeds written as fixtures.
 pub fn problems(dir: &Path, schema: &Schema) -> Vec<String> {
-    let seeds = match read(dir, schema) {
-        Ok(s) => s,
-        Err(errors) => return errors,
-    };
-    let mut out = Vec::new();
-    for (path, suite) in &seeds {
-        if let Err(e) = render(schema, suite, Dialect::Postgres) {
-            out.push(format!("{}: {e}", path.display()));
-        }
-    }
-    out
+    check(dir, schema).problems
 }
 
 /// The SQL that fills a `d` database, by seed file in the order they load:
@@ -421,7 +482,7 @@ mod tests {
     #[test]
     #[ignore]
     fn postgres_takes_the_sql() {
-        let (dir, schema) = project("pg");
+        let (dir, _) = project("pg");
         std::fs::write(
             dir.join("seeds/0001_shop.toml"),
             r#"[fixtures]
@@ -432,9 +493,49 @@ mod tests {
             [[grant]]
             grant = "viewer"
             principal = "human:16"
-            resource = "Note:2""#,
+            resource = "Note:2"
+            [[generate]]
+            model = "Human"
+            count = 30
+            [[generate]]
+            model = "Membership"
+            each = "principal"
+            count = 1
+            fields = { roles = ["admin", []] }
+            [[generate]]
+            model = "Note"
+            count = 2500
+            fields = { pinned = { share = 0.5 } }
+            [[generate]]
+            grant = "viewer"
+            resource = "Note"
+            principal = "Human"
+            each = "principal"
+            count = 3"#,
         )
         .unwrap();
+        std::fs::write(
+            dir.join("schema/app.cedar"),
+            r#"@grant("viewer")
+               permit (principal in ?principal, action == Action::"read", resource is Note in ?resource);"#,
+        )
+        .unwrap();
+        let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
+        let Checked { problems, records } = check(&dir, &schema);
+        assert_eq!(problems, [""; 0]);
+        assert_eq!(
+            records,
+            BTreeMap::from(
+                [
+                    ("Grant", 94),
+                    ("Human", 31),
+                    ("Membership", 31),
+                    ("Note", 2501),
+                    ("Shop", 1)
+                ]
+                .map(|(m, n)| (m.to_string(), n))
+            )
+        );
         let sql = sql(&dir, Dialect::Postgres).unwrap().remove(0).1;
         let ddl = proton_core::sql::ddl(&schema, Dialect::Postgres);
         let mut sb = crate::pg::PgSandbox::new(None, &ddl).unwrap();

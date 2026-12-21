@@ -248,7 +248,7 @@ caller's role (`"member"` for a member with none).
 | `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
 | `proton ui prepare [dir]` | write what an agent needs to build the UI: `ui/AGENTS.md` and `ui/app.openapi.json` ([Build the UI](#build-the-ui)) |
 | `proton ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
-| `proton seeds [dir]` | check the sample data in `seeds/NNNN_name.toml` (fixtures, as a tests file has them) against the schema; `--sql <dialect>` prints the SQL that loads it |
+| `proton seeds [dir]` | check the sample data in `seeds/NNNN_name.toml` (fixtures, as a tests file has them) against the schema, and count the records; `--sql <dialect>` prints the SQL that loads it |
 | `proton db reset [dir]` | wipe the project's development database, which the app runs on, apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
@@ -592,6 +592,51 @@ postgres` prints it. Seeds that fixtures cannot say may be SQL, in
 the order of their names. `seeds = true` at the top of `access.tests.toml`
 makes the fixtures' records fixtures of the tests too, so cases check the
 demo data against the rules.
+
+For many records, a seed file generates them, after its fixtures and in the
+order written:
+
+```toml
+[[generate]]
+model = "Human"
+count = 500
+
+[[generate]]
+model = "Membership"
+each = "principal"                 # for each record this field may point at
+count = { from = 1, to = 2 }
+fields = { roles = ["customer", "customer", "support"] }
+
+[[generate]]
+model = "Order"
+count = 5000
+[generate.fields]
+customer = { role = "customer" }
+status = ["open", "paid", "paid"]
+total = { from = 500, to = 90000 }
+note = { of = "{sentence}", share = 0.2 }
+
+[[generate]]
+grant = ["viewer", "editor"]
+resource = "Order"
+principal = "Human"
+each = "resource"                  # or "principal"
+count = { from = 0, to = 2 }
+```
+
+What `fields` leaves out follows from the schema. A reference is to a record
+of the same tenant, and of the same parent where both have one; a caller is a
+member of the tenant. A required value fits its type and `@length`; an optional
+field stays empty, and one with a default keeps it. In `fields`, a list gives
+each record one of its items; `{ from, to }` is a range of numbers or of days
+(`2026-01-31`), or how many a set holds; `{ role }` a caller with that role;
+`{}` anything that fits; and `share` how many of the records have it. Text may
+hold `{n}` (the number of the record), `{i}` (its number within `each`),
+`{first}`, `{last}`, `{adjective}`, `{noun}`, `{sentence}`, `{paragraph}` and
+`{hex}`, with a capital for a capital. With `each`, a record with no room for
+another is passed over. The same file makes the same records each time, up to
+a million in a project; `proton seeds` says how many. `seeds = true` leaves
+them out of the tests.
 
 A project has one development database, which the app runs on, Studio shows
 and a reset starts over. `proton.toml` names its kind:

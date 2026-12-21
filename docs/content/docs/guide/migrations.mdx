@@ -46,7 +46,8 @@ A clean compile alone cannot validate the upgrade of a populated database.
 
 ## Load fixtures
 
-Seed files such as `seeds/0001_people.toml` supply sample records.
+Seed files such as `seeds/0001_people.toml` supply sample records, and
+`[[generate]]` blocks in them make thousands that fit the model.
 The same file fills PostgreSQL and SQLite. Run `proton seeds` to check
 them against the schema. Use separate identities with different roles and at least one
 tenant that should be inaccessible.
