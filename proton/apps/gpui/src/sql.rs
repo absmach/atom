@@ -4,7 +4,6 @@
 
 use crate::database::DatabaseView;
 use crate::db;
-use crate::query::QueryView;
 use crate::sandbox;
 use crate::schema_view::SchemaView;
 use crate::workspace::Workspace;
@@ -22,7 +21,7 @@ use proton_cli::migrations::{self, Migrations};
 use proton_cli::seeds::{self, Seed};
 use proton_core::migrate::Change;
 use proton_core::policy::{Action, Target};
-use proton_core::schema::{FieldType, Schema};
+use proton_core::schema::{FieldType, Runtime, Schema};
 use proton_core::sql::{self, Dialect, Origin};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -44,6 +43,7 @@ struct Data {
     indexes: Vec<Row>,
     /// The models that the project's own sources declare.
     declared: HashSet<String>,
+    runtime: Runtime,
     filters: Vec<Filter>,
     migrations: Migrations,
     seeds: Vec<Seed>,
@@ -100,6 +100,7 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
             .filter(|m| crate::model_edit::declaring(ws, m).is_some())
             .cloned()
             .collect(),
+        runtime: s.runtime,
         filters,
         migrations,
         seeds: seeds::list(&ws.dir),
@@ -166,6 +167,8 @@ fn change_text(c: &Change) -> String {
 pub enum SqlEvent {
     /// Hand the agent this task.
     Ask(String),
+    /// Run this query with the tables in view.
+    Query(String),
 }
 
 impl EventEmitter<SqlEvent> for SqlView {}
@@ -183,7 +186,6 @@ pub struct SqlView {
     schema: Entity<SchemaView>,
     show_schema: bool,
     scroll: ScrollHandle,
-    query: Entity<QueryView>,
     pub database: Entity<DatabaseView>,
     /// The folding sections that are open.
     open: HashSet<&'static str>,
@@ -208,7 +210,6 @@ impl SqlView {
         let index = cx.new(|cx| InputState::new(window, cx).placeholder("Model (field, field)"));
         let database = cx.new(|cx| DatabaseView::new(workspace.clone(), window, cx));
         let schema = cx.new(|cx| SchemaView::new(workspace.clone(), cx));
-        let query = cx.new(|cx| QueryView::new(workspace.clone(), database.clone(), window, cx));
         let subs = vec![
             cx.observe_in(&workspace, window, |this, _, window, cx| {
                 this.refresh(window, cx)
@@ -231,11 +232,6 @@ impl SqlView {
                 this.schema.update(cx, |s, cx| s.set_database(conn, cx));
                 cx.notify();
             }),
-            // Completion follows the schema version in view.
-            cx.observe(&schema, |this, s, cx| {
-                let names = s.read(cx).names();
-                this.query.update(cx, |q, _| q.set_names(names));
-            }),
         ];
         let dialect = workspace.read(cx).database();
         schema.update(cx, |s, cx| s.set_dialect(dialect, cx));
@@ -253,7 +249,6 @@ impl SqlView {
             schema,
             show_schema: false,
             scroll: ScrollHandle::new(),
-            query,
             database,
             open: HashSet::from(["indexes"]),
             _subs: subs,
@@ -979,17 +974,12 @@ impl SqlView {
     fn filters(&self, d: &Data, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let mono = theme.mono_font_family.clone();
-        let falsy = if self.dialect == Dialect::Sqlite {
-            "0"
-        } else {
-            "FALSE"
-        };
         div()
             .flex()
             .flex_col()
             .gap_2()
             .child(div().text_sm().text_color(theme.muted_foreground).child(
-                "Generated from the policies, as proved. Click one to put it in the query box, with sample values and every role taken as not held; or pick a role to take as held.",
+                "Generated from the policies, as proved. Click one to run it with the tables, with sample values and every role taken as not held; or pick a role to take as held.",
             ))
             .child(
                 div()
@@ -1001,7 +991,7 @@ impl SqlView {
                     .child(div().w(px(180.)).child(Select::new(&self.roles).small())),
             )
             .children(d.filters.iter().enumerate().map(|(i, f)| {
-                let pick = sandbox::sample_without_roles(&f.model, &f.target, &f.sql, falsy);
+                let pick = sandbox::sample_without_roles(&f.model, &f.target, &f.sql, d.runtime, self.dialect);
                 div()
                     .id(("filter", i))
                     .p_2()
@@ -1010,13 +1000,9 @@ impl SqlView {
                     .border_color(theme.border)
                     .cursor_pointer()
                     .hover(|s| s.border_color(theme.primary))
-                    .tooltip(crate::ui::tip("Put this in the query box, with sample values"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let q = pick.clone();
-                        this.query.update(cx, |v, cx| v.set_query(q, window, cx));
-                        // The query box is at the top.
-                        this.scroll.set_offset(point(px(0.), px(0.)));
-                        cx.notify();
+                    .tooltip(crate::ui::tip("Run this with the tables, with sample values"))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(SqlEvent::Query(pick.clone()));
                     }))
                     .child(div().flex().gap_2().text_sm().child(div().font_weight(FontWeight::BOLD).child(f.model.clone())).child(div().font_family(mono.clone()).child(f.target.clone())))
                     .child(crate::ui::sql(&f.sql, true, cx))
@@ -1153,7 +1139,7 @@ impl Render for SqlView {
                 Button::new("schema-toggle")
                     .tooltip("Show or hide the tables, as the model, each migration and the database have them")
                     .small()
-                    .label("Tables")
+                    .label("Compare tables")
                     .map(|b| crate::ui::chosen(b, self.show_schema, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_schema = !this.show_schema;
@@ -1226,8 +1212,7 @@ impl Render for SqlView {
                             .flex_wrap()
                             .items_start()
                             .gap_6()
-                            .child(tables)
-                            .child(half().child(self.query.clone())),
+                            .child(tables),
                     )
                     .child(below.flex_shrink_0())
                     .into_any_element()

@@ -6,6 +6,7 @@ use crate::agent_context;
 use crate::build::{BuildEvent, BuildView};
 use crate::database::DatabaseEvent;
 use crate::db_dialog::DatabaseDialog;
+use crate::explorer::{ExplorerEvent, ExplorerView};
 use crate::graph::{GraphEvent, GraphView};
 use crate::inspect::InspectView;
 use crate::matrix::MatrixView;
@@ -48,6 +49,13 @@ pub enum UiView {
     Build,
 }
 
+/// What Data shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DataView {
+    Tables,
+    Setup,
+}
+
 /// What Design shows beside the source.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DesignView {
@@ -72,7 +80,7 @@ const TABS: [(Tab, &str, &str); 5] = [
     (
         Tab::Data,
         "Data",
-        "Databases, migrations, seeds and queries",
+        "Look around in the database, add rows, keep migrations and seeds",
     ),
     (
         Tab::Access,
@@ -111,6 +119,19 @@ const ACCESS_VIEWS: [(AccessView, &str, &str); 4] = [
     ),
 ];
 
+const DATA_VIEWS: [(DataView, &str, &str); 2] = [
+    (
+        DataView::Tables,
+        "Tables",
+        "Look around in the database, run queries and add rows",
+    ),
+    (
+        DataView::Setup,
+        "Setup",
+        "The database itself, migrations, seeds, indexes and generated SQL",
+    ),
+];
+
 const UI_VIEWS: [(UiView, &str, &str); 3] = [
     (
         UiView::Screens,
@@ -143,6 +164,8 @@ pub struct Studio {
     graph: Entity<GraphView>,
     cedar: Entity<EditorState>,
     sql: Entity<SqlView>,
+    explorer: Entity<ExplorerView>,
+    data: DataView,
     proofs: Entity<ProofsView>,
     matrix: Entity<MatrixView>,
     tests: Entity<TestsView>,
@@ -174,6 +197,10 @@ impl Studio {
             e
         });
         let sql = cx.new(|cx| SqlView::new(workspace.clone(), window, cx));
+        let explorer = {
+            let db = sql.read(cx).database.clone();
+            cx.new(|cx| ExplorerView::new(workspace.clone(), db, window, cx))
+        };
         let proofs = cx.new(|cx| ProofsView::new(workspace.clone(), window, cx));
         let matrix = cx.new(|cx| MatrixView::new(workspace.clone(), cx));
         let tests = cx.new(|cx| TestsView::new(workspace.clone(), window, cx));
@@ -211,10 +238,30 @@ impl Studio {
                 let ProofsEvent::Ask(task) = ev;
                 this.ask_agent(task, window, cx);
             }),
-            cx.subscribe_in(&sql, window, |this, _, ev: &SqlEvent, window, cx| {
-                let SqlEvent::Ask(task) = ev;
-                this.ask_agent(task, window, cx);
-            }),
+            cx.subscribe_in(
+                &sql,
+                window,
+                |this, _, ev: &SqlEvent, window, cx| match ev {
+                    SqlEvent::Ask(task) => this.ask_agent(task, window, cx),
+                    SqlEvent::Query(sql) => {
+                        this.data = DataView::Tables;
+                        this.explorer
+                            .update(cx, |v, cx| v.set_query(sql.clone(), window, cx));
+                        cx.notify();
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &explorer,
+                window,
+                |this, _, ev: &ExplorerEvent, window, cx| {
+                    match ev {
+                        ExplorerEvent::Ask(task) => this.ask_agent(task, window, cx),
+                        ExplorerEvent::Setup => this.data = DataView::Setup,
+                    }
+                    cx.notify();
+                },
+            ),
             cx.subscribe_in(
                 &sql.read(cx).database.clone(),
                 window,
@@ -254,11 +301,17 @@ impl Studio {
             cx.new(|cx| DatabaseDialog::new(db, window, cx))
         };
         let skip_ui = workspace.read(cx).dir.join(UI_SKIPPED).exists();
+        // Once there are tables, the data is where the time goes.
+        let tab = match sql.read(cx).migrated().0 {
+            true if !workspace.read(cx).is_empty() => Tab::Data,
+            _ => Tab::Design,
+        };
         let mut s = Self {
             focus: cx.focus_handle(),
             database,
             workspace,
-            tab: Tab::Design,
+            tab,
+            data: DataView::Tables,
             design: DesignView::Model,
             access: AccessView::Who,
             ui: UiView::Screens,
@@ -266,6 +319,7 @@ impl Studio {
             graph,
             cedar,
             sql,
+            explorer,
             proofs,
             matrix,
             tests,
@@ -789,7 +843,15 @@ impl Render for Studio {
                     (PaneId::Graph, "Model", beside),
                 ]
             }
-            Tab::Data => vec![(PaneId::Main, "Data", cached(&self.sql))],
+            Tab::Data => {
+                let view = match self.data {
+                    DataView::Tables => cached(&self.explorer),
+                    DataView::Setup => cached(&self.sql),
+                };
+                let pick = |this: &mut Self, v| this.data = v;
+                let view = self.with_views(DATA_VIEWS, self.data, pick, view, cx);
+                vec![(PaneId::Main, "Data", view)]
+            }
             Tab::Access => {
                 let view = match self.access {
                     AccessView::Who => cached(&self.matrix),

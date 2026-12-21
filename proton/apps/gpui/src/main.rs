@@ -9,6 +9,7 @@ mod build;
 mod database;
 mod db_dialog;
 mod docs;
+mod explorer;
 mod graph;
 mod inspect;
 mod layout;

@@ -1,9 +1,9 @@
 //! The database block of the Data tab. It shows the project's one database,
 //! which the app runs on too: apply the migrations, load seed data (written
 //! by the agent on request), start it over, explain the list queries, and apply row-level
-//! security and the access tables. Queries go through the query box.
+//! security and the access tables.
 
-use crate::db::{self, Conn, Rows};
+use crate::db::{self, Conn};
 use crate::workspace::Workspace;
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -14,11 +14,12 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::FluentBuilder as _, *};
 use proton_cli::draft;
 use proton_cli::indexes::Found;
+use proton_cli::more;
 use proton_cli::reset;
 use proton_cli::run::database::give_passwords;
 use proton_cli::seeds;
 use proton_core::sql::{self, Dialect};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// What the agent is asked when the project needs sample data.
@@ -72,6 +73,10 @@ pub struct DatabaseView {
     workspace: Entity<Workspace>,
     pub url: Entity<InputState>,
     conn: Option<Arc<Mutex<Conn>>>,
+    /// The dialect of `conn`, which may be at work.
+    dialect: Dialect,
+    /// Counts how often the database was looked at.
+    version: u64,
     described: String,
     state: State,
     plans: Option<Result<Vec<Plan>, String>>,
@@ -89,6 +94,19 @@ pub struct DatabaseView {
     running: bool,
     _task: Option<Task<()>>,
     _subs: Vec<Subscription>,
+}
+
+/// Load the seed files that the database does not have.
+fn load_new(c: &mut Conn, dir: &Path) -> anyhow::Result<Option<String>> {
+    let loaded = c.seeded()?;
+    for (name, text) in seeds::sql(dir, c.dialect())? {
+        if !loaded.iter().any(|l| l.0 == name) {
+            c.seed(&name, &text)?;
+        }
+    }
+    // They sign in like the people who were there.
+    give_passwords(c)?;
+    Ok(None)
 }
 
 impl DatabaseView {
@@ -111,6 +129,8 @@ impl DatabaseView {
             workspace,
             url,
             conn: None,
+            dialect: Dialect::Sqlite,
+            version: 0,
             described: String::new(),
             state: State::default(),
             plans: None,
@@ -127,7 +147,7 @@ impl DatabaseView {
         v
     }
 
-    /// The open connection, for the query box and the schema sidebar.
+    /// The open connection, for the tables in view and the schema sidebar.
     pub fn conn(&self) -> Option<Arc<Mutex<Conn>>> {
         self.conn.clone()
     }
@@ -135,6 +155,21 @@ impl DatabaseView {
     /// The migrations not applied yet, when a database is open.
     pub fn pending(&self) -> Option<&[String]> {
         self.conn.as_ref().map(|_| self.state.pending.as_slice())
+    }
+
+    /// Seed files it does not have yet.
+    pub fn unseeded(&self) -> usize {
+        self.state.seeds.len()
+    }
+
+    /// Goes up when the database may hold something else.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Something changed in it: look again.
+    pub fn reread(&mut self, cx: &mut Context<Self>) {
+        self.refresh(cx);
     }
 
     /// Whether it cannot go on with the migrations there are.
@@ -157,16 +192,15 @@ impl DatabaseView {
     }
 
     pub fn dialect(&self) -> Option<Dialect> {
-        self.conn
-            .as_ref()
-            .map(|c| c.lock().map_or(Dialect::Sqlite, |c| c.dialect()))
+        self.conn.as_ref().map(|_| self.dialect)
     }
 
-    /// Run `work` on the connection off the UI thread, then refresh.
+    /// Run `work` on the connection off the UI thread, then refresh. It may
+    /// say more than that it is done.
     fn run(
         &mut self,
         label: &str,
-        work: impl FnOnce(&mut Conn) -> anyhow::Result<Option<Rows>> + Send + 'static,
+        work: impl FnOnce(&mut Conn) -> anyhow::Result<Option<String>> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(conn) = self.conn.clone() else {
@@ -186,7 +220,7 @@ impl DatabaseView {
             let _ = this.update(cx, |v, cx| {
                 v.busy = false;
                 v.message = Some(match r {
-                    Ok(_) => format!("{label}: done").into(),
+                    Ok(more) => format!("{label}: {}", more.unwrap_or("done".into())).into(),
                     Err(e) => format!("{label}: {e}").into(),
                 });
                 v.refresh(cx);
@@ -203,6 +237,7 @@ impl DatabaseView {
                 // A file in the project reads best relative to it.
                 let dir = self.workspace.read(cx).dir.display().to_string();
                 self.described = c.describe().replace(&format!("{dir}/"), "");
+                self.dialect = c.dialect();
                 self.conn = Some(Arc::new(Mutex::new(c)));
                 self.message = None;
                 self.plans = None;
@@ -412,6 +447,7 @@ impl DatabaseView {
             if let Some(s) = job.await {
                 let _ = this.update(cx, |v, cx| {
                     v.state = s;
+                    v.version += 1;
                     cx.notify();
                 });
             }
@@ -445,18 +481,27 @@ impl DatabaseView {
     /// Load the seed files that are new.
     pub fn seed(&mut self, cx: &mut Context<Self>) {
         let dir = self.workspace.read(cx).dir.clone();
-        let new = self.state.seeds.clone();
+        self.run("Load seeds", move |c| load_new(c, &dir), cx);
+    }
+
+    /// Make up `count` more rows for `table`, keep them as a seed file and
+    /// load it.
+    pub fn add_rows(&mut self, table: &str, count: usize, cx: &mut Context<Self>) {
+        let ws = self.workspace.read(cx);
+        let schema = ws.project.as_ref().and_then(|p| p.schema.clone());
+        let (Some(schema), true) = (schema, self.own) else {
+            return;
+        };
+        let (dir, table) = (ws.dir.clone(), table.to_string());
         self.run(
-            "Load seeds",
+            &format!("Add {count} rows to {table}"),
             move |c| {
-                for (name, text) in seeds::sql(&dir, c.dialect())? {
-                    if new.contains(&name) {
-                        c.seed(&name, &text)?;
-                    }
-                }
-                // They sign in like the people who were there.
-                give_passwords(c)?;
-                Ok(None)
+                let name = more::add(&dir, &schema, &table, count)?;
+                load_new(c, &dir).inspect_err(|_| {
+                    // Rows the database refuses are not worth keeping.
+                    let _ = std::fs::remove_file(dir.join("seeds").join(&name));
+                })?;
+                Ok(Some(format!("done, and kept in seeds/{name}")))
             },
             cx,
         );

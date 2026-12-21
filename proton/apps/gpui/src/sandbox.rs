@@ -1,46 +1,37 @@
-//! The SQLite sandbox: a query against the project's tables (from
-//! migrations/sqlite when there are any) and the fixtures of
-//! access.tests.toml, in a fresh database each time; and the samples that
-//! turn a generated filter into a statement to run.
+//! The samples that turn a generated filter into a statement to run.
 
-use crate::db::Rows;
-use proton_cli::sandbox::Sandbox;
-use proton_core::project::Project;
+use proton_cli::explore;
+use proton_core::list::substitute;
+use proton_core::schema::Runtime;
 use proton_core::sql::Dialect;
-use std::path::Path;
 
-/// Run a query in a fresh SQLite database with the project's tables (from
-/// migrations/sqlite when there are any) and the test fixtures.
-pub fn run(root: &Path, project: &Project, q: &str) -> Result<Rows, String> {
-    let s = project
-        .schema
-        .as_ref()
-        .ok_or("the sources do not compile")?;
-    let run = || -> anyhow::Result<Rows> {
-        let (ddl, _) = proton_cli::migrations::tables_sql(root, s, Dialect::Sqlite)?;
-        let sb = Sandbox::with_tables(&ddl)?;
-        if let Some(suite) = &project.suite {
-            sb.load(s, suite)?;
-        }
-        sb.query(q)
+/// A filter as a statement with the person and tenant that seeds begin with,
+/// to edit and run.
+fn sample(model: &str, target: &str, sql: &str, runtime: Runtime, d: Dialect) -> String {
+    let kind = match runtime {
+        Runtime::Atom => "human",
+        Runtime::Proton => "user",
     };
-    run().map_err(|e| format!("{e:#}"))
-}
-
-/// A filter as a SQLite statement with sample parameters, to edit and run.
-pub fn sample(model: &str, target: &str, sql: &str) -> String {
-    format!(
-        "-- {model} {target} (edit the parameters)\n{}",
-        sql.replace(":caller_kind", "'user'")
-            .replace(":caller", "10")
-            .replace(":tenant", "1")
-            .replace(":now", "1700000000")
-    )
+    let sql = substitute(sql, |name| match name {
+        "caller_kind" => Some(format!("'{kind}'")),
+        "caller" => Some(explore::seeded(10, runtime, d)),
+        "tenant" => Some(explore::seeded(1, runtime, d)),
+        "now" => Some("1700000000".into()),
+        _ => None,
+    });
+    format!("-- {model} {target} (edit the parameters)\n{sql}")
 }
 
 /// [`sample`], with every `:role_*` parameter false (the statement then
 /// runs as written; set the caller's roles to true to try them).
-pub fn sample_without_roles(model: &str, target: &str, sql: &str, falsy: &str) -> String {
+pub fn sample_without_roles(
+    model: &str,
+    target: &str,
+    sql: &str,
+    runtime: Runtime,
+    d: Dialect,
+) -> String {
+    let falsy = d.bool_lit(false);
     let mut out = String::with_capacity(sql.len());
     let mut rest = sql;
     let mut roles = Vec::new();
@@ -61,12 +52,12 @@ pub fn sample_without_roles(model: &str, target: &str, sql: &str, falsy: &str) -
     } else {
         format!("-- roles taken as not held: {}\n", roles.join(", "))
     };
-    format!("{note}{}", sample(model, target, &out))
+    format!("{note}{}", sample(model, target, &out, runtime, d))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::sample_without_roles;
+    use super::{sample_without_roles, Dialect, Runtime};
 
     #[test]
     fn samples_take_roles_as_not_held() {
@@ -74,7 +65,8 @@ mod tests {
             "Booking",
             "read",
             "WHERE (t.b = :tenant) AND (:role_customer = 1 OR :role_staff = 1)",
-            "0",
+            Runtime::Proton,
+            Dialect::Sqlite,
         );
         assert!(
             s.starts_with("-- roles taken as not held: customer, staff\n-- Booking read"),

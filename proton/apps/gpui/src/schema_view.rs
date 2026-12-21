@@ -143,22 +143,6 @@ impl SchemaView {
         (!steps.is_empty()).then(|| proton_cli::drift::findings(cedar, &steps))
     }
 
-    /// Table and column names of the selected version, for completion.
-    pub fn names(&self) -> Vec<String> {
-        let Some(Ok(shape)) = self.versions.get(self.selected).map(|v| &v.shape) else {
-            return Vec::new();
-        };
-        let mut out: Vec<String> = shape
-            .iter()
-            .flat_map(|t| {
-                std::iter::once(t.name.clone()).chain(t.columns.iter().map(|c| c.name.clone()))
-            })
-            .collect();
-        out.sort();
-        out.dedup();
-        out
-    }
-
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let ws = self.workspace.read(cx);
         let Some(schema) = ws.project.as_ref().and_then(|p| p.schema.as_ref()) else {

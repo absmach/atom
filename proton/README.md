@@ -417,17 +417,26 @@ It has five tabs, and the agent beside them:
   the model (add, drop or make optional an attribute, add or remove a model),
   rewriting just that declaration in the schema file. **Generated Cedar**
   shows the whole schema and policies, with what Proton adds to yours.
-- **Data** has the development database (apply migrations, load seeds the
-  agent writes, explain the list queries, apply row-level security, build
-  access tables), the migration and seed files (opened in your editor, with
-  what the database has applied), drift from Cedar (each difference with its
-  migration), pending table changes, and the indexes: why there
-  is each, the migration that builds it and whether the database has it, those
-  the rules lack, and adding or removing one, which edits `@indexes`. One query box serves
-  the test fixtures and the database, with completion and Ctrl+Enter. Row
-  filters and list queries (click one to put it in the query box) and the
-  generated scripts fold below it. A sidebar lists the tables as generated
-  from the Cedar sources, as they stand after each migration in order
+- **Data** is where Studio opens once the project has migrations. **Tables**
+  shows the development database: the app's tables first, and a table's rows a
+  page at a time, to sort, search (text, or a seed's `#12`) and narrow (right
+  click a value). A reference reads as the name of the record it points at and
+  leads to it, and a record in view lists the ones that reference it. **Add
+  rows** makes up 10, 100 or 1000 that fit the model, writes them down as a
+  seed file (`seeds/0003_more_order.toml`) and loads it, with no reset. **SQL**
+  has the query behind the rows, to change and run with Ctrl+Enter. It only
+  reads, for 10 seconds at most, until **Allow changes** is on, which the
+  project's own database offers. **Fixtures** shows the records of
+  `access.tests.toml` the same way. **Setup** has the database itself (apply
+  migrations, load seeds, reset, explain the list queries, apply row-level
+  security, build access tables), the migration and seed files (opened in your
+  editor, with what the database has applied), drift from Cedar (each
+  difference with its migration), pending table changes, and the indexes: why
+  there is each, the migration that builds it and whether the database has it,
+  those the rules lack, and adding or removing one, which edits `@indexes`. Row
+  filters and list queries (click one to run it with the tables) and the
+  generated scripts fold below. **Compare tables** lists the tables as
+  generated from the Cedar sources, as they stand after each migration in order
   (replayed in a scratch database: SQLite in memory, Postgres in the local
   Docker container), and in the connected database, each marked against the
   step before.
