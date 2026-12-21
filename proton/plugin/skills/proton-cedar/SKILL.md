@@ -232,8 +232,7 @@ agree with `expect`. Save a counterexample as a case once it is fixed.
 
 Sample data is written the same way, in `seeds/NNNN_name.toml` (`[fixtures]`
 and `[[grant]]`), for any database. Call `seeds` (or `proton seeds`) after a
-change: it checks the files and writes the SQL that loads them, which is not
-to be edited. When asked for data, add or change a seed file; do not write
+change: it checks the files. When asked for data, add or change a seed file; do not write
 SQL or a script that fills a database, whose rows the next reset wipes. The
 person loads seeds with **Reset and reseed**. `seeds = true` at
 the top of `access.tests.toml` makes the seeds' records fixtures too, ahead

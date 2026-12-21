@@ -89,7 +89,7 @@ fn compute(ws: &Workspace, d: Dialect, role: Option<&str>) -> Result<Data, Strin
         filters,
         migrations,
         seeds: seeds::list(&ws.dir),
-        seed_errors: seeds::read(&ws.dir, s).err().unwrap_or_default(),
+        seed_errors: seeds::problems(&ws.dir, s),
     })
 }
 

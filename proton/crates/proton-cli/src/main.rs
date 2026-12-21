@@ -23,16 +23,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Write seeds/<dialect>/NNNN_name.sql from each seeds/NNNN_name.toml,
-    /// which holds [fixtures] and [[grant]] as a tests file does. Each is
-    /// checked against the schema, and every reference must point at a record
-    /// of that file or an earlier one.
+    /// Check the sample data in seeds/NNNN_name.toml, which holds [fixtures]
+    /// and [[grant]] as a tests file does: each file against the schema, and
+    /// every reference must point at a record of that file or an earlier one.
     Seeds {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        /// Write nothing; fail when a file is missing or out of date.
-        #[arg(long)]
-        check: bool,
+        /// Print the SQL that loads them: postgres or sqlite.
+        #[arg(long, value_name = "DIALECT")]
+        sql: Option<String>,
     },
     /// Compile the schema and report problems.
     Check {
@@ -451,16 +450,15 @@ fn models_of(p: &Project) -> Result<&Schema> {
     p.schema.as_ref().context("no schema")
 }
 
-/// Load and fail on diagnostics, printing them.
-/// What is wrong with the seed files: those that no longer fit the schema,
-/// or whose SQL is out of date.
-fn stale_seeds(dir: &Path, p: &Project) -> Vec<String> {
+/// What is wrong with the seed files: those that do not fit the schema.
+fn wrong_seeds(dir: &Path, p: &Project) -> Vec<String> {
     p.schema
         .as_ref()
-        .and_then(|s| seeds::build(dir, s, true).err())
+        .map(|s| seeds::problems(dir, s))
         .unwrap_or_default()
 }
 
+/// Load and fail on diagnostics, printing them.
 fn schema_of(p: &Project) -> Result<&Schema> {
     if !p.diagnostics.is_empty() {
         for d in &p.diagnostics {
@@ -494,7 +492,7 @@ fn run(cli: Cli) -> Result<bool> {
                     serde_json::to_string_pretty(&serde_json::json!({
                         "problems": p.diagnostics,
                         "drift": drift,
-                        "seeds": stale_seeds(&dir, &p),
+                        "seeds": wrong_seeds(&dir, &p),
                     }))?
                 );
                 return Ok(p.diagnostics.is_empty() && !drifted);
@@ -504,7 +502,7 @@ fn run(cli: Cli) -> Result<bool> {
             for r in &drift {
                 print_drift(r);
             }
-            for s in stale_seeds(&dir, &p) {
+            for s in wrong_seeds(&dir, &p) {
                 println!("\x1b[33m! {s}\x1b[0m");
             }
             Ok(!drifted)
@@ -919,30 +917,25 @@ fn run(cli: Cli) -> Result<bool> {
             }
             Ok(true)
         }
-        Cmd::Seeds { dir, check } => {
+        Cmd::Seeds { dir, sql } => {
             let p = load(&dir)?;
-            let schema = schema_of(&p)?;
-            match seeds::build(&dir, schema, check) {
-                Ok(done) => {
-                    for f in &done {
-                        match f.strip_prefix("removed ") {
-                            Some(_) => println!("{f}"),
-                            None => println!("wrote {f}"),
-                        }
+            let problems = seeds::problems(&dir, schema_of(&p)?);
+            for e in &problems {
+                eprintln!("\x1b[31m✗ {e}\x1b[0m");
+            }
+            if !problems.is_empty() {
+                return Ok(false);
+            }
+            match sql {
+                None => println!("{} seed file(s), nothing wrong", seeds::list(&dir).len()),
+                Some(d) => {
+                    let d = Dialect::parse(&d).context("--sql is postgres or sqlite")?;
+                    for (name, text) in seeds::sql(&dir, d)? {
+                        println!("-- {name}\n{text}");
                     }
-                    if done.is_empty() {
-                        let n = seeds::files(&dir).len();
-                        println!("{n} seed file(s), every one up to date");
-                    }
-                    Ok(true)
-                }
-                Err(errors) => {
-                    for e in &errors {
-                        println!("\x1b[31m✗ {e}\x1b[0m");
-                    }
-                    Ok(false)
                 }
             }
+            Ok(true)
         }
         Cmd::Test {
             dir,

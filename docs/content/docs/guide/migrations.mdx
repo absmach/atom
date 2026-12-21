@@ -30,8 +30,8 @@ A clean compile alone cannot validate the upgrade of a populated database.
 ## Load fixtures
 
 Seed files such as `seeds/0001_people.toml` supply sample records.
-Run `proton seeds` to generate SQL and `proton seeds --check` to check
-freshness. Use separate identities with different roles and at least one
+The same file fills PostgreSQL and SQLite. Run `proton seeds` to check
+them against the schema. Use separate identities with different roles and at least one
 tenant that should be inaccessible.
 
 **Reset and reseed** replaces the development data. Studio's Data database

@@ -248,7 +248,7 @@ caller's role (`"member"` for a member with none).
 | `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
 | `proton ui prepare [dir]` | write what an agent needs to build the UI: `ui/AGENTS.md` and `ui/app.openapi.json` ([Build the UI](#build-the-ui)) |
 | `proton ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
-| `proton seeds [dir]` | write `seeds/<dialect>/NNNN_name.sql` from each `seeds/NNNN_name.toml` (fixtures, as a tests file has them), checked against the schema; `--check` writes nothing and fails when one is out of date |
+| `proton seeds [dir]` | check the sample data in `seeds/NNNN_name.toml` (fixtures, as a tests file has them) against the schema; `--sql <dialect>` prints the SQL that loads it |
 | `proton db reset [dir]` | wipe the project's development database (SQLite; `--dialect postgres` for Studio's container), apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
@@ -556,24 +556,23 @@ proofs give.
 ## Development database
 
 **Reset and reseed** in Studio, or `proton db reset [dir]`, wipes the
-project's development database, applies every migration, loads every file in
-`seeds/<dialect>/` and says what it holds. Use it after editing a migration
+project's development database, applies every migration, loads every seed
+file and says what it holds. Use it after editing a migration
 that was already applied, or to get the seed rows back.
 
-Seeds can be written as fixtures, the way a tests file has them:
-`seeds/0001_demo.toml` holds `[fixtures]` and `[[grant]]`, with small ids.
-`proton seeds [dir]` checks each file against the schema, refuses a reference
-to a record no seed holds and a record that leaves out a required field, and
-writes `seeds/sqlite/0001_demo.sql` and `seeds/postgres/0001_demo.sql` from
-it, for each database the project has migrations for; on Atom an id `n`
-becomes the UUID `00000000-0000-4000-8000-<n in hex>`. A file may point at
-the records of an earlier one. The SQL files are generated: edit the TOML and
-run it again (`--check` fails when one is out of date). A SQL file written by
-hand is never overwritten. **Reset and reseed** and `proton run` write them
-first, and refuse to start when a seed is wrong; `proton check` says when one
-no longer fits the schema. `seeds = true` at the top of `access.tests.toml`
-makes the seeds' records fixtures of the tests too, so cases check the demo
-data against the rules.
+Seeds are written as fixtures, the way a tests file has them, and fill any
+database: `seeds/0001_demo.toml` holds `[fixtures]` and `[[grant]]`, with
+small ids. On Atom an id `n` becomes the UUID
+`00000000-0000-4000-8000-<n in hex>`. A file may point at the records of an
+earlier one. `proton seeds [dir]` checks each file against the schema and
+refuses a reference to a record no seed holds and a record that leaves out a
+required field; `proton check` does so too, and nothing is loaded while one
+is wrong. The SQL is made when a database is filled; `proton seeds --sql
+postgres` prints it. Seeds that fixtures cannot say may be SQL, in
+`seeds/postgres/` or `seeds/sqlite/`, and load into that database alone, in
+the order of their names. `seeds = true` at the top of `access.tests.toml`
+makes the fixtures' records fixtures of the tests too, so cases check the
+demo data against the rules.
 
 ```sh
 proton db reset                     # SQLite: .proton/dev.sqlite

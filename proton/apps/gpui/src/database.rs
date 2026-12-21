@@ -25,7 +25,7 @@ const SEED_TASK: &str = "Write sample data for this project in seeds/0001_demo.t
      holding every role, one member with no role, and someone who belongs only to the other tenant; records of \
      every model, owned by and shared with different people, including the cases the policies single out \
      (statuses, owners, members, optional fields set and unset). Use names and texts a person would recognise. \
-     Then call the seeds tool (or run `proton seeds`) and fix what it reports. Do not change the schema, \
+     Then call the seeds tool (or run `proton seeds`), which checks it, and fix what it reports. Do not change the schema, \
      policies, properties or migrations. When it passes, say what the data holds and that Reset and reseed \
      loads it.";
 
@@ -383,15 +383,11 @@ impl DatabaseView {
     }
 
     pub fn seed(&mut self, cx: &mut Context<Self>) {
-        let Some(dir) = self.folder("seeds", cx) else {
-            return;
-        };
-        let project = self.workspace.read(cx).dir.clone();
+        let dir = self.workspace.read(cx).dir.clone();
         self.run(
             "Load seeds",
             move |c| {
-                seeds::refresh(&project)?;
-                for (name, text) in db::sql_files(&dir) {
+                for (name, text) in seeds::sql(&dir, c.dialect())? {
                     c.batch(&text)
                         .map_err(|e| e.context(format!("in {name}")))?;
                 }

@@ -56,10 +56,9 @@ pub(crate) struct Scripts {
 
 impl Scripts {
     pub(crate) fn read(dir: &Path, d: Dialect) -> Result<Self> {
-        crate::seeds::refresh(dir)?;
-        let of = |kind: &str| db::sql_files(&dir.join(kind).join(db::dialect_dir(d)));
-        let (migrations, seeds) = (of("migrations"), of("seeds"));
         let name = db::dialect_dir(d);
+        let migrations = db::sql_files(&dir.join("migrations").join(name));
+        let seeds = crate::seeds::sql(dir, d)?;
         ensure!(
             !migrations.is_empty(),
             "no migrations in migrations/{name}: write one first (`proton migrate --dialect {name}`)"
@@ -274,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_seeds_of_fixtures_first() {
+    fn seeds_are_checked_before_anything_changes() {
         let p = Project::new("fixtures", "sqlite");
         std::fs::remove_dir_all(p.0.join("seeds")).unwrap();
         p.write("proton.toml", "runtime = \"atom\"\n");

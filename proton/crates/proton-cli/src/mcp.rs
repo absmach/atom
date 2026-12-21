@@ -117,7 +117,7 @@ fn tools() -> Value {
               "squash": { "type": "boolean" },
               "concurrent_indexes": { "type": "boolean", "description": "With write: build indexes on existing tables without blocking writes (PostgreSQL only)" },
               "force": { "type": "boolean", "description": "With squash: squash files edited by hand too, losing their edits" } } } },
-        { "name": "seeds", "description": "Sample data, in seeds/NNNN_name.toml: [fixtures] and [[grant]] as access.tests.toml has them, for any database. Lists the seed files, checks each against the schema (unknown fields, references to records no seed holds, required fields left out) and writes the SQL that loads them in seeds/<dialect>/, which is not to be edited. The person loads them with Reset and reseed in Studio.", "inputSchema": only_dir },
+        { "name": "seeds", "description": "Sample data, in seeds/NNNN_name.toml: [fixtures] and [[grant]] as access.tests.toml has them, for any database. Lists the seed files, checks each against the schema: unknown fields, references to records no seed holds, required fields left out. The person loads them with Reset and reseed in Studio.", "inputSchema": only_dir },
         { "name": "list", "description": "The SQL of a list query: the records of a model a caller may read, with filters, a sort, keyset paging and joined references. Fields with read rules of their own come back NULL where the caller may not read them, and filters and sorts on them only see readable values. Returns the SQL, its own parameters and the columns (masked ones flagged); the caller's parameters (:caller, :caller_kind, :tenant, :now, :role_<name>) are bound by the application.",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
@@ -287,9 +287,10 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         }
         "seeds" => {
             let p = load(root, args, "dir")?;
-            let wrote = seeds::build(&p.root, schema(&p)?, false)
-                .map_err(|errors| anyhow::anyhow!(errors.join("\n")))?;
-            Ok(json!({ "seeds": seeds::list(&p.root), "wrote": wrote }))
+            let problems = seeds::problems(&p.root, schema(&p)?);
+            Ok(
+                json!({ "ok": problems.is_empty(), "problems": problems, "seeds": seeds::list(&p.root) }),
+            )
         }
         "list" => {
             let p = load(root, args, "dir")?;

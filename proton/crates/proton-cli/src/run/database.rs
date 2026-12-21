@@ -72,7 +72,8 @@ pub fn build(dir: &Path) -> Result<Filled> {
 }
 
 fn seeds(dir: &Path) -> String {
-    checksums(&db::sql_files(&dir.join("seeds/sqlite")))
+    // Seeds that are wrong count as others: building says what is wrong.
+    checksums(&crate::seeds::sql(dir, Dialect::Sqlite).unwrap_or_default())
         .iter()
         .map(|(name, sum)| format!("{sum} {name}\n"))
         .collect()
