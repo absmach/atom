@@ -318,11 +318,15 @@ function styleEdit(open, style, edits, passes) {
   }
   // The properties that stay, and the commas between them.
   const stay = props.map((_, i) => i).filter((i) => !gone.has(i));
+  // Those beside each other go as one: the replacements may not overlap.
   for (const i of gone) {
-    const next = props[i + 1];
+    if (gone.has(i - 1)) continue;
+    let last = i;
+    while (gone.has(last + 1)) last++;
+    const next = props[last + 1];
     if (next) edits.push([props[i].start, next.start, ""]);
     else if (stay.length)
-      edits.push([props[stay.at(-1)].end, props[i].end, ""]);
+      edits.push([props[stay.at(-1)].end, props[last].end, ""]);
   }
   if (added.length) {
     const last = props[stay.at(-1)];
@@ -621,6 +625,8 @@ function wholeLines(source, start, end) {
   return alone ? [lineStart, lineEnd] : [start, end];
 }
 
+const CODE = "it reads values of its component's code, which are not here";
+
 /**
  * Why `jsx` cannot be put in the file of `tree`, or null: it is one element,
  * reads no values of a component's code, and its components are ones the
@@ -661,6 +667,10 @@ function pastable(tree, jsx) {
   let why = null;
   const visit = (n) => {
     if (why || !n || typeof n.type !== "string") return;
+    if (n.type === "JSXSpreadAttribute" || n.type === "JSXSpreadChild") {
+      why = CODE;
+      return;
+    }
     if (n.type === "JSXExpressionContainer") {
       const e = n.expression;
       const plain =
@@ -668,7 +678,7 @@ function pastable(tree, jsx) {
         e.type === "StringLiteral" ||
         (e.type === "TemplateLiteral" && e.expressions.length === 0);
       if (!plain) {
-        why = "it reads values of its component's code, which are not here";
+        why = CODE;
         return;
       }
     }

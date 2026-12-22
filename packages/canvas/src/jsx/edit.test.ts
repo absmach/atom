@@ -481,6 +481,37 @@ test("what is made is picked next, and marks follow a change", () => {
   expect([gone.at, remap(kit, gone.edits, mark("<b>"))]).toEqual([null, null]);
 });
 
+test("any of its styles are taken away together, with what else is asked", () => {
+  const all = { color: '"red"', height: "1", width: "2", gap: "3" };
+  const keys = Object.keys(all) as (keyof typeof all)[];
+  const p = (props: string[]) =>
+    `const a = <p${props.length ? ` style={{ ${props.join(", ")} }}` : ""}>x</p>;`;
+  const said = (k: keyof typeof all) => `${k}: ${all[k]}`;
+  for (let some = 1; some < 16; some++) {
+    const gone = keys.filter((_, i) => some & (1 << i));
+    const stay = keys.filter((k) => !gone.includes(k)).map(said);
+    const none = Object.fromEntries(gone.map((k) => [k, null]));
+    const style = (style: Record<string, string | null>) =>
+      made(change(p(keys.map(said)), "a.tsx:1:10", { style }));
+    expect(style(none)).toBe(p(stay));
+    expect(style({ ...none, top: "5px" })).toBe(p([...stay, "top: 5"]));
+  }
+});
+
+test("what takes its props from code is not pasted where they are not", () => {
+  const page = "function A() {\n  return <main><p>x</p></main>;\n}\n";
+  for (const jsx of [
+    "<button {...props}>Pay</button>",
+    "<div><a {...rest} /></div>",
+    "<div>{...rows}</div>",
+  ])
+    expect(
+      shape(page, "a.tsx:2:15", { kind: "insert", where: "after", jsx }),
+    ).toEqual({
+      refused: expect.stringMatching(/reads values of its component's code/),
+    });
+});
+
 // As the gateway's `version` in Proton's `run/gateway.rs`, in the same words.
 test("a text has a version of its own", () => {
   expect(versionOf("café\n")).toBe("6-ff2f5979");
