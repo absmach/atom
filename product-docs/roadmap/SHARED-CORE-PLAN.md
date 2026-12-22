@@ -236,7 +236,7 @@ is in the source and undone again. The sample host does the same without React.
 - The modules that need Redis, AMQP and an EST client.
 - `cancelled_requests` failed once on SQLite ("kind 0 after 180µs"): find out
   whether a transaction can stay open there too, or the test is at fault.
-- The Docker image with the console in it, built and run; `make docker_atom_dev`.
+- The Docker image with the console in it, built and run; `make dev`.
 - CI workflows, release and installer scripts.
 - Documentation of everything phases 3 to 7 changed.
 - **Stop here and wait for a review.** When tests and docs are up to date, work

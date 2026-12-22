@@ -163,7 +163,8 @@ services:
       ATOM_CALLOUTS_ENABLED: ${ATOM_CALLOUTS_ENABLED:-true}
       # Use prepare on every replica before enabled; see .env.example.
       ATOM_CACHE_MODE: ${ATOM_CACHE_MODE:-}
-      ATOM_CACHE_ENABLED: ${ATOM_CACHE_ENABLED:-}
+      # Only when it is set: Atom refuses an empty one.
+      ATOM_CACHE_ENABLED:
       ATOM_CACHE_REDIS_URL: ${ATOM_CACHE_REDIS_URL:-redis://redis:6379/0}
       ATOM_CACHE_NAMESPACE: ${ATOM_CACHE_NAMESPACE:-}
       ATOM_CACHE_INITIALIZE_NAMESPACE: ${ATOM_CACHE_INITIALIZE_NAMESPACE:-false}
@@ -315,7 +316,8 @@ services:
       ATOM_CALLOUTS_FILE: /etc/atom/callout.yaml
       ATOM_CALLOUTS_ENABLED: ${ATOM_CALLOUTS_ENABLED:-true}
       ATOM_CACHE_MODE: ${ATOM_CACHE_MODE:-}
-      ATOM_CACHE_ENABLED: ${ATOM_CACHE_ENABLED:-}
+      # Only when it is set: Atom refuses an empty one.
+      ATOM_CACHE_ENABLED:
       ATOM_CACHE_REDIS_URL: ${ATOM_CACHE_REDIS_URL:-redis://redis:6379/0}
       ATOM_CACHE_NAMESPACE: ${ATOM_CACHE_NAMESPACE:-}
       ATOM_CACHE_INITIALIZE_NAMESPACE: ${ATOM_CACHE_INITIALIZE_NAMESPACE:-false}

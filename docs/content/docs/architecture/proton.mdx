@@ -30,8 +30,8 @@ by path. A change to the compiler and the runtime that uses it is one commit.
 | App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
 | Application operations | none | REST, GraphQL and MCP share `crates/atom-api/src/app.rs` |
 
-Build and test Proton from `proton/` (`cargo test`, `make run` for Studio);
-Atom's own commands are unchanged.
+Build and test Proton from `proton/` (`cargo test`), and run Studio from the
+repository's root with `make studio`.
 
 ### What Atom and Studio share
 

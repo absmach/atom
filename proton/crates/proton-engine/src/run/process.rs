@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 pub type Log = Arc<dyn Fn(String) + Send + Sync>;
 
 /// The image of Atom a run starts, unless `ATOM_IMAGE` names another: the one
-/// tagged with Proton's version, made by `make push-proton-image` at the
-/// repository's top. `:latest` is main's, older than Proton apps.
+/// tagged with Proton's version, which `make release` pushes. `:latest`
+/// is main's, older than Proton apps.
 pub const IMAGE: &str = concat!("ghcr.io/absmach/atom:", env!("CARGO_PKG_VERSION"));
 
 pub fn image() -> String {

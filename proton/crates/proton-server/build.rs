@@ -37,7 +37,7 @@ fn main() {
     println!("cargo:rerun-if-changed={}", dist.display());
     let index = fs::read_to_string(dist.join("index.html")).unwrap_or_else(|e| {
         panic!(
-            "{}: {e}. Build Studio's pages first: make pages",
+            "{}: {e}. Build Studio's pages first: pnpm --filter proton-studio-web build",
             dist.display()
         )
     });
@@ -48,7 +48,7 @@ fn main() {
         .and_then(|s| s.split('"').next());
     if theirs != Some(ours.as_str()) {
         panic!(
-            "Studio's pages in {} are version {}, this is {ours}: build them again with make pages",
+            "Studio's pages in {} are version {}, this is {ours}: build them again with pnpm --filter proton-studio-web build",
             dist.display(),
             theirs.unwrap_or("unknown")
         );

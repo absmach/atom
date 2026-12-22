@@ -38,11 +38,10 @@ access.tests.toml     fixtures and expected decisions (optional)
 
 ## Working on it
 
-Open it in Proton Studio, from a Proton checkout next to this one:
+Open it in Proton Studio, from the root of the repository:
 
 ```bash
-cd ../proton
-make run PROJECT=../atom/examples/proton-app
+make studio
 ```
 
 ## On Atom

@@ -78,7 +78,7 @@ Root and platform intermediate are **config-only** — no GraphQL mutation, no U
 4. **Provision a tenant intermediate** — after any tenant is created:
    - `provisionTenantAuthorityAutomatically(tenantId)` — Atom generates + signs with the active platform intermediate + activates. Populates OCSP / CA-issuers / CRL URLs from `ATOM_PUBLIC_BASE_URL`. Also reachable from `/pki/actions` in the UI.
 
-**Shortcut for local dev / demos:** `make pki-material` generates all four PEMs in `./certs/`, wires the three env vars into `.env`, and restarts the atom container. `make up` already depends on it, so a fresh clone just works. For an end-to-end visual walkthrough, see the [UI test playbook](https://github.com/absmach/atom/blob/main/ui/tests/visual/README.md).
+**Shortcut for local dev / demos:** `make up` runs `scripts/pki-material.sh`, which generates all four PEMs in `./certs/` and wires the three env vars into `.env`, so a fresh clone just works. For an end-to-end visual walkthrough, see the [UI test playbook](https://github.com/absmach/atom/blob/main/ui/tests/visual/README.md).
 
 ---
 

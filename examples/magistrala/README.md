@@ -44,7 +44,7 @@ switch Atom to the app, and import the existing data.
   - scoped tokens (Magistrala's PATs);
   - audit;
   - the workspace boundary.
-- **Magistrala's own stack and UI on this Atom** (Docker, `atom:local`):
+- **Magistrala's own stack and UI on this Atom** (Docker, `ghcr.io/absmach/atom:latest`):
   - Signing in, creating a workspace, a device, a channel, the connection
     (publish and subscribe), a group, a dashboard and a rule, and the alarms
     and members pages all work.
@@ -64,8 +64,8 @@ Magistrala checkout is `$MG` (`~/go/src/github.com/absmach/magistrala`).
 
 ```sh
 cd $ATOM
-make local          # compile: target/release/atom
-make local-image    # package that binary as atom:local
+cargo build --release -p atom   # target/release/atom, for the scenario
+make dev                        # the image ghcr.io/absmach/atom:latest, for the stack
 ```
 
 ### 2. Check the app
@@ -99,7 +99,7 @@ of another Magistrala on the machine stay as they are.
 cd $MG
 make check_certs docker/.env.tokens      # once: certificates and service tokens
 C="docker compose -f docker/docker-compose.yaml --env-file docker/.env --env-file docker/.env.tokens -p mgproton"
-ATOM_IMAGE=atom:local $C up -d
+ATOM_IMAGE=ghcr.io/absmach/atom:latest $C up -d
 ```
 
 Atom starts without the broker (nginx's AMQP proxy, which needs Atom
@@ -111,14 +111,14 @@ The UI is on http://localhost:3000. Sign in as `admin` with
 `ATOM_ADMIN_SECRET` from `$MG/docker/.env`. Then create a workspace,
 devices, channels, connections, groups, rules and dashboards there.
 
-After a change to Atom: `make local-image` in `$ATOM`, then
-`ATOM_IMAGE=atom:local $C up -d --no-deps --force-recreate atom`.
+After a change to Atom: `make dev` in `$ATOM`, then
+`ATOM_IMAGE=ghcr.io/absmach/atom:latest $C up -d --no-deps --force-recreate atom`.
 
 ### 5. Switch Atom to the app, and import
 
 ```sh
 O="-f $ATOM/examples/magistrala/docker-compose.proton.yaml"
-ATOM_IMAGE=atom:local ATOM_MAGISTRALA_APP=$ATOM/examples/magistrala \
+ATOM_IMAGE=ghcr.io/absmach/atom:latest ATOM_MAGISTRALA_APP=$ATOM/examples/magistrala \
   docker compose -f docker/docker-compose.yaml $O --env-file docker/.env --env-file docker/.env.tokens \
   -p mgproton up -d --no-deps atom
 $ATOM/examples/magistrala/import-from-magistrala.sh $MG

@@ -32,15 +32,29 @@ Look for `"status":"ok"`. Follow [your first authenticated request](docs/content
 to sign in and list models. Ctrl+C stops the server. These credentials and
 the temporary key are for this local run only.
 
+With Docker instead, `make dev` builds Atom's image from the checkout and
+`make up` starts it with PostgreSQL. Its console is at
+<http://localhost:8080/console/>. Sign in as `admin` with `12345678`, from the
+demo settings `make up` copies to `.env`, which are for local use only.
+
 ## Proton Studio
 
 Edit the [booking project](examples/proton-app/), inspect its SQL, test
 who can see each field and build a frontend. The current source build
 includes the searchable guide under **Docs** or **F1**. The prebuilt RC
-predates that feature. Running an app also requires an [Atom server](docs/content/docs/guide/studio.mdx#start-the-runtime).
+predates that feature. From a checkout with the
+[build dependencies](proton/README.md#getting-started), build and install
+Studio and the `proton` CLI into `~/.local`:
+
+```bash
+make install
+```
+
+`proton/install.sh --uninstall` removes them again. Running an app also
+requires an [Atom server](docs/content/docs/guide/studio.mdx#start-the-runtime).
 
 <details>
-<summary>Install Studio on Linux x86_64</summary>
+<summary>Install the prebuilt Studio on Linux x86_64</summary>
 
 ### Linux dependencies
 
@@ -159,6 +173,19 @@ pi mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKE
 
 Studio's **Agents** pane needs none of this: it gives each agent the skills
 and the proton server by itself.
+
+## Make targets
+
+| Target | What it does |
+|---|---|
+| `make release` | Builds the image of the newest release tag and pushes it to ghcr.io under its version |
+| `make latest` | Builds the image of this checkout and pushes it as `ghcr.io/absmach/atom:latest` |
+| `make dev` | Builds the same image unoptimized, which is faster, and does not push it |
+| `make install` | Builds and installs Proton Studio and the CLI |
+| `make clean` | Removes what the builds made |
+
+The image holds all that runs in production: the server and its console.
+Pushing needs `docker login ghcr.io`. `make` alone lists the other targets.
 
 ## Explore
 

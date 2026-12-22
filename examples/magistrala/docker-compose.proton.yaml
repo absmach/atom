@@ -1,11 +1,11 @@
 # Magistrala's Atom on this app: layered over Magistrala's own Compose file,
-# it runs an Atom image of this repository (ATOM_IMAGE, `make local-image`
-# builds atom:local) with the Magistrala app mounted, so Atom applies the
+# it runs an Atom image of this repository (ATOM_IMAGE, or what
+# `make dev` builds) with the Magistrala app mounted, so Atom applies the
 # app's migrations on start. ATOM_MAGISTRALA_APP is this folder, absolute.
 #   docker compose -f docker/docker-compose.yaml -f $ATOM/examples/magistrala/docker-compose.proton.yaml ...
 services:
   atom:
-    image: ${ATOM_IMAGE:-atom:local}
+    image: ${ATOM_IMAGE:-ghcr.io/absmach/atom:latest}
     environment:
       ATOM_APP_DIR: /etc/atom/app
       # The app declares everything Atom's APIs check but files, which

@@ -12,7 +12,7 @@
 .env.local
 .env.*.local
 
-# PKI trust anchor material — generated per-clone by `make pki-material`.
+# PKI trust anchor material — generated per-clone by `make up`.
 # Never commit; every clone must have its own throwaway root + intermediate.
 /certs/
 
@@ -29,8 +29,7 @@
 .DS_Store
 Thumbs.db
 
-# Local planning scratchpad — `make release` refuses to build with untracked
-# files present, and this is not part of the shipped tree
+# Local planning scratchpad, not part of the shipped tree
 /todo.md
 
 # Logs

@@ -65,9 +65,9 @@ jobs:
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # Z3 is compiled in, so the archive runs without a Z3 install.
-      - name: Build the archive
-        working-directory: proton
+      # Z3 is compiled in, so the archive runs without a Z3 install. Beside it,
+      # a .deb and an AppImage of Studio, with proton and proton-server inside.
+      - name: Build the archive and packages
         run: make dist FEATURES=bundled VERSION=${{ steps.version.outputs.version }}
 
       - name: Check the binaries
@@ -90,14 +90,6 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' "${url}api/project")" = 401
           kill "$serve"
           "$dir/install.sh" --uninstall "$RUNNER_TEMP/prefix"
-
-      # Tauri's bundler, from npm: a .deb and an AppImage of Studio, with
-      # proton and proton-server inside.
-      - name: Build the packages
-        working-directory: proton
-        run: |
-          make packages FEATURES=bundled VERSION=${{ steps.version.outputs.version }} \
-            TAURI="pnpm dlx @tauri-apps/cli@2.10.1"
 
       - name: Check the packages
         working-directory: proton
@@ -153,9 +145,10 @@ jobs:
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      # Z3 is compiled in, as on Linux; WebKit is the system's.
-      - name: Build the archive
-        working-directory: proton
+      # Z3 is compiled in, as on Linux; WebKit is the system's. Beside it, a .dmg
+      # of Studio's app, signed for this machine only (no Apple identity), with
+      # proton, proton-server and the plugin inside.
+      - name: Build the archive and packages
         run: make dist FEATURES=bundled VERSION=${{ steps.version.outputs.version }}
 
       - name: Check the binaries
@@ -177,14 +170,6 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' "${url}api/project")" = 401
           kill "$serve"
           "$dir/install.sh" --uninstall "$RUNNER_TEMP/prefix"
-
-      # Studio's app, signed for this machine only (no Apple identity), with
-      # proton, proton-server and the plugin inside, in a .dmg.
-      - name: Build the packages
-        working-directory: proton
-        run: |
-          make packages FEATURES=bundled VERSION=${{ steps.version.outputs.version }} \
-            TAURI="pnpm dlx @tauri-apps/cli@2.10.1"
 
       - name: Check the packages
         working-directory: proton

@@ -29,21 +29,21 @@ documentation site.
 
 ```sh
 git clone --branch v2 https://github.com/absmach/atom.git
-cd atom/proton
+cd atom
 make install
-proton-studio examples/projects
+proton-studio proton/examples/projects
 ```
 
 `make install` builds in release mode and puts `proton` (the CLI),
 `proton-server` (behind `proton serve`) and `proton-studio` (the desktop app)
-in `~/.local/bin`, with Studio's pages built in, the Claude Code plugin in
+in `~/.local/bin`, with Studio's pages built in, the coding agents' plugin in
 `~/.local/share/proton`, Studio's icon and an entry in the desktop's menu
 that opens the project you had open last; it says so if `~/.local/bin` is
-not on your PATH. `make packages` makes a `.deb` and an AppImage of Studio,
-with `proton` and `proton-server` inside, as the releases have them. A
+not on your PATH. `make dist` packs the release archive, and a `.deb` and an
+AppImage of Studio with `proton` and `proton-server` inside, into `proton/dist`. A
 Studio built without `make` reads its pages from
 `apps/studio/dist`, or from the folder `PROTON_STUDIO_DIR` names, and says so
-when they are missing or of another Proton. `proton prove examples/projects` runs
+when they are missing or of another Proton. `proton prove proton/examples/projects` runs
 the same proofs from the command line.
 
 ### Prebuilt, for Linux
@@ -82,7 +82,7 @@ The releases have the same archive for macOS 11 or newer on Apple silicon,
 Desktop), and a `.dmg` of Proton Studio's app with `proton` and
 `proton-server` inside. The app is signed for no Apple identity: the first
 time, open it with **Open** in its menu in Finder. From source, `brew install
-z3 pkgconf` and then `make install`, as above; `make packages` makes the
+z3 pkgconf` and then `make install`, as above; `make dist` makes the
 `.dmg`. CI builds and tests Proton on macOS with each change.
 
 ### Z3
@@ -118,20 +118,19 @@ anything. More in [Agents (MCP)](#agents-mcp).
 
 ### From the clone
 
-To work from the clone instead of installing:
+To work from the clone instead of installing, at the root of the repository:
 
 ```sh
-make run                              # debug build, then open Studio on examples/projects
-make run PROJECT=examples/fleet       # another project
-make test                             # run the tests
-make build                            # optimized build only
-make uninstall                        # remove what make install added
-make dist                             # pack a release archive into dist/
-make clean                            # remove build outputs, caches and temporary files
+make studio                                  # debug build, then open Studio on examples/proton-app
+make studio PROJECT=proton/examples/fleet    # another project
+make test-proton                             # run the tests
+make dist                                    # pack a release archive and packages into proton/dist
+make clean                                   # remove what the builds made
 ```
 
-`make install PREFIX=/usr/local` installs somewhere else, and
-`make install FEATURES=bundled` compiles Z3 in (see [Z3](#z3)).
+`make install PREFIX=/usr/local` installs somewhere else,
+`make install FEATURES=bundled` compiles Z3 in (see [Z3](#z3)), and
+`proton/install.sh --uninstall` removes what it installed.
 
 ## A project
 
@@ -482,7 +481,7 @@ given the MCP server by a command of their own.
 
 Proton Studio is a desktop app on [Tauri](https://tauri.app), made of the same
 React pages as Atom's console: `proton-studio [dir]`, or
-`make run PROJECT=examples/fleet`. `proton serve [dir]` opens the same Studio
+`make studio PROJECT=proton/examples/fleet`. `proton serve [dir]` opens the same Studio
 in a browser on this machine. Either way the pages talk to `proton-server`,
 which reads the project with Proton's own crates and tells every window
 whenever a file in the folder changes, whoever changed it. It listens on
@@ -594,7 +593,7 @@ the logo's violet and coral. The project's name in the header is a menu:
 its own, so an agent or app running in this one goes on. Agents reach
 Proton's MCP server through the `proton` installed beside Studio.
 
-`make install` and `make run` are described in
+`make install` and `make studio` are described in
 [Getting started](#getting-started).
 
 ### Testing Studio
@@ -858,8 +857,8 @@ holds a project.
 
 Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.1`, or
 the one `ATOM_IMAGE` names, which is pulled the first time. To run an Atom you
-changed, build its image (`make proton-image` at the repository's top builds the
-committed files). It sees the project where it is, writes as its owner, has its
+changed, build its image with `make dev` at the repository's root and name it:
+`ATOM_IMAGE=ghcr.io/absmach/atom:latest`. It sees the project where it is, writes as its owner, has its
 own console and is taken away with the run. An Atom older than Proton apps is
 refused, and the run says to pull a newer one.
 
@@ -886,8 +885,8 @@ Atom and its database, on port 8080 (`ATOM_PORT`). Behind HTTPS, name the
 domain in the Caddyfile and set `ATOM_AUTH_COOKIE_SECURE=true`.
 
 Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.1`,
-or `ATOM_IMAGE`. `make proton-image` at the repository's top builds that
-image from the committed files, and `make push-proton-image` publishes it;
+or `ATOM_IMAGE`. `make release` at the repository's root builds that image
+from its release tag and publishes it;
 `ghcr.io/absmach/atom:latest` is the main branch's Atom, older than Proton
 apps. In production Atom starts only when the app declares what Atom needs of it,
 such as who may make a tenant or manage its members, and leaves out the
@@ -994,8 +993,8 @@ entity Project in [Workspace] { ... };
 | `apps/desktop` | Proton Studio, the desktop app (Tauri): a window on `proton-server`, in process |
 | `plugin` | the coding agents' plugin: its skills and the MCP server |
 
-`cargo test` runs the tests of the default crates, `make test` those of the
-app too.
+`cargo test` runs the tests of the default crates, `make test-proton` those of
+the app too.
 
 ## Licence
 

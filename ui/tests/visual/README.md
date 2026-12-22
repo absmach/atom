@@ -13,7 +13,7 @@ Opens a real browser and steps through the full PKI flow end-to-end so a human c
 
 ## Prerequisites
 
-- `make up` has the compose stack live (Postgres, Atom with its console on `:8080`). The trust anchor (`ATOM_PKI_ROOT_CERT_PATH` + `ATOM_PKI_PLATFORM_INTERMEDIATE_{CERT,KEY}_PATH`) is bootstrapped by `make pki-material`, which `make up` runs automatically.
+- `make up` has the compose stack live (Postgres, Atom with its console on `:8080`). The trust anchor (`ATOM_PKI_ROOT_CERT_PATH` + `ATOM_PKI_PLATFORM_INTERMEDIATE_{CERT,KEY}_PATH`) is made by `scripts/pki-material.sh`, which `make up` runs.
 - `openssl` on `PATH` (for the device CSR the walkthrough issues in step 6).
 - Node 20+ and `pnpm` (via `corepack enable`).
 - Playwright Chromium browser installed.
@@ -51,5 +51,5 @@ Env vars the spec / config respect:
 
 ## Notes
 
-- Root + platform intermediate are **config-only**. The walkthrough only verifies they exist as active rows and fails clearly if they don't — bootstrap them via `make pki-material` (or set the three `ATOM_PKI_*_PATH` env vars manually and restart atom).
+- Root + platform intermediate are **config-only**. The walkthrough only verifies they exist as active rows and fails clearly if they don't — bootstrap them with `make up` (or set the three `ATOM_PKI_*_PATH` env vars manually and restart atom).
 - The walkthrough is a "leaves visible residue" test — tenants, entities, and issued certs stay in the DB. Fine for demos, not for repeated CI.

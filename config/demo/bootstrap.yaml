@@ -15,20 +15,13 @@
 #   psql $DATABASE_URL -c \
 #     "SELECT name, managed_by FROM entities WHERE managed_by='config'"
 #
-# Recovering from "bootstrap capability execute has persisted applicability
-# not declared in config: api_endpoint:<any>": that error means your database
-# already has the `execute`/`api_endpoint` row seeded by migration 001, from
-# before this file declared it. No manual DB change is needed and nothing is
-# lost — pull this updated file (which now declares that applicability) and
-# restart; bootstrap only claims and stamps the pre-existing row, it never
-# deletes it.
+# Who may do what is the app's Cedar rules, not data here.
 
 # --- Tenants -------------------------------------------------------------
 tenants:
   - id: 11111111-1111-1111-1111-111111111111
     name: demo-factory
     alias: demo-factory
-    tags: [demo, bootstrap]
 
 # --- Entities + credentials ---------------------------------------------
 entities:
@@ -65,105 +58,3 @@ entities:
         name: ingest
         description: Sample bootstrap-provisioned service token
         token: "atom_00112233445566778899aabbccddeeff_0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-
-# --- Resources ----------------------------------------------------------
-resources:
-  - id: 44444444-4444-4444-4444-444444444444
-    kind: channel
-    name: telemetry
-    alias: telemetry
-    tenant_id: 11111111-1111-1111-1111-111111111111
-    owner_id: 22222222-2222-2222-2222-222222222222
-
-# --- Principal groups + members ----------------------------------------
-groups:
-  - id: 55555555-5555-5555-5555-555555555555
-    name: floor-devices
-    tenant_id: 11111111-1111-1111-1111-111111111111
-    description: Production floor devices
-    members:
-      - 22222222-2222-2222-2222-222222222222
-
-# --- Object groups + members -------------------------------------------
-object_groups:
-  - id: 66666666-6666-6666-6666-666666666666
-    name: production-channels
-    tenant_id: 11111111-1111-1111-1111-111111111111
-    resources:
-      - 44444444-4444-4444-4444-444444444444
-
-# --- Capabilities (product-specific vocabulary) ------------------------
-# `publish`/`subscribe` are seeded actions from migration 001; the
-# applicability below claims them for `resource:channel` and stamps
-# managed_by='config'.
-capabilities:
-  - name: publish
-    description: Publish messages to a channel
-    applicability:
-      - object_kind: resource
-        object_type: resource:channel
-  - name: subscribe
-    description: Subscribe to channel messages
-    applicability:
-      - object_kind: resource
-        object_type: resource:channel
-  - name: execute
-    description: Execute a command or action
-    applicability:
-      - object_kind: resource
-        object_type: resource:rule
-      # Matches the applicability the launch migration already persists for
-      # `execute`/`api_endpoint` (see migrations/001_initial.sql); omitting
-      # it here makes bootstrap reject the pre-existing row as undeclared.
-      - object_kind: api_endpoint
-
-# --- Assignment guardrails ---------------------------------------------
-action_assignment_rules:
-  - entity_kind: device
-    action_name: publish
-    object_kind: resource
-    object_type: resource:channel
-    decision: allow
-  - entity_kind: device
-    action_name: subscribe
-    object_kind: resource
-    object_type: resource:channel
-    decision: allow
-
-# --- Permission blocks -------------------------------------------------
-permission_blocks:
-  - id: 77777777-7777-7777-7777-777777777777
-    scope:
-      mode: object_type
-      tenant_id: 11111111-1111-1111-1111-111111111111
-      object_kind: resource
-      object_type: resource:channel
-    actions: [publish, subscribe]
-    effect: allow
-
-# --- Roles + linked blocks ---------------------------------------------
-roles:
-  - id: 88888888-8888-8888-8888-888888888888
-    name: channel-publisher
-    tenant_id: 11111111-1111-1111-1111-111111111111
-    description: Can publish/subscribe on demo-factory channels
-    permission_blocks:
-      - 77777777-7777-7777-7777-777777777777
-
-# --- Role assignments --------------------------------------------------
-role_assignments:
-  - id: 99999999-9999-9999-9999-999999999999
-    tenant_id: 11111111-1111-1111-1111-111111111111
-    subject:
-      kind: entity
-      id: 22222222-2222-2222-2222-222222222222
-    role_id: 88888888-8888-8888-8888-888888888888
-
-# --- Direct policies ---------------------------------------------------
-direct_policies:
-  - id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa
-    tenant_id: 11111111-1111-1111-1111-111111111111
-    subject:
-      kind: entity
-      id: 33333333-3333-3333-3333-333333333333
-    permission_block_id: 77777777-7777-7777-7777-777777777777

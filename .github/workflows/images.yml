@@ -26,22 +26,11 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install pinned Rust toolchain
-        if: github.ref_type == 'tag'
-        uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
-
-      - name: Install Buf
-        if: github.ref_type == 'tag'
-        uses: bufbuild/buf-action@8c6a16e16f12ba20b6470afa9c2ba9b5ba8c97c3 # v1.5.0
-        with:
-          version: "1.50.1"
-          setup_only: true
-
-      - name: Apply local release guard
+      - name: Check the tag
         if: github.ref_type == 'tag'
         env:
           RELEASE_TAG: ${{ github.ref_name }}
-        run: make release-check RELEASE_TAG="$RELEASE_TAG"
+        run: scripts/check-release-tag.sh "$RELEASE_TAG"
 
   # Publishing is gated on the same suites that guard a pull request, so a tag
   # pushed straight to the repository cannot ship an untested image.
@@ -79,8 +68,8 @@ jobs:
           # embeds locally.
           fetch-depth: 0
 
-      # Same identity `make latest` / `make release` derive, so an image built
-      # here and one built on a workstation report the same version string.
+      # The version `make latest` derives, so an image of main built here and
+      # one built on a workstation report the same string.
       - name: Resolve build version
         id: build_version
         run: |

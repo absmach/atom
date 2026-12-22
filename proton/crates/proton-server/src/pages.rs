@@ -49,7 +49,7 @@ pub fn version_of(index: &str) -> Option<&str> {
 pub fn check(dir: &Path) -> Result<(), String> {
     let Ok(index) = std::fs::read_to_string(dir.join("index.html")) else {
         return Err(format!(
-            "There are no Studio pages in {}. Build them with `make pages` in proton/, \
+            "There are no Studio pages in {}. Build them with `pnpm --filter proton-studio-web build`, \
              or name their folder in PROTON_STUDIO_DIR.",
             dir.display()
         ));
@@ -58,7 +58,7 @@ pub fn check(dir: &Path) -> Result<(), String> {
         Some(v) if v == VERSION => Ok(()),
         theirs => Err(format!(
             "Studio's pages in {} are of Proton {}, and this is Proton {VERSION}. \
-             Install Proton again, or build the pages with `make pages` in proton/.",
+             Install Proton again, or build the pages with `pnpm --filter proton-studio-web build`.",
             dir.display(),
             theirs.unwrap_or("of no known version")
         )),

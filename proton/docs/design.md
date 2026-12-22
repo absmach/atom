@@ -821,7 +821,7 @@ in that form.
 **Desktop app.** Studio is React pages, `apps/studio`, in a Tauri window,
 `apps/desktop`; `proton-server` reads the project with Proton's crates in process and reloads
 when any file in the folder changes. `make install` puts `proton` and
-`proton-studio` in `~/.local/bin` and the Claude Code plugin in
+`proton-studio` in `~/.local/bin` and the coding agents' plugin in
 `~/.local/share/proton/plugin`. Panels (Source, the model graph, the
 current view, the agent) resize and swap from the lines between them; the
 outer ones fold from the window's corners. The graph edits the model:

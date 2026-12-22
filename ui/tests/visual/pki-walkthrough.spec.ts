@@ -22,7 +22,7 @@
  *     its console, Postgres up).
  *   - Root + platform intermediate already bootstrapped via
  *     ATOM_PKI_ROOT_CERT_PATH / ATOM_PKI_PLATFORM_INTERMEDIATE_{CERT,KEY}_PATH.
- *     `make up` runs `make pki-material` which sets these up automatically.
+ *     `make up` sets these up automatically.
  *   - `openssl` on PATH (used to build a device CSR).
  *   - Env vars — ATOM_ADMIN_IDENTIFIER, ATOM_ADMIN_SECRET (defaults below
  *     match a plain `.env.example` bring-up).
@@ -303,7 +303,7 @@ async function seedPki(_token: string) {
   );
   if (!root) {
     throw new Error(
-      "No active root authority. Bootstrap via ATOM_PKI_ROOT_CERT_PATH and restart Atom, or run `make pki-material` which handles this for you.",
+      "No active root authority. Bootstrap via ATOM_PKI_ROOT_CERT_PATH and restart Atom, or run `make up`, which handles this for you.",
     );
   }
   const rootId = root.id;
@@ -312,7 +312,7 @@ async function seedPki(_token: string) {
   );
   if (!platformIntermediate) {
     throw new Error(
-      "No active platform intermediate. Bootstrap via ATOM_PKI_PLATFORM_INTERMEDIATE_{CERT,KEY}_PATH and restart Atom, or run `make pki-material`.",
+      "No active platform intermediate. Bootstrap via ATOM_PKI_PLATFORM_INTERMEDIATE_{CERT,KEY}_PATH and restart Atom, or run `make up`.",
     );
   }
 

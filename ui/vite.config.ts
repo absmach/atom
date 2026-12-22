@@ -5,7 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
-/** Where the development server finds Atom: `make dev`'s, unless set. */
+/** Where the development server finds Atom: `make up`'s, unless set. */
 const atom = process.env.ATOM_URL ?? "http://127.0.0.1:8080";
 
 export default defineConfig({
