@@ -5,7 +5,7 @@ use crate::agents::{Ask, Reader};
 use crate::event::{Event, Outcome};
 use crate::launch::{self, Begin, Tools};
 use crate::process::{self, Group};
-use crate::snapshot::Snapshot;
+use crate::snapshot::{Hashes, Snapshot};
 use crate::store::{self, Status, Store, Turn};
 use anyhow::{anyhow, bail, Result};
 use std::io::{BufRead as _, BufReader, Read};
@@ -94,19 +94,23 @@ pub fn run(
     }
     // Fails here when the agent is not installed, before anything is kept.
     launch::command(request.agent, store.dir(), tools, Begin::New(None)).map_err(|e| anyhow!(e))?;
-    let (turn, files) = store.begin(Turn {
-        id: 0,
-        agent: request.agent.into(),
-        model: request.model.map(Into::into),
-        prompt: request.asked.unwrap_or(request.prompt).into(),
-        conversation: before.and_then(|b| b.conversation),
-        after: request.after,
-        status: Status::Running,
-        began: store::now(),
-        ended: None,
-        held: Vec::new(),
-        accepted: false,
-    })?;
+    let mut hashes = Hashes::default();
+    let (turn, files) = store.begin(
+        Turn {
+            id: 0,
+            agent: request.agent.into(),
+            model: request.model.map(Into::into),
+            prompt: request.asked.unwrap_or(request.prompt).into(),
+            conversation: before.and_then(|b| b.conversation),
+            after: request.after,
+            status: Status::Running,
+            began: store::now(),
+            ended: None,
+            held: Vec::new(),
+            accepted: false,
+        },
+        &mut hashes,
+    )?;
     let mut log = store.log(turn.id)?;
     let mut running = Running {
         store,
@@ -116,6 +120,7 @@ pub fn run(
         deadline: Instant::now() + request.within,
         turn,
         checked: None,
+        hashes,
         say: &mut |e| {
             // A full disk must not end the turn, which can still be undone.
             let _ = store::note(&mut log, e);
@@ -138,7 +143,7 @@ pub fn run(
             Outcome::Failed
         });
     // Again, for a turn that was stopped midway.
-    let after = Snapshot::take(store.dir(), None)?;
+    let after = running.files()?;
     running.changed(&files, &after, &mut told);
     // However it ended, what it left is checked: what a person has to agree
     // to is held, even when the agent failed, was stopped or ran out of time.
@@ -169,6 +174,9 @@ struct Running<'a> {
     turn: Turn,
     /// The files as the checks last saw them.
     checked: Option<Snapshot>,
+    /// Of the files read before, so that each round reads only those that
+    /// changed.
+    hashes: Hashes,
     say: &'a mut dyn FnMut(&Event),
 }
 
@@ -179,6 +187,11 @@ impl Running<'_> {
             *about = about.replace(&format!("{}/", self.store.dir().display()), "");
         }
         (self.say)(&e);
+    }
+
+    /// The files as they are now.
+    fn files(&mut self) -> Result<Snapshot> {
+        Snapshot::take_known(self.store.dir(), None, &mut self.hashes)
     }
 
     /// Why it has to end now, when it does.
@@ -192,7 +205,7 @@ impl Running<'_> {
     /// Check the files as they are: what fails that did not before.
     fn check(&mut self, checks: &dyn Checks, old: &[String]) -> Vec<String> {
         self.tell(Event::Checking);
-        let files = Snapshot::take(self.store.dir(), None).ok();
+        let files = self.files().ok();
         let Checked { problems, held } = checks.check();
         let (before, problems): (Vec<_>, Vec<_>) =
             problems.into_iter().partition(|p| old.contains(p));
@@ -218,7 +231,7 @@ impl Running<'_> {
             if let Some(outcome) = self.ask(&prompt)? {
                 return Ok(outcome);
             }
-            let now = Snapshot::take(self.store.dir(), None)?;
+            let now = self.files()?;
             // Should whoever runs this die, what the last round left is known.
             let _ = self.store.seen(self.turn.id, &now);
             self.changed(files, &now, told);

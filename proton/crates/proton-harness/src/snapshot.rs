@@ -9,8 +9,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// What is not the project's own: what tools make from it, download or keep.
-/// A change in one of these is neither seen nor undone.
-const LEFT_OUT: [&str; 9] = [
+/// A change in one of these is neither seen nor undone. `build` is not one:
+/// in some projects it is the source of the build.
+const LEFT_OUT: [&str; 13] = [
     ".git",
     ".proton",
     "node_modules",
@@ -20,7 +21,20 @@ const LEFT_OUT: [&str; 9] = [
     ".next",
     ".cache",
     ".agents",
+    "dist",
+    "coverage",
+    ".vite",
+    ".turbo",
 ];
+
+/// How recently a file may have changed and still have its hash taken again:
+/// a time that close to now may hide a second change of the same size.
+const RECENT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The hashes of files read before, by path, with the size and time of
+/// change they had then: a file that kept both is not read again.
+#[derive(Default)]
+pub struct Hashes(BTreeMap<String, (u64, std::time::SystemTime, String)>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -40,8 +54,22 @@ pub struct Snapshot(pub BTreeMap<String, File>);
 impl Snapshot {
     /// The files in `dir`; with `keep`, a folder that gets what is in them.
     pub fn take(dir: &Path, keep: Option<&Path>) -> Result<Self> {
+        Self::take_known(dir, keep, &mut Hashes::default())
+    }
+
+    /// [`Snapshot::take`], reading again only the files that changed since
+    /// `hashes` had them, and keeping their hashes there for the next.
+    pub fn take_known(dir: &Path, keep: Option<&Path>, hashes: &mut Hashes) -> Result<Self> {
         let mut all = BTreeMap::new();
-        read(dir, dir, keep, &mut all)?;
+        let mut seen = Hashes::default();
+        let reading = Reading {
+            root: dir,
+            keep,
+            known: hashes,
+            now: std::time::SystemTime::now(),
+        };
+        read(&reading, dir, &mut all, &mut seen)?;
+        *hashes = seen;
         Ok(Self(all))
     }
 
@@ -99,12 +127,34 @@ impl Snapshot {
     }
 }
 
+/// What a snapshot is taken of, and with.
+struct Reading<'a> {
+    root: &'a Path,
+    keep: Option<&'a Path>,
+    known: &'a Hashes,
+    now: std::time::SystemTime,
+}
+
+impl Reading<'_> {
+    /// The hash of the file at `path`, as known, if it kept its size and
+    /// time of change, these are not too recent, and what it holds is kept
+    /// where it has to be.
+    fn known(&self, path: &str, meta: &fs::Metadata) -> Option<String> {
+        let (len, changed, sha) = self.known.0.get(path)?;
+        let at = meta.modified().ok()?;
+        let old = self.now.duration_since(at).is_ok_and(|d| d >= RECENT);
+        let kept = self.keep.is_none_or(|k| k.join(sha).exists());
+        (*len == meta.len() && *changed == at && old && kept).then(|| sha.clone())
+    }
+}
+
 fn read(
-    root: &Path,
+    reading: &Reading,
     at: &Path,
-    keep: Option<&Path>,
     all: &mut BTreeMap<String, File>,
+    seen: &mut Hashes,
 ) -> Result<()> {
+    let (root, keep) = (reading.root, reading.keep);
     let entries = fs::read_dir(at).with_context(|| format!("reading {}", at.display()))?;
     for entry in entries {
         let entry = entry?;
@@ -112,30 +162,42 @@ fn read(
         let name = entry.file_name();
         if kind.is_dir() {
             if !LEFT_OUT.iter().any(|l| name == *l) {
-                read(root, &path, keep, all)?;
+                read(reading, &path, all, seen)?;
             }
             continue;
         }
         let parts = path.strip_prefix(root)?.components();
         let parts: Vec<_> = parts.map(|c| c.as_os_str().to_string_lossy()).collect();
+        let name = parts.join("/");
         let file = if kind.is_symlink() {
             File::Link(fs::read_link(&path)?)
         } else if kind.is_file() {
-            let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-            let sha = Sha256::digest(&bytes);
-            let sha: String = sha.iter().map(|b| format!("{b:02x}")).collect();
-            if let Some(keep) = keep {
-                store(&keep.join(&sha), &bytes)?;
+            let meta = entry.metadata()?;
+            let sha = match reading.known(&name, &meta) {
+                Some(sha) => sha,
+                None => {
+                    let read = || format!("reading {}", path.display());
+                    let bytes = fs::read(&path).with_context(read)?;
+                    let sha = Sha256::digest(&bytes);
+                    let sha: String = sha.iter().map(|b| format!("{b:02x}")).collect();
+                    if let Some(keep) = keep {
+                        store(&keep.join(&sha), &bytes)?;
+                    }
+                    sha
+                }
+            };
+            if let Ok(at) = meta.modified() {
+                seen.0.insert(name.clone(), (meta.len(), at, sha.clone()));
             }
             File::Text {
                 sha,
-                mode: mode(&entry.metadata()?),
+                mode: mode(&meta),
             }
         } else {
             // A socket or a pipe.
             continue;
         };
-        all.insert(parts.join("/"), file);
+        all.insert(name, file);
     }
     Ok(())
 }
@@ -183,6 +245,141 @@ fn link(target: &Path, at: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("proton-hashes-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Set when a file changed, as if long ago.
+    fn age(path: &Path, secs: u64) {
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(secs);
+        fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(at)
+            .unwrap();
+    }
+
+    fn sha(s: &Snapshot, path: &str) -> String {
+        match &s.0[path] {
+            File::Text { sha, .. } => sha.clone(),
+            File::Link(_) => panic!("a file"),
+        }
+    }
+
+    #[test]
+    fn a_file_that_kept_its_size_and_time_is_not_read_again() {
+        let dir = folder("kept");
+        fs::write(dir.join("a.txt"), "one").unwrap();
+        age(&dir.join("a.txt"), 60);
+        let mut hashes = Hashes::default();
+        let first = Snapshot::take_known(&dir, None, &mut hashes).unwrap();
+        // The same size and time, other bytes: not read, so the hash stays.
+        let when = fs::metadata(dir.join("a.txt")).unwrap().modified().unwrap();
+        fs::write(dir.join("a.txt"), "two").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(dir.join("a.txt"))
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        let again = Snapshot::take_known(&dir, None, &mut hashes).unwrap();
+        assert_eq!(sha(&again, "a.txt"), sha(&first, "a.txt"));
+        // Another time of change, with the same size: read again.
+        age(&dir.join("a.txt"), 30);
+        let changed = Snapshot::take_known(&dir, None, &mut hashes).unwrap();
+        assert_ne!(sha(&changed, "a.txt"), sha(&first, "a.txt"));
+        assert_eq!(changed, Snapshot::take(&dir, None).unwrap());
+        // Gone and back: nothing is known of it.
+        fs::remove_file(dir.join("a.txt")).unwrap();
+        assert!(Snapshot::take_known(&dir, None, &mut hashes)
+            .unwrap()
+            .0
+            .is_empty());
+        assert!(hashes.0.is_empty());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_changed_just_now_is_read_again_whatever_its_time() {
+        let dir = folder("recent");
+        fs::write(dir.join("a.txt"), "one").unwrap();
+        let mut hashes = Hashes::default();
+        let first = Snapshot::take_known(&dir, None, &mut hashes).unwrap();
+        let when = fs::metadata(dir.join("a.txt")).unwrap().modified().unwrap();
+        fs::write(dir.join("a.txt"), "two").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(dir.join("a.txt"))
+            .unwrap()
+            .set_modified(when)
+            .unwrap();
+        let again = Snapshot::take_known(&dir, None, &mut hashes).unwrap();
+        assert_ne!(
+            sha(&again, "a.txt"),
+            sha(&first, "a.txt"),
+            "two writes in one moment"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_hash_is_taken_again_where_its_bytes_are_not_kept() {
+        let dir = folder("keep");
+        let keep = folder("keep-to");
+        fs::write(dir.join("a.txt"), "one").unwrap();
+        age(&dir.join("a.txt"), 60);
+        let mut hashes = Hashes::default();
+        let seen = Snapshot::take_known(&dir, None, &mut hashes).unwrap();
+        let kept = Snapshot::take_known(&dir, Some(&keep), &mut hashes).unwrap();
+        assert_eq!(seen, kept);
+        assert_eq!(
+            fs::read_to_string(keep.join(sha(&kept, "a.txt"))).unwrap(),
+            "one"
+        );
+        fs::remove_dir_all(&dir).unwrap();
+        fs::remove_dir_all(&keep).unwrap();
+    }
+
+    /// A round's snapshot of 2,000 files of 20 KB, read whole and as known.
+    #[test]
+    #[ignore = "a measure, not a check"]
+    fn bench_a_round() {
+        let dir = folder("bench");
+        for i in 0..2000 {
+            let at = dir.join(format!("src/{}/f{i}.ts", i % 40));
+            fs::create_dir_all(at.parent().unwrap()).unwrap();
+            fs::write(&at, vec![b'x'; 20_000]).unwrap();
+            age(&at, 60);
+        }
+        let t = std::time::Instant::now();
+        let whole = Snapshot::take(&dir, None).unwrap();
+        let read = t.elapsed();
+        let mut hashes = Hashes::default();
+        Snapshot::take_known(&dir, None, &mut hashes).unwrap();
+        let t = std::time::Instant::now();
+        let known = Snapshot::take_known(&dir, None, &mut hashes).unwrap();
+        let again = t.elapsed();
+        assert_eq!(whole, known);
+        eprintln!("BENCH a round of 2,000 files: read whole {read:?}, as known {again:?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_builds_make_is_left_out() {
+        let dir = folder("built");
+        for d in ["dist", "ui/dist", "coverage", "ui/.vite", "build"] {
+            fs::create_dir_all(dir.join(d)).unwrap();
+            fs::write(dir.join(d).join("x.js"), "x").unwrap();
+        }
+        let all = Snapshot::take(&dir, None).unwrap();
+        assert_eq!(all.0.keys().collect::<Vec<_>>(), ["build/x.js"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn every_file_is_put_back() {

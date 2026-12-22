@@ -2,7 +2,7 @@
 //! what was said, and the files before and after.
 
 use crate::event::{Change, Event, Outcome};
-use crate::snapshot::Snapshot;
+use crate::snapshot::{Hashes, Snapshot};
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -189,10 +189,10 @@ impl Store {
     }
 
     /// Begin a turn: number it, and keep the files as they are.
-    pub(crate) fn begin(&self, mut turn: Turn) -> Result<(Turn, Snapshot)> {
+    pub(crate) fn begin(&self, mut turn: Turn, hashes: &mut Hashes) -> Result<(Turn, Snapshot)> {
         turn.id = self.turns().first().map_or(1, |t| t.id + 1);
         fs::create_dir_all(self.at(turn.id))?;
-        let before = Snapshot::take(&self.dir, Some(&self.kept()))?;
+        let before = Snapshot::take_known(&self.dir, Some(&self.kept()), hashes)?;
         self.write(turn.id, "before.json", &before)?;
         self.save(&turn)?;
         Ok((turn, before))
