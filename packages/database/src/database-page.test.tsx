@@ -108,6 +108,13 @@ describe("DatabasePage", () => {
     expect(screen.getByRole("link", { name: /audit_logs/ })).toBeTruthy();
   });
 
+  it("says how many rows the whole table has, and not for a query of its own", async () => {
+    show();
+    expect(await screen.findByText("Rows 1–1 of 1")).toBeTruthy();
+    await run('SELECT * FROM "shop" WHERE "name" = \'Acme\'');
+    expect(await screen.findByText("Rows 1–1")).toBeTruthy();
+  });
+
   it("asks before it changes anything", async () => {
     show();
     await screen.findByText("Acme");

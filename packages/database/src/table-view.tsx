@@ -126,6 +126,16 @@ export function TableView({
   const answer = wrote ? write.data : query.data;
   const error = wrote ? write.error : query.error;
   const page = answer && "rows" in answer ? answer : undefined;
+  // The whole table, only sorted, as the console sees it: its count is the
+  // page's total.
+  const whole =
+    !seen &&
+    ran.sql ===
+      selectSql(
+        table,
+        { sort: view.sort?.column ? view.sort : undefined },
+        dialect,
+      );
   const asks =
     !query.isPlaceholderData &&
     query.data !== undefined &&
@@ -284,6 +294,7 @@ export function TableView({
               <span>
                 Rows {(ran.offset + 1).toLocaleString("en")}–
                 {(ran.offset + page.rows.length).toLocaleString("en")}
+                {whole && table.rows !== null ? ` of ${rowCount(table)}` : null}
               </span>
               {wrote ? null : (
                 <span className="ml-auto flex gap-1">
