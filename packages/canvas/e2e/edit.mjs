@@ -483,9 +483,50 @@ await on("plain", [
       const [x, y] = await t.at("li:nth-child(2)", 1, 0);
       assert(Math.abs(pin.x + pin.width / 2 - x) < 2, `${pin.x} by ${x}`);
       assert(Math.abs(pin.y + pin.height / 2 - y) < 2, `${pin.y} by ${y}`);
+      // Its click is its own: what is picked stays.
+      await t.page.evaluate(() => {
+        globalThis.board.addEventListener(
+          "pin",
+          (e) => {
+            globalThis.opened = e.detail.key;
+          },
+          { once: true },
+        );
+      });
+      await t.page.getByLabel("Note 1").click();
+      assert.equal(await t.page.evaluate(() => globalThis.opened), "1");
+      assert.equal((await t.state()).element.ref, element.ref);
       await t.page.evaluate(() => {
         globalThis.board.pins = [];
       });
+    },
+  ],
+  [
+    "titles are the size to read at any zoom, over their screens",
+    async (t) => {
+      for (const zoom of [0.3, 1, 2]) {
+        await t.zoom(zoom);
+        const seen = await t.page.evaluate(() => {
+          const root = globalThis.board.shadowRoot;
+          const head = root.querySelector(".head");
+          const box = head.getBoundingClientRect();
+          const screen = root.querySelector(".screen").getBoundingClientRect();
+          return {
+            font: getComputedStyle(head).fontSize,
+            // Drawn as large as it is shown, and not stretched.
+            stretched: box.height / head.offsetHeight,
+            left: box.left - screen.left,
+            under: screen.top - box.bottom,
+            wide: box.width / screen.width,
+          };
+        });
+        assert.equal(seen.font, "13px");
+        for (const [k, v] of Object.entries({ stretched: 1, wide: 1 }))
+          assert(Math.abs(seen[k] - v) < 0.02, `${k} at ${zoom}: ${seen[k]}`);
+        for (const k of ["left", "under"])
+          assert(Math.abs(seen[k]) < 1, `${k} at ${zoom}: ${seen[k]}`);
+      }
+      await t.zoom(1);
     },
   ],
   [

@@ -165,7 +165,7 @@ describe("the board", () => {
 
 it("says beside a screen's title what is wrong with it, until it is not", () => {
   const b = board(2);
-  const head = () => b.shadowRoot?.querySelector('[data-key="s0"] .head');
+  const head = () => b.shadowRoot?.querySelector('.head[data-key="s0"]');
   const [first, ...rest] = b.tiles;
   b.tiles = [{ ...first, alert: "2 problems" }, ...rest];
   expect(head()?.querySelector(".alert")?.textContent).toBe("2 problems");

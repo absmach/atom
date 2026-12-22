@@ -51,8 +51,13 @@ const STYLE = `
 :host(:focus-visible) { outline: 2px solid var(--canvas-accent, #6d5dfc); outline-offset: -2px; }
 .board { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 .tile { position: absolute; }
-.head { position: absolute; left: 0; right: 0; bottom: 100%; height: ${HEAD}px; display: flex; align-items: flex-end; gap: 8px; padding-bottom: 8px; transform-origin: 0 100%; transform: scale(var(--head, 1)); font-size: 20px; white-space: nowrap; overflow: hidden; cursor: pointer; }
-.head small { color: var(--canvas-muted, #6b6b66); }
+/* Titles and pins, over the board and not on it: they stay the size to read,
+   and WebKitGTK would draw them small and stretch them. A zoom under way
+   scales them all; once it ends --z is the board's own. */
+.over { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; pointer-events: none; }
+.over > * { position: absolute; left: calc(var(--x) * var(--z) * 1px); top: calc(var(--y) * var(--z) * 1px); pointer-events: auto; cursor: pointer; }
+.head { width: calc(var(--w) * var(--z) * 1px); translate: 0 -100%; display: flex; align-items: baseline; gap: 8px; padding: 4px 0 6px; font-size: min(13px, calc(80px * var(--z))); font-weight: 500; line-height: 1.4; white-space: nowrap; overflow: hidden; }
+.head small { font-size: inherit; font-weight: 400; color: var(--canvas-muted, #6b6b66); }
 .head .alert { color: var(--canvas-alert, #c22f2f); }
 /* An edge, not a blurred shadow: WebKitGTK draws a hundred of those again
    on every frame of a pan, a slow frame in twenty. */
@@ -71,10 +76,15 @@ iframe { position: absolute; z-index: 1; inset: 0; will-change: transform; width
 .shield { position: absolute; inset: 0; display: none; cursor: grab; z-index: 3; }
 :host([data-panning]) .shield { display: block; }
 :host([data-panning]) .shield:active { cursor: grabbing; }
-.pins { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
-.pin { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50% 50% 50% 4px; background: var(--canvas-accent, #6d5dfc); color: #fff; display: grid; place-items: center; font-weight: 600; font-size: 12px; pointer-events: auto; cursor: pointer; transform-origin: 13px 13px; scale: var(--pin, 1); box-shadow: 0 1px 4px #0004; }
+.pin { width: 26px; height: 26px; margin: -13px 0 0 -13px; padding: 0; border: 0; border-radius: 50% 50% 50% 4px; background: var(--canvas-accent, #6d5dfc); color: #fff; display: grid; place-items: center; font: 600 12px/1 system-ui, sans-serif; scale: min(1, calc(6 * var(--z))); box-shadow: 0 1px 4px #0004; }
 .pin[data-done] { background: var(--canvas-muted, #6b6b66); }
 `;
+
+/** Put a title or a pin at a place of the board. */
+const put = (el: HTMLElement, x: number, y: number) => {
+  el.style.setProperty("--x", String(x));
+  el.style.setProperty("--y", String(y));
+};
 
 export class AtomCanvas extends HTMLElement {
   /** What the page's half answers to. */
@@ -96,6 +106,8 @@ export class AtomCanvas extends HTMLElement {
   #view = { x: 0, y: 0, zoom: 0.25 };
   #frame = 0;
   #board: HTMLDivElement;
+  #over: HTMLDivElement;
+  #heads = new Map<string, HTMLElement>();
   #smooth: Smooth = { frames: 0, slow: 0, worst: 0 };
   #last = 0;
   #moving = 0;
@@ -104,6 +116,8 @@ export class AtomCanvas extends HTMLElement {
   #settle = 0;
   #zoomed = 0;
   #told = 0;
+  /** The zoom that titles and pins are drawn for. */
+  #drawn = 0;
   #size = { width: 0, height: 0 };
   #fitted = false;
   /** Where a press on a screen that was not live yet goes once it is. */
@@ -117,9 +131,11 @@ export class AtomCanvas extends HTMLElement {
     style.textContent = STYLE;
     this.#board = document.createElement("div");
     this.#board.className = "board";
+    this.#over = document.createElement("div");
+    this.#over.className = "over";
     const shield = document.createElement("div");
     shield.className = "shield";
-    root.append(style, this.#board, shield);
+    root.append(style, this.#board, this.#over, shield);
     this.#listen();
   }
 
@@ -160,6 +176,8 @@ export class AtomCanvas extends HTMLElement {
       if (!tiles.some((t) => t.key === key)) {
         node.remove();
         this.#nodes.delete(key);
+        this.#heads.get(key)?.remove();
+        this.#heads.delete(key);
         this.#drop(key);
       }
     }
@@ -384,9 +402,14 @@ export class AtomCanvas extends HTMLElement {
       node.dataset.key = t.key;
       node.dataset.mode = this.#mode;
       node.setAttribute("aria-selected", "false");
-      node.innerHTML = `<div class="head"></div><div class="screen"><div class="pins"></div><div class="cover"></div></div>`;
+      node.innerHTML = `<div class="screen"><div class="cover"></div></div>`;
       this.#board.append(node);
       this.#nodes.set(t.key, node);
+      const head = document.createElement("div");
+      head.className = "head";
+      head.dataset.key = t.key;
+      this.#over.append(head);
+      this.#heads.set(t.key, head);
     }
     const [w, h] = this.size;
     const at = this.#at.get(t.key) ?? { x: 0, y: 0 };
@@ -396,7 +419,9 @@ export class AtomCanvas extends HTMLElement {
       width: `${w}px`,
       height: `${h}px`,
     });
-    const head = node.querySelector(".head") as HTMLElement;
+    const head = this.#heads.get(t.key) as HTMLElement;
+    put(head, at.x, at.y);
+    head.style.setProperty("--w", String(w));
     head.textContent = t.title;
     if (!t.src && t.why) {
       const small = document.createElement("small");
@@ -474,13 +499,11 @@ export class AtomCanvas extends HTMLElement {
       }
       this.#emit("view", { x, y, zoom });
       // One property, which titles and pins read: no style per screen.
-      if (!this.hasAttribute("data-zooming")) {
-        this.#board.style.setProperty(
-          "--head",
-          String(Math.min(4, 0.6 / zoom)),
-        );
-        this.#board.style.setProperty("--pin", String(Math.min(6, 1 / zoom)));
+      if (!this.hasAttribute("data-zooming") && zoom !== this.#drawn) {
+        this.#drawn = zoom;
+        this.#over.style.setProperty("--z", String(zoom));
       }
+      this.#over.style.transform = `translate(${x}px, ${y}px) scale(${zoom / this.#drawn})`;
       this.#choose(now);
     });
   }
@@ -665,42 +688,39 @@ export class AtomCanvas extends HTMLElement {
   };
 
   #placePins(rects: Record<string, Rect | null>) {
-    for (const node of this.#nodes.values()) {
-      const layer = node.querySelector(".pins") as HTMLElement;
-      const mine = node.dataset.key === this.#selected;
-      layer.replaceChildren(
-        ...(mine ? this.#pins : [])
-          .filter((p) => p.tile === node.dataset.key && rects[p.key])
-          .map((p) => {
-            const r = rects[p.key] as Rect;
-            const pin = document.createElement("button");
-            pin.className = "pin";
-            pin.textContent = p.label;
-            pin.setAttribute("aria-label", `Note ${p.label}`);
-            if (p.done) pin.dataset.done = "";
-            pin.style.left = `${r.x + r.width}px`;
-            pin.style.top = `${r.y}px`;
-
-            pin.addEventListener("click", () =>
-              this.#emit("pin", { key: p.key }),
-            );
-            return pin;
-          }),
-      );
+    for (const pin of this.#over.querySelectorAll(".pin")) pin.remove();
+    const at = this.#at.get(this.#selected ?? "");
+    if (!at) return;
+    const [w, h] = this.size;
+    for (const p of this.#pins) {
+      const r = rects[p.key];
+      if (!r || p.tile !== this.#selected) continue;
+      // Scrolled out of its screen, it is not seen.
+      if (r.x > w || r.y > h || r.x + r.width < 0 || r.y + r.height < 0)
+        continue;
+      const pin = document.createElement("button");
+      pin.type = "button";
+      pin.className = "pin";
+      pin.textContent = p.label;
+      pin.setAttribute("aria-label", `Note ${p.label}`);
+      if (p.done) pin.dataset.done = "";
+      put(pin, at.x + Math.min(w, r.x + r.width), at.y + Math.max(0, r.y));
+      pin.addEventListener("click", () => this.#emit("pin", { key: p.key }));
+      this.#over.append(pin);
     }
   }
 
   /** The screen whose page is at a point: not its title. */
   #pageAt(x: number, y: number) {
     const under = (this.shadowRoot as ShadowRoot).elementsFromPoint(x, y);
-    const screen = under.find((n) => n.classList.contains("screen"));
-    const tile = screen?.closest<HTMLElement>(".tile");
+    const on = under.find((n) => n.matches(".screen, .head"));
+    const tile = on?.closest<HTMLElement>(".tile");
     return tile?.dataset.key ?? null;
   }
 
   #tileAt(x: number, y: number) {
     const under = (this.shadowRoot as ShadowRoot).elementsFromPoint(x, y);
-    const tile = under.find((n) => n.classList.contains("tile"));
+    const tile = under.find((n) => n.matches(".tile, .head"));
     return (tile as HTMLElement | undefined)?.dataset.key ?? null;
   }
 
@@ -762,6 +782,8 @@ export class AtomCanvas extends HTMLElement {
     );
     this.addEventListener("pointerdown", (e) => {
       if (e.button !== 0 && e.button !== 1) return;
+      // A pin's click is its own.
+      if ((e.composedPath()[0] as HTMLElement).matches?.(".pin")) return;
       // Middle button pans always; the left one on the board, or with space.
       const panning = e.button === 1 || this.hasAttribute("data-panning");
       if (
