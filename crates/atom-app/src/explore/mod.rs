@@ -87,7 +87,12 @@ pub async fn run(
     if shared::verb(sql).is_empty() {
         return Err(Refused::Statement("there is no statement to run".into()));
     }
-    if let Some(word) = write.then(|| shared::ends_transaction(sql)).flatten() {
+    // SQLite refuses it itself, as it reads the statements.
+    let pg = dialect(db) == Dialect::Postgres;
+    if let Some(word) = (write && pg)
+        .then(|| shared::ends_transaction(sql))
+        .flatten()
+    {
         return Err(shared::own_transaction(&word).into());
     }
     let rows = (skip, limit);
@@ -259,6 +264,17 @@ mod tests {
         )
         .await;
         assert!(matches!(r, Err(Refused::Statement(_))), "{r:?}");
+        // SQLite refuses a COMMIT of the batch's own, however it is hidden.
+        let halfway =
+            "CREATE TABLE kept (begin ATOMIC); INSERT INTO kept VALUES (1); COMMIT; SELECT nope";
+        let r = run(&db, halfway, true, (0, 10), &[], None).await;
+        assert!(
+            matches!(&r, Err(Refused::Statement(m)) if m.contains("COMMIT")),
+            "{r:?}"
+        );
+        let kept = "SELECT count(*) FROM sqlite_master WHERE name = 'kept'";
+        let page = run(&db, kept, false, (0, 10), &[], None).await;
+        assert_eq!(page.expect("a count").rows, [[Some("0".to_string())]]);
         let count = "SELECT count(*) FROM item";
         let page = run(&db, count, false, (0, 10), &[], None)
             .await
@@ -322,6 +338,17 @@ mod tests {
         assert_eq!(page.unruled, ["item"]);
         let page = ask("SELECT 'item' -- item\n FROM shop").await;
         assert!(page.expect("no table but shop").unruled.is_empty());
+        // However SQLite reads the name, the table is read only through the veil.
+        for around in [
+            "SELECT * FROM 'main' /* x */ . shop",
+            "SELECT * FROM (SELECT * FROM 'main'.'shop')",
+        ] {
+            let r = ask(around).await;
+            assert!(
+                matches!(&r, Err(Refused::Statement(m)) if m.contains("through their rules")),
+                "{around}: {r:?}"
+            );
+        }
         for around in ["SELECT * FROM main.shop", "SELECT * FROM \"main\" . shop"] {
             let r = ask(around).await;
             assert!(

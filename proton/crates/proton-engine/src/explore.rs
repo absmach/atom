@@ -16,6 +16,7 @@ use proton_core::project::Project;
 use proton_core::schema::{Runtime, Schema};
 use proton_core::sql::{ident, Dialect};
 use rusqlite::fallible_iterator::FallibleIterator as _;
+use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::types::ValueRef;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -373,7 +374,12 @@ pub fn ask(c: &mut Conn, schema: Option<&Schema>, q: &Query) -> Result<Page, Ref
     if shared::verb(&q.sql).is_empty() {
         return Err(Refusal::statement("there is no statement to run").into());
     }
-    if let Some(word) = q.write.then(|| shared::ends_transaction(&q.sql)).flatten() {
+    // SQLite refuses it itself, as it reads the statements.
+    let pg = matches!(c, Conn::Pg(..));
+    if let Some(word) = (q.write && pg)
+        .then(|| shared::ends_transaction(&q.sql))
+        .flatten()
+    {
         return Err(shared::own_transaction(&word).into());
     }
     let veil = match &q.seen_as {
@@ -596,6 +602,7 @@ fn veiled(
 ) -> Result<Page, Refused> {
     let page = (|| {
         if let Some(veil) = veil {
+            probe(c, sql, veil)?;
             c.execute_batch(&veil.put)?;
         }
         c.execute_batch("PRAGMA query_only = ON")?;
@@ -642,8 +649,43 @@ fn read_lite(
     Ok(page)
 }
 
+/// Read `sql` with views of the veil's names that read nothing, and SQLite
+/// refusing any table of `main`: what it reads there it names itself, past
+/// the veil. SQLite tells, as it reads the names, whatever way they are
+/// written. The probe goes again either way.
+fn probe(c: &rusqlite::Connection, sql: &str, veil: &Veil) -> Result<(), Refused> {
+    c.execute_batch(&veil.probe)?;
+    c.authorizer(Some(|a: AuthContext<'_>| match a.action {
+        AuthAction::Read { table_name, .. }
+            if !shared::probed_read(a.database_name, table_name) =>
+        {
+            Authorization::Deny
+        }
+        _ => Authorization::Allow,
+    }));
+    let read = rusqlite::Batch::new(c, sql).next().map(drop);
+    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
+    c.execute_batch(&veil.lift)?;
+    match read {
+        // SQLite's word for what its authorizer refused.
+        Err(e) if e.to_string().contains("prohibited") => {
+            Err(shared::past_veil(&e.to_string()).into())
+        }
+        r => r.map_err(Into::into),
+    }
+}
+
+/// A batch runs in Studio's transaction: SQLite takes none of its own.
+fn in_one(a: AuthContext<'_>) -> Authorization {
+    match a.action {
+        AuthAction::Transaction { .. } => Authorization::Deny,
+        _ => Authorization::Allow,
+    }
+}
+
 fn write_lite(c: &rusqlite::Connection, sql: &str, limit: usize) -> Result<Page, Refused> {
     c.execute_batch("BEGIN IMMEDIATE")?;
+    c.authorizer(Some(in_one));
     let page = (|| {
         let before = c.total_changes();
         let mut page = Page::default();
@@ -662,9 +704,11 @@ fn write_lite(c: &rusqlite::Connection, sql: &str, limit: usize) -> Result<Page,
             }
         }
         page.changed = Some(c.total_changes() - before);
+        c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
         c.execute_batch("COMMIT")?;
         Ok(page)
     })();
+    c.authorizer(None::<fn(AuthContext<'_>) -> Authorization>);
     if page.is_err() {
         // Its own error is the one to tell; it may have ended it already.
         let _ = c.execute_batch("ROLLBACK");

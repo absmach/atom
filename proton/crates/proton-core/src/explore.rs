@@ -162,6 +162,12 @@ impl Refusal {
             // A read-only transaction, or a cursor over a `WITH` that writes.
             Some("25006") => return Self::Writes,
             Some("0A000") if message.contains("data-modifying") => return Self::Writes,
+            // SQLite's authorizer: what Atom and Studio let it read and do.
+            Some("23") => {
+                return Self::Statement(format!(
+                    "{message}: a batch takes no BEGIN, COMMIT or ROLLBACK of its own"
+                ))
+            }
             // PostgreSQL's statement timeout, and SQLite's interrupt.
             Some("57014" | "9") => {
                 return Self::Statement(format!("stopped after {} seconds", LONGEST.as_secs()))
@@ -396,100 +402,145 @@ pub fn verb(sql: &str) -> String {
     }
 }
 
-/// The first statement of `sql` that would begin or end a transaction of its
-/// own: a batch runs in one, and all of it happens or none, which one that
-/// commits halfway would break. `SAVEPOINT` and `ROLLBACK TO` stay inside.
-/// A trigger's or a function's body, `BEGIN … END` with statements of its
-/// own, does not count, nor do strings, quoted names, comments, and
-/// PostgreSQL's `$tag$` bodies.
+/// On PostgreSQL, the first statement of `sql` that would begin or end a
+/// transaction of its own: a batch runs in one, and all of it happens or
+/// none, which one that commits halfway would break. `SAVEPOINT` and
+/// `ROLLBACK TO` stay inside. (SQLite says so itself as it reads each
+/// statement; PostgreSQL has nothing like it.)
+///
+/// PostgreSQL parses the whole batch before it runs any of it, so text that
+/// does not parse runs nothing. What is read here is what its lexer reads:
+/// strings, `E''` strings with their backslashes, quoted names, comments,
+/// nested ones too, and `$tag$` bodies; and, as psql decides where a
+/// statement ends, a `BEGIN … END` body only in `CREATE [OR REPLACE]
+/// FUNCTION` or `PROCEDURE`, outside parentheses.
 pub fn ends_transaction(sql: &str) -> Option<String> {
-    let mut chars = sql.chars().peekable();
-    // The words of the statement so far, and how deep in BEGIN/CASE … END.
-    let (mut said, mut depth) = (Vec::<String>::new(), 0usize);
+    let b = sql.as_bytes();
+    let (mut i, mut said) = (0, Vec::<String>::new());
+    let (mut parens, mut depth) = (0usize, 0usize);
     let ends = |said: &[String]| -> bool {
         let at = |i: usize| said.get(i).map(String::as_str);
         match at(0) {
             Some("begin" | "start" | "commit" | "end" | "abort") => true,
+            Some("prepare") => at(1) == Some("transaction"),
             Some("rollback") => {
-                !matches!(at(1), Some("to"))
-                    && !(at(1) == Some("transaction") && at(2) == Some("to"))
+                let to = |i| at(i) == Some("to");
+                !(to(1) || (matches!(at(1), Some("transaction" | "work")) && to(2)))
             }
             _ => false,
         }
     };
-    while let Some(c) = chars.next() {
-        match c {
-            '\'' | '"' | '`' | '[' => {
-                let end = if c == '[' { ']' } else { c };
-                while let Some(c) = chars.next() {
-                    if c == end && chars.next_if_eq(&end).is_none() {
-                        break;
-                    }
-                }
-                said.push(String::new());
+    let routine = |said: &[String]| {
+        let w: Vec<&str> = said.iter().map(String::as_str).take(4).collect();
+        matches!(
+            w.as_slice(),
+            ["create", "function" | "procedure", ..]
+                | ["create", "or", "replace", "function" | "procedure", ..]
+        )
+    };
+    // Past a quote that opened at `i`, to its end; `\` escapes in E''.
+    let quoted = |mut i: usize, q: u8, escapes: bool| {
+        while i < b.len() {
+            match b[i] {
+                b'\\' if escapes => i += 2,
+                c if c == q && b.get(i + 1) == Some(&q) => i += 2,
+                c if c == q => return i + 1,
+                _ => i += 1,
             }
-            '-' if chars.next_if_eq(&'-').is_some() => {
-                chars.by_ref().take_while(|c| *c != '\n').for_each(drop);
-            }
-            '/' if chars.next_if_eq(&'*').is_some() => {
-                while let Some(c) = chars.next() {
-                    if c == '*' && chars.next_if_eq(&'/').is_some() {
-                        break;
-                    }
+        }
+        b.len()
+    };
+    while i < b.len() {
+        let c = b[i];
+        let word_start = c.is_ascii_alphabetic() || c == b'_' || c >= 0x80;
+        if (c == b'e' || c == b'E') && b.get(i + 1) == Some(&b'\'') {
+            i = quoted(i + 2, b'\'', true);
+            said.push(String::new());
+        } else if c == b'\'' {
+            i = quoted(i + 1, b'\'', false);
+            said.push(String::new());
+        } else if c == b'"' {
+            i = quoted(i + 1, b'"', false);
+            said.push(String::new());
+        } else if c == b'-' && b.get(i + 1) == Some(&b'-') {
+            i = sql[i..].find('\n').map_or(b.len(), |n| i + n + 1);
+        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
+            let mut nested = 1;
+            i += 2;
+            while i < b.len() && nested > 0 {
+                if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
+                    nested += 1;
+                    i += 2;
+                } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
+                    nested -= 1;
+                    i += 2;
+                } else {
+                    i += 1;
                 }
             }
-            '$' => {
-                let mut tag = String::from("$");
-                while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
-                    tag.push(c);
+        } else if c == b'$' {
+            // `$tag$`, the tag a name not starting with a digit; `$1` is not.
+            let tag_end = sql[i + 1..]
+                .find(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+                .map(|n| i + 1 + n);
+            let starts = b.get(i + 1).is_some_and(|d| !d.is_ascii_digit());
+            match tag_end.filter(|&e| b.get(e) == Some(&b'$') && starts) {
+                Some(e) => {
+                    let tag = &sql[i..=e];
+                    i = sql[e + 1..]
+                        .find(tag)
+                        .map_or(b.len(), |n| e + 1 + n + tag.len());
+                    said.push(String::new());
                 }
-                if chars.next_if_eq(&'$').is_none() {
-                    continue;
-                }
-                tag.push('$');
-                let mut seen = String::new();
-                for c in chars.by_ref() {
-                    seen.push(c);
-                    if seen.ends_with(&tag) {
-                        break;
-                    }
-                }
-                said.push(String::new());
+                None => i += 1,
             }
-            ';' if depth == 0 => {
-                if ends(&said) {
-                    return Some(said.join(" ").trim().to_uppercase());
-                }
-                said.clear();
-            }
-            c if c.is_alphanumeric() || c == '_' => {
-                let mut word = c.to_lowercase().to_string();
-                while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
-                    word.extend(c.to_lowercase());
-                }
-                // Only two statements have a body of statements: SQLite's
-                // `CREATE [TEMP] TRIGGER … BEGIN`, and PostgreSQL's `BEGIN
-                // ATOMIC` in a function. Elsewhere `begin` may name a column.
-                let trigger = said.first().is_some_and(|w| w == "create")
-                    && said.iter().skip(1).take(2).any(|w| w == "trigger")
-                    && said
-                        .get(1)
-                        .is_some_and(|w| ["trigger", "temp", "temporary"].contains(&w.as_str()));
-                let atomic = said.first().is_some_and(|w| w == "create")
-                    && said.last().is_some_and(|w| w == "begin");
+        } else if word_start {
+            let n = sql[i..]
+                .find(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
+                .unwrap_or(b.len() - i);
+            let word = sql[i..i + n].to_lowercase();
+            i += n;
+            if parens == 0 && routine(&said) {
                 match word.as_str() {
-                    "begin" if trigger && depth == 0 => depth += 1,
-                    "atomic" if atomic && depth == 0 => depth += 1,
+                    "begin" => depth += 1,
                     "case" if depth > 0 => depth += 1,
                     "end" if depth > 0 => depth -= 1,
                     _ => {}
                 }
-                said.push(word);
             }
-            _ => {}
+            said.push(word);
+        } else {
+            match c {
+                b'(' => parens += 1,
+                b')' => parens = parens.saturating_sub(1),
+                b';' if depth == 0 => {
+                    if ends(&said) {
+                        return Some(said.join(" ").trim().to_uppercase());
+                    }
+                    (said, parens) = (Vec::new(), 0);
+                }
+                _ => {}
+            }
+            i += 1;
         }
     }
     ends(&said).then(|| said.join(" ").trim().to_uppercase())
+}
+
+/// On SQLite, whether a statement run as someone else, read with the
+/// veil's [`Veil::probe`], may read `table` of `database`: none of `main`,
+/// so that a table, however its name is written, is read through the veil.
+/// SQLite's own tables say what there is, not what is in it.
+pub fn probed_read(database: Option<&str>, table: &str) -> bool {
+    database != Some("main") || table.starts_with("sqlite_")
+}
+
+/// What a statement is told that names a table past the veil.
+pub fn past_veil(said: &str) -> Refusal {
+    Refusal::statement(&format!(
+        "{said}: as someone else, a table is read only through their rules; \
+         name it as it is, without its schema"
+    ))
 }
 
 /// What a batch is told that would begin or end a transaction of its own.
@@ -597,6 +648,10 @@ pub fn only_reads() -> Refusal {
 pub struct Veil {
     /// Puts them there, on the connection the statement runs on.
     pub put: String,
+    /// Puts views of the same names and columns there that read nothing:
+    /// a statement read with these, on SQLite, reads a table of `main`
+    /// only by naming it itself, which [`probed_read`] refuses.
+    pub probe: String,
     /// Takes them away again, where the connection stays.
     pub lift: String,
     pub unruled: Vec<String>,
@@ -638,14 +693,9 @@ pub fn veil(
             "as someone else, name a table without `{home}.`: with it, the statement would go past their rules"
         )));
     }
-    // SQLite takes a name in single quotes too: `FROM 'main'.note`.
-    if d == Dialect::Sqlite && quoted_before_dot(sql, &home) {
-        return Err(Refusal::Statement(format!(
-            "as someone else, name a table without `{home}.`: with it, the statement would go past their rules"
-        )));
-    }
     let stated = |t: &str| said.iter().any(|(w, _)| w.eq_ignore_ascii_case(t));
     let (mut first, mut then, mut lift, mut unruled) = (vec![], vec![], vec![], vec![]);
+    let mut blanks = vec![];
     // Every table, not those the statement seems to name: a name may be
     // written in ways no reading of the words foresees, and what is not
     // veiled would show all its rows.
@@ -662,6 +712,16 @@ pub fn veil(
             })
             .collect();
         let select = select.join(", ");
+        let blank: Vec<String> = (columns.iter())
+            .map(|(name, ty)| match ty.is_empty() {
+                true => format!("NULL AS {}", ident(name)),
+                false => format!("CAST(NULL AS {ty}) AS {}", ident(name)),
+            })
+            .collect();
+        blanks.push(format!(
+            "CREATE TEMP VIEW veil_{i} AS SELECT {} WHERE 1 = 0",
+            blank.join(", ")
+        ));
         // What a table gives is worked out as it is read. PostgreSQL binds a
         // view's tables as it is made; SQLite looks names up as it reads, so
         // there they say whose they are, or the views would read themselves.
@@ -688,25 +748,18 @@ pub fn veil(
             "DROP VIEW IF EXISTS temp.{table}; DROP VIEW IF EXISTS temp.veil_{i}"
         ));
     }
+    blanks.extend(then.iter().cloned());
     first.append(&mut then);
     // Never nothing, which a database may not take for a statement.
     first.push("SELECT 1".into());
+    blanks.push("SELECT 1".into());
     lift.push("SELECT 1".into());
     Ok(Veil {
         put: first.join("; "),
+        probe: blanks.join("; "),
         lift: lift.join("; "),
         unruled,
     })
-}
-
-/// Whether `sql` has `name` in single quotes with a dot after it, past
-/// blanks: SQLite reads that as a name.
-fn quoted_before_dot(sql: &str, name: &str) -> bool {
-    let quoted = format!("'{}'", name.to_lowercase());
-    let lower = sql.to_lowercase();
-    lower
-        .match_indices(&quoted)
-        .any(|(at, q)| lower[at + q.len()..].trim_start().starts_with('.'))
 }
 
 /// `sql` with each table it reads by name, a name right after `FROM` or
@@ -1130,30 +1183,39 @@ mod tests {
     fn a_batch_may_not_end_its_transaction() {
         for sql in [
             "INSERT INTO t (begin) VALUES (1); COMMIT; SELECT x",
-            "CREATE TABLE t (begin INT, \"end\" INT); COMMIT",
+            "CREATE TABLE t (begin atomic, \"end\" INT); COMMIT",
             "SELECT begin FROM t WHERE begin > 0; ROLLBACK",
             "CREATE TABLE trigger_log (trigger TEXT, begin INT); COMMIT",
             "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END; COMMIT",
+            "CREATE FUNCTION f() RETURNS TABLE (begin int) LANGUAGE sql AS 'SELECT 1'; COMMIT",
+            "SELECT E'it\\'s'; COMMIT",
+            "SELECT E'\\\\'; COMMIT",
+            "/* a /* nested */ comment */ COMMIT",
+            "SELECT $1; COMMIT",
             "INSERT INTO t VALUES (1); COMMIT; SELECT x",
             "begin; insert into t values (1)",
             "insert into t values (1);\nrollback",
             "END",
             "start transaction; select 1",
             "abort",
+            "prepare transaction 'x'",
             "/* c */ Commit Transaction;",
             "ROLLBACK TRANSACTION",
+            "rollback and chain",
         ] {
             assert!(ends_transaction(sql).is_some(), "{sql}");
         }
         for sql in [
             "INSERT INTO t VALUES (1); SAVEPOINT a; ROLLBACK TO a; RELEASE a",
             "rollback transaction to savepoint a",
+            "rollback work to a",
             "SELECT 'commit; begin'; SELECT \"end\"",
+            "SELECT E'\\'; commit; '",
             "-- commit\nSELECT 1",
-            "CREATE TRIGGER tr AFTER INSERT ON t BEGIN \
-             UPDATE u SET n = CASE WHEN n > 0 THEN n END; DELETE FROM v; END; SELECT 1",
+            "/* a /* b */ commit; */ SELECT 1",
             "CREATE FUNCTION f() RETURNS int AS $$ BEGIN COMMIT; RETURN 1; END $$ LANGUAGE plpgsql",
-            "CREATE FUNCTION g() RETURNS int BEGIN ATOMIC SELECT 1; SELECT 2; END; SELECT 3",
+            "CREATE FUNCTION f() RETURNS int AS $body$ COMMIT; $body$ LANGUAGE sql",
+            "CREATE OR REPLACE PROCEDURE g() BEGIN ATOMIC SELECT 1; SELECT CASE WHEN true THEN 1 END; END; SELECT 3",
             "SELECT CASE WHEN true THEN 1 END; UPDATE t SET begin_at = 1",
         ] {
             assert_eq!(ends_transaction(sql), None, "{sql}");

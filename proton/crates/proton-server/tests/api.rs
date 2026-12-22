@@ -262,11 +262,33 @@ async fn a_project_goes_from_its_model_to_rows_as_someone_sees_them() {
             let other = ask(json!({ "sql": sql, "as": who })).await;
             assert_eq!(other["rows"], seen["rows"], "{name}");
         }
-        let past = json!({ "sql": "SELECT count(*) FROM 'main'.tag", "as": who });
-        assert_eq!(s.ask("POST /api/database/query", past).await.0, 400);
+        // Past the veil, as SQLite reads names: refused, by SQLite itself.
+        for past in [
+            "SELECT count(*) FROM 'main'.tag",
+            "SELECT count(*) FROM 'main' /* x */ . tag",
+            "SELECT count(*) FROM \"main\"--\n.\"tag\"",
+            "SELECT count(*) FROM (SELECT * FROM 'main' . 'tag')",
+        ] {
+            let past = json!({ "sql": past, "as": who });
+            let (status, said) = s.ask("POST /api/database/query", past.clone()).await;
+            assert_eq!(status, 400, "{past}: {said}");
+        }
     }
     let gone = json!({ "sql": "DELETE FROM tag" });
     assert_eq!(ask(gone).await, json!({ "writes": true }));
+    // A batch that commits halfway keeps nothing: SQLite refuses its COMMIT.
+    let halfway =
+        "CREATE TABLE kept (begin ATOMIC); INSERT INTO kept VALUES (1); COMMIT; SELECT nothing";
+    let (status, _) = s
+        .ask(
+            "POST /api/database/query",
+            json!({ "sql": halfway, "write": true }),
+        )
+        .await;
+    assert_eq!(status, 400);
+    let kept =
+        ask(json!({ "sql": "SELECT count(*) FROM sqlite_master WHERE name = 'kept'" })).await;
+    assert_eq!(kept["rows"], json!([["0"]]), "{kept}");
     let gone = json!({ "sql": "DELETE FROM tag", "write": true });
     assert_eq!(ask(gone).await["changed"], 6);
     std::fs::remove_dir_all(&s.dir).unwrap();

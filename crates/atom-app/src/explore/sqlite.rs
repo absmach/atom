@@ -36,6 +36,7 @@ pub(super) async fn run(
         .set_progress_handler(10_000, move || started.elapsed() < LONGEST);
     let page = async {
         if let Some(veil) = veil {
+            probe(&mut c, sql, veil).await?;
             (&mut *c).execute(&*veil.put).await?;
         }
         match write {
@@ -45,6 +46,7 @@ pub(super) async fn run(
     }
     .await;
     if memory {
+        allow(&mut c, None).await?;
         c.lock_handle().await?.remove_progress_handler();
         (&mut *c).execute("PRAGMA query_only = OFF").await?;
         if let Some(veil) = veil {
@@ -79,17 +81,104 @@ async fn write_lite(c: &mut SqliteConnection, sql: &str, limit: usize) -> Result
     (&mut *c).execute("BEGIN IMMEDIATE").await?;
     let page = async {
         let before = total_changes(c).await?;
-        let mut page = take((&mut *c).fetch_many(sql), lite, (0, limit), false).await?;
+        allow(c, Some(Rule::Batch)).await?;
+        let page = take((&mut *c).fetch_many(sql), lite, (0, limit), false).await;
+        allow(c, None).await?;
+        let mut page = page?;
         page.changed = Some(total_changes(c).await?.saturating_sub(before));
         (&mut *c).execute("COMMIT").await?;
         Ok(page)
     }
     .await;
     if page.is_err() {
+        let _ = allow(c, None).await;
         // Its own error is the one to tell; it may have ended it already.
         let _ = (&mut *c).execute("ROLLBACK").await;
     }
     page
+}
+
+/// What SQLite lets a person's statements do, decided as it reads each.
+#[derive(Clone, Copy)]
+enum Rule {
+    /// A batch runs in Atom's transaction: none of its own.
+    Batch,
+    /// As someone else, read with the veil's probe: no table of `main`.
+    Probe,
+}
+
+unsafe extern "C" fn batch(
+    _: *mut std::ffi::c_void,
+    action: i32,
+    _: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+) -> i32 {
+    match action {
+        ffi::SQLITE_TRANSACTION => ffi::SQLITE_DENY,
+        _ => ffi::SQLITE_OK,
+    }
+}
+
+unsafe extern "C" fn probe_read(
+    _: *mut std::ffi::c_void,
+    action: i32,
+    table: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+    database: *const std::ffi::c_char,
+    _: *const std::ffi::c_char,
+) -> i32 {
+    if action != ffi::SQLITE_READ {
+        return ffi::SQLITE_OK;
+    }
+    // SAFETY: SQLite passes null or a string that lives through the call.
+    let text = |p: *const std::ffi::c_char| unsafe {
+        (!p.is_null()).then(|| CStr::from_ptr(p).to_string_lossy())
+    };
+    let table = text(table).unwrap_or_default();
+    match shared::probed_read(text(database).as_deref(), &table) {
+        true => ffi::SQLITE_OK,
+        false => ffi::SQLITE_DENY,
+    }
+}
+
+/// Read `sql` with views of the veil's names that read nothing, and SQLite
+/// refusing any table of `main`: what it reads there it names itself, past
+/// the veil. SQLite tells, as it reads the names, whatever way they are
+/// written. The probe goes again either way.
+async fn probe(c: &mut SqliteConnection, sql: &str, veil: &Veil) -> Result<(), Refused> {
+    (&mut *c).execute(&*veil.probe).await?;
+    let read = async {
+        allow(c, Some(Rule::Probe)).await?;
+        let read = reads(c, sql).await;
+        allow(c, None).await?;
+        read
+    }
+    .await;
+    (&mut *c).execute(&*veil.lift).await?;
+    match read {
+        // SQLite's word for what its authorizer refused.
+        Err(Refused::Statement(why)) if why.contains("prohibited") => {
+            Err(shared::past_veil(&why).into())
+        }
+        r => r.map(drop),
+    }
+}
+
+/// Let SQLite hold the statements read from now on to `rule`, or to nothing.
+/// Setting it again has SQLite read its prepared statements anew.
+async fn allow(c: &mut SqliteConnection, rule: Option<Rule>) -> Result<(), sqlx::Error> {
+    let mut handle = c.lock_handle().await?;
+    let db = handle.as_raw_handle().as_ptr();
+    let hook = rule.map(|r| match r {
+        Rule::Batch => batch as unsafe extern "C" fn(_, _, _, _, _, _) -> _,
+        Rule::Probe => probe_read,
+    });
+    // SAFETY: the handle is locked, so `db` is open and used here alone; the
+    // hooks are plain functions that keep nothing.
+    unsafe { ffi::sqlite3_set_authorizer(db, hook, ptr::null_mut()) };
+    Ok(())
 }
 
 async fn total_changes(c: &mut SqliteConnection) -> Result<u64, sqlx::Error> {
