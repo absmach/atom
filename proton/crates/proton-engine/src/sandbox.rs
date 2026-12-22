@@ -323,9 +323,8 @@ fn tenant_of(
 
 /// Every test case as a query in dialect `d`, with its parameters.
 pub fn probes(schema: &Schema, suite: &Suite, d: Dialect) -> Vec<Probe> {
-    let evals = cases::run(schema, suite);
     let mut out = Vec::new();
-    for (i, (c, ev)) in suite.cases.iter().zip(&evals).enumerate() {
+    for (i, c) in suite.cases.iter().enumerate() {
         let req =
             cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now).map(|r| Request {
                 platform_roles: c.platform_roles.iter().cloned().collect(),
@@ -347,7 +346,7 @@ pub fn probes(schema: &Schema, suite: &Suite, d: Dialect) -> Vec<Probe> {
             query,
             params,
             refused,
-            eval_allowed: ev.decision.allowed,
+            eval_allowed: cases::decide(schema, suite, c).allowed,
             expect: c.expect,
         });
     }

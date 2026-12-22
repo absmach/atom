@@ -1178,9 +1178,18 @@ impl Engine {
         Ok(std::borrow::Cow::Owned(set))
     }
 
-    /// Decide `target` on `ent` the way the runtime does: tenant and
-    /// membership first, then Cedar. A field needs the record action and,
-    /// when the field has a rule, the field action.
+    /// Decide on the records of `world`.
+    pub fn on<'a>(&'a self, schema: &'a Schema, world: &'a World) -> Decider<'a> {
+        Decider {
+            engine: self,
+            schema,
+            world,
+            entities: BTreeMap::new(),
+            linked: BTreeMap::new(),
+        }
+    }
+
+    /// One decision; for many on the same records, use [`Engine::on`].
     pub fn decide(
         &self,
         schema: &Schema,
@@ -1189,28 +1198,50 @@ impl Engine {
         ent: &Ent,
         target: &Target,
     ) -> CedarDecision {
+        self.on(schema, world).decide(req, ent, target)
+    }
+}
+
+/// What of a request the records are made for, as [`entities_json`] reads it.
+type AskedBy = (Ent, bool, Option<i64>, BTreeSet<String>);
+
+/// An [`Engine`] on the records of a world. Reading those into Cedar takes far
+/// longer than a decision, so they are kept from one to the next.
+pub struct Decider<'a> {
+    engine: &'a Engine,
+    schema: &'a Schema,
+    world: &'a World,
+    entities: BTreeMap<AskedBy, Result<cp::Entities, String>>,
+    /// The policies with the grants live at a time.
+    linked: BTreeMap<i64, Result<std::borrow::Cow<'a, cp::PolicySet>, String>>,
+}
+
+impl Decider<'_> {
+    /// Decide `target` on `ent` the way the runtime does: tenant and
+    /// membership first, then Cedar. A field needs the record action and,
+    /// when the field has a rule, the field action.
+    pub fn decide(&mut self, req: &Request, ent: &Ent, target: &Target) -> CedarDecision {
         let Target::Field(f, fa) = target else {
-            return self.decide_one(schema, world, req, ent, target);
+            return self.decide_one(req, ent, target);
         };
-        let base = self.decide_one(schema, world, req, ent, &Target::Action(fa.as_action()));
-        if !base.allowed || schema.models[&ent.model].access.field(f, *fa).is_none() {
+        let base = self.decide_one(req, ent, &Target::Action(fa.as_action()));
+        if !base.allowed
+            || self.schema.models[&ent.model]
+                .access
+                .field(f, *fa)
+                .is_none()
+        {
             return base;
         }
-        let mut fd = self.decide_one(schema, world, req, ent, target);
+        let mut fd = self.decide_one(req, ent, target);
         let mut reasons = base.reasons;
         reasons.append(&mut fd.reasons);
         fd.reasons = reasons;
         fd
     }
 
-    fn decide_one(
-        &self,
-        schema: &Schema,
-        world: &World,
-        req: &Request,
-        ent: &Ent,
-        target: &Target,
-    ) -> CedarDecision {
+    fn decide_one(&mut self, req: &Request, ent: &Ent, target: &Target) -> CedarDecision {
+        let (engine, schema, world) = (self.engine, self.schema, self.world);
         let m = &schema.models[&ent.model];
         let rec = world.get(ent);
         // Members pass a tenant's guard, and callers holding a platform role
@@ -1250,8 +1281,17 @@ impl Engine {
             Target::Custom(n) => n.clone(),
         };
         let result = (|| -> Result<CedarDecision, String> {
-            let entities = cp::Entities::from_json_value(entities_json(schema, world, req), None)
-                .map_err(|e| e.to_string())?;
+            let by = (
+                req.caller.clone(),
+                req.member,
+                req.tenant,
+                req.roles.clone(),
+            );
+            let entities = self.entities.entry(by).or_insert_with(|| {
+                cp::Entities::from_json_value(entities_json(schema, world, req), None)
+                    .map_err(|e| e.to_string())
+            });
+            let entities = entities.as_ref().map_err(String::clone)?;
             let request = cp::Request::new(
                 uid(&req.caller.model, req.caller.id),
                 cp::EntityUid::from_type_name_and_id(
@@ -1266,10 +1306,14 @@ impl Engine {
             .map_err(|e| e.to_string())?;
             // Grants live in a tenant: a request with none holds none.
             let policies = match req.tenant {
-                Some(_) => self.linked(world, req.now)?,
-                None => std::borrow::Cow::Borrowed(&self.policies),
+                Some(_) => {
+                    let made = || engine.linked(world, req.now);
+                    let linked = self.linked.entry(req.now).or_insert_with(made);
+                    linked.as_ref().map_err(String::clone)?.as_ref()
+                }
+                None => &engine.policies,
             };
-            let resp = cp::Authorizer::new().is_authorized(&request, &policies, &entities);
+            let resp = cp::Authorizer::new().is_authorized(&request, policies, entities);
             Ok(CedarDecision {
                 allowed: resp.decision() == cp::Decision::Allow,
                 reasons: resp.diagnostics().reason().map(|p| p.to_string()).collect(),

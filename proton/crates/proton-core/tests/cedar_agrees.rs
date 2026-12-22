@@ -20,6 +20,8 @@ fn cedar_and_the_policy_ir_agree_on_the_examples() {
         let schema = p.schema.as_ref().expect("example compiles");
         let suite = p.suite.as_ref().expect("example has tests");
         let engine = Engine::new(schema).expect("Cedar loads");
+        // One for every caller, as the cases have it.
+        let mut cedar = engine.on(schema, &suite.world);
         let callers: Vec<String> = suite.world.records["User"]
             .keys()
             .map(|id| format!("user:{id}"))
@@ -48,7 +50,7 @@ fn cedar_and_the_policy_ir_agree_on_the_examples() {
                         };
                         for t in &targets {
                             let ir = ev.decide_target(model, t, id);
-                            let c = engine.decide(schema, &suite.world, &req, &ent, t);
+                            let c = cedar.decide(&req, &ent, t);
                             assert!(
                                 c.errors.is_empty(),
                                 "{name}: {caller} {t} {model}#{id}: {:?}",

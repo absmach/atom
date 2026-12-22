@@ -807,26 +807,36 @@ pub fn run_lists(schema: &Schema, suite: &Suite) -> Vec<ListResult> {
         .collect()
 }
 
+/// The request a case makes.
+fn case_request(schema: &Schema, suite: &Suite, c: &Case) -> Request {
+    Request {
+        platform_roles: c.platform_roles.iter().cloned().collect(),
+        context: c.context.clone(),
+        ..asked(schema, suite, &c.caller, c.tenant)
+    }
+}
+
+/// What the evaluator says of a case.
+pub fn decide(schema: &Schema, suite: &Suite, c: &Case) -> Decision {
+    let req = case_request(schema, suite, c);
+    Evaluator::new(schema, &suite.world, &req).decide_target(&c.model, &target(c), c.id)
+}
+
 /// Run every case through the evaluator and through Cedar.
 pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
     let engine = Engine::new(schema);
+    let mut cedar = engine.as_ref().map(|e| e.on(schema, &suite.world));
     suite
         .cases
         .iter()
         .map(|c| {
-            let req = Request {
-                platform_roles: c.platform_roles.iter().cloned().collect(),
-                context: c.context.clone(),
-                ..asked(schema, suite, &c.caller, c.tenant)
-            };
-            let ev = Evaluator::new(schema, &suite.world, &req);
-            let decision = ev.decide_target(&c.model, &target(c), c.id);
+            let decision = decide(schema, suite, c);
             let ent = Ent {
                 model: c.model.clone(),
                 id: c.id,
             };
-            let cedar = match &engine {
-                Ok(e) => e.decide(schema, &suite.world, &req, &ent, &target(c)),
+            let cedar = match &mut cedar {
+                Ok(on) => on.decide(&case_request(schema, suite, c), &ent, &target(c)),
                 Err(err) => CedarDecision {
                     allowed: false,
                     reasons: vec![],
