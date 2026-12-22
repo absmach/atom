@@ -12,10 +12,13 @@ use crate::run::{self, database, http, Event, Runner};
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::project;
 use proton_core::screens::Rules;
+use proton_harness::snapshot::{Hashes, Snapshot};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Mutex};
 use std::time::Duration;
 use visits::Check;
 
@@ -41,6 +44,39 @@ pub struct Visit {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
     pub visits: Vec<Visit>,
+    /// What [`source`] was as each screen was opened.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sources: BTreeMap<String, String>,
+}
+
+/// What tools write into `ui/` beside its source, and may write again at any
+/// time.
+fn made_by_tools(path: &str) -> bool {
+    path.starts_with("build/")
+        || path.starts_with("out/")
+        || path.ends_with(".tsbuildinfo")
+        || path.ends_with(".log")
+        || path.ends_with("next-env.d.ts")
+}
+
+/// A name for the UI's source as it is now, another once a file in it
+/// changes; `None` when it cannot be read. Asked for often: only files that
+/// changed are read again.
+pub fn source(dir: &Path) -> Option<String> {
+    static KNOWN: Mutex<Option<(PathBuf, Hashes)>> = Mutex::new(None);
+    let ui = dir.join("ui");
+    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if known.as_ref().is_none_or(|k| k.0 != ui) {
+        *known = Some((ui.clone(), Hashes::default()));
+    }
+    let hashes = &mut known.as_mut()?.1;
+    let files = Snapshot::take_known(&ui, None, hashes).ok()?.0;
+    let mut of = DefaultHasher::new();
+    for (path, file) in files.iter().filter(|f| !made_by_tools(f.0)) {
+        path.hash(&mut of);
+        format!("{file:?}").hash(&mut of);
+    }
+    Some(format!("{:016x}", of.finish()))
 }
 
 impl Report {
@@ -92,6 +128,9 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
     let p = project::load(dir)?;
     let schema = p.schema.as_ref().context("the project does not compile")?;
     let (url, _run) = app(dir, say)?;
+    // As it is before the first page opens: a change meanwhile makes what
+    // was seen old.
+    let now = source(dir).context("ui/ cannot be read")?;
     let folder = dir.join(".proton/ui");
     fs::create_dir_all(&folder)?;
     let matrix = super::plan::matrix(schema);
@@ -111,6 +150,14 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
     report
         .visits
         .retain(|v| !wanted(&v.screen) && plan.screens.iter().any(|s| s.id == v.screen));
+    let opened: Vec<&str> = std::iter::once(SIGN_IN)
+        .chain(plan.screens.iter().map(|s| s.id.as_str()))
+        .collect();
+    report.sources.retain(|id, _| opened.contains(&id.as_str()));
+    let anew = opened.iter().filter(|id| wanted(id));
+    report
+        .sources
+        .extend(anew.map(|id| (id.to_string(), now.clone())));
     let mut visits = Vec::new();
     if wanted(SIGN_IN) {
         visits.extend(check.sign_in()?);
@@ -137,7 +184,10 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
             why.join("; ")
         );
     }
-    Ok(Report { visits })
+    Ok(Report {
+        visits,
+        ..Report::default()
+    })
 }
 
 /// The app's address: where it runs already, or a run of our own.
@@ -241,6 +291,7 @@ mod tests {
                 visit("b", &[]),
                 unopened,
             ],
+            ..Report::default()
         };
         assert_eq!(
             [
@@ -252,6 +303,36 @@ mod tests {
             [Some(2), Some(0), None, None]
         );
         assert!(!r.ok());
+    }
+
+    #[test]
+    fn the_source_is_another_once_a_file_of_its_own_changes() {
+        let dir = std::env::temp_dir().join(format!("proton_ui_source_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(source(&dir), None);
+        let write = |name: &str, text: &str| {
+            let path = dir.join("ui").join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("src/app.tsx", "one");
+        let first = source(&dir);
+        assert!(first.is_some());
+        for made in [
+            "node_modules/x/y.js",
+            "dist/a.js",
+            "build/a.js",
+            "x.tsbuildinfo",
+        ] {
+            write(made, "made");
+            assert_eq!(source(&dir), first, "{made}");
+        }
+        // As long as before, and at once.
+        write("src/app.tsx", "two");
+        assert_ne!(source(&dir), first);
+        write("src/app.tsx", "one");
+        assert_eq!(source(&dir), first);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Needs Chrome, Chromium or Edge.

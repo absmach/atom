@@ -16,6 +16,7 @@ pub mod layout;
 pub mod model;
 pub mod next;
 pub mod project;
+pub mod ready;
 pub mod recent;
 pub mod run;
 pub mod samples;
