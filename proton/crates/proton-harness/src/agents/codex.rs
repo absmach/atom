@@ -9,6 +9,9 @@ pub const CAN: Can = Can {
     held_by: "a sandbox: it can write only in the project, and has no network",
 };
 
+/// Proton's own tools need no yes.
+pub const APPROVED: &str = "mcp_servers.proton.default_tools_approval_mode=\"approve\"";
+
 pub fn args(ask: &Ask) -> Vec<String> {
     let mut args = vec!["exec".to_string()];
     if let Some(id) = ask.conversation {
@@ -22,7 +25,7 @@ pub fn args(ask: &Ask) -> Vec<String> {
             "-c",
             "sandbox_mode=\"workspace-write\"",
             "-c",
-            "mcp_servers.proton.default_tools_approval_mode=\"approve\"",
+            APPROVED,
         ]
         .map(String::from),
     );

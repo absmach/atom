@@ -53,6 +53,58 @@ pub fn args(kind: &str, ask: &Ask) -> (Vec<String>, Vec<String>) {
     (before, vec!["--".into(), ask.prompt.into()])
 }
 
+/// The arguments with which an agent in a terminal may write in the project
+/// and use Proton's tools without a yes for each. OpenCode and Pi ask for
+/// neither as they are.
+pub fn agreed(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "claude" => &["--permission-mode", "acceptEdits", claude::ALLOWED],
+        "codex" => &[
+            "--sandbox=workspace-write",
+            "--ask-for-approval=on-request",
+            "-c",
+            codex::APPROVED,
+        ],
+        _ => &[],
+    }
+}
+
+/// The arguments that ask one thing, to be answered in words alone: no tools
+/// where the agent can go without, else only those that read. `fast` is for a
+/// small question, where the agent has a small model known by name.
+pub fn quick(kind: &str, prompt: &str, fast: bool) -> Vec<String> {
+    let args: &[&str] = match kind {
+        "claude" => &[
+            "--print",
+            "--verbose",
+            "--output-format",
+            "stream-json",
+            "--tools=",
+            "--strict-mcp-config",
+            // How the person signs in may be in their settings; their hooks
+            // would put words into the answer.
+            "--setting-sources=user",
+            "--settings={\"disableAllHooks\":true}",
+            "--no-session-persistence",
+        ],
+        "codex" => &[
+            "exec",
+            "--json",
+            "--skip-git-repo-check",
+            "--ephemeral",
+            "--sandbox=read-only",
+        ],
+        "opencode" => &["run", "--format", "json", "--agent", "plan"],
+        _ => &["--mode", "json", "--no-tools", "--no-session"],
+    };
+    let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+    if fast && kind == "claude" {
+        args.push("--model=haiku".into());
+    }
+    args.extend(["--".into(), prompt.into()]);
+    args
+}
+
 /// What a line of output means.
 type Read = fn(&Value, &mut Vec<Event>);
 /// Whether a line says that all is done.

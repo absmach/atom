@@ -9,6 +9,7 @@ pub mod agents;
 pub mod event;
 pub mod launch;
 pub mod process;
+pub mod question;
 pub mod snapshot;
 pub mod store;
 pub mod turn;

@@ -9,6 +9,9 @@ pub const CAN: Can = Can {
     held_by: "edits and Proton's tools are allowed; a command that would need a yes is refused",
 };
 
+/// The plugin's tools, or those of the server by itself.
+pub const ALLOWED: &str = "--allowedTools=mcp__plugin_proton_proton,mcp__proton,Bash(proton:*)";
+
 pub fn args(ask: &Ask) -> Vec<String> {
     let mut args: Vec<String> = [
         "--print",
@@ -17,8 +20,7 @@ pub fn args(ask: &Ask) -> Vec<String> {
         "stream-json",
         "--permission-mode",
         "acceptEdits",
-        // The plugin's tools, or those of the server by itself.
-        "--allowedTools=mcp__plugin_proton_proton,mcp__proton,Bash(proton:*)",
+        ALLOWED,
     ]
     .map(String::from)
     .to_vec();

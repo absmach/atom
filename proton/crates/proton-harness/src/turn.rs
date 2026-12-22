@@ -361,7 +361,7 @@ impl Running<'_> {
     }
 }
 
-fn each_line(from: Option<impl Read>, mut then: impl FnMut(String)) {
+pub(crate) fn each_line(from: Option<impl Read>, mut then: impl FnMut(String)) {
     let Some(from) = from else { return };
     let mut from = BufReader::new(from);
     let mut line = Vec::new();

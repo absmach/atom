@@ -43,6 +43,12 @@ fn find(program: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The program of an agent.
+pub(crate) fn program(kind: &str) -> Result<PathBuf, String> {
+    find(kind)
+        .ok_or_else(|| format!("`{kind}` is not installed, or not on PATH or in ~/.local/bin"))
+}
+
 pub fn installed(program: &str) -> bool {
     find(program).is_some()
 }
@@ -60,6 +66,9 @@ pub struct Tools {
 #[derive(Clone, Copy)]
 pub enum Begin<'a> {
     New(Option<&'a str>),
+    /// Afresh, with a plan a person agreed to: it writes the project's files
+    /// and uses Proton's tools without asking for each.
+    Build(&'a str),
     Continue,
     /// Without a window: it answers and ends.
     Ask(&'a Ask<'a>),
@@ -72,8 +81,7 @@ pub fn command(kind: &str, dir: &Path, tools: &Tools, begin: Begin) -> Result<Co
         tools.server.display().to_string(),
         dir.display().to_string(),
     );
-    let program = find(kind)
-        .ok_or_else(|| format!("`{kind}` is not installed, or not on PATH or in ~/.local/bin"))?;
+    let program = program(kind)?;
     let plugin = &tools.plugin;
     let mut env = HashMap::from([
         ("TERM".to_string(), "xterm-256color".to_string()),
@@ -179,7 +187,7 @@ fn link_dir(from: &Path, link: &Path) -> std::io::Result<()> {
 /// when there is one), and how the session begins.
 fn args(kind: &str, begin: Begin, exe: &str, dir: &str, plugin: Option<&Path>) -> Vec<String> {
     let resume: &[&str] = match (begin, kind) {
-        (Begin::New(_) | Begin::Ask(_), _) => &[],
+        (Begin::New(_) | Begin::Build(_) | Begin::Ask(_), _) => &[],
         // Codex resumes with a command of its own, which takes the options too.
         (Begin::Continue, "codex") => &["resume", "--last"],
         (Begin::Continue, _) => &["--continue"],
@@ -226,7 +234,10 @@ fn args(kind: &str, begin: Begin, exe: &str, dir: &str, plugin: Option<&Path>) -
             format!("mcp_servers.proton.args={}", json!(["mcp", dir])),
         ],
     });
-    if let Begin::New(Some(p)) = begin {
+    if let Begin::Build(_) = begin {
+        args.extend(agents::agreed(kind).iter().map(|a| a.to_string()));
+    }
+    if let Begin::New(Some(p)) | Begin::Build(p) = begin {
         // After `--`, so that no option before it takes the prompt as its
         // value.
         let how = if kind == "opencode" { "--prompt" } else { "--" };
@@ -286,6 +297,11 @@ mod tests {
             claude(Begin::New(Some("hi"))),
             ["--plugin-dir", "/p", "--add-dir", "/p", "--", "hi"]
         );
+        // What was agreed to is not asked again; other commands still are.
+        let build = claude(Begin::Build("hi"));
+        assert_eq!(build[4..6], ["--permission-mode", "acceptEdits"]);
+        assert!(!build.iter().any(|a| a.contains("dangerously")));
+        assert_eq!(build[build.len() - 2..], ["--", "hi"]);
         let codex = args("codex", Begin::Continue, "/bin/ps", "/app", None);
         assert_eq!(&codex[..3], ["resume", "--last", "-c"]);
         assert!(codex[5].ends_with(r#"["mcp","/app"]"#), "{codex:?}");
