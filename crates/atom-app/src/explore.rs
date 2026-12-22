@@ -26,7 +26,7 @@ use sqlx::{
     TypeInfo as _, ValueRef as _,
 };
 
-use super::{sqlite::SqliteLocation, Database, DbConn};
+use atom_core::db::{sqlite::SqliteLocation, Database, DbConn};
 
 #[derive(Debug)]
 pub enum Refused {
@@ -424,7 +424,7 @@ fn lite(row: &SqliteRow) -> Vec<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::DbPoolConfig;
+    use atom_core::config::DbPoolConfig;
 
     async fn shop() -> Database {
         let db = Database::connect("sqlite::memory:", &DbPoolConfig::default())

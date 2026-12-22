@@ -8,6 +8,8 @@ license.workspace = true
 [dependencies]
 atom-core = { workspace = true }
 proton-core = { workspace = true }
+futures-util = { workspace = true }
+libsqlite3-sys = { workspace = true }
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

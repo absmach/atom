@@ -545,6 +545,8 @@ name = "atom-app"
 version = "1.0.0"
 dependencies = [
  "atom-core",
+ "futures-util",
+ "libsqlite3-sys",
  "proton-core",
  "ring",
  "serde",
@@ -607,7 +609,6 @@ dependencies = [
  "md-5",
  "metrics",
  "metrics-exporter-prometheus",
- "proton-core",
  "rand 0.8.6",
  "regex",
  "ring",

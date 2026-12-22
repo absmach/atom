@@ -10,18 +10,18 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-pub use crate::db::explore::{Query, Tables};
 use crate::{
     audit::{self, AuditEvent, AuditMeta},
     auth::AuthContext,
     authz::proton::{self, Check},
-    db::explore::{self, listed, Page, Refused, SeenAs, Sight},
     error::AppError,
     models::enums::AuditOutcome,
     operation::audited,
     platform_roles,
     state::AppState,
 };
+use atom_app::explore::{self, listed, Page, Refused, SeenAs, Sight};
+pub use atom_app::explore::{Query, Tables};
 
 /// The most characters of a statement that its record keeps.
 const RECORDED: usize = 4000;

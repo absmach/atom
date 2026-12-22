@@ -19,7 +19,7 @@ import {
   SidebarTrigger,
 } from "@atom/ui/sidebar";
 import { ChevronRight } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
 import { isAt, navSections, placeOf } from "@/components/app-shell/navigation";
 import { SessionRefresh } from "@/components/app-shell/session-refresh";
 import {
@@ -32,6 +32,9 @@ import { UserNav } from "@/components/app-shell/user-nav";
 import type { Session } from "@/lib/auth/session";
 import { GLOBAL_TENANT, tenantLabel } from "@/lib/tenant/context";
 
+/** Where the console keeps whether its sidebar is open. */
+const SIDEBAR = "atom-sidebar";
+
 export function AppShell({
   children,
   caller,
@@ -39,12 +42,19 @@ export function AppShell({
   children: React.ReactNode;
   caller: { session: Session; name: string; kind?: string };
 }) {
+  const [open, setOpen] = React.useState(
+    () => localStorage.getItem(SIDEBAR) !== "closed",
+  );
+  const keep = React.useCallback((open: boolean) => {
+    setOpen(open);
+    localStorage.setItem(SIDEBAR, open ? "open" : "closed");
+  }, []);
   return (
     <TenantProvider>
       {caller.session.expiresAt ? (
         <SessionRefresh expiresAt={caller.session.expiresAt} />
       ) : null}
-      <SidebarProvider>
+      <SidebarProvider open={open} onOpenChange={keep}>
         <AppSidebar
           entityName={caller.name}
           entityKind={caller.kind}
