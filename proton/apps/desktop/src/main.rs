@@ -101,6 +101,7 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
     let host: Arc<dyn Windows> = Arc::new(Host(app.clone()));
     let server = block_on(Server::within(dir.clone(), 0, Some(host)))?;
     let (url, own) = (server.url(), format!("http://{}/", server.addr()));
+    let canvas = server.canvas();
     let (stop, stopped) = oneshot::channel();
     let ended = spawn(async move {
         let stopped = async {
@@ -129,10 +130,15 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
         .inner_size(width, height)
         .min_inner_size(720., 480.)
         .maximized(maximized)
-        // The window shows its own server and nothing else; any other
-        // address is for the person's browser.
+        // The window shows its own server, and the app's screens that are
+        // framed on the canvas: the webview asks about frames too, and does
+        // not say which it asks about. Any other address is for the person's
+        // browser.
         .on_navigation(move |to| {
-            let ours = to.as_str().starts_with(&own);
+            let ours = to.as_str().starts_with(&own)
+                || canvas()
+                    .and_then(|c| tauri::Url::parse(&c).ok())
+                    .is_some_and(|c| c.origin() == to.origin());
             if !ours {
                 browse(to.as_str());
             }

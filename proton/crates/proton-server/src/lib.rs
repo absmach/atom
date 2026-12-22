@@ -320,6 +320,13 @@ impl Server {
         format!("http://{}/#token={}", self.addr, self.token)
     }
 
+    /// Tells where the canvas's screens come from while the app runs, for a
+    /// window that shows only the addresses it knows.
+    pub fn canvas(&self) -> impl Fn() -> Option<String> + Send + Sync + 'static {
+        let app = Arc::downgrade(&self.app);
+        move || Some(app.upgrade()?.heard().canvas.as_ref()?.0.clone())
+    }
+
     /// Serve until `stop`, then end what was started for the project.
     pub async fn run(self, stop: impl std::future::Future<Output = ()>) -> Result<()> {
         // Windows keep listening for news, so there is no waiting for them.
