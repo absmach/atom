@@ -203,6 +203,46 @@ fn diag(code: &'static str, (msg, help): TrError) -> Diagnostic {
     d
 }
 
+/// Cedar's strict validation of `pset`: each error's policy and message, in
+/// the set's order. Cedar checks each policy in every request it could be
+/// about, which grows with models times rules, so a large set is checked in
+/// parts at once.
+fn validation_errors(cschema: &cp::Schema, pset: &cp::PolicySet) -> Vec<(String, String)> {
+    let errors = |set: &cp::PolicySet| -> Vec<(String, String)> {
+        let v = cp::Validator::new(cschema.clone()).validate(set, cp::ValidationMode::Strict);
+        let all = v.validation_errors();
+        all.map(|e| (e.policy_id().to_string(), e.to_string()))
+            .collect()
+    };
+    let policies: Vec<&cp::Policy> = pset.policies().collect();
+    let templates: Vec<&cp::Template> = pset.templates().collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let linked = policies.iter().any(|p| p.template_id().is_some());
+    if linked || threads < 2 || policies.len() + templates.len() < 64 {
+        return errors(pset);
+    }
+    // In order, so that errors come as from the whole set.
+    let size = (policies.len() + templates.len()).div_ceil(threads);
+    let mut parts: Vec<cp::PolicySet> = (0..threads).map(|_| cp::PolicySet::new()).collect();
+    let count = policies.len();
+    for (i, p) in policies.into_iter().enumerate() {
+        if parts[i / size].add(p.clone()).is_err() {
+            return errors(pset);
+        }
+    }
+    for (i, t) in templates.into_iter().enumerate() {
+        if parts[(count + i) / size].add_template(t.clone()).is_err() {
+            return errors(pset);
+        }
+    }
+    std::thread::scope(|s| {
+        let running: Vec<_> = parts.iter().map(|p| s.spawn(|| errors(p))).collect();
+        let done = running.into_iter().map(|r| r.join());
+        done.flat_map(|r| r.unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
+    })
+}
+
 /// Strict-validate `pset` against the generated schema; one diagnostic per
 /// distinct problem, at the path `paths` gives for the policy.
 fn validate(
@@ -211,15 +251,10 @@ fn validate(
     pset: &cp::PolicySet,
     paths: &BTreeMap<String, String>,
 ) -> Vec<Diagnostic> {
-    let v = cp::Validator::new(cschema.clone()).validate(pset, cp::ValidationMode::Strict);
     let mut seen = BTreeSet::new();
     let mut diags = Vec::new();
-    for e in v.validation_errors() {
-        let path = paths
-            .get(&e.policy_id().to_string())
-            .cloned()
-            .unwrap_or_default();
-        let full = e.to_string();
+    for (id, full) in validation_errors(cschema, pset) {
+        let path = paths.get(&id).cloned().unwrap_or_default();
         let msg = cedar_message(&full).to_string();
         if seen.insert((path.clone(), msg.clone())) {
             let mut d = Diagnostic::new("P0213", format!("Cedar: {msg}")).at(path);
@@ -1505,6 +1540,28 @@ mod tests {
             let e = errs(&policy);
             assert!(e.iter().any(|x| x.contains(needle)), "{policy}: {e:?}");
         }
+    }
+
+    /// A set large enough to be checked in parts says the same as one
+    /// checked whole: each wrong rule, once, at its own place.
+    #[test]
+    fn a_large_set_is_checked_in_parts_alike() {
+        let mut rules: Vec<String> = (0..100)
+            .map(|_| read("principal in resource.workspace.viewer"))
+            .collect();
+        rules[3] = read("resource.status == \"draft\"");
+        rules[97] = read("principal in resource.workspace.auditor");
+        let e = errs(&rules.join("\n"));
+        assert_eq!(e.len(), 2, "{e:?}");
+        assert!(e[0].contains("at access.cedar policy 4"), "in order: {e:?}");
+        assert!(e[1].contains("at access.cedar policy 98"), "{e:?}");
+        let small = errs(&[rules[3].clone(), rules[97].clone()].join("\n"));
+        let said = |e: &[String]| -> Vec<String> {
+            e.iter()
+                .map(|e| e.lines().next().unwrap_or_default().to_string())
+                .collect()
+        };
+        assert_eq!(said(&e), said(&small));
     }
 
     #[test]
