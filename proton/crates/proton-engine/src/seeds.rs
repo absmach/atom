@@ -29,15 +29,35 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// A seed file in the fixture format, as it was when it was read. Someone may
+/// change the files at any time, so what is made of one and what is said of it
+/// come from the same text.
+struct Text {
+    path: PathBuf,
+    name: String,
+    text: std::io::Result<String>,
+}
+
+/// Each of [`files`], read once.
+fn texts(dir: &Path) -> Vec<Text> {
+    let read = |path: PathBuf| Text {
+        name: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+        text: std::fs::read_to_string(&path),
+        path,
+    };
+    files(dir).into_iter().map(read).collect()
+}
+
 /// The names and checksums of the seed files for a `d` database, in the
 /// order they load, as the database keeps those it loaded.
 pub fn sums(dir: &Path, d: Dialect) -> Vec<(String, String)> {
-    let texts = files(dir).into_iter().filter_map(|p| {
-        let name = p.file_name()?.to_string_lossy().into_owned();
-        Some((name, std::fs::read_to_string(&p).ok()?))
-    });
+    let texts = texts(dir).into_iter();
     let mut all = db::sql_files(&dir.join("seeds").join(db::dialect_dir(d)));
-    all.extend(texts);
+    all.extend(texts.filter_map(|t| Some((t.name, t.text.ok()?))));
     all.sort();
     db::checksums(&all)
 }
@@ -80,24 +100,28 @@ pub fn list(dir: &Path) -> Vec<Seed> {
 
 /// Each seed file read and checked, or what is wrong with them.
 pub fn read(dir: &Path, schema: &Schema) -> Result<Vec<(PathBuf, Suite)>, Vec<String>> {
+    let texts = texts(dir);
+    let suites = suites(&texts, schema)?.into_iter();
+    Ok(texts.into_iter().map(|t| t.path).zip(suites).collect())
+}
+
+/// What each of `texts` holds, checked, or what is wrong with them.
+fn suites(texts: &[Text], schema: &Schema) -> Result<Vec<Suite>, Vec<String>> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
     // The records the files so far hold, by model.
     let mut known: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
     let mut generator = Generator::new(schema);
-    for path in files(dir) {
-        let name = format!(
-            "seeds/{}",
-            path.file_name().unwrap_or_default().to_string_lossy()
-        );
-        let text = match std::fs::read_to_string(&path) {
+    for file in texts {
+        let name = format!("seeds/{}", file.name);
+        let text = match &file.text {
             Ok(t) => t,
             Err(e) => {
                 errors.push(format!("{name}: {e}"));
                 continue;
             }
         };
-        let mut suite = match cases::parse(schema, &name, &text) {
+        let mut suite = match cases::parse(schema, &name, text) {
             Ok(s) => s,
             Err(ds) => {
                 errors.extend(
@@ -107,7 +131,7 @@ pub fn read(dir: &Path, schema: &Schema) -> Result<Vec<(PathBuf, Suite)>, Vec<St
                 continue;
             }
         };
-        if let Err(es) = generator.file(&name, &text, &mut suite) {
+        if let Err(es) = generator.file(&name, text, &mut suite) {
             errors.extend(es.into_iter().map(|e| format!("{name}: {e}")));
         }
         for (model, recs) in &suite.world.records {
@@ -118,7 +142,7 @@ pub fn read(dir: &Path, schema: &Schema) -> Result<Vec<(PathBuf, Suite)>, Vec<St
                 .into_iter()
                 .map(|e| format!("{name}: {e}")),
         );
-        out.push((path, suite));
+        out.push(suite);
     }
     if errors.is_empty() {
         Ok(out)
@@ -326,10 +350,11 @@ pub fn check(dir: &Path, schema: &Schema) -> Checked {
     // Who else asks meanwhile waits for the answer.
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-    if files(dir).is_empty() {
+    let texts = texts(dir);
+    if texts.is_empty() {
         return Checked::default();
     }
-    let of = asked_of(dir, schema);
+    let of = asked_of(&texts, schema);
     let path = dir.join(CHECKED);
     let kept = std::fs::read(&path)
         .ok()
@@ -337,7 +362,7 @@ pub fn check(dir: &Path, schema: &Schema) -> Checked {
     if let Some((_, checked)) = kept.filter(|k| k.0 == of) {
         return checked;
     }
-    let out = look(dir, schema);
+    let out = look(&texts, schema);
     give_back();
     // Where it cannot be kept it is worked out again.
     let _ = serde_json::to_vec(&(of, &out)).map(|b| crate::kept::replace(&path, &b));
@@ -346,23 +371,24 @@ pub fn check(dir: &Path, schema: &Schema) -> Checked {
 
 /// What the answer of [`check`] depends on: the files, and the schema but
 /// for who may do what.
-fn asked_of(dir: &Path, schema: &Schema) -> String {
+fn asked_of(texts: &[Text], schema: &Schema) -> String {
     let mut s = serde_json::to_value(schema).unwrap_or_default();
     s["cedar"].take();
     for m in s["models"].as_object_mut().into_iter().flatten() {
         m.1["access"].take();
     }
-    let sums = sums(dir, Dialect::Sqlite);
+    let sum = |t: &Text| (t.name.clone(), t.text.as_deref().ok().map(db::checksum));
+    let sums: Vec<_> = texts.iter().map(sum).collect();
     db::checksum(&format!("{} {sums:?} {s}", env!("CARGO_PKG_VERSION")))
 }
 
-fn look(dir: &Path, schema: &Schema) -> Checked {
+fn look(texts: &[Text], schema: &Schema) -> Checked {
     let mut out = Checked::default();
-    match read(dir, schema) {
-        Ok(seeds) => {
-            for (path, suite) in &seeds {
+    match suites(texts, schema) {
+        Ok(suites) => {
+            for (file, suite) in texts.iter().zip(&suites) {
                 if let Err(e) = inserts(schema, suite) {
-                    out.problems.push(format!("{}: {e}", path.display()));
+                    out.problems.push(format!("{}: {e}", file.path.display()));
                 }
                 let world = &suite.world;
                 let counts = world.records.iter().map(|(m, r)| (m.as_str(), r.len()));
@@ -405,30 +431,32 @@ pub struct Script {
 /// The SQL that fills a `d` database, by seed file in the order they load:
 /// that of the fixtures, and what is written by hand for it.
 pub fn sql(dir: &Path, d: Dialect) -> Result<Vec<Script>> {
-    let mut parts: BTreeMap<String, Vec<String>> =
-        db::sql_files(&dir.join("seeds").join(db::dialect_dir(d)))
-            .into_iter()
-            .map(|(name, text)| (name, vec![text]))
-            .collect();
-    if !files(dir).is_empty() {
+    let by_hand = |(name, text): (String, String)| Script {
+        name,
+        sum: db::checksum(&text),
+        parts: vec![text],
+    };
+    let mut out: Vec<Script> = db::sql_files(&dir.join("seeds").join(db::dialect_dir(d)))
+        .into_iter()
+        .map(by_hand)
+        .collect();
+    let texts = texts(dir);
+    if !texts.is_empty() {
         let p = proton_core::project::load(dir)
             .with_context(|| format!("reading {}", dir.display()))?;
         let schema = p
             .schema
             .as_ref()
             .context("the seeds wait for the schema: `proton check` says what is wrong")?;
-        let seeds = read(dir, schema).map_err(|errors| anyhow::anyhow!(errors.join("\n")))?;
-        for (path, suite) in seeds {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let made = render(schema, &suite, d).with_context(|| format!("in seeds/{name}"))?;
-            parts.insert(name.into_owned(), made);
+        let suites = suites(&texts, schema).map_err(|errors| anyhow::anyhow!(errors.join("\n")))?;
+        for (Text { name, text, .. }, suite) in texts.into_iter().zip(suites) {
+            let parts = render(schema, &suite, d).with_context(|| format!("in seeds/{name}"))?;
+            let sum = db::checksum(&text?);
+            out.push(Script { name, sum, parts });
         }
     }
-    let script = |(name, sum)| {
-        let parts = parts.remove(&name).unwrap_or_default();
-        Script { name, sum, parts }
-    };
-    Ok(sums(dir, d).into_iter().map(script).collect())
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -468,10 +496,16 @@ mod tests {
         let mut ruled = schema.clone();
         ruled.cedar.policies.push_str("// Another rule.");
         ruled.models["Shop"].access = Default::default();
-        assert_eq!(asked_of(&dir, &ruled), asked_of(&dir, &schema));
+        assert_eq!(
+            asked_of(&texts(&dir), &ruled),
+            asked_of(&texts(&dir), &schema)
+        );
         let mut wider = schema.clone();
         wider.models["Shop"].fields["name"].length = Some((1, 2));
-        assert_ne!(asked_of(&dir, &wider), asked_of(&dir, &schema));
+        assert_ne!(
+            asked_of(&texts(&dir), &wider),
+            asked_of(&texts(&dir), &schema)
+        );
         shop(2);
         assert_eq!(check(&dir, &schema).records["Shop"], 2);
         assert_ne!(kept(), first);
@@ -531,6 +565,69 @@ mod tests {
             "{shop}"
         );
         assert!(shop.contains("ARRAY['admin']::text[]"), "{shop}");
+    }
+
+    /// Someone saves seeds while they are read: what is recorded of each is
+    /// what its SQL was made of, and none is there without its SQL.
+    #[test]
+    fn a_seed_is_recorded_as_it_was_loaded() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let (dir, _) = project("changing");
+        std::fs::create_dir_all(dir.join("seeds/sqlite")).unwrap();
+        let shop = |n: usize| {
+            format!("[fixtures]\nShop = [{{ id = 1, name = \"Shop {n}.\", alias = \"shop\" }}]")
+        };
+        let by_hand = |n: usize| format!("SELECT {n};");
+        let save = |n: usize| {
+            crate::kept::replace(&dir.join("seeds/0001_shop.toml"), shop(n).as_bytes()).unwrap();
+            let file = dir.join("seeds/sqlite/0002_more.sql");
+            crate::kept::replace(&file, by_hand(n).as_bytes()).unwrap();
+            // One that comes and goes.
+            let third = dir.join("seeds/0003_none.toml");
+            match n % 2 {
+                0 => std::fs::write(
+                    &third,
+                    "[fixtures]\nHuman = [{ id = 9, name = \"Ada\", alias = \"ada\", tenant = 1 }]",
+                )
+                .unwrap(),
+                _ => drop(std::fs::remove_file(&third)),
+            }
+        };
+        save(1);
+        let done = AtomicBool::new(false);
+        std::thread::scope(|side| {
+            side.spawn(|| {
+                let mut n = 1;
+                while !done.load(Ordering::Relaxed) {
+                    n += 1;
+                    save(n);
+                }
+            });
+            let looked = std::panic::catch_unwind(|| {
+                for _ in 0..200 {
+                    // The third may be gone, or half there, as it is read.
+                    let Ok(scripts) = sql(&dir, Dialect::Sqlite) else {
+                        continue;
+                    };
+                    for s in &scripts {
+                        let made = s.parts.concat();
+                        assert!(!made.is_empty(), "{} has no SQL", s.name);
+                        let of = match s.name.as_str() {
+                            "0001_shop.toml" => {
+                                let n = made.split("'Shop ").nth(1).unwrap();
+                                shop(n.split('.').next().unwrap().parse().unwrap())
+                            }
+                            "0002_more.sql" => made,
+                            _ => continue,
+                        };
+                        assert_eq!(s.sum, db::checksum(&of), "{}", s.name);
+                    }
+                }
+            });
+            done.store(true, Ordering::Relaxed);
+            looked.unwrap_or_else(|e| std::panic::resume_unwind(e));
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
