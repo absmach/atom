@@ -27,27 +27,28 @@ type Out = { text: string } | { refused: string };
 /**
  * Write a change made to the file the mark `at` is in: `make` gets what the
  * file says and gives it changed, or why not. Read again and made once more
- * when the file changed between reading and writing it. With `picked`, the
- * element's source when it was picked, only while the mark still finds that
- * element: a change elsewhere may have put another where it was.
+ * when the file changed between reading and writing it; and only while the
+ * mark still finds `picked`, the element's source when it was picked: a
+ * change elsewhere may have put another where it was.
  */
 export async function writeAt(
   at: string,
   make: (source: string) => Out,
-  picked?: string,
+  picked: string | undefined,
 ): Promise<Written> {
+  // Without it, what the mark finds could be another element.
+  if (picked === undefined)
+    throw new Error("Not written: the element is not read yet. Try again.");
   const { copy } = await import("@atom/canvas/source");
   for (let tries = 2; ; tries--) {
     const { text: before } = await ask<{ text: string }>(
       `/ui/source?at=${encodeURIComponent(at)}`,
     );
-    if (picked !== undefined) {
-      const now = copy(before, at);
-      if ("refused" in now || now.text !== picked)
-        throw new Error(
-          "Not written: the element changed since it was picked. Pick it again.",
-        );
-    }
+    const now = copy(before, at);
+    if ("refused" in now || now.text !== picked)
+      throw new Error(
+        "Not written: the element changed since it was picked. Pick it again.",
+      );
     const out = make(before);
     if ("refused" in out) throw new Error(`Not written: ${out.refused}`);
     try {
@@ -171,7 +172,8 @@ export function Structure({
     navigator.clipboard?.writeText(out.text).catch(() => {});
     toast.success("Copied: paste it after another element");
   }, [at]);
-  const busy = disabled || run.isPending;
+  // Nothing is done before what was picked is known.
+  const busy = disabled || run.isPending || can.data?.picked === undefined;
   const act = React.useCallback(
     (op: Shape) => {
       if (!busy) run.mutate(op);

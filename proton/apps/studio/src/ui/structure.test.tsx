@@ -20,6 +20,8 @@ const FILE = `export function A() {
 
 const asked: { path: string; body: unknown }[] = [];
 let file = FILE;
+/** Holds the next read of the source until it is let go. */
+let hold: Promise<void> | null = null;
 
 vi.mock("../server", () => ({
   ServerError: class extends Error {
@@ -32,7 +34,12 @@ vi.mock("../server", () => ({
   },
   ask: async (path: string, init: { body?: unknown } = {}) => {
     asked.push({ path, body: init.body });
-    if (path.startsWith("/ui/source")) return { text: file };
+    if (path.startsWith("/ui/source")) {
+      const held = hold;
+      hold = null;
+      if (held) await held;
+      return { text: file };
+    }
     if (path === "/ui/edit") {
       file = (init.body as { after: string }).after;
       return { file: "src/a.tsx", undoable: 1 };
@@ -67,6 +74,7 @@ describe("the element's structure", () => {
     cleanup();
     asked.length = 0;
     file = FILE;
+    hold = null;
   });
 
   it("writes a copy right after the element, and keeps it picked", async () => {
@@ -109,6 +117,21 @@ describe("the element's structure", () => {
     expect(asked.some((a) => a.path === "/ui/edit")).toBe(false);
     expect(file).toBe(before);
     expect(gone).not.toHaveBeenCalled();
+  });
+
+  it("does nothing before it knows what was picked", async () => {
+    let go = () => {};
+    hold = new Promise((r) => {
+      go = r;
+    });
+    show("src/a.tsx:4:6", {});
+    await waitFor(() => expect(asked.length).toBe(1));
+    // While the source is on its way, another heading takes Shop's place.
+    fireEvent.keyDown(window, { key: "Delete" });
+    file = FILE.replace("<h1>Shop</h1>", "<h1>Sale</h1>\n      <h1>Shop</h1>");
+    go();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(asked.some((a) => a.path === "/ui/edit")).toBe(false);
   });
 
   it("says why what would break the code is not offered", async () => {

@@ -934,7 +934,13 @@ function Change({
         <p className="text-destructive">{undo.error.message}</p>
       ) : null}
       <div className="flex gap-2">
-        <Button size="sm" type="submit" disabled={!changed || write.isPending}>
+        <Button
+          size="sm"
+          type="submit"
+          disabled={
+            !changed || write.isPending || can.data?.picked === undefined
+          }
+        >
           Save
         </Button>
         <Button
