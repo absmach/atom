@@ -98,10 +98,8 @@ function About({ state }: { state: NewAppState }) {
       }),
     onError: (e) => toast.error(e.message),
   });
-  // The text beside a PDF or Word file is not a document of the person's.
-  const documents = files.filter(
-    (f) => !(f.endsWith(".txt") && files.includes(f.slice(0, -4))),
-  );
+  // The text of a PDF or Word file is not a document of the person's.
+  const documents = files.filter((f) => !f.startsWith(".proton/spec/text/"));
   const ready = !!chosen && (!!about.trim() || documents.length > 0);
   if (go.isPending)
     return (

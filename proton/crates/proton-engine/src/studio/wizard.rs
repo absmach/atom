@@ -4,6 +4,7 @@
 //! project, so that a page loaded again goes on where it was.
 
 use super::answers::{Answers, PARTS, QUESTIONS};
+use super::spec::text_of;
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -75,7 +76,7 @@ impl Wizard {
 
     /// Take out a document, with its text and the notes on it: its files.
     pub fn leave_out(&mut self, file: &str) -> Vec<String> {
-        let text = format!("{file}.txt");
+        let text = text_of(file);
         self.notes.retain(|n| !n.starts_with(&format!("{file} ")));
         self.files
             .extract_if(.., |f| f == file || *f == text)
@@ -87,8 +88,8 @@ impl Wizard {
         let mut s = format!("<request>\n{}\n</request>\n", self.about.trim());
         let mut left = MOST;
         for file in &self.files {
-            // A PDF or Word file has its text beside it.
-            if self.files.contains(&format!("{file}.txt")) {
+            // Of a PDF or Word file, its text is read.
+            if self.files.contains(&text_of(file)) {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(dir.join(file)) else {
@@ -324,13 +325,16 @@ mod tests {
         let w = Wizard {
             stage: Stage::Questions,
             about: "From my spec".into(),
-            files: ["a.pdf", "a.pdf.txt", "b.md"].map(String::from).to_vec(),
+            files: ["s/a.pdf", "s/text/a.pdf.txt", "s/b.md"]
+                .map(String::from)
+                .to_vec(),
             ..Wizard::default()
         };
         w.save(&dir).unwrap();
         assert_eq!(Wizard::load(&dir), w);
-        std::fs::write(dir.join("a.pdf"), "%PDF").unwrap();
-        std::fs::write(dir.join("a.pdf.txt"), "ž".repeat(MOST)).unwrap();
+        std::fs::create_dir_all(dir.join("s/text")).unwrap();
+        std::fs::write(dir.join("s/a.pdf"), "%PDF").unwrap();
+        std::fs::write(dir.join("s/text/a.pdf.txt"), "ž".repeat(MOST)).unwrap();
         std::fs::write(dir.join("b.md"), "Past the limit").unwrap();
         let asked = w.ask_questions(&dir);
         assert!(!asked.contains("%PDF") && asked.contains("cut here"));
@@ -338,10 +342,10 @@ mod tests {
         assert!(!asked.contains("Past the limit"));
 
         let mut w = w;
-        w.notes = ["a.pdf has no text", "a.pdf.old has none"]
+        w.notes = ["s/a.pdf has no text", "s/a.pdf.old has none"]
             .map(String::from)
             .to_vec();
-        assert_eq!(w.leave_out("a.pdf"), ["a.pdf", "a.pdf.txt"]);
+        assert_eq!(w.leave_out("s/a.pdf"), ["s/a.pdf", "s/text/a.pdf.txt"]);
         assert_eq!((w.files.len(), w.notes.len()), (1, 1));
         std::fs::remove_dir_all(&dir).unwrap();
     }

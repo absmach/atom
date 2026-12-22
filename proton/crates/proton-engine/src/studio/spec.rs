@@ -11,6 +11,13 @@ use std::process::Command;
 /// Where the documents are kept, relative to the project.
 pub const SPEC: &str = ".proton/spec";
 
+/// Where the text of a document is kept, by the document's path: in a folder
+/// of its own, so that no document can have the same name.
+pub fn text_of(file: &str) -> String {
+    let (folder, name) = file.rsplit_once('/').unwrap_or((".", file));
+    format!("{folder}/text/{name}.txt")
+}
+
 /// The kinds of files read, for the file dialog's note and the check.
 pub const KINDS: [&str; 5] = ["md", "markdown", "txt", "pdf", "docx"];
 
@@ -22,11 +29,12 @@ pub struct Taken {
     pub notes: Vec<String>,
 }
 
-/// Copy `files` into the project's [`SPEC`] folder, with a `.txt` beside each
-/// PDF and Word file.
+/// Copy `files` into the project's [`SPEC`] folder, and the text of each PDF
+/// and Word file to [`text_of`] it.
 pub fn take(dir: &Path, files: &[PathBuf]) -> Result<Taken> {
     let into = dir.join(SPEC);
-    fs::create_dir_all(&into).with_context(|| format!("creating {}", into.display()))?;
+    let texts = into.join("text");
+    fs::create_dir_all(&texts).with_context(|| format!("creating {}", texts.display()))?;
     let mut taken = Taken::default();
     for file in files {
         let ext = extension(file);
@@ -41,12 +49,12 @@ pub fn take(dir: &Path, files: &[PathBuf]) -> Result<Taken> {
         if fs::canonicalize(file).ok() != fs::canonicalize(&to).ok() {
             fs::copy(file, &to).with_context(|| format!("copying {}", file.display()))?;
         }
+        let shown = |p: &Path| p.strip_prefix(dir).unwrap_or(p).display().to_string();
         // What another document of this name said is not in this one.
-        let txt = into.join(format!("{}.txt", name.to_string_lossy()));
-        if matches!(ext.as_str(), "pdf" | "docx") && txt.exists() {
+        let txt = dir.join(text_of(&shown(&to)));
+        if txt.exists() {
             fs::remove_file(&txt).with_context(|| format!("removing {}", txt.display()))?;
         }
-        let shown = |p: &Path| p.strip_prefix(dir).unwrap_or(p).display().to_string();
         taken.files.push(shown(&to));
         let text = match ext.as_str() {
             "pdf" => pdf_text(&to),
@@ -181,20 +189,26 @@ mod tests {
             taken.files,
             [
                 format!("{SPEC}/Spec.DOCX"),
-                format!("{SPEC}/Spec.DOCX.txt"),
+                format!("{SPEC}/text/Spec.DOCX.txt"),
                 format!("{SPEC}/notes.md"),
             ]
         );
-        let txt = app.join(SPEC).join("Spec.DOCX.txt");
+        let txt = app.join(SPEC).join("text/Spec.DOCX.txt");
         let text = std::fs::read_to_string(&txt).unwrap();
         assert!(text.starts_with("Orders & lines"), "{text}");
 
-        // Another in its place, of which no text can be had, leaves none.
+        // Another in its place, of which no text can be had, leaves none; and
+        // leaves alone a document that is only named like its text.
+        let named = dir.join("Spec.DOCX.txt");
+        std::fs::write(&named, "mine").unwrap();
+        take(&app, &[named]).unwrap();
         std::fs::write(dir.join("Spec.DOCX"), "not a zip").unwrap();
         let taken = take(&app, &[dir.join("Spec.DOCX")]).unwrap();
         assert_eq!(taken.files, [format!("{SPEC}/Spec.DOCX")]);
         assert_eq!(taken.notes.len(), 1);
         assert!(!txt.exists());
+        let mine = app.join(SPEC).join("Spec.DOCX.txt");
+        assert_eq!(std::fs::read_to_string(mine).unwrap(), "mine");
         assert!(take(&app, &[dir.join("x.exe")]).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
