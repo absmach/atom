@@ -12,7 +12,7 @@ use sqlx::{
     ValueRef as _,
 };
 
-use super::{take, Affected, Refused};
+use super::{take, Affected, Refused, Taken};
 
 /// What PostgreSQL suggests doing about an error.
 pub(super) fn hint(d: &dyn DatabaseError) -> Option<&str> {
@@ -42,9 +42,21 @@ pub(super) async fn run(
         ))
         .await?;
     if write {
-        let page = take((&mut *c).fetch_many(sql), pg, (0, limit), false).await?;
+        let mut taken = Taken::default();
+        for one in shared::statements(sql) {
+            // PostgreSQL prepares one command: none hides behind its first word.
+            match (&mut *c).prepare(one.sql).await {
+                Err(e) if several(&e) => return Err(shared::not_apart().into()),
+                prepared => prepared?,
+            };
+            if let Some(why) = one.own_transaction() {
+                return Err(why.into());
+            }
+            let said = (&mut *c).fetch_many(one.sql);
+            taken.take(said, pg, (0, limit), false).await?;
+        }
         (&mut *c).execute("COMMIT").await?;
-        return Ok(page);
+        return Ok(taken.page());
     }
     if let Some(veil) = veil {
         let put = format!("{}; SET TRANSACTION READ ONLY", veil.put);
@@ -64,6 +76,11 @@ pub(super) async fn run(
     Ok(page)
 }
 
+/// Whether PostgreSQL was given several commands to prepare as one.
+fn several(e: &sqlx::Error) -> bool {
+    matches!(e, sqlx::Error::Database(d) if d.message().contains("multiple commands"))
+}
+
 async fn read_pg(
     c: &mut PgConnection,
     sql: &str,
@@ -72,9 +89,7 @@ async fn read_pg(
 ) -> Result<Page, Refused> {
     // Takes a single statement, so none can end the transaction.
     let one = match (&mut *c).prepare(sql).await {
-        Err(sqlx::Error::Database(d)) if d.message().contains("multiple commands") => {
-            return Err(Refused::Writes)
-        }
+        Err(e) if several(&e) => return Err(Refused::Writes),
         one => one?,
     };
     if let Some(Either::Right(1..)) | Some(Either::Left([_, ..])) = one.parameters() {

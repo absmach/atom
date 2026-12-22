@@ -374,14 +374,6 @@ pub fn ask(c: &mut Conn, schema: Option<&Schema>, q: &Query) -> Result<Page, Ref
     if shared::verb(&q.sql).is_empty() {
         return Err(Refusal::statement("there is no statement to run").into());
     }
-    // SQLite refuses it itself, as it reads the statements.
-    let pg = matches!(c, Conn::Pg(..));
-    if let Some(word) = (q.write && pg)
-        .then(|| shared::ends_transaction(&q.sql))
-        .flatten()
-    {
-        return Err(shared::own_transaction(&word).into());
-    }
     let veil = match &q.seen_as {
         Some(of) => Some(veil(c, schema, of, q)?),
         None => None,
@@ -479,6 +471,12 @@ pub fn run(c: &mut Conn, sql: &str, allow: bool, (skip, limit): (usize, usize)) 
     }
 }
 
+/// Whether PostgreSQL was given several commands to prepare as one.
+fn several(e: &postgres::Error) -> bool {
+    e.as_db_error()
+        .is_some_and(|d| d.message().contains("multiple commands"))
+}
+
 fn read_pg(
     c: &mut postgres::Client,
     sql: &str,
@@ -496,9 +494,7 @@ fn read_pg(
     }
     // Takes a single statement, so none can end the transaction.
     let one = match t.prepare(sql) {
-        Err(e) if (e.as_db_error()).is_some_and(|d| d.message().contains("multiple commands")) => {
-            return Err(Refusal::Writes.into())
-        }
+        Err(e) if several(&e) => return Err(Refusal::Writes.into()),
         one => one?,
     };
     if !one.params().is_empty() {
@@ -550,7 +546,18 @@ fn write_pg(c: &mut postgres::Client, sql: &str, limit: usize) -> Result<Page, R
     let mut t = c.transaction()?;
     let limits = LONGEST.as_millis();
     t.batch_execute(&format!("SET LOCAL statement_timeout = {limits}"))?;
-    let said = t.simple_query(sql)?;
+    let mut said = Vec::new();
+    for one in shared::statements(sql) {
+        // PostgreSQL prepares one command: none hides behind its first word.
+        match t.prepare(one.sql) {
+            Err(e) if several(&e) => return Err(shared::not_apart().into()),
+            prepared => prepared?,
+        };
+        if let Some(why) = one.own_transaction() {
+            return Err(why.into());
+        }
+        said.extend(t.simple_query(one.sql)?);
+    }
     let (mut results, mut changed, mut fresh) = (0, 0, true);
     let (mut columns, mut rows) = (Vec::new(), Vec::new());
     for next in said {
@@ -929,6 +936,40 @@ mod tests {
         let plan = read(&mut c, "EXPLAIN SELECT * FROM note", 0, 1).unwrap();
         assert_eq!(plan.columns, ["QUERY PLAN"]);
         c.drop_scratch();
+    }
+
+    /// Needs Docker, as above.
+    #[test]
+    #[ignore]
+    fn postgres_itself_holds_a_batch() {
+        let mut conn = crate::db::scratch_pg().unwrap();
+        conn.batch(
+            "CREATE TABLE tag (id int, name text); INSERT INTO tag VALUES (1, 'a'), (2, 'b')",
+        )
+        .unwrap();
+        let count = |c: &mut Conn| c.query("SELECT count(*) FROM tag").unwrap().1[0][0].clone();
+        for hidden in [
+            "CREATE FUNCTION begin() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1 AS case; END",
+            "SELECT 1 /* /* */ */",
+            "SELECT 1 -- a\r",
+        ] {
+            let sql = format!("{hidden}; INSERT INTO tag VALUES (3, 'c'); COMMIT; SELECT nope");
+            let r = run(&mut conn, &sql, true, (0, 5));
+            assert!(r.unwrap_err().to_string().contains("COMMIT"), "{sql}");
+            assert_eq!(count(&mut conn), "2", "{sql}");
+        }
+        let odd = run(&mut conn, "SELECT 1 €", true, (0, 5)).unwrap();
+        assert_eq!(odd.columns, ["€"]);
+        let sql = "CREATE FUNCTION g() RETURNS int BEGIN ATOMIC SELECT 1; SELECT CASE WHEN true THEN 7 END; END;
+            DO $$ BEGIN PERFORM 1; END $$;
+            SAVEPOINT a; DELETE FROM tag; ROLLBACK TO a;
+            CREATE TABLE more (n int); INSERT INTO more SELECT g(); SELECT n FROM more; -- done";
+        let page = run(&mut conn, sql, true, (0, 5)).unwrap();
+        assert_eq!(page.rows, [[Some("7".to_string())]]);
+        assert_eq!(count(&mut conn), "2");
+
+        conn.drop_scratch();
     }
 
     #[test]

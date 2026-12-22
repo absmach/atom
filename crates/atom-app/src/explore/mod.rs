@@ -87,14 +87,6 @@ pub async fn run(
     if shared::verb(sql).is_empty() {
         return Err(Refused::Statement("there is no statement to run".into()));
     }
-    // SQLite refuses it itself, as it reads the statements.
-    let pg = dialect(db) == Dialect::Postgres;
-    if let Some(word) = (write && pg)
-        .then(|| shared::ends_transaction(sql))
-        .flatten()
-    {
-        return Err(shared::own_transaction(&word).into());
-    }
     let rows = (skip, limit);
     let Some(sights) = sights else {
         return run_past(db, sql, write, rows, names, None).await;
@@ -135,44 +127,73 @@ async fn run_past(
 /// `limit` rows after `skip` of the last statement that gives any, or of
 /// the only one when `only` that is wanted.
 pub(super) async fn take<Q: Affected, R: sqlx::Row>(
-    mut said: impl Stream<Item = Result<Either<Q, R>, sqlx::Error>> + Unpin,
+    said: impl Stream<Item = Result<Either<Q, R>, sqlx::Error>> + Unpin,
     cells: fn(&R) -> Vec<Option<String>>,
-    (skip, limit): (usize, usize),
+    rows: (usize, usize),
     only: bool,
 ) -> Result<Page, sqlx::Error> {
-    let mut page = Page::default();
-    let (mut at, mut results, mut changed, mut fresh) = (0, 0, 0, true);
-    while let Some(next) = said.next().await {
-        match next? {
-            Either::Left(done) => {
-                results += 1;
-                changed += done.affected();
-                fresh = true;
+    let mut taken = Taken::default();
+    taken.take(said, cells, rows, only).await?;
+    Ok(taken.page())
+}
+
+/// What the statements so far gave: the rows of the last with any, and what
+/// all of them changed.
+#[derive(Default)]
+pub(super) struct Taken {
+    page: Page,
+    results: usize,
+    changed: u64,
+}
+
+impl Taken {
+    pub(super) async fn take<Q: Affected, R: sqlx::Row>(
+        &mut self,
+        mut said: impl Stream<Item = Result<Either<Q, R>, sqlx::Error>> + Unpin,
+        cells: fn(&R) -> Vec<Option<String>>,
+        (skip, limit): (usize, usize),
+        only: bool,
+    ) -> Result<(), sqlx::Error> {
+        let (mut at, mut fresh) = (0, true);
+        while let Some(next) = said.next().await {
+            match next? {
+                Either::Left(done) => {
+                    self.results += 1;
+                    self.changed += done.affected();
+                    fresh = true;
+                }
+                Either::Right(row) => {
+                    if std::mem::take(&mut fresh) {
+                        at = 0;
+                        self.page = Page {
+                            columns: row.columns().iter().map(|c| c.name().into()).collect(),
+                            ..Page::default()
+                        };
+                    }
+                    at += 1;
+                    if at > skip + limit {
+                        self.page.more = true;
+                    } else if at > skip {
+                        self.page.rows.push(cells(&row));
+                    }
+                }
             }
-            Either::Right(row) => {
-                if std::mem::take(&mut fresh) {
-                    at = 0;
-                    page = Page {
-                        columns: row.columns().iter().map(|c| c.name().into()).collect(),
-                        ..Page::default()
-                    };
-                }
-                at += 1;
-                if at > skip + limit {
-                    page.more = true;
-                } else if at > skip {
-                    page.rows.push(cells(&row));
-                }
+            // What writes has to run to its end.
+            if self.page.more && only {
+                break;
             }
         }
-        // What writes has to run to its end.
-        if page.more && only {
-            break;
+        Ok(())
+    }
+
+    pub(super) fn page(self) -> Page {
+        // PostgreSQL counts the rows a `SELECT` gives too.
+        let changed = (self.results < 2 || self.page.columns.is_empty()).then_some(self.changed);
+        Page {
+            changed,
+            ..self.page
         }
     }
-    // PostgreSQL counts the rows a `SELECT` gives too.
-    page.changed = (results < 2 || page.columns.is_empty()).then_some(changed);
-    Ok(page)
 }
 
 pub(super) trait Affected {

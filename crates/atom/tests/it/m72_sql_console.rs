@@ -147,6 +147,29 @@ async fn the_console_shows_tables_reads_pages_and_writes_when_told() {
         matches!(&e, Err(AppError::BadRequest(m)) if m.contains("nope")),
         "{e:?}"
     );
+    if db.kind().as_str() != "sqlite" {
+        // A COMMIT hidden from who reads the batch by its words.
+        for hidden in [
+            "CREATE FUNCTION begin() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+            "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1 AS case; END",
+        ] {
+            let sql = format!("{hidden}; {delete}; COMMIT; SELECT nope");
+            let e = ask(&state, &admin, json!({"sql": sql, "write": true})).await;
+            assert!(
+                matches!(&e, Err(AppError::BadRequest(m)) if m.contains("COMMIT")),
+                "{e:?}"
+            );
+        }
+        let odd = ask(&state, &admin, json!({"sql": "SELECT 1 €", "write": true})).await;
+        assert_eq!(odd.expect("a name past ASCII")["columns"], json!(["€"]));
+        let sql = "SAVEPOINT a; SELECT 1; ROLLBACK TO a; SELECT 2 AS two; -- last";
+        let many = ask(&state, &admin, json!({"sql": sql, "write": true})).await;
+        let many = many.expect("a batch");
+        assert_eq!(
+            (&many["columns"], &many["rows"]),
+            (&json!(["two"]), &json!([["2"]]))
+        );
+    }
     let left = ask(&state, &admin, json!({"sql": read}))
         .await
         .expect("both");

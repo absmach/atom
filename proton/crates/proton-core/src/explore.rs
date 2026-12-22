@@ -402,43 +402,69 @@ pub fn verb(sql: &str) -> String {
     }
 }
 
-/// On PostgreSQL, the first statement of `sql` that would begin or end a
-/// transaction of its own: a batch runs in one, and all of it happens or
-/// none, which one that commits halfway would break. `SAVEPOINT` and
-/// `ROLLBACK TO` stay inside. (SQLite says so itself as it reads each
-/// statement; PostgreSQL has nothing like it.)
-///
-/// PostgreSQL parses the whole batch before it runs any of it, so text that
-/// does not parse runs nothing. What is read here is what its lexer reads:
-/// strings, `E''` strings with their backslashes, quoted names, comments,
-/// nested ones too, and `$tag$` bodies; and, as psql decides where a
-/// statement ends, a `BEGIN … END` body only in `CREATE [OR REPLACE]
-/// FUNCTION` or `PROCEDURE`, outside parentheses.
-pub fn ends_transaction(sql: &str) -> Option<String> {
-    let b = sql.as_bytes();
-    let (mut i, mut said) = (0, Vec::<String>::new());
-    let (mut parens, mut depth) = (0usize, 0usize);
-    let ends = |said: &[String]| -> bool {
-        let at = |i: usize| said.get(i).map(String::as_str);
-        match at(0) {
-            Some("begin" | "start" | "commit" | "end" | "abort") => true,
-            Some("prepare") => at(1) == Some("transaction"),
-            Some("rollback") => {
-                let to = |i| at(i) == Some("to");
-                !(to(1) || (matches!(at(1), Some("transaction" | "work")) && to(2)))
+/// One statement of a PostgreSQL batch: its text, without the `;` after it,
+/// and its words outside strings, quoted names and comments.
+#[derive(Debug)]
+pub struct Statement<'a> {
+    pub sql: &'a str,
+    words: Vec<Word>,
+}
+
+/// A word in lower case; one that is quoted is empty.
+#[derive(Debug)]
+struct Word {
+    text: String,
+}
+
+impl Statement<'_> {
+    fn word(&self, i: usize) -> &str {
+        self.words.get(i).map_or("", |w| &w.text)
+    }
+
+    /// Why it may not run in a batch: it would begin or end a transaction of
+    /// its own, and a batch runs in one, all of it or none. `SAVEPOINT` and
+    /// `ROLLBACK TO` stay inside. To be asked once PostgreSQL has prepared
+    /// it: it prepares one command at a time, so there is none behind this.
+    pub fn own_transaction(&self) -> Option<Refusal> {
+        let ends = match self.word(0) {
+            "begin" | "start" | "commit" | "end" | "abort" => true,
+            "prepare" => self.word(1) == "transaction",
+            "rollback" => {
+                let work = matches!(self.word(1), "transaction" | "work");
+                self.word(1 + usize::from(work)) != "to"
             }
             _ => false,
-        }
+        };
+        let said = || {
+            let words: Vec<&str> = self.words.iter().map(|w| w.text.as_str()).collect();
+            words.join(" ").to_uppercase()
+        };
+        ends.then(|| own_transaction(&said()))
+    }
+}
+
+/// What PostgreSQL's refusal to prepare several commands as one comes to in
+/// a batch: [`statements`] did not tell them apart.
+pub fn not_apart() -> Refusal {
+    Refusal::statement("where one statement ends and the next begins is not clear: run them apart")
+}
+
+/// The statements of a PostgreSQL batch, as its lexer reads it: strings,
+/// `E''` strings with their backslashes, quoted names, comments, nested ones
+/// too, and `$tag$` bodies. A `;` in parentheses, or in the `BEGIN ATOMIC …
+/// END` of a function or procedure, ends none.
+///
+/// Nothing rests on this being right: each is prepared before it runs, and
+/// PostgreSQL refuses a piece that is not one whole command.
+pub fn statements(sql: &str) -> Vec<Statement<'_>> {
+    let b = sql.as_bytes();
+    // As PostgreSQL has it, any byte past ASCII is part of a name.
+    let starts = |c: u8| c.is_ascii_alphabetic() || c == b'_' || c >= 0x80;
+    let run = |from: usize, dollar: bool| {
+        let more = |c: &u8| starts(*c) || c.is_ascii_digit() || (dollar && *c == b'$');
+        from + b[from..].iter().take_while(|c| more(c)).count()
     };
-    let routine = |said: &[String]| {
-        let w: Vec<&str> = said.iter().map(String::as_str).take(4).collect();
-        matches!(
-            w.as_slice(),
-            ["create", "function" | "procedure", ..]
-                | ["create", "or", "replace", "function" | "procedure", ..]
-        )
-    };
-    // Past a quote that opened at `i`, to its end; `\` escapes in E''.
+    // Past a quote that opened before `i`, to its end; `\\` escapes in E''.
     let quoted = |mut i: usize, q: u8, escapes: bool| {
         while i < b.len() {
             match b[i] {
@@ -450,81 +476,111 @@ pub fn ends_transaction(sql: &str) -> Option<String> {
         }
         b.len()
     };
+    let mut out = Vec::new();
+    let (mut i, mut from, mut some) = (0, 0, false);
+    let (mut parens, mut depth) = (0usize, 0usize);
+    let mut words: Vec<Word> = Vec::new();
     while i < b.len() {
-        let c = b[i];
-        let word_start = c.is_ascii_alphabetic() || c == b'_' || c >= 0x80;
-        if (c == b'e' || c == b'E') && b.get(i + 1) == Some(&b'\'') {
-            i = quoted(i + 2, b'\'', true);
-            said.push(String::new());
-        } else if c == b'\'' {
-            i = quoted(i + 1, b'\'', false);
-            said.push(String::new());
-        } else if c == b'"' {
-            i = quoted(i + 1, b'"', false);
-            said.push(String::new());
-        } else if c == b'-' && b.get(i + 1) == Some(&b'-') {
-            i = sql[i..].find('\n').map_or(b.len(), |n| i + n + 1);
-        } else if c == b'/' && b.get(i + 1) == Some(&b'*') {
-            let mut nested = 1;
-            i += 2;
-            while i < b.len() && nested > 0 {
-                if b[i] == b'/' && b.get(i + 1) == Some(&b'*') {
-                    nested += 1;
-                    i += 2;
-                } else if b[i] == b'*' && b.get(i + 1) == Some(&b'/') {
-                    nested -= 1;
-                    i += 2;
+        let (c, next, at) = (b[i], b.get(i + 1).copied(), i);
+        let mut text = None;
+        match c {
+            b'-' if next == Some(b'-') => {
+                let end = b[i..].iter().position(|c| matches!(c, b'\n' | b'\r'));
+                i = end.map_or(b.len(), |n| i + n);
+                continue;
+            }
+            b'/' if next == Some(b'*') => {
+                let mut nested = 1;
+                i += 2;
+                while i < b.len() && nested > 0 {
+                    match (b[i], b.get(i + 1)) {
+                        (b'/', Some(b'*')) => (nested, i) = (nested + 1, i + 2),
+                        (b'*', Some(b'/')) => (nested, i) = (nested - 1, i + 2),
+                        _ => i += 1,
+                    }
+                }
+                continue;
+            }
+            c if c.is_ascii_whitespace() || c == 0x0b => {
+                i += 1;
+                continue;
+            }
+            b';' if parens == 0 && depth == 0 => {
+                let sql = &sql[from..i];
+                let words = std::mem::take(&mut words);
+                if std::mem::take(&mut some) {
+                    out.push(Statement { sql, words });
+                }
+                i += 1;
+                from = i;
+                continue;
+            }
+            b'e' | b'E' if next == Some(b'\'') => {
+                i = quoted(i + 2, b'\'', true);
+                text = Some(String::new());
+            }
+            b'\'' | b'"' => {
+                i = quoted(i + 1, c, false);
+                text = Some(String::new());
+            }
+            // `$tag$`, the tag a name; `$1` is not.
+            b'$' if next == Some(b'$') || next.is_some_and(starts) => {
+                let end = run(i + 1, false);
+                if b.get(end) == Some(&b'$') {
+                    let tag = &sql[i..=end];
+                    let close = sql[end + 1..].find(tag);
+                    i = close.map_or(b.len(), |n| end + 1 + n + tag.len());
+                    text = Some(String::new());
                 } else {
                     i += 1;
                 }
             }
-        } else if c == b'$' {
-            // `$tag$`, the tag a name not starting with a digit; `$1` is not.
-            let tag_end = sql[i + 1..]
-                .find(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
-                .map(|n| i + 1 + n);
-            let starts = b.get(i + 1).is_some_and(|d| !d.is_ascii_digit());
-            match tag_end.filter(|&e| b.get(e) == Some(&b'$') && starts) {
-                Some(e) => {
-                    let tag = &sql[i..=e];
-                    i = sql[e + 1..]
-                        .find(tag)
-                        .map_or(b.len(), |n| e + 1 + n + tag.len());
-                    said.push(String::new());
-                }
-                None => i += 1,
+            c if starts(c) => {
+                i = run(i, true);
+                text = Some(sql[at..i].to_lowercase());
             }
-        } else if word_start {
-            let n = sql[i..]
-                .find(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '$'))
-                .unwrap_or(b.len() - i);
-            let word = sql[i..i + n].to_lowercase();
-            i += n;
-            if parens == 0 && routine(&said) {
-                match word.as_str() {
-                    "begin" => depth += 1,
-                    "case" if depth > 0 => depth += 1,
-                    "end" if depth > 0 => depth -= 1,
+            _ => {
+                match c {
+                    b'(' => parens += 1,
+                    b')' => parens = parens.saturating_sub(1),
                     _ => {}
                 }
+                i += 1;
             }
-            said.push(word);
-        } else {
-            match c {
-                b'(' => parens += 1,
-                b')' => parens = parens.saturating_sub(1),
-                b';' if depth == 0 => {
-                    if ends(&said) {
-                        return Some(said.join(" ").trim().to_uppercase());
-                    }
-                    (said, parens) = (Vec::new(), 0);
-                }
+        }
+        some = true;
+        let Some(text) = text else { continue };
+        let before = |n: usize| {
+            let word = words.len().checked_sub(n).map(|i| &words[i]);
+            word.map_or("", |w| w.text.as_str())
+        };
+        if parens == 0 && routine(&words) {
+            // After AS, a name is taken for one.
+            match text.as_str() {
+                "atomic" if depth == 0 && before(1) == "begin" => depth = 1,
+                "case" if depth > 0 && before(1) != "as" => depth += 1,
+                "end" if depth > 0 && before(1) != "as" => depth -= 1,
                 _ => {}
             }
-            i += 1;
         }
+        words.push(Word { text });
     }
-    ends(&said).then(|| said.join(" ").trim().to_uppercase())
+    if some {
+        let sql = &sql[from..];
+        out.push(Statement { sql, words });
+    }
+    out
+}
+
+/// Whether a statement that begins with `words` makes a function or a
+/// procedure, whose body may be statements.
+fn routine(words: &[Word]) -> bool {
+    let w: Vec<&str> = words.iter().map(|w| w.text.as_str()).take(4).collect();
+    matches!(
+        w.as_slice(),
+        ["create", "function" | "procedure", ..]
+            | ["create", "or", "replace", "function" | "procedure", ..]
+    )
 }
 
 /// On SQLite, whether a statement run as someone else, read with the
@@ -1181,6 +1237,10 @@ mod tests {
 
     #[test]
     fn a_batch_may_not_end_its_transaction() {
+        let refused = |sql: &str| {
+            let of = statements(sql);
+            of.iter().any(|s| s.own_transaction().is_some())
+        };
         for sql in [
             "INSERT INTO t (begin) VALUES (1); COMMIT; SELECT x",
             "CREATE TABLE t (begin atomic, \"end\" INT); COMMIT",
@@ -1188,6 +1248,11 @@ mod tests {
             "CREATE TABLE trigger_log (trigger TEXT, begin INT); COMMIT",
             "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END; COMMIT",
             "CREATE FUNCTION f() RETURNS TABLE (begin int) LANGUAGE sql AS 'SELECT 1'; COMMIT",
+            "CREATE FUNCTION begin() RETURNS int LANGUAGE sql AS 'SELECT 1'; COMMIT",
+            "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1 AS case; END; COMMIT",
+            "-- a\rCOMMIT",
+            "/* /* */ */ COMMIT",
+            "SELECT 1 €; COMMIT",
             "SELECT E'it\\'s'; COMMIT",
             "SELECT E'\\\\'; COMMIT",
             "/* a /* nested */ comment */ COMMIT",
@@ -1203,7 +1268,7 @@ mod tests {
             "ROLLBACK TRANSACTION",
             "rollback and chain",
         ] {
-            assert!(ends_transaction(sql).is_some(), "{sql}");
+            assert!(refused(sql), "{sql}");
         }
         for sql in [
             "INSERT INTO t VALUES (1); SAVEPOINT a; ROLLBACK TO a; RELEASE a",
@@ -1218,7 +1283,35 @@ mod tests {
             "CREATE OR REPLACE PROCEDURE g() BEGIN ATOMIC SELECT 1; SELECT CASE WHEN true THEN 1 END; END; SELECT 3",
             "SELECT CASE WHEN true THEN 1 END; UPDATE t SET begin_at = 1",
         ] {
-            assert_eq!(ends_transaction(sql), None, "{sql}");
+            assert!(!refused(sql), "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_batch_is_told_apart() {
+        let of = |sql| -> Vec<String> {
+            let of = statements(sql).into_iter();
+            of.map(|s| s.sql.trim().to_string()).collect()
+        };
+        assert_eq!(
+            of(";; SELECT 1; -- one\n; SELECT ';' ;"),
+            ["SELECT 1", "SELECT ';'"]
+        );
+        assert_eq!(of(" /* none */ "), [""; 0]);
+        // Names and marks past ASCII, and what never ends, end the reading.
+        for one in [
+            "SELECT 1 €",
+            "SELECT 😀\u{a0}é FROM t",
+            "SELECT $é$ a; b $é$",
+            "SELECT 'open; é",
+            "SELECT E'\\",
+            "SELECT $a$ open;",
+            "SELECT $1",
+            "CREATE RULE r AS ON INSERT TO t DO ALSO (SELECT 1; SELECT 2)",
+            "CREATE FUNCTION f() RETURNS int BEGIN ATOMIC SELECT 1; SELECT CASE WHEN true THEN 2 END; END",
+            "DO $$ BEGIN PERFORM 1; END $$",
+        ] {
+            assert_eq!(of(one), [one]);
         }
     }
 
