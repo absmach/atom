@@ -12,12 +12,16 @@ use proton_core::verify::{Finding, Status};
 /// What the agent is asked when the project needs sample data.
 pub const SEED: &str = "Write sample data for this project in seeds/0001_demo.toml, or the next numbered \
      file when there are seeds already: [fixtures] and [[grant]], as access.tests.toml has them. It is for any \
-     database, so write no SQL, and no script that fills a database. Cover at least two tenants; in each, people \
-     holding every role, one member with no role, and someone who belongs only to the other tenant; records of \
-     every model, owned by and shared with different people, including the cases the policies single out \
-     (statuses, owners, members, optional fields set and unset). Use names and texts a person would recognise. \
-     Where a list would hold more than a handful, add [[generate]] blocks instead of writing the records out. \
-     Then call the seeds tool (or run `proton seeds`), which checks it, and fix what it reports. Do not change the schema, \
+     database, so write no SQL, and no script that fills a database. It is for testing the app by hand, so one of everything is not enough. Make dozens of people, \
+     hundreds of records of each model the app has many of, and only as many of the others as such an app would \
+     have. Cover at least three tenants of different sizes, one of them nearly empty. In each, several people hold \
+     every role, some hold two, some members hold none, and someone belongs to two tenants. Cover every way the \
+     policies tell records apart, both ways: each status, owned by the caller and by others, shared and not, by \
+     each grant, to a person and to a group, in a parent the caller reaches and in one they do not, optional \
+     fields set and unset. Write in [fixtures] the people to sign in as, named after what they are for, and the \
+     records that show one rule each; make the rest with [[generate]] blocks. Use names and texts a person would \
+     recognise. Then call the seeds tool (or run `proton seeds`), and fix what it reports: `problems` are wrong, \
+     and `untried` is what the data leaves out, so add it unless the rules make it impossible, and say which. Do not change the schema, \
      policies, properties or migrations. When it passes, say what the data holds and that Reset and reseed \
      loads it.";
 

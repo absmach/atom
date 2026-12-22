@@ -151,12 +151,22 @@ assumptions. Ask whether to build it or what to change.
    `write` and `draft` for the project's database (`postgres`, unless `proton.toml` names
    `sqlite`), and `check` with `migrations`.
 9. Write `seeds/0001_demo.toml`: sample data to sign in to and look at, in
-   the fixture format of `access.tests.toml`. At least two tenants, someone in
-   each role, a member without one, and records of every model in the states
-   the rules tell apart. Run `seeds` until it passes. For lists
-   worth paging through, add `[[generate]]` blocks (see the proton-cedar
-   skill). Never fill a database
-   with a script or with SQL of your own.
+   the fixture format of `access.tests.toml`. One of everything is not enough
+   to test an app by hand:
+   - at least three tenants of different sizes, dozens of people, and hundreds
+     of records of each model the app has many of, with `[[generate]]` blocks
+     (see the proton-cedar skill)
+   - in each tenant several people in every role, some in two, members
+     without one, and someone who belongs to two tenants
+   - every way the rules tell records apart, both ways: each status, the
+     caller's own and others', shared by each grant and not shared, in a
+     parent the caller reaches and in one they do not
+   - in `[fixtures]`, by name, the people to sign in as and the records that
+     show one rule each
+
+   Run `seeds` until it has no `problems`. Its `untried` lists what the data
+   leaves out: add it, unless the rules make it impossible. Never fill a
+   database with a script or with SQL of your own.
 10. Report: the records and roles; each sentence from step 2 with the expected
     and the actual answer; the proofs; what was not run, and why; your
     assumptions. Report only results a tool gave you. End with how to start it

@@ -1325,7 +1325,8 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Cmd::Seeds { dir, sql } => {
             let p = load(&dir)?;
-            let seeds::Checked { problems, records } = seeds::check(&dir, schema_of(&p)?);
+            let schema = schema_of(&p)?;
+            let seeds::Checked { problems, records } = seeds::check(&dir, schema);
             for e in &problems {
                 eprintln!("\x1b[31m✗ {e}\x1b[0m");
             }
@@ -1337,6 +1338,13 @@ fn run(cli: Cli) -> Result<bool> {
                     println!("{} seed file(s), nothing wrong", seeds::list(&dir).len());
                     for (model, n) in records {
                         println!("  {n} {model}");
+                    }
+                    let untried = proton_engine::coverage::of(&dir, schema);
+                    if !untried.is_empty() {
+                        println!("\x1b[33mwhat they leave untried\x1b[0m");
+                    }
+                    for gap in untried {
+                        println!("  {gap}");
                     }
                 }
                 Some(d) => {

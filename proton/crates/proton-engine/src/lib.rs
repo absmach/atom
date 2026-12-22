@@ -7,6 +7,7 @@
 pub mod agent;
 pub mod catalog;
 pub mod checks;
+pub mod coverage;
 pub mod db;
 pub mod deploy;
 pub mod docker_pg;

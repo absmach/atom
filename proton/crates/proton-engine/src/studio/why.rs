@@ -26,7 +26,7 @@ fn label_of(rec: &std::collections::BTreeMap<String, Val>) -> String {
         .unwrap_or_default()
 }
 
-fn in_tenant(
+pub(crate) fn in_tenant(
     schema: &Schema,
     model: &str,
     id: i64,

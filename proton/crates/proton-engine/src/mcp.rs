@@ -3,7 +3,7 @@
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.
 
-use crate::{drift, explain, migrations, seeds, ui};
+use crate::{coverage, drift, explain, migrations, seeds, ui};
 use anyhow::{bail, Context, Result};
 use proton_core::project::{self, Project};
 use proton_core::verify::{Status, Verifier};
@@ -120,7 +120,7 @@ fn tools() -> Value {
               "squash": { "type": "boolean" },
               "concurrent_indexes": { "type": "boolean", "description": "With write: build indexes on existing tables without blocking writes (PostgreSQL only)" },
               "force": { "type": "boolean", "description": "With squash or discard: files edited by hand too, losing their edits" } } } },
-        { "name": "seeds", "description": "Sample data, in seeds/NNNN_name.toml: [fixtures] and [[grant]] as access.tests.toml has them, for any database, and [[generate]] blocks (model, count, each, fields) for many records at once. Lists the seed files, counts their records by model, checks each file against the schema: unknown fields, references to records no seed holds, required fields left out. The person loads them with Reset and reseed in Studio.", "inputSchema": only_dir },
+        { "name": "seeds", "description": "Sample data, in seeds/NNNN_name.toml: [fixtures] and [[grant]] as access.tests.toml has them, for any database, and [[generate]] blocks (model, count, each, fields) for many records at once. Lists the seed files, counts their records by model, checks each file against the schema: unknown fields, references to records no seed holds, required fields left out. `untried` lists what the seeds leave out of a good test: too few people or records, roles nobody holds in a tenant, and access decisions with no record allowed, or none denied. The person loads them with Reset and reseed in Studio.", "inputSchema": only_dir },
         { "name": "list", "description": "The SQL of a list query: the records of a model a caller may read, with filters, a sort, keyset paging and joined references. Fields with read rules of their own come back NULL where the caller may not read them, and filters and sorts on them only see readable values. Returns the SQL, its own parameters and the columns (masked ones flagged); the caller's parameters (:caller, :caller_kind, :tenant, :now, :role_<name>) are bound by the application.",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
@@ -300,11 +300,13 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         }
         "seeds" => {
             let p = load(root, args, "dir")?;
-            let c = seeds::check(&p.root, schema(&p)?);
+            let s = schema(&p)?;
+            let c = seeds::check(&p.root, s);
             Ok(json!({
                 "ok": c.problems.is_empty(),
                 "problems": c.problems,
                 "records": c.records,
+                "untried": coverage::of(&p.root, s),
                 "seeds": seeds::list(&p.root),
             }))
         }
