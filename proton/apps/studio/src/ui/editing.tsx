@@ -1,0 +1,80 @@
+import { type Files, JsxSource, Stale } from "@atom/canvas/jsx";
+import type { AtomCanvas, Element } from "@atom/canvas/react";
+import {
+  Inspector,
+  Toolbar,
+  useEditor,
+  useEditorState,
+} from "@atom/canvas/react-editor";
+import type { Kept } from "@atom/canvas/source";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { ask, ServerError } from "../server";
+
+/** The app's files, as this Studio's server keeps them. */
+const FILES: Files = {
+  read: (at) => ask(`/ui/source?${new URLSearchParams({ at })}`),
+  write: (body) =>
+    ask<Kept>("/ui/edit", { body }).catch((e) => {
+      if (e instanceof ServerError && e.status === 409)
+        throw new Stale(e.message);
+      throw e;
+    }),
+  undo: () => ask<Kept>("/ui/edit/undo", { method: "POST" }),
+  redo: () => ask<Kept>("/ui/edit/redo", { method: "POST" }),
+};
+const TAILWIND = new JsxSource(FILES, "classes");
+const PLAIN = new JsxSource(FILES, "style");
+
+/** The app's elements changed by hand on `board`, as someone of a role. */
+export function useEditing(
+  board: AtomCanvas | null,
+  tailwind: boolean,
+  role: string,
+) {
+  const client = useQueryClient();
+  const note = useMutation({
+    mutationFn: (n: { screen: string; element: Element; text: string }) =>
+      ask("/ui/notes", {
+        body: {
+          id: 0,
+          screen: n.screen,
+          role,
+          at: n.element.at,
+          selector: n.element.selector,
+          shows: n.element.text,
+          text: n.text,
+        },
+      }),
+    onSuccess: () => {
+      client.invalidateQueries({ queryKey: ["notes"] });
+      toast.success("Added to Notes: send it to the agent from there");
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const editor = useEditor(
+    board,
+    tailwind ? TAILWIND : PLAIN,
+    (screen, element, text) => note.mutate({ screen, element, text }),
+  );
+  return { board, editor, state: useEditorState(editor) };
+}
+
+export type Editing = ReturnType<typeof useEditing>;
+
+export function Tools({ of: { editor, board } }: { of: Editing }) {
+  return editor && board ? <Toolbar editor={editor} board={board} /> : null;
+}
+
+/** Beside the board: all there is to change of the picked element. */
+export function Panel({ of: { editor } }: { of: Editing }) {
+  if (!editor) return null;
+  return (
+    <aside
+      aria-label="The element"
+      className="w-80 shrink-0 overflow-y-auto border-l bg-card"
+    >
+      <Inspector editor={editor} />
+    </aside>
+  );
+}

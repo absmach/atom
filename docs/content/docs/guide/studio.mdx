@@ -77,15 +77,25 @@ each signed in as a seeded person with that role. Move the board with the
 wheel or a drag, zoom with a pinch or Ctrl and the wheel, hold space to drag
 in any mode, and double-click a screen to fit it.
 
+- **Edit** changes what you click, on any screen. Double-click words to type
+  over them, drag an element to another place in the layout, or drag its edges
+  to size it; Alt and a drag nudges it by pixels. The bar beside it and the
+  panel change its colors, text, spacing and corners, and add, copy, group or
+  delete elements. Each change is written into the UI's source as you finish
+  it, and Ctrl+Z and Ctrl+Shift+Z undo it and do it again. Enter goes into an
+  element, Shift+Enter to the one that holds it, and Tab to the next.
 - **Use** works the chosen screen as its person would.
-- **Point** shows where the element you click is written. Leave a note for the
-  agent there, or change its text and classes: they show at once, **Save**
-  writes them into the source, and **Undo** puts it back.
+- **Move** moves the board, wherever you drag it.
 - **Notes** lists the notes of the role; **Send to the agent** asks for all of
   them, and the agent marks each one done.
 - **Check** lists the screens again, with what a browser found of each and what
   it looked like. Have it open every screen anew, or have the agent fix what is
   wrong.
+
+A look is written as Tailwind's classes when the UI has Tailwind, else as the
+element's `style`, with the variables of the theme. What the source works out,
+such as the rows of a list or a computed text, is not changed by hand: the
+panel says why, and **Ask the agent** adds a note with what you wanted.
 
 ## Start the runtime
 
