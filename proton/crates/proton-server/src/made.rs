@@ -17,7 +17,6 @@ use proton_engine::studio::{checks, database};
 use proton_engine::ui::ideas::Ideas;
 use proton_engine::ui::test::{self, Report};
 use serde_json::Value;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::broadcast::{error::RecvError, Receiver};
@@ -87,19 +86,12 @@ impl App {
         matches!(self.database(open), Ok(Some(s)) if s.old_seeds)
     }
 
-    /// Have the database there with all its migrations and seeds: `anew` when
-    /// it has others.
-    fn make_database(&self, open: &Open, anew: bool) -> Result<()> {
+    /// Have the database there with all its migrations and seeds.
+    fn make_database(&self, open: &Open) -> Result<()> {
         let mut held = self.conn();
         *held = None;
-        let d = open.database();
-        let (mut c, filled) = match anew {
-            true => reset::reset(&self.dir, d).map(|(c, filled)| (c, Some(filled)))?,
-            false => reset::open(&self.dir, d)?,
-        };
-        if filled.is_some() {
-            self.filled.store(true, Ordering::Relaxed);
-        } else {
+        let (mut c, filled) = reset::open(&self.dir, open.database())?;
+        if filled.is_none() {
             database::apply(&mut c, &self.dir)?;
             database::load_new(&mut c, &self.dir)?;
         }
@@ -121,16 +113,15 @@ impl App {
     fn go_on_from_app(self: &Arc<Self>) -> Result<()> {
         let open = self.open();
         let parts = self.sources(&open)?;
-        // Rows that someone may have made are theirs to give up.
-        let old = self.old_seeds(&open);
-        let ours = self.filled.load(Ordering::Relaxed);
-        // An app that runs brings its database up to date itself.
+        // An app that runs brings its database up to date itself. One with
+        // older demo data has to start over, which only the person may say:
+        // nothing here tells whether someone made rows of their own in it.
         if ready::but_the_database(&parts)
             && self.unmade(&open).is_none()
             && self.runner().is_none()
-            && (!old || ours)
+            && !self.old_seeds(&open)
         {
-            let made = self.make_database(&open, old);
+            let made = self.make_database(&open);
             let why = made.err().map(|e| (open.version, format!("{e:#}")));
             *self.unmade.lock().unwrap_or_else(|e| e.into_inner()) = why;
             // Heard here too: the parts are looked at again.

@@ -11,18 +11,6 @@ struct Studio {
     addr: SocketAddr,
     token: String,
     dir: PathBuf,
-    serves: tokio::task::JoinHandle<()>,
-}
-
-/// Serve the project that is in a folder.
-async fn serve(dir: PathBuf) -> Studio {
-    let server = Server::bind(dir, 0).await.unwrap();
-    Studio {
-        addr: server.addr(),
-        token: server.token().to_string(),
-        dir: server.dir().to_path_buf(),
-        serves: tokio::spawn(async { server.run(std::future::pending()).await.unwrap() }),
-    }
 }
 
 /// Serve a small app in a folder of its own.
@@ -40,7 +28,14 @@ async fn studio(name: &str) -> Studio {
         "schema/app.cedar",
         "@id(\"read\") permit (principal, action == Action::\"read\", resource is Tag) when { resource.owner == principal };",
     );
-    serve(dir).await
+    let server = Server::bind(dir.clone(), 0).await.unwrap();
+    let studio = Studio {
+        addr: server.addr(),
+        token: server.token().to_string(),
+        dir: server.dir().to_path_buf(),
+    };
+    tokio::spawn(server.run(std::future::pending()));
+    studio
 }
 
 impl Studio {
@@ -523,25 +518,27 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
     let parts = s.good("GET /api/new-app/parts", Value::Null).await;
     assert_eq!(stands(&parts), ["valid"; 6], "{parts}");
 
-    // Other demo data, of a database that Studio itself filled and nobody used
-    // yet: it is filled anew.
-    let building = || write(".proton/new-app.json", &said("building").to_string());
-    let old = |v: &Value| v["state"]["old_seeds"] == true;
-    building();
+    // Other demo data, once someone made a row: it is said to be old, nothing
+    // is taken away, and Studio goes on once the person has reset it.
+    let write_sql = |sql: &str| json!({ "sql": sql, "write": true });
+    for sql in [
+        "create table mine (word text)",
+        "insert into mine values ('kept')",
+    ] {
+        s.good("POST /api/database/query", write_sql(sql)).await;
+    }
+    write(".proton/new-app.json", &said("building").to_string());
     write("seeds/0001_demo.toml", &seed.replace("Acme", "Initech"));
-    until(&s, "GET /api/new-app", |a| stage(a) == "done").await;
-    assert!(!old(&s.good("GET /api/database/state", Value::Null).await));
-
-    // One that was there before may have rows of someone's: it says so, and
-    // goes on once the person has reset it.
-    s.serves.abort();
-    write("seeds/0001_demo.toml", &seed.replace("Acme", "Globex"));
-    building();
-    let s = serve(s.dir.clone()).await;
     let stale = |p: &Value| p[5]["why"][0].as_str().is_some_and(|w| w.contains("older"));
     until(&s, "GET /api/new-app/parts", stale).await;
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-    assert!(old(&s.good("GET /api/database/state", Value::Null).await));
+    let rows = s
+        .good(
+            "POST /api/database/query",
+            json!({ "sql": "select word from mine", "write": false }),
+        )
+        .await;
+    assert!(rows.to_string().contains("kept"), "{rows}");
     assert_eq!(
         stage(&s.good("GET /api/new-app", Value::Null).await),
         "building"
@@ -690,7 +687,6 @@ async fn an_app_that_cannot_start_is_not_built_and_says_why() {
         addr: addr.parse().unwrap(),
         token: token.into(),
         dir: dir.clone(),
-        serves: tokio::spawn(async {}),
     };
     let failed = |p: &Value| p[6]["stands"] == "invalid";
     let parts = until(&s, "GET /api/new-app/parts", failed).await;
