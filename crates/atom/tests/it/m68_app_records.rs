@@ -401,6 +401,83 @@ async fn a_write_that_fails_says_why() {
     }
 }
 
+/// A record the caller may not read is not there for it: what it may do with
+/// it reads as for a record that is not, over REST, GraphQL and MCP alike.
+#[tokio::test]
+#[ignore]
+async fn access_to_a_hidden_record_reads_as_to_a_missing_one() {
+    let w = World::start(pool().await).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, bob_t) = w.person("bob").await;
+    w.join(acme, ada, "admin").await;
+    w.join(acme, bob, "member").await;
+    let channel = create(&w, &ada_t, acme, "Channel", json!({ "name": "telemetry" })).await;
+    let missing = Uuid::new_v4();
+    let asked = |id: Uuid| json!({ "tenant_id": acme, "model": "Channel", "id": id });
+    let rest = |token: &str, id: Uuid| {
+        let (w, token) = (&w, token.to_string());
+        async move {
+            let (status, body) = post(w, &token, "/app/access", asked(id)).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body
+        }
+    };
+    let graphql = |token: &str, id: Uuid| {
+        let (w, token) = (&w, token.to_string());
+        async move {
+            let query = "query($input: JSON!) { appAccess(input: $input) }";
+            let body = json!({ "query": query, "variables": { "input": asked(id) } });
+            let (status, body) = post(w, &token, "/graphql", body).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body["data"]["appAccess"].clone()
+        }
+    };
+    let mcp = |token: &str, id: Uuid| {
+        let (w, token) = (&w, token.to_string());
+        async move {
+            let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "app_access", "arguments": asked(id) } });
+            let (status, answer) = post(w, &token, "/mcp", call).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            assert_eq!(answer["result"]["isError"], false, "{answer}");
+            let text = answer["result"]["content"][0]["text"]
+                .as_str()
+                .expect("text");
+            serde_json::from_str::<Value>(text).expect("JSON")
+        }
+    };
+
+    let seen = rest(&ada_t, channel).await;
+    assert_eq!(seen["found"], true, "{seen}");
+    let read = |a: &Value| {
+        a["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["action"] == "read" && a["allowed"] == true)
+    };
+    assert!(read(&seen), "{seen}");
+
+    let hidden = rest(&bob_t, channel).await;
+    assert_eq!(hidden["found"], false, "{hidden}");
+    assert!(!read(&hidden), "{hidden}");
+    assert_eq!(hidden, rest(&bob_t, missing).await, "REST");
+    assert_eq!(
+        graphql(&bob_t, channel).await,
+        graphql(&bob_t, missing).await,
+        "GraphQL"
+    );
+    assert_eq!(graphql(&bob_t, channel).await, hidden, "GraphQL as REST");
+    assert_eq!(
+        mcp(&bob_t, channel).await,
+        mcp(&bob_t, missing).await,
+        "MCP"
+    );
+    // Missing for whoever may read it, too.
+    let gone = rest(&ada_t, missing).await;
+    assert_eq!(gone["found"], false, "{gone}");
+}
+
 /// Sharing again is the same share, and stopping it leaves no access behind.
 #[tokio::test]
 #[ignore]

@@ -652,7 +652,8 @@ pub struct AccessRequest {
 
 /// `POST /app/access`: all that the caller may do with a record, and with
 /// each of its fields: for a page that offers no more than that. A record it
-/// may not read is not found.
+/// may not read is not found, and the answer says no more than for a record
+/// that is not there: the steps of the rules would tell what it holds.
 pub async fn access(
     state: &AppState,
     auth: &AuthContext,
@@ -660,12 +661,19 @@ pub async fn access(
 ) -> Result<Value, AppError> {
     callout(state, auth, "appAccess", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
-    let mut access = app()?
-        .access(state.pool(), who(auth)?, tenant, &req.model, req.id)
-        .await
-        .map_err(list_error)?;
-    let read = access.actions.iter().find(|a| a.action == "read");
-    access.found = read.is_some_and(|a| a.allowed);
+    let app = app()?;
+    let caller = who(auth)?;
+    let survey = |id| app.access(state.pool(), caller, tenant, &req.model, id);
+    let mut access = survey(req.id).await.map_err(list_error)?;
+    let readable = |a: &atom_app::access::Access| {
+        let read = a.actions.iter().find(|a| a.action == "read");
+        read.is_some_and(|a| a.allowed)
+    };
+    if !readable(&access) {
+        // Whether it is there or not, the answer is for a record that is not.
+        access = survey(Uuid::new_v4()).await.map_err(list_error)?;
+    }
+    access.found = access.found && readable(&access);
     Ok(json!(access))
 }
 
