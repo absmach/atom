@@ -17,6 +17,9 @@ const layer = document.querySelector(
 const [w, h] = (q.get("size") ?? "1280x800").split("x").map(Number);
 board.token = q.get("token") ?? "";
 board.size = [w, h];
+// How many live pages, and loading at once, for measuring.
+board.capacity = Number(q.get("capacity") ?? board.capacity);
+board.loading = Number(q.get("loading") ?? board.loading);
 board.tiles = (
   JSON.parse(q.get("tiles") ?? "[]") as [string, string, string | null][]
 ).map(([key, title, src]) => ({ key, title, src }));
@@ -86,7 +89,8 @@ if (bench) {
   (async () => {
     for (let i = 0; i < 600 && live() < Math.min(6, board.tiles.length); i++)
       await frame();
-    await new Promise((r) => setTimeout(r, 3000));
+    // Time for the pages to settle, before anything moves.
+    await new Promise((r) => setTimeout(r, Number(q.get("settle") ?? 3000)));
     const box = board.getBoundingClientRect();
     const wheel = (dx: number, dy: number, ctrlKey = false) =>
       board.dispatchEvent(

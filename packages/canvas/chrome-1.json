@@ -1,0 +1,8 @@
+{
+  "agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.8010.12 Safari/537.36",
+  "tiles": 100,
+  "live": 8,
+  "across": { "frames": 299, "slow": 0, "worst": 16.80000000000291 },
+  "pan": { "frames": 239, "slow": 0, "worst": 16.80000000000291 },
+  "zoom": { "frames": 120, "slow": 0, "worst": 16.799999999999272 }
+}
