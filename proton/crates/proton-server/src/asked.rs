@@ -46,6 +46,8 @@ pub enum Task {
     FixUi,
     /// Name the main values of the UI's theme, to be changed by hand.
     NameTheme,
+    /// Bundle the fonts that the settings name.
+    SetFonts,
     /// Notes left on the canvas.
     Notes {
         ids: Vec<u64>,
@@ -101,6 +103,7 @@ impl Task {
             }
             Self::Notes { ids } => proton_engine::ui::notes::ask(&app.dir, ids)?,
             Self::NameTheme => asks::name_theme(),
+            Self::SetFonts => asks::set_fonts(&Settings::load(&app.dir)?.font),
             Self::FixUi => {
                 let report = Report::load(&app.dir);
                 let wrong: Vec<&Visit> = (report.visits.iter())

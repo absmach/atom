@@ -429,9 +429,13 @@ export class Editor extends EventTarget {
     if (!shown && pick) this.#board.say({ type: "find", at: pick }, tile);
   }
 
-  /** Show every page with other values of the theme, not written yet. */
-  tryTheme(values: Record<string, string>) {
-    this.#board.theme = { ...this.#board.theme, ...values };
+  /** Show every page with other values of the theme, not written yet; null
+   * takes one back. */
+  tryTheme(values: Record<string, string | null>) {
+    const all = Object.entries({ ...this.#board.theme, ...values });
+    this.#board.theme = Object.fromEntries(
+      all.filter((one): one is [string, string] => one[1] !== null),
+    );
   }
 
   /** Write values of the theme's variables, in turn with all other changes;

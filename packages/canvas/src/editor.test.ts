@@ -210,6 +210,8 @@ describe("the editor", () => {
       "not a value",
     );
     expect(t.page.theme).toEqual({ "--line": "#ddd" });
+    t.editor.tryTheme({ "--line": null });
+    expect(t.page.theme).toEqual({});
   });
 
   it("goes on when the file changed elsewhere, and not when the element did", async () => {

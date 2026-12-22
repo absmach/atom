@@ -13,7 +13,7 @@ export type Terminals = {
 export type Task =
   | { task: "said"; text: string }
   | { task: "seed" | "squash" | "drift" | "indexes" }
-  | { task: "build_ui" | "fix_ui" | "new_app" }
+  | { task: "build_ui" | "fix_ui" | "name_theme" | "set_fonts" | "new_app" }
   | { task: "more_rows"; model: string }
   | { task: "about_table"; table: string; question: number }
   | { task: "review"; what: string }

@@ -4,6 +4,7 @@
 use crate::db;
 use crate::drift::Finding as Drift;
 use crate::studio::database::Plan;
+use crate::ui::looks::FONTS;
 use crate::ui::test::Visit;
 use crate::ui::theme;
 use crate::ui::GUIDE;
@@ -126,12 +127,32 @@ pub fn build_ui(built: bool) -> String {
     )
 }
 
+/// To have the UI in the fonts of `label`, one of those on offer or a name.
+pub fn set_fonts(label: &str) -> String {
+    let wanted = match FONTS.iter().find(|f| f.label == label) {
+        Some(f) => format!(
+            "{} for headings and {} for the rest, with `{}` where they are missing",
+            f.heading, f.body, f.stack
+        ),
+        None if label.is_empty() => "the fonts of the person's own system".into(),
+        None => label.to_string(),
+    };
+    format!(
+        "Change the fonts of the app's UI in ui/: {wanted}. Bundle them with the UI, load nothing \
+         from another site, and take out those that nothing uses any more. Set them in the \
+         theme's stylesheet, where every screen takes them from, as --look-heading and \
+         --look-body when it has these. Change nothing else of the look, and run the UI's own \
+         check."
+    )
+}
+
 /// To have a UI's theme in the terms that Studio changes one by.
 pub fn name_theme() -> String {
     format!(
         "Give the main values of the UI's theme the names they have in every app, so that they can \
          be changed by hand in Studio: {}. Find the theme's stylesheet in ui/, rename what is \
-         there under other names, and change every use. Declare each once, in the block for the \
+         there under other names, and change every use. If there is none, make one of the \
+         values that the UI uses. Declare each once, in the block for the \
          whole page, with a plain value. Where a library needs a name of its own, give it the \
          value of one of these with var(). Work out the shades that go with a main colour, such \
          as hover, from it with color-mix(). The UI must look as it did. Then have color, accent, \
@@ -157,7 +178,7 @@ pub fn fix_ui(wrong: &[&Visit]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{build_ui, fix_ui, Visit};
+    use super::{build_ui, fix_ui, set_fonts, Visit};
 
     #[test]
     fn the_agent_is_told_what_is_wrong_and_where() {
@@ -171,5 +192,8 @@ mod tests {
         let text = fix_ui(&[&v]);
         assert!(text.contains("- orders as support (/orders): offers `delete`\n"));
         assert!(text.contains("ui/AGENTS.md") && build_ui(false).contains("ui/AGENTS.md"));
+        let fonts = set_fonts("Geometric");
+        assert!(fonts.contains("Space Grotesk for headings and Inter for the rest"));
+        assert!(set_fonts("Comic Neue").contains("ui/: Comic Neue."));
     }
 }
