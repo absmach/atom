@@ -21,10 +21,26 @@ export type NewAppState = {
   plan: Plan;
   sections: { label: string; hint: string }[];
   parts: [string, string][];
-  progress: [string, boolean][];
   /** Why the questions are not the agent's. */
   why?: string | null;
 };
+
+/** A part of what an agent makes, and how it stands: `studio/ready.rs`. */
+export type Part = {
+  name: string;
+  stands: "missing" | "invalid" | "valid";
+  /** What is wrong with it. */
+  why: string[];
+};
+
+/** The parts of an app that is being built. */
+export function useParts(building: boolean) {
+  return useQuery({
+    queryKey: ["new-app", "parts"],
+    queryFn: ({ signal }) => ask<Part[]>("/new-app/parts", { signal }),
+    enabled: building,
+  });
+}
 
 export function useNewApp() {
   return useQuery({

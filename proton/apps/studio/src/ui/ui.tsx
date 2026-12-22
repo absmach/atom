@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { ask } from "../server";
 import { useView, Views } from "../views";
-import type { Asked } from "../wizard";
+import type { Asked, Part } from "../wizard";
 import { useWork } from "../work";
 import { Canvas } from "./canvas";
 import { Check } from "./check";
@@ -89,10 +89,14 @@ export type Ui = {
     palettes: Palette[];
     asked: boolean;
     making: boolean;
+    /** It was made: every screen opened as it should. */
+    made: boolean;
   };
   /** The roles that may not see their own tenant. */
   blind: string[];
   report: Visit[];
+  /** How each planned screen stands, and the sign-in page. */
+  made: Part[];
   sign_in: string;
   checking: string | null;
   skipped: boolean;

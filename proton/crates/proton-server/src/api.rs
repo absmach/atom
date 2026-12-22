@@ -1,6 +1,6 @@
 //! The calls. Those that work do so on a thread that may block.
 
-use crate::{asked, design, files, new_app, terminal, ui, App};
+use crate::{asked, design, files, made, new_app, terminal, ui, App};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
@@ -79,6 +79,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/next", get(asked::next))
         .route("/questions", get(asked::questions))
         .route("/new-app", get(new_app::get).put(new_app::put))
+        .route("/new-app/parts", get(made::parts))
         .route("/new-app/questions", post(new_app::questions))
         .route("/new-app/plan", post(new_app::plan))
         .route(
@@ -652,24 +653,28 @@ struct Start {
 }
 
 async fn start(State(app): Shared, Json(how): Json<Start>) -> Answer {
-    work(app, move |app| {
-        let mut runner = app.runner();
+    work(app, move |app| app.run(how.fresh)).await
+}
+
+impl App {
+    /// Run the app, unless it does.
+    pub fn run(self: &Arc<Self>, fresh: bool) -> Result<()> {
+        let mut runner = self.runner();
         if runner.is_none() {
-            app.heard().start();
-            let told = Arc::downgrade(app);
+            self.heard().start();
+            let told = Arc::downgrade(self);
             let options = Options {
-                fresh: how.fresh,
+                fresh,
                 ..Options::default()
             };
-            *runner = Some(Runner::start(&app.dir, options, move |e| {
+            *runner = Some(Runner::start(&self.dir, options, move |e| {
                 if let Some(app) = told.upgrade() {
                     app.hear(e);
                 }
             })?);
         }
-        Ok(Value::Null)
-    })
-    .await
+        Ok(())
+    }
 }
 
 async fn stop(State(app): Shared) -> Answer {

@@ -177,11 +177,10 @@ fn facts(app: &App) -> Result<Facts> {
     let m = migrations::load(&app.dir, s, open.database())?;
     facts.migrations = !m.files.is_empty();
     facts.changed = !m.up_to_date();
-    facts.to_apply = on(app, |c| {
-        let seeds = app.seed_sums(&open, c.dialect());
-        database::state(c, &app.dir, &seeds)
-    })
-    .map_or(0, |s| s.pending.len());
+    if let Ok(Some(state)) = app.database(&open) {
+        facts.database = true;
+        facts.to_apply = state.pending.len();
+    }
     facts.runs = p.runtime == Runtime::Atom;
     facts.running = app.heard().running();
     facts.screens = crate::ui::state(&open, &Rules::new(s, &*matrix?));

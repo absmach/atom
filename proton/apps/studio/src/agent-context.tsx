@@ -6,7 +6,7 @@ import { keepView, loadView } from "./view";
 
 export type Terminals = {
   agents: { kind: string; label: string; installed: boolean }[];
-  open: { id: number; kind: string }[];
+  open: { id: number; kind: string; working: boolean }[];
 };
 
 /** What an agent is asked for. The server finds the words. */
@@ -45,7 +45,14 @@ function useAgentsState() {
   const chosen = picked ?? installed[0];
   const current = data?.open.find((t) => t.id === shown) ?? data?.open.at(-1);
 
+  const open = data?.open ?? [];
   return {
+    /** What the agents do: one that waits may want an answer. */
+    agents: open.some((t) => t.working)
+      ? ("working" as const)
+      : open.length
+        ? ("waiting" as const)
+        : ("none" as const),
     pane,
     setPane,
     terminals: data,

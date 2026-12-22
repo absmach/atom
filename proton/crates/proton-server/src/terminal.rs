@@ -52,6 +52,17 @@ impl Terminals {
             t.end();
         }
     }
+
+    pub fn any(&self) -> bool {
+        !lock(&self.all).is_empty()
+    }
+
+    /// The agents that are at work.
+    pub fn at_work(&self) -> Vec<u64> {
+        let all = lock(&self.all);
+        let busy = all.iter().filter(|(_, t)| lock(&t.printed).work.is_on());
+        busy.map(|(id, _)| *id).collect()
+    }
 }
 
 struct Terminal {
@@ -225,6 +236,11 @@ pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
         let there =
             r.id.filter(|_| !new_app)
                 .and_then(|id| Some((id, lock(&app.terminals.all).get(&id)?.clone())));
+        match r.task {
+            Task::NewApp => app.build()?,
+            Task::BuildUi => app.make_ui()?,
+            _ => {}
+        }
         let id = match there {
             Some((id, t)) => {
                 lock(&t.printed).work.asked();

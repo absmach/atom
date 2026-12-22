@@ -460,7 +460,10 @@ only when the person changes the look.
    like one app with the others? Passing the check is not enough.
 3. Fix what it finds before the next screen. If a finding looks wrong, say why
    instead of working around it.
-4. When all are done, run `ui_test` for all of them, and go through what the
+4. When all are done, run `ui_test` for all of them. The UI counts as made
+   once every screen opened for each of its roles with no problem and nothing in
+   `ui/` changed after that: when you change something, run it again. A role
+   that nobody has, or that has no record to open, needs a seed. Go through what the
    person asked for once more. Then say in plain words what they can do now,
    what you assumed, and anything asked for that is not there and why.
 

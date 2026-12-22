@@ -11,6 +11,7 @@ mod design;
 mod files;
 mod guard;
 mod kept;
+mod made;
 mod new_app;
 mod pages;
 mod terminal;
@@ -92,6 +93,8 @@ struct App {
     seeds: Mutex<Option<(SeedsOf, SeedSums)>>,
     /// Where the check of the app's UI is, while one runs.
     checking: Mutex<Option<String>>,
+    /// The version of the project that gave no database, and why.
+    unmade: Mutex<Option<(u64, String)>>,
 }
 
 impl App {
@@ -181,7 +184,7 @@ impl App {
     }
 
     /// Say that `what` changed: `project`, `screens`, `database`, `run`,
-    /// `terminals` or `notes`.
+    /// `terminals`, `notes` or `made`, how far a new app is.
     fn tell(&self, what: &str, more: Value) {
         // Nobody listens while no window is open.
         let _ = self.news.send(json!({ "what": what, "more": more }));
@@ -264,8 +267,10 @@ impl Server {
             drifted: Default::default(),
             seeds: Default::default(),
             checking: Default::default(),
+            unmade: Default::default(),
             dir: dir.clone(),
         });
+        tokio::spawn(made::follow(Arc::downgrade(&app), app.news.subscribe()));
         let told = Arc::downgrade(&app);
         let watcher = project::watch(&dir, move |news| {
             let Some(app) = told.upgrade() else { return };

@@ -268,32 +268,6 @@ fn plan_json(a: &Answers) -> Value {
     Value::Object(v)
 }
 
-/// What building the app leaves in the project, in the order it is made, and
-/// whether it is there.
-pub fn progress(dir: &Path) -> Vec<(&'static str, bool)> {
-    let any = |folder: &str, kind: &str| {
-        let mut stack = vec![dir.join(folder)];
-        while let Some(at) = stack.pop() {
-            for e in std::fs::read_dir(at).into_iter().flatten().flatten() {
-                let path = e.path();
-                if path.is_dir() {
-                    stack.push(path);
-                } else if path.extension().is_some_and(|x| x == kind) {
-                    return true;
-                }
-            }
-        }
-        false
-    };
-    vec![
-        ("Records", any("schema", "cedarschema")),
-        ("Access rules", any("schema", "cedar")),
-        ("Access tests", dir.join("access.tests.toml").is_file()),
-        ("Migrations", any("migrations", "sql")),
-        ("Demo data", any("seeds", "toml")),
-    ]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

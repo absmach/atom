@@ -61,7 +61,9 @@ pub enum Screens {
     Planned,
     /// The rules do not allow the plan, in this many ways.
     Broken(usize),
-    /// There is a UI, and nothing known to be wrong with it.
+    /// There is a UI, and not every screen of it was opened as it is now.
+    Unchecked,
+    /// Every screen opened as it should.
     Built,
     /// The last check in a browser found this many problems.
     Wrong(usize),
@@ -87,6 +89,8 @@ pub struct Facts {
     pub changed: bool,
     /// Migrations the open database has not applied.
     pub to_apply: usize,
+    /// The database was read: without it, nothing is known of its tables.
+    pub database: bool,
     /// Atom can run the project.
     pub runs: bool,
     pub running: Running,
@@ -220,12 +224,12 @@ impl Facts {
                 );
             }
         }
+        let holds = match self.database {
+            true => "The rules hold and the tables match.",
+            false => "The rules hold.",
+        };
         if !self.runs {
-            return step(
-                Tone::Good,
-                "The rules hold and the tables match.".into(),
-                None,
-            );
+            return step(Tone::Good, holds.into(), None);
         }
         // A run that was started and has trouble comes before a UI that is
         // still to be made.
@@ -251,10 +255,15 @@ impl Facts {
         match self.screens {
             Screens::None | Screens::Planned if !self.skip_ui => step(
                 Tone::Good,
-                "The rules hold and the tables match. Say how the app should look, and it gets \
-                 its screens."
-                    .into(),
+                format!("{holds} Say how the app should look, and it gets its screens."),
                 Some(("Make the UI", ui(UiView::Look))),
+            ),
+            Screens::Unchecked if !self.skip_ui => step(
+                Tone::Wait,
+                "The app's UI is not checked as it is now. Open each screen in a browser, as \
+                 people of each role."
+                    .into(),
+                Some(("Show me", ui(UiView::Check))),
             ),
             _ if self.running == Running::Yes => step(
                 Tone::Good,
@@ -263,7 +272,7 @@ impl Facts {
             ),
             _ => step(
                 Tone::Good,
-                "The rules hold and the tables match. Run the app and sign in to try it.".into(),
+                format!("{holds} Run the app and sign in to try it."),
                 run("Go to Run"),
             ),
         }
@@ -284,7 +293,7 @@ impl Facts {
             Tab::Ui => match self.screens {
                 Screens::None => Tone::Quiet,
                 Screens::Planned | Screens::Built => Tone::Good,
-                Screens::Wrong(_) => Tone::Wait,
+                Screens::Wrong(_) | Screens::Unchecked => Tone::Wait,
                 Screens::Broken(_) => Tone::Bad,
             },
             Tab::Run => match self.running {
@@ -345,6 +354,10 @@ mod tests {
         assert_eq!(f.tone(Tab::Data), Tone::Good);
         f.runs = false;
         assert_eq!(f.next().go, None);
+        // Nothing is said of tables that nobody has read.
+        assert_eq!(f.next().text, "The rules hold.");
+        f.database = true;
+        assert_eq!(f.next().text, "The rules hold and the tables match.");
     }
 
     #[test]
@@ -353,6 +366,7 @@ mod tests {
         for (screens, view) in [
             (Screens::None, UiView::Look),
             (Screens::Planned, UiView::Look),
+            (Screens::Unchecked, UiView::Check),
             (Screens::Wrong(2), UiView::Check),
             (Screens::Broken(1), UiView::Screens),
         ] {
@@ -377,6 +391,7 @@ mod tests {
         for screens in [
             Screens::None,
             Screens::Planned,
+            Screens::Unchecked,
             Screens::Built,
             Screens::Wrong(2),
             Screens::Broken(1),

@@ -18,8 +18,10 @@ pub struct Ideas {
     pub palettes: Vec<Palette>,
     /// An agent was asked for them, whatever it said.
     pub asked: bool,
-    /// An agent was asked to make the UI, and nobody has seen it since.
+    /// An agent was asked to make the UI, and it is not all there.
     pub making: bool,
+    /// It was made: every screen opened as it should.
+    pub made: bool,
 }
 
 impl Ideas {

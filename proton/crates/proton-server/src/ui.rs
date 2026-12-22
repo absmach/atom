@@ -2,7 +2,7 @@
 //! found of it. All of it is in files of the project, which others change too.
 
 use crate::api::{compiled, work, Answer, Error, Shared};
-use crate::App;
+use crate::{made, App};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use axum::extract::{Path, Query, State};
 use axum::http::header;
@@ -12,6 +12,7 @@ use proton_core::screens::{choices, fix_all, suggest, Level, Rules, Screen, Scre
 use proton_engine::run::gateway;
 use proton_engine::studio::next;
 use proton_engine::studio::project::Open;
+use proton_engine::studio::ready;
 use proton_engine::studio::wizard::Asked;
 use proton_engine::ui::ideas::{self, Ideas};
 use proton_engine::ui::looks::{FONTS, LAYOUTS, PALETTES};
@@ -39,7 +40,8 @@ pub fn state(open: &Open, rules: &Rules) -> next::Screens {
     }
     let report = Report::load(&open.dir);
     match report.visits.iter().map(|v| v.problems.len()).sum() {
-        0 => next::Screens::Built,
+        0 if ready::all(&made::screens(open, &plan, &report)) => next::Screens::Built,
+        0 => next::Screens::Unchecked,
         n => next::Screens::Wrong(n),
     }
 }
@@ -74,6 +76,8 @@ pub async fn ui(State(app): Shared) -> Answer {
             Some(p) => proton_engine::ui::blind(p, schema, &rules),
             None => proton_engine::ui::blind(&suggest(&rules), schema, &rules),
         };
+        let report = Report::load(&open.dir);
+        let made = plan.as_ref().map(|p| made::screens(&open, p, &report));
         let layouts: Vec<_> = LAYOUTS.iter().map(|l| (l.label, l.hint)).collect();
         let (settings, settings_error) = match Settings::load(&open.dir) {
             Ok(s) => (s, None),
@@ -98,7 +102,8 @@ pub async fn ui(State(app): Shared) -> Answer {
             },
             "ideas": Ideas::load(&open.dir),
             "blind": blind,
-            "report": Report::load(&open.dir).visits,
+            "report": report.visits,
+            "made": made.unwrap_or_default(),
             "sign_in": SIGN_IN,
             "checking": *app.checking(),
             "skipped": open.skips_ui(),
@@ -288,6 +293,7 @@ pub async fn ideas(State(app): Shared, Json(by): Json<Agent>) -> Answer {
         Ideas {
             asked: true,
             making: now.making,
+            made: now.made,
             ..found.unwrap_or_default()
         }
         .save(&app.dir)?;
@@ -300,19 +306,17 @@ pub async fn ideas(State(app): Shared, Json(by): Json<Agent>) -> Answer {
 #[derive(Deserialize)]
 pub struct Picked {
     questions: Option<Vec<Asked>>,
-    making: Option<bool>,
+    /// Wait no longer for the UI that is being made.
+    #[serde(default)]
+    stop: bool,
 }
 
-/// Keep what was picked, and whether the UI is being made.
+/// Keep what was picked.
 pub async fn picked(State(app): Shared, Json(p): Json<Picked>) -> Answer {
     work(app, move |app| {
         let mut ideas = Ideas::load(&app.dir);
         ideas.questions = p.questions.unwrap_or(ideas.questions);
-        if p.making == Some(true) && !ideas.making {
-            // What a browser found before says nothing of what is made now.
-            Report::forget(&app.dir)?;
-        }
-        ideas.making = p.making.unwrap_or(ideas.making);
+        ideas.making &= !p.stop;
         ideas.save(&app.dir)?;
         app.tell("screens", Value::Null);
         Ok(Value::Null)

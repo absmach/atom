@@ -12,6 +12,7 @@ import { spawn } from "node:child_process";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -54,6 +55,13 @@ ${printed({ app: "A library.", records: ["Book: title"], access: ["admin: everyt
 ${printed({ questions: [{ question: "Who lends?", options: ["Members", "Guests"] }] })};;
 *)
 echo 'stand-in agent ready'
+# One that builds an app is at work until it is told that it is done, and
+# says so as Claude Code does.
+if [ -e .proton/new-app.md ]; then
+printf '\\033]0;⠋ building\\007'
+until [ -e .proton/finished ]; do sleep 0.2; done
+printf '\\033]0;✳ built\\007'
+fi
 exec cat;;
 esac
 `;
@@ -340,23 +348,49 @@ try {
       .isVisible(),
   );
 
-  // The agent's work, as if it was done: the app is started on it, and how
-  // it should look is asked, without a click.
+  // The agent's work, as if it was done: once the agent stops the database is
+  // made of it, the app is started, and how it should look is asked, without
+  // a click.
   for (const part of ["migrations", "schema", "access.tests.toml"])
     cpSync(join(example, part), join(empty, part), { recursive: true });
   mkdirSync(join(empty, "seeds"));
-  writeFileSync(join(empty, "seeds/0001_demo.toml"), "# Nothing yet.\n");
-  const starts = page.waitForRequest(
-    (r) => r.method() === "POST" && r.url().endsWith("/api/run"),
-    { timeout: 60_000 },
+  writeFileSync(
+    join(empty, "seeds/0001_demo.toml"),
+    `[fixtures]
+Marketplace = [{ id = 1, name = "Services", alias = "services" }]
+Human = [{ id = 10, name = "Mia" }]
+Membership = [{ id = 1, marketplace = 1, principal = "human:10", roles = ["provider"] }]
+`,
   );
   writeFileSync(
     join(empty, "proton.toml"),
     'runtime = "atom"\ndatabase = "sqlite"\n',
   );
-  await starts;
+  // All but the database holds, and the agent is still at it.
+  await page
+    .getByText("Building", { exact: true })
+    .locator("..")
+    .getByLabel("Holds")
+    .nth(4)
+    .waitFor({ timeout: 60_000 });
+  await page.waitForTimeout(4000);
+  check(
+    "nothing goes on while the agent is at work",
+    new URL(page.url()).pathname !== "/ui" &&
+      !existsSync(join(empty, ".proton/atom.sqlite")),
+    page.url(),
+  );
+  writeFileSync(join(empty, ".proton/finished"), "");
   const quiz = page.getByRole("button", { name: "Make the UI" });
-  await quiz.waitFor({ timeout: 20_000 });
+  await quiz.waitFor({ timeout: 60_000 });
+  const run = await page.evaluate(
+    (token) =>
+      fetch("/api/run", { headers: { authorization: `Bearer ${token}` } }).then(
+        (r) => r.json(),
+      ),
+    new URLSearchParams(new URL(server.url).hash.slice(1)).get("token"),
+  );
+  check("the app is run on it", run.on, JSON.stringify(run));
   check(
     "once it is built the app starts and its look is asked",
     new URL(page.url()).pathname === "/ui",

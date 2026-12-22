@@ -427,3 +427,126 @@ async fn another_database_named_by_hand_is_told_as_the_database() {
     let heard = tokio::task::block_in_place(|| told(&news));
     assert_eq!(heard, ["project", "database"]);
 }
+
+/// Ask until `wanted` holds of the answer.
+async fn until(s: &Studio, line: &str, wanted: impl Fn(&Value) -> bool) -> Value {
+    let mut now = Value::Null;
+    for _ in 0..200 {
+        now = s.good(line, Value::Null).await;
+        if wanted(&now) {
+            return now;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("{line}: {now}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_so() {
+    use proton_core::sql::Dialect;
+    use proton_engine::ui::test::{source, Report, Visit, REPORT};
+    let s = studio("made").await;
+    let write = |name: &str, text: &str| {
+        let path = s.dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let said = |stage: &str| json!({ "stage": stage, "about": "Tags", "questions": [] });
+    for stage in ["building", "done"] {
+        assert_eq!(s.ask("PUT /api/new-app", said(stage)).await.0, 400);
+    }
+    s.good("PUT /api/new-app", said("plan")).await;
+
+    // Not one of Atom's own, or it would be run here.
+    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects-fixed");
+    let of = |name: &str| std::fs::read_to_string(example.join(name)).unwrap();
+    std::fs::remove_dir_all(s.dir.join("schema")).unwrap();
+    for file in std::fs::read_dir(example.join("schema")).unwrap() {
+        let name = file.unwrap().file_name().into_string().unwrap();
+        write(&format!("schema/{name}"), &of(&format!("schema/{name}")));
+    }
+    write("access.props.cedar", &of("access.props.cedar"));
+    write("proton.toml", "database = \"sqlite\"\n");
+    let schema = proton_core::project::load(&s.dir).unwrap().schema.unwrap();
+    let m = proton_engine::migrations::load(&s.dir, &schema, Dialect::Sqlite).unwrap();
+    m.write(&s.dir, &schema, "init").unwrap();
+    // The files are there, and neither holds.
+    write("access.tests.toml", "");
+    write(
+        "seeds/0001_demo.toml",
+        "[fixtures]\nRocket = [{ id = 1 }]\n",
+    );
+    write(".proton/new-app.json", &said("building").to_string());
+    let stands = |parts: &Value| -> Vec<String> {
+        let parts = parts.as_array().unwrap().iter();
+        parts
+            .map(|p| p["stands"].as_str().unwrap().into())
+            .collect()
+    };
+    let half = ["valid", "valid", "invalid", "valid", "invalid", "missing"];
+    until(&s, "GET /api/new-app/parts", |p| stands(p) == half).await;
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    let stage = |v: &Value| v["wizard"]["stage"].as_str().unwrap().to_string();
+    assert_eq!(
+        stage(&s.good("GET /api/new-app", Value::Null).await),
+        "building"
+    );
+    assert!(!s.dir.join(".proton/atom.sqlite").exists());
+
+    // Mended, the database is made of them, and Studio goes on by itself.
+    let seed = "[fixtures]\nWorkspace = [{ id = 1, name = \"Acme\", plan = \"team\" }]\n\
+        User = [{ id = 10, email = \"ada@acme.test\" }]\n\
+        Membership = [{ id = 1, workspace = 1, principal = \"user:10\", roles = [\"admin\"] }]\n";
+    write("access.tests.toml", &of("access.tests.toml"));
+    write("seeds/0001_demo.toml", seed);
+    until(&s, "GET /api/new-app", |a| stage(a) == "done").await;
+    let parts = s.good("GET /api/new-app/parts", Value::Null).await;
+    assert_eq!(stands(&parts), ["valid"; 6], "{parts}");
+
+    // The same of its UI: a screen that nobody opened is not made.
+    s.good("POST /api/ui/see-tenant", Value::Null).await;
+    s.good("POST /api/ui/screens", json!({ "do": "suggest" }))
+        .await;
+    s.good("POST /api/ui/screens", json!({ "do": "fix_all" }))
+        .await;
+    write("ui/ui.toml", "dev = \"true\"\n");
+    write("ui/src/app.tsx", "one");
+    let ui = s.good("GET /api/ui", Value::Null).await;
+    let found = ui["found"].as_array().unwrap();
+    assert!(!found.iter().any(|f| f["level"] == "problem"), "{found:?}");
+    let now = source(&s.dir).unwrap();
+    let mut report = Report::default();
+    for screen in ui["plan"].as_array().unwrap() {
+        let id = screen["id"].as_str().unwrap();
+        report.sources.insert(id.into(), now.clone());
+        for role in screen["roles"].as_array().unwrap() {
+            report.visits.push(Visit {
+                screen: id.into(),
+                role: role.as_str().unwrap().into(),
+                ..Visit::default()
+            });
+        }
+    }
+    assert!(!report.visits.is_empty());
+    let keep = |r: &Report| write(REPORT, &serde_json::to_string(r).unwrap());
+    write(".proton/ui-ideas.json", "{ \"making\": true }");
+    keep(&report);
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    let ui = s.good("GET /api/ui", Value::Null).await;
+    assert_eq!(ui["ideas"]["making"], true);
+    assert_eq!(ui["made"][0]["stands"], "invalid", "{}", ui["made"]);
+    let next = s.good("GET /api/next", Value::Null).await;
+    assert_eq!(next["tones"]["ui"], "wait", "{next}");
+    for v in &mut report.visits {
+        v.path = "/opened".into();
+    }
+    keep(&report);
+    let ui = until(&s, "GET /api/ui", |ui| ui["ideas"]["making"] == false).await;
+    assert_eq!(ui["ideas"]["made"], true);
+    let next = s.good("GET /api/next", Value::Null).await;
+    assert_eq!(next["tones"]["ui"], "good", "{next}");
+    write("ui/src/app.tsx", "two");
+    let next = s.good("GET /api/next", Value::Null).await;
+    assert_eq!(next["tones"]["ui"], "wait", "{next}");
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}

@@ -61,9 +61,9 @@ export function Dot({ tone }: { tone?: Tone }) {
 
 /** The one line that says what to do now, and the way there. */
 export function NextLine({ project }: { project: Project }) {
-  const { data, error, isFetching, dataUpdatedAt } = useNext();
+  const { data, error, isFetching } = useNext();
   const building = useBuilding();
-  useBuilt(data?.step, dataUpdatedAt);
+  useBuilt();
   const { pathname, search } = useNavigation();
   const skip = useWork(
     (skip: boolean) => ask("/ui/skip", { method: "PUT", body: { skip } }),

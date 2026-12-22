@@ -65,7 +65,9 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   ],
   screens: ["project", "ui", "next"],
   notes: ["notes"],
+  made: ["new-app"],
   database: [
+    "new-app",
     "database",
     "database-query",
     "database-incoming",

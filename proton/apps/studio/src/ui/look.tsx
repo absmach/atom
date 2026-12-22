@@ -1,5 +1,6 @@
 import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
+import { useNavigation } from "@atom/ui/navigation";
 import { Textarea } from "@atom/ui/textarea";
 import { useMutation } from "@tanstack/react-query";
 import { LoaderCircle, Sparkles } from "lucide-react";
@@ -44,11 +45,20 @@ export function Look({ ui }: { ui: Ui }) {
   const make = useMutation({
     mutationFn: async () => {
       await ask("/ui/ideas", { method: "PUT", body: { questions } });
-      if (await request({ task: "build_ui" }))
-        await ask("/ui/ideas", { method: "PUT", body: { making: true } });
+      await request({ task: "build_ui" });
     },
     onError: (e) => toast.error(e.message),
   });
+  // Studio says when it is made, and runs it.
+  const { navigate } = useNavigation();
+  const { making, made } = ideas;
+  const was = React.useRef(making);
+  const show = React.useEffectEvent(() => navigate("/ui?view=canvas"));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an effect event is never one
+  React.useEffect(() => {
+    if (was.current && !making && made) show();
+    was.current = making;
+  }, [making, made]);
   if (ui.settings_error)
     return <p className="p-6 text-sm text-destructive">{ui.settings_error}</p>;
   if (ideas.making) return <Making ui={ui} />;

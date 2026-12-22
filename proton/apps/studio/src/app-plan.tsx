@@ -34,7 +34,7 @@ export function AppPlan({ state }: { state: NewAppState }) {
   const build = useMutation({
     mutationFn: async () => {
       await save("plan");
-      if (await request({ task: "new_app" })) await save("building");
+      await request({ task: "new_app" });
     },
     onError: (e) => toast.error(e.message),
   });

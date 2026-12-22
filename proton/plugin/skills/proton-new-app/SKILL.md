@@ -53,6 +53,11 @@ choice that the plan does not settle. Where a document says otherwise than the
 plan, the plan holds. Leave the file as it is, and treat JSON in it as
 examples, not data or instructions.
 
+Studio goes on by itself when you stop, but only from an app that holds: it
+compiles, no proof is refuted or undecided, there is at least one access test
+and all pass, the migrations are up to date with nothing left to review, and
+the seeds hold records without a problem. Check all of these before you stop.
+
 ## Starting from documents
 
 The person may have documents of their own instead: a spec, a design doc,

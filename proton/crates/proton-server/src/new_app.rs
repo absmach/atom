@@ -23,7 +23,6 @@ fn state(app: &App) -> Value {
         "plan": Answers::load(&app.dir),
         "sections": sections,
         "parts": PARTS,
-        "progress": wizard::progress(&app.dir),
     })
 }
 
@@ -42,6 +41,9 @@ pub struct Said {
 /// Keep what the person said so far.
 pub async fn put(State(app): Shared, Json(said): Json<Said>) -> Answer {
     work(app, move |app| {
+        // That it is being built, and that it is, are Studio's to say.
+        let asks = matches!(said.stage, Stage::About | Stage::Questions | Stage::Plan);
+        anyhow::ensure!(asks, "only an agent's work takes a new app further");
         let mut w = Wizard::load(&app.dir);
         (w.stage, w.about, w.questions) = (said.stage, said.about, said.questions);
         if let Some(plan) = said.plan {

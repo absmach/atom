@@ -26,7 +26,9 @@ An empty folder starts a new app, in five steps:
    never happen. Correct any of it. Nothing is built until you choose
    **Build it**.
 5. The agent writes the models, rules, tests, migrations and demo data. Studio
-   shows which are there, then starts the app and asks how its UI should look.
+   shows which of them hold and what is wrong with the others. Once the agent
+   stops and all of them hold, Studio makes the database, starts the app and
+   asks how its UI should look.
 
 The tabs of a project:
 
@@ -63,8 +65,9 @@ turn, holds one that widens access until you accept it, and can undo it.
 fonts and a feel, each with a small picture of it in the colors you picked.
 Pick what you like and skip the rest. **Make the UI** plans
 the screens from the access rules and hands them to the agent. Each screen is
-opened in a browser as people of each role, and when all of them are in order
-they open on the canvas. **Screens** changes the plan, and **Check** shows what
+opened in a browser as people of each role. They open on the canvas once every
+screen opened for each of its roles without a problem, with nothing in `ui/`
+changed since. **Screens** changes the plan, and **Check** shows what
 is wrong with the UI and has the agent fix it.
 
 ## Look at the UI on a canvas
