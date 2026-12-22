@@ -1,0 +1,15 @@
+{
+  "studio": {
+    "rest": { "mb": 60, "threads": 8, "idleCpuMs": 50 },
+    "openDesign": { "coldMs": 1500, "warmMs": 800, "heapMb": 12 },
+    "openData": { "coldMs": 1500, "warmMs": 800, "heapMb": 12 },
+    "tabSwitchMs": { "median": 250, "worst": 800 },
+    "used": { "mb": 150, "threads": 40, "idleCpuMs": 50 }
+  },
+  "atom": {
+    "startMs": 20000,
+    "rest": { "mb": 150, "threads": 12, "idleCpuMs": 100 },
+    "healthMs": 20,
+    "consoleSignInPageMs": 1500
+  }
+}

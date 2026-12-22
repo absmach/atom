@@ -595,7 +595,13 @@ pnpm --filter proton-studio-web e2e "$PWD/proton/target/debug/proton" "$PWD/exam
 ```
 
 `pnpm --filter proton-studio-web budget` fails when the first script of the
-built pages is over 450 KB or any later part over 500 KB. The measures are
+built pages is over 450 KB or any later part over 500 KB, and `bench`, with
+the same arguments as `e2e`, when Studio or the Atom it runs is over the
+budget of `e2e/bench-budget.json`: the server's memory, threads and idle CPU
+at rest and after use, how long Studio takes to open and to change tabs,
+cold and warm, and Atom's start, footprint and answers once the app runs
+(`ATOM_BIN` names the Atom; without one the run is not measured).
+`BENCH_OUT=file.json` keeps the numbers. The measures are
 tests of their own, run by name with `--ignored --nocapture`: `bench_` in the
 gateway (answers through the canvas's gateway), the harness (a round of an
 agent's turn) and the explorer in `atom-app` (a page of rows as someone

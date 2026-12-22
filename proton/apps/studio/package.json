@@ -8,7 +8,8 @@
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "budget": "node scripts/budget.mjs",
-    "e2e": "node e2e/studio.mjs"
+    "e2e": "node e2e/studio.mjs",
+    "bench": "node e2e/bench.mjs"
   },
   "dependencies": {
     "@atom/access": "workspace:*",

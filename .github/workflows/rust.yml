@@ -305,3 +305,19 @@ jobs:
           name: studio-e2e
           path: ${{ runner.temp }}/studio-e2e-failed.png
           if-no-files-found: ignore
+
+      # Studio's memory, threads, idle CPU and speed, each within the budget of
+      # e2e/bench-budget.json. Without an Atom here, the run is not measured.
+      - name: Studio's footprint and speed within budget
+        working-directory: .
+        run: |
+          BENCH_OUT="$RUNNER_TEMP/studio-bench.json" pnpm --filter proton-studio-web bench \
+            "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
+
+      - name: Keep Studio's numbers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-bench
+          path: ${{ runner.temp }}/studio-bench.json
+          if-no-files-found: ignore
