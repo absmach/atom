@@ -2,67 +2,14 @@ import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
-import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Play, Square } from "lucide-react";
 import * as React from "react";
 import { Reset } from "./data";
 import type { Project } from "./project";
 import { Log } from "./run-log";
+import { type Run, said, useRun, useStart } from "./running";
 import { ask } from "./server";
 import { DATABASES, useWork } from "./work";
-
-type Person = {
-  identifier: string;
-  name: string;
-  tenants: { id: string; name: string; roles: string[] }[];
-};
-
-/** `"starting"`, or one of these with an address or a reason. */
-type Said = string | { [state: string]: string } | null;
-
-export type Run = {
-  on: boolean;
-  /** Some version of the app answers. */
-  up: boolean;
-  /** The password of everyone made by the seeds. */
-  password: string;
-  /** Where each of the people signs in. */
-  links: { app: string | null; console: string | null }[];
-  heard: {
-    state: Said;
-    console: Said;
-    web: Said;
-    /** The UI is shown as it is built for production, not live. */
-    built: boolean;
-    people: Person[];
-    seen: {
-      people: [string, [string, number][]][];
-      errors: string[];
-      unseen: string[];
-    } | null;
-    database: string;
-    old_seeds: boolean;
-    log: string[];
-  };
-};
-
-export const said = (what: Said, state: string) =>
-  what && typeof what === "object" ? what[state] : undefined;
-
-/** Whether the app runs, and what it said. */
-export function useRun() {
-  return useQuery({
-    queryKey: ["run"],
-    queryFn: ({ signal }) => ask<Run>("/run", { signal }),
-  });
-}
-
-export function useStart() {
-  return useWork(
-    () => ask("/run", { body: {} }),
-    () => "The app is starting",
-  );
-}
 
 export function RunTab({ project }: { project: Project }) {
   const { data, error } = useRun();

@@ -34,7 +34,7 @@ import {
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "../agent-context";
-import { said, useRun, useStart } from "../run";
+import { said, useRun, useStart } from "../running";
 import { ask, send } from "../server";
 import { keepView, loadView, view } from "../view";
 import { Structure, writeAt } from "./structure";

@@ -3,7 +3,7 @@ import { useNavigation } from "@atom/ui/navigation";
 import { LoaderCircle } from "lucide-react";
 import * as React from "react";
 import { useAgents } from "../agent-context";
-import { useRun } from "../run";
+import { useRun } from "../running";
 import { ask } from "../server";
 import { StatusIcon } from "../status";
 import type { Ui } from "./ui";

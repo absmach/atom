@@ -4,7 +4,7 @@ import { useNavigation } from "@atom/ui/navigation";
 import { LoaderCircle } from "lucide-react";
 import * as React from "react";
 import { useAgents } from "./agent-context";
-import { useStart } from "./run";
+import { useStart } from "./running";
 import { StatusIcon } from "./status";
 import { type NewAppState, useKeep, useNewApp } from "./wizard";
 
