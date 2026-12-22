@@ -37,13 +37,26 @@ fn docker(args: &[&str]) -> Result<String> {
 
 /// The URL of the local sandbox container, starting it if needed.
 pub fn local_url() -> Result<String> {
-    let running = docker(&["ps", "-q", "--filter", &format!("name=^{CONTAINER}$")])?;
-    if running.is_empty() {
+    // One start at a time here; another program's start is told apart by
+    // the name it took.
+    static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    let state = docker(&[
+        "ps",
+        "-a",
+        "--filter",
+        &format!("name=^{CONTAINER}$"),
+        "--format",
+        "{{.State}}",
+    ])?;
+    // A stopped one is started again, not taken away: it may be another
+    // program's, being started.
+    let started =
+        state == "running" || (!state.is_empty() && docker(&["start", CONTAINER]).is_ok());
+    if !started {
         let image = std::env::var("PROTON_PG_IMAGE").unwrap_or("postgres:17-alpine".into());
-        // A stopped container of that name would block `run`.
-        let _ = docker(&["rm", "-f", CONTAINER]);
         eprintln!("starting {image} as {CONTAINER} ...");
-        docker(&[
+        let run = docker(&[
             "run",
             "-d",
             "--name",
@@ -53,13 +66,29 @@ pub fn local_url() -> Result<String> {
             "-p",
             "127.0.0.1::5432",
             &image,
-        ])?;
+        ]);
+        match run {
+            Err(e) if format!("{e:#}").contains("is already in use") => {}
+            r => {
+                r?;
+            }
+        }
     }
-    let port = docker(&["port", CONTAINER, "5432/tcp"])?;
-    let port = port
-        .lines()
-        .find_map(|l| l.rsplit(':').next())
-        .context("no port published for the sandbox container")?;
+    // One another program has just made may not have its port yet.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let port = loop {
+        let port = docker(&["port", CONTAINER, "5432/tcp"])
+            .ok()
+            .and_then(|out| {
+                out.lines()
+                    .find_map(|l| l.rsplit(':').next()?.parse::<u16>().ok())
+            });
+        match port {
+            Some(p) => break p,
+            None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
+            None => bail!("no port published for the sandbox container {CONTAINER}"),
+        }
+    };
     Ok(format!(
         "postgres://postgres:proton@127.0.0.1:{port}/postgres"
     ))
