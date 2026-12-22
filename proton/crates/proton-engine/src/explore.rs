@@ -446,13 +446,7 @@ fn veil(c: &mut Conn, schema: Option<&Schema>, of: &SeenAs, q: &Query) -> Result
     let relations = all(c, shared::relations(d))?;
     let ctx = whom(c, schema, of, &relations)?;
     let sights = shared::sights(schema, &ctx, d).map_err(no)?;
-    Ok(shared::veil(
-        &sights,
-        (&q.sql, q.write),
-        &q.names,
-        relations,
-        d,
-    )?)
+    Ok(shared::veil(&sights, (&q.sql, q.write), relations, d)?)
 }
 
 /// Run one query that changes nothing: `limit` of its rows, after `skip`.

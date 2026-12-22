@@ -467,10 +467,20 @@ pub fn ends_transaction(sql: &str) -> Option<String> {
                 while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
                     word.extend(c.to_lowercase());
                 }
+                // Only two statements have a body of statements: SQLite's
+                // `CREATE [TEMP] TRIGGER … BEGIN`, and PostgreSQL's `BEGIN
+                // ATOMIC` in a function. Elsewhere `begin` may name a column.
+                let trigger = said.first().is_some_and(|w| w == "create")
+                    && said.iter().skip(1).take(2).any(|w| w == "trigger")
+                    && said
+                        .get(1)
+                        .is_some_and(|w| ["trigger", "temp", "temporary"].contains(&w.as_str()));
+                let atomic = said.first().is_some_and(|w| w == "create")
+                    && said.last().is_some_and(|w| w == "begin");
                 match word.as_str() {
-                    // Mid-statement it opens a body: a trigger's, `BEGIN ATOMIC`.
-                    "begin" if !said.is_empty() => depth += 1,
-                    "case" => depth += 1,
+                    "begin" if trigger && depth == 0 => depth += 1,
+                    "atomic" if atomic && depth == 0 => depth += 1,
+                    "case" if depth > 0 => depth += 1,
                     "end" if depth > 0 => depth -= 1,
                     _ => {}
                 }
@@ -604,7 +614,6 @@ pub fn relations(d: Dialect) -> &'static str {
 pub fn veil(
     sights: &[Sight],
     (sql, write): (&str, bool),
-    names: &[Naming],
     relations: Vec<Cells>,
     d: Dialect,
 ) -> Result<Veil, Refusal> {
@@ -629,10 +638,18 @@ pub fn veil(
             "as someone else, name a table without `{home}.`: with it, the statement would go past their rules"
         )));
     }
+    // SQLite takes a name in single quotes too: `FROM 'main'.note`.
+    if d == Dialect::Sqlite && quoted_before_dot(sql, &home) {
+        return Err(Refusal::Statement(format!(
+            "as someone else, name a table without `{home}.`: with it, the statement would go past their rules"
+        )));
+    }
     let stated = |t: &str| said.iter().any(|(w, _)| w.eq_ignore_ascii_case(t));
-    let named = |t: &str| stated(t) || names.iter().any(|n| n.table == t);
     let (mut first, mut then, mut lift, mut unruled) = (vec![], vec![], vec![], vec![]);
-    for (i, (table, columns)) in there.iter().enumerate().filter(|(_, (t, _))| named(t)) {
+    // Every table, not those the statement seems to name: a name may be
+    // written in ways no reading of the words foresees, and what is not
+    // veiled would show all its rows.
+    for (i, (table, columns)) in there.iter().enumerate() {
         let sight = sights.iter().find(|s| s.table == *table);
         let select: Vec<String> = (columns.iter())
             .map(|(name, ty)| {
@@ -680,6 +697,16 @@ pub fn veil(
         lift: lift.join("; "),
         unruled,
     })
+}
+
+/// Whether `sql` has `name` in single quotes with a dot after it, past
+/// blanks: SQLite reads that as a name.
+fn quoted_before_dot(sql: &str, name: &str) -> bool {
+    let quoted = format!("'{}'", name.to_lowercase());
+    let lower = sql.to_lowercase();
+    lower
+        .match_indices(&quoted)
+        .any(|(at, q)| lower[at + q.len()..].trim_start().starts_with('.'))
 }
 
 /// `sql` with each table it reads by name, a name right after `FROM` or
@@ -1102,6 +1129,11 @@ mod tests {
     #[test]
     fn a_batch_may_not_end_its_transaction() {
         for sql in [
+            "INSERT INTO t (begin) VALUES (1); COMMIT; SELECT x",
+            "CREATE TABLE t (begin INT, \"end\" INT); COMMIT",
+            "SELECT begin FROM t WHERE begin > 0; ROLLBACK",
+            "CREATE TABLE trigger_log (trigger TEXT, begin INT); COMMIT",
+            "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END; COMMIT",
             "INSERT INTO t VALUES (1); COMMIT; SELECT x",
             "begin; insert into t values (1)",
             "insert into t values (1);\nrollback",

@@ -98,7 +98,7 @@ pub async fn run(
         let mut conn = db.acquire().await?;
         all(&mut conn, shared::relations(dialect(db))).await?
     };
-    let veil = shared::veil(sights, (sql, write), names, relations, dialect(db))?;
+    let veil = shared::veil(sights, (sql, write), relations, dialect(db))?;
     match run_past(db, sql, false, rows, names, Some(&veil)).await {
         Err(Refused::Writes) => Err(shared::only_reads().into()),
         page => page.map(|page| Page {

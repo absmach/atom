@@ -250,6 +250,21 @@ async fn a_project_goes_from_its_model_to_rows_as_someone_sees_them() {
         status == 200 || seen["error"].to_string().contains("not active"),
         "{seen}"
     );
+    if status == 200 {
+        assert_ne!(
+            seen["rows"],
+            json!([["6"]]),
+            "the caller sees fewer: {seen}"
+        );
+        // However the table is named, it is seen through the caller's rules.
+        for name in ["'tag'", "\"tag\"", "[tag]", "`tag`"] {
+            let sql = format!("SELECT count(*) FROM {name}");
+            let other = ask(json!({ "sql": sql, "as": who })).await;
+            assert_eq!(other["rows"], seen["rows"], "{name}");
+        }
+        let past = json!({ "sql": "SELECT count(*) FROM 'main'.tag", "as": who });
+        assert_eq!(s.ask("POST /api/database/query", past).await.0, 400);
+    }
     let gone = json!({ "sql": "DELETE FROM tag" });
     assert_eq!(ask(gone).await, json!({ "writes": true }));
     let gone = json!({ "sql": "DELETE FROM tag", "write": true });
