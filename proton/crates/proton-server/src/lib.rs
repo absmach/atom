@@ -97,6 +97,8 @@ struct App {
     unmade: Mutex<Option<(u64, String)>>,
     /// The version that could not be started when it was built.
     unrun: Mutex<Option<u64>>,
+    /// Held while the planned screens change, or an agent is asked for them.
+    screens: Mutex<()>,
 }
 
 impl App {
@@ -120,6 +122,10 @@ impl App {
             *self.conn() = None;
             self.tell("database", Value::Null);
         }
+    }
+
+    fn screens(&self) -> MutexGuard<'_, ()> {
+        self.screens.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn reload(&self) {
@@ -271,6 +277,7 @@ impl Server {
             checking: Default::default(),
             unmade: Default::default(),
             unrun: Default::default(),
+            screens: Default::default(),
             dir: dir.clone(),
         });
         tokio::spawn(made::follow(Arc::downgrade(&app), app.news.subscribe()));

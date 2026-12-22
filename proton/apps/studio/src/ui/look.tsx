@@ -9,7 +9,7 @@ import { toast } from "sonner";
 import { useAgents } from "../agent-context";
 import { Choice } from "../choices";
 import { ask } from "../server";
-import { useWork } from "../work";
+import { inTurn, useWork } from "../work";
 import { Cards, Palettes } from "./looks";
 import { Making } from "./making";
 import { leftOut, planned, ScreenList } from "./screen-list";
@@ -32,17 +32,12 @@ export function Look({ ui }: { ui: Ui }) {
   const write = useWork((change: Partial<Settings>) =>
     ask("/ui", { method: "PUT", body: change }),
   );
-  // One after another: each is a change to the same file, which the agent
-  // reads once it is asked.
-  const saved = React.useRef<Promise<unknown>>(Promise.resolve());
+  // The agent reads the look and the screens once it is asked.
+  const [turn] = React.useState(inTurn);
   const save = (change: Partial<Settings>) => {
     setMine((mine) => ({ ...mine, ...change }));
-    const mine = saved.current
-      .catch(() => {})
-      .then(() => write.mutateAsync(change));
     // Said by `useWork`; what the file has is shown again.
-    mine.catch(() => setMine({}));
-    saved.current = mine;
+    turn.add(() => write.mutateAsync(change)).catch(() => setMine({}));
   };
   const [questions, setQuestions] = React.useState(ideas.questions);
   const [asked, setAsked] = React.useState(ideas.asked);
@@ -53,10 +48,7 @@ export function Look({ ui }: { ui: Ui }) {
   const thinking = useIdeas(ui, chosen?.kind);
   const make = useMutation({
     mutationFn: async () => {
-      const last = saved.current;
-      // One that failed was said, and is not in the way of the next try.
-      saved.current = Promise.resolve();
-      await last;
+      await turn.kept();
       await ask("/ui/ideas", { method: "PUT", body: { questions } });
       await request({ task: "build_ui" });
     },
@@ -103,7 +95,7 @@ export function Look({ ui }: { ui: Ui }) {
         </p>
         {listed ? (
           <div className="mt-2 max-h-96 overflow-y-auto rounded-lg border bg-card p-3">
-            <ScreenList ui={ui} choose />
+            <ScreenList ui={ui} choose turn={turn} />
           </div>
         ) : null}
       </header>

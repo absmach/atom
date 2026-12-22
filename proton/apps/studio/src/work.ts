@@ -43,3 +43,25 @@ export function useWork<T = unknown, V = void>(
     onError: (e) => toast.error(e.message),
   });
 }
+
+/** Changes that are written one after another, and what waits for them. */
+export function inTurn() {
+  let last: Promise<unknown> = Promise.resolve();
+  return {
+    add<T>(work: () => Promise<T>): Promise<T> {
+      const mine = last.catch(() => {}).then(work);
+      // Who asked for it hears of it.
+      mine.catch(() => {});
+      last = mine;
+      return mine;
+    },
+    /** Once all are kept. It fails when the last was not, and is not in the
+     * way of the next try. */
+    async kept() {
+      const all = last;
+      last = Promise.resolve();
+      await all;
+    },
+  };
+}
+export type Turn = ReturnType<typeof inTurn>;

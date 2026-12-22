@@ -137,11 +137,16 @@ pub async fn change(State(app): Shared, Json(change): Json<Change>) -> Answer {
         let schema = compiled(&open)?.1;
         let matrix = app.matrix(&open)?;
         let rules = Rules::new(schema, &matrix);
+        let _held = app.screens();
         // Broken files are someone's to mend, not ours to replace.
         let plan = open.screens().map_err(|e| anyhow!(e))?;
         // Until something is chosen, the plan is what the rules call for.
         let mut plan = plan.unwrap_or_else(|| suggest(&rules));
         change.make(&mut plan, &rules)?;
+        ensure!(
+            !plan.screens.is_empty() || !Ideas::load(&app.dir).making,
+            "the UI is being made: leave it a screen, or go back to the look first"
+        );
         open.save(FILE, &plan.to_toml())?;
         app.tell("screens", Value::Null);
         Ok(Value::Null)

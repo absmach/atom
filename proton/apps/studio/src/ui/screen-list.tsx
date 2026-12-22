@@ -12,7 +12,7 @@ import { useAgents } from "../agent-context";
 import { ask, send } from "../server";
 import { StatusIcon } from "../status";
 import type { Part } from "../wizard";
-import { useWork } from "../work";
+import { type Turn, useWork } from "../work";
 import type { Ui, Visit } from "./ui";
 
 /** The screens the agent makes: as planned, or as they would be. */
@@ -28,18 +28,22 @@ export const leftOut = (ui: Ui) => {
 export function ScreenList({
   ui,
   choose,
+  turn,
   onShow,
 }: {
   ui: Ui;
   /** Screens can be left out, and taken again. */
   choose?: boolean;
+  /** What an agent waits for before it is asked. */
+  turn?: Turn;
   onShow?: (id: string) => void;
 }) {
   const { agents } = useAgents();
   const [seen, setSeen] = React.useState<Visit | null>(null);
-  const change = useWork((change: { do: "add" | "remove"; id: string }) =>
-    ask("/ui/screens", { body: change }),
-  );
+  const change = useWork((change: { do: "add" | "remove"; id: string }) => {
+    const write = () => ask("/ui/screens", { body: change });
+    return turn ? turn.add(write) : write();
+  });
   const parts = new Map(ui.made.map((p) => [p.name, p]));
   const left = leftOut(ui);
   // Not under the hands of an agent that makes them.

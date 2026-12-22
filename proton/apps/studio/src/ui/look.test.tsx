@@ -28,7 +28,7 @@ vi.mock("../agent-context", () => ({
 vi.mock("../server", () => ({
   ask: (path: string, { body }: { body: object }) => {
     said.asked.push(`${path} ${Object.keys(body)}`);
-    if (path !== "/ui") return Promise.resolve(null);
+    if (path !== "/ui" && path !== "/ui/screens") return Promise.resolve(null);
     return new Promise((done, fail) =>
       said.answer.push((ok) => (ok ? done(null) : fail(new Error("no")))),
     );
@@ -103,6 +103,21 @@ it("does not ask with a choice that was not kept, and does the next time", async
   await answer(false);
   await settle();
   expect(said.asked).toEqual(["/ui layout"]);
+  await waitFor(() => expect(make().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(make());
+  await waitFor(() => expect(said.asked.at(-1)).toBe("build_ui"));
+});
+
+it("asks only once a screen is left out, and not when it could not be", async () => {
+  look([shop]);
+  fireEvent.click(screen.getByRole("button", { name: "1 screens" }));
+  fireEvent.click(screen.getByRole("button", { name: "Leave out Orders" }));
+  fireEvent.click(make());
+  await settle();
+  expect(said.asked).toEqual(["/ui/screens do,id"]);
+  await answer(false);
+  await settle();
+  expect(said.asked).toHaveLength(1);
   await waitFor(() => expect(make().hasAttribute("disabled")).toBe(false));
   fireEvent.click(make());
   await waitFor(() => expect(said.asked.at(-1)).toBe("build_ui"));

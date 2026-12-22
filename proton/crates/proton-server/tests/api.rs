@@ -577,6 +577,29 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
     assert_eq!(status, 400);
     let ui = s.good("GET /api/ui", Value::Null).await;
     assert_eq!(ui["ideas"]["making"], false);
+    // While it is made, all but the last can be left out.
+    let making = |yes: bool| {
+        write(
+            ".proton/ui-ideas.json",
+            &json!({ "making": yes }).to_string(),
+        )
+    };
+    making(true);
+    let (last, rest) = suggested.as_array().unwrap().split_last().unwrap();
+    for one in rest {
+        let body = json!({ "do": "remove", "id": one["id"] });
+        s.good("POST /api/ui/screens", body).await;
+    }
+    let body = json!({ "do": "remove", "id": last["id"] });
+    let (_, no) = s.ask("POST /api/ui/screens", body).await;
+    assert!(no["error"].as_str().unwrap().contains("being made"), "{no}");
+    let ui = s.good("GET /api/ui", Value::Null).await;
+    assert_eq!(ui["plan"].as_array().unwrap().len(), 1);
+    making(false);
+    for one in rest {
+        let body = json!({ "do": "add", "id": one["id"] });
+        s.good("POST /api/ui/screens", body).await;
+    }
     write("ui/ui.toml", "dev = \"true\"\n");
     write("ui/src/app.tsx", "one");
     let ui = s.good("GET /api/ui", Value::Null).await;

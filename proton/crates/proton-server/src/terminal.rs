@@ -230,6 +230,8 @@ pub struct Request {
 /// Ask an agent for something, in words of Proton's.
 pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
     work(app, move |app| {
+        // The screens stay as they are asked for until they are being made.
+        let _held = matches!(r.task, Task::BuildUi).then(|| app.screens());
         let text = r.task.text(app)?;
         // An app is begun in a terminal of its own.
         let new_app = matches!(r.task, Task::NewApp);
