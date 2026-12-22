@@ -1,242 +1,325 @@
 import { Button } from "@atom/ui/button";
-import { Checkbox } from "@atom/ui/checkbox";
-import { cn } from "@atom/ui/cn";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@atom/ui/select";
 import { Textarea } from "@atom/ui/textarea";
-import { useQuery } from "@tanstack/react-query";
-import { FileUp } from "lucide-react";
+import { useMutation } from "@tanstack/react-query";
+import { ArrowRight, FileText, Paperclip, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
-import { ask, send } from "./server";
+import { AppPlan } from "./app-plan";
+import { Building } from "./building";
+import { Choice, Steps, Waiting } from "./choices";
+import { send } from "./server";
+import { type NewAppState, type Stage, useKeep, useNewApp } from "./wizard";
 
-type Answers = { text: string[]; parts: boolean[] };
-type Form = {
-  steps: string[];
-  questions: {
-    step: number;
-    ask: string;
-    example: string;
-    required: boolean;
-    height: number;
-  }[];
-  parts: [string, string][];
-  answers: Answers;
-};
-
-/** What an agent needs to know before it writes an app in an empty folder. */
+/** From a sentence or a document to a plan that an agent builds. */
 export function NewApp() {
-  const { data, error } = useQuery({
-    queryKey: ["new-app"],
-    queryFn: ({ signal }) => ask<Form>("/new-app", { signal }),
-  });
+  const { data, error } = useNewApp();
   if (error)
     return <p className="p-6 text-sm text-destructive">{error.message}</p>;
-  return data ? <Questions form={data} /> : null;
+  if (!data) return null;
+  const { stage } = data.wizard;
+  const Page = { about: About, questions: Questions, plan: AppPlan }[
+    stage as "about"
+  ];
+  return (
+    <div className="mx-auto grid max-w-2xl gap-6 p-6 pb-16">
+      <Steps
+        steps={["Describe", "Decide", "Agree", "Build"]}
+        at={["about", "questions", "plan"].indexOf(stage) + 1 || 4}
+      />
+      {Page ? <Page key={stage} state={data} /> : <Building state={data} />}
+    </div>
+  );
 }
 
-function Questions({ form }: { form: Form }) {
-  const { terminals, chosen, choose, request } = useAgents();
-  const [step, setStep] = React.useState(0);
-  const [answers, setAnswers] = React.useState(form.answers);
-  const [busy, setBusy] = React.useState(false);
-  const last = step === form.steps.length - 1;
-  const here = form.questions
-    .map((q, i) => ({ ...q, i }))
-    .filter((q) => q.step === step);
-  const ready =
-    step === 0
-      ? !!chosen
-      : here.every((q) => !q.required || answers.text[q.i].trim());
+const EXAMPLES = [
+  "A help desk where customers open tickets and our support team answers them",
+  "Bookings for a chain of gyms: members book classes, trainers run them",
+  "A place for a company's teams to share notes, some of them private",
+];
 
-  /** Keep the answers, then go on; after the last, the agent begins. */
-  async function go(to: number) {
-    setBusy(true);
-    try {
-      await ask("/new-app", { method: "PUT", body: answers });
-      if (to < form.steps.length) setStep(to);
-      else await request({ task: "new_app" });
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function About({ state }: { state: NewAppState }) {
+  const { chosen } = useAgents();
+  const { files, notes } = state.wizard;
+  const [about, setAbout] = React.useState(state.wizard.about);
+  const keep = useKeep();
+  const input = React.useRef<HTMLInputElement>(null);
+  const body = (stage: Stage) => ({
+    stage,
+    about,
+    questions: state.wizard.questions,
+  });
+  const go = useMutation({
+    mutationFn: async () => {
+      await keep("/new-app", { method: "PUT", body: body("about") });
+      await keep("/new-app/questions", { body: { agent: chosen?.kind } });
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const take = useMutation({
+    mutationFn: async (files: File[]) => {
+      await keep("/new-app", { method: "PUT", body: body("about") });
+      for (const file of files) {
+        const path = `/new-app/document?name=${encodeURIComponent(file.name)}`;
+        const answer = await send(path, { method: "POST", body: file });
+        if (!answer.ok) throw new Error((await answer.json()).error);
+      }
+      await keep("/new-app", {});
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  const forget = useMutation({
+    mutationFn: (name: string) =>
+      keep(`/new-app/document?name=${encodeURIComponent(name)}`, {
+        method: "DELETE",
+      }),
+    onError: (e) => toast.error(e.message),
+  });
+  // The text beside a PDF or Word file is not a document of the person's.
+  const documents = files.filter(
+    (f) => !(f.endsWith(".txt") && files.includes(f.slice(0, -4))),
+  );
+  const ready = !!chosen && (!!about.trim() || documents.length > 0);
+  if (go.isPending)
+    return (
+      <Waiting
+        title="Reading what you want"
+        says="Next come a few questions about what is still open."
+      />
+    );
   return (
     <form
-      className="mx-auto grid max-w-3xl gap-5 p-6"
+      className="grid gap-4"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready) go(step + 1);
+        if (ready) go.mutate();
+      }}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        take.mutate([...e.dataTransfer.files]);
       }}
     >
-      <header>
-        <p className="text-sm text-muted-foreground">
-          New app, step {step + 1} of {form.steps.length}
-        </p>
-        <h1 className="text-xl font-semibold tracking-tight">
-          {form.steps[step]}
-        </h1>
-      </header>
-      {step === 0 ? (
-        <fieldset className="grid gap-2">
-          <legend className="mb-2 text-sm">Which agent builds it?</legend>
-          {terminals?.agents.map((a) => (
-            <label
-              key={a.kind}
-              htmlFor={`agent-${a.kind}`}
-              className={cn(
-                "flex items-center gap-3 rounded-lg border bg-card p-3 text-sm has-checked:border-link",
-                a.installed ? "cursor-pointer" : "opacity-60",
-              )}
-            >
-              <input
-                id={`agent-${a.kind}`}
-                type="radio"
-                name="agent"
-                disabled={!a.installed}
-                checked={a.kind === chosen?.kind}
-                onChange={() => choose(a.kind)}
-              />
-              <span className="font-medium">{a.label}</span>
-              {a.installed ? null : (
-                <span className="ml-auto text-muted-foreground">
-                  Not installed
-                </span>
-              )}
-            </label>
-          ))}
-        </fieldset>
-      ) : null}
-      {last ? (
-        <fieldset className="grid gap-2 text-sm">
-          <legend className="mb-2">
-            Which of these does it need? Leave out what you are not sure of.
-          </legend>
-          {form.parts.map(([name, when], i) => (
-            <label
-              key={name}
-              htmlFor={`part-${i}`}
-              className="flex items-center gap-2"
-            >
-              <Checkbox
-                id={`part-${i}`}
-                checked={answers.parts[i]}
-                onCheckedChange={(on) =>
-                  setAnswers({
-                    ...answers,
-                    parts: answers.parts.with(i, on === true),
-                  })
-                }
-              />
-              <span>
-                {name}: {when}
-              </span>
-            </label>
-          ))}
-        </fieldset>
-      ) : null}
-      {here.map((q) => (
-        <label
-          key={q.i}
-          htmlFor={`question-${q.i}`}
-          className="grid gap-2 text-sm"
-        >
-          {q.ask}
-          <Textarea
-            id={`question-${q.i}`}
-            placeholder={q.example}
-            required={q.required}
-            style={{ height: q.height }}
-            value={answers.text[q.i]}
-            onChange={(e) =>
-              setAnswers({
-                ...answers,
-                text: answers.text.with(q.i, e.target.value),
-              })
-            }
+      <h1 className="text-2xl font-semibold tracking-tight">
+        What do you want to build?
+      </h1>
+      <div className="grid gap-2 rounded-xl border bg-card p-3 focus-within:border-link">
+        <Textarea
+          autoFocus
+          aria-label="What do you want to build?"
+          placeholder="Say it in a sentence or two: what the app is for, and who uses it."
+          className="min-h-28 resize-none border-0 bg-transparent p-1 shadow-none focus-visible:ring-0 dark:bg-transparent"
+          value={about}
+          onChange={(e) => setAbout(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && ready)
+              go.mutate();
+          }}
+        />
+        {documents.length ? (
+          <ul className="flex flex-wrap gap-2">
+            {documents.map((f) => {
+              const name = f.slice(f.lastIndexOf("/") + 1);
+              return (
+                <li
+                  key={f}
+                  className="flex items-center gap-1 rounded-md bg-tint py-0.5 pl-2 text-sm text-link"
+                >
+                  <FileText className="size-4" /> {name}
+                  <Button
+                    type="button"
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={`Leave out ${name}`}
+                    onClick={() => forget.mutate(name)}
+                  >
+                    <X />
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
+        <div className="flex items-center gap-2">
+          <input
+            ref={input}
+            type="file"
+            multiple
+            hidden
+            accept=".md,.markdown,.txt,.pdf,.docx"
+            onChange={(e) => {
+              take.mutate([...(e.target.files ?? [])]);
+              e.target.value = "";
+            }}
           />
-        </label>
-      ))}
-      <footer className="flex items-center gap-2">
-        {step > 0 ? (
           <Button
             type="button"
+            size="sm"
             variant="ghost"
-            disabled={busy}
-            onClick={() => go(step - 1)}
+            disabled={take.isPending}
+            onClick={() => input.current?.click()}
           >
-            Back
+            <Paperclip /> Add a spec or notes
           </Button>
-        ) : null}
-        <Button type="submit" disabled={!ready || busy}>
-          {last ? "Start the agent" : "Next"}
-        </Button>
-        {last ? (
-          <p className="text-sm text-muted-foreground">
-            It asks what is still open and shows its plan before it writes.
-          </p>
-        ) : null}
-      </footer>
-      {step === 0 ? <Documents disabled={!chosen} /> : null}
+          <span className="grow" />
+          <AgentChoice />
+          <Button type="submit" size="sm" disabled={!ready}>
+            Continue <ArrowRight />
+          </Button>
+        </div>
+      </div>
+      {notes.map((n) => (
+        <p key={n} className="text-sm text-amber-700 dark:text-amber-400">
+          {n}
+        </p>
+      ))}
+      {about || documents.length ? null : (
+        <div className="grid justify-items-start gap-2 text-sm">
+          <p className="text-muted-foreground">For example:</p>
+          {EXAMPLES.map((e) => (
+            <button
+              key={e}
+              type="button"
+              className="rounded-lg border bg-card px-3 py-2 text-left hover:border-link"
+              onClick={() => setAbout(e)}
+            >
+              {e}
+            </button>
+          ))}
+        </div>
+      )}
     </form>
   );
 }
 
-function Documents({ disabled }: { disabled: boolean }) {
-  const { request } = useAgents();
-  const [busy, setBusy] = React.useState(false);
-  const input = React.useRef<HTMLInputElement>(null);
-
-  async function take(files: File[]) {
-    if (files.length === 0) return;
-    setBusy(true);
-    try {
-      const taken = { files: [] as string[], notes: [] as string[] };
-      for (const file of files) {
-        const response = await send(
-          `/new-app/document?name=${encodeURIComponent(file.name)}`,
-          { method: "POST", body: file },
-        );
-        const answer = await response.json();
-        if (!response.ok) throw new Error(answer.error);
-        taken.files.push(...answer.files);
-        taken.notes.push(...answer.notes);
-      }
-      await request({ task: "from_spec", ...taken });
-    } catch (e) {
-      toast.error((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
+/** Which agent drafts and builds. */
+function AgentChoice() {
+  const { terminals, installed, chosen, choose } = useAgents();
+  if (!terminals) return null;
+  if (!chosen)
+    return (
+      <span className="text-sm text-destructive">
+        Install an agent first:{" "}
+        {terminals.agents.map((a) => a.label).join(", ")}
+      </span>
+    );
   return (
-    <section className="grid justify-items-start gap-2 border-t pt-5 text-sm">
-      <h2 className="font-semibold">Or begin from documents</h2>
-      <p className="text-muted-foreground">
-        A spec, a design or notes, as PDF, Markdown, Word or text. The agent
-        reads them, asks only what they leave open, and shows its plan.
-      </p>
-      <input
-        ref={input}
-        type="file"
-        multiple
-        hidden
-        accept=".md,.markdown,.txt,.pdf,.docx"
-        onChange={(e) => {
-          take([...(e.target.files ?? [])]);
-          e.target.value = "";
-        }}
+    <Select value={chosen.kind} onValueChange={choose}>
+      <SelectTrigger size="sm" aria-label="Agent">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {installed.map((a) => (
+          <SelectItem key={a.kind} value={a.kind}>
+            {a.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function Questions({ state }: { state: NewAppState }) {
+  const { chosen } = useAgents();
+  const { about } = state.wizard;
+  const [questions, setQuestions] = React.useState(state.wizard.questions);
+  const keep = useKeep();
+  const back = () =>
+    keep("/new-app", {
+      method: "PUT",
+      body: { stage: "about", about, questions },
+    });
+  const go = useMutation({
+    mutationFn: async () => {
+      await keep("/new-app", {
+        method: "PUT",
+        body: { stage: "questions", about, questions },
+      });
+      await keep("/new-app/plan", { body: { agent: chosen?.kind } });
+    },
+  });
+  if (go.isPending)
+    return (
+      <Waiting
+        title="Drafting the plan"
+        says="Records, roles, rules and what must never happen, for you to read and correct. This takes up to a minute or two."
       />
-      <Button
-        type="button"
-        variant="outline"
-        disabled={disabled || busy}
-        onClick={() => input.current?.click()}
-      >
-        <FileUp /> Choose files…
-      </Button>
-    </section>
+    );
+  return (
+    <form
+      className="grid gap-6"
+      onSubmit={(e) => {
+        e.preventDefault();
+        go.mutate();
+      }}
+    >
+      <header className="grid gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">
+          A few things to decide
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Pick what fits, or say it in your own words. What you skip is decided
+          for you, and you see it in the plan.
+        </p>
+        {state.why ? (
+          <p className="text-sm text-amber-700 dark:text-amber-400">
+            These are Proton's own questions: {state.why}
+          </p>
+        ) : null}
+      </header>
+      {questions.map((q, i) => (
+        <Choice
+          key={q.question}
+          title={q.question}
+          options={q.options}
+          picked={q.picked}
+          said={q.said}
+          onChange={(change) =>
+            setQuestions(questions.with(i, { ...q, ...change }))
+          }
+        />
+      ))}
+      {go.error ? (
+        <div className="grid justify-items-start gap-2 rounded-lg border border-destructive/40 p-3 text-sm">
+          <p>The plan was not drafted: {go.error.message}</p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              keep("/new-app", {
+                method: "PUT",
+                body: {
+                  stage: "plan",
+                  about,
+                  questions,
+                  plan: {
+                    ...state.plan,
+                    text: state.plan.text.with(0, state.plan.text[0] || about),
+                  },
+                },
+              })
+            }
+          >
+            Write it myself
+          </Button>
+        </div>
+      ) : null}
+      <footer className="flex gap-2">
+        <Button type="button" variant="ghost" onClick={back}>
+          Back
+        </Button>
+        <Button type="submit" disabled={!chosen}>
+          {go.error ? "Try again" : "Draft the plan"} <ArrowRight />
+        </Button>
+      </footer>
+    </form>
   );
 }

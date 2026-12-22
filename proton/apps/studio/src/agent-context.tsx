@@ -13,7 +13,6 @@ export type Task =
   | { task: "said"; text: string }
   | { task: "seed" | "squash" | "drift" | "indexes" }
   | { task: "build_ui" | "fix_ui" | "new_app" }
-  | { task: "from_spec"; files: string[]; notes: string[] }
   | { task: "more_rows"; model: string }
   | { task: "about_table"; table: string; question: number }
   | { task: "review"; what: string }

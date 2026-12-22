@@ -35,10 +35,32 @@ cpSync(example, dir, { recursive: true });
 // Stand-ins for the agents Studio starts in terminals: each says it is
 // there, then gives back what it is sent.
 const agents = join(scratch, "bin");
+/** What `claude --print` says for `answer`. */
+const printed = (answer) =>
+  [
+    {
+      type: "assistant",
+      message: { content: [{ type: "text", text: JSON.stringify(answer) }] },
+    },
+    { type: "result", is_error: false },
+  ]
+    .map((line) => `echo '${JSON.stringify(line)}'`)
+    .join("\n");
+const STAND_IN = `#!/bin/bash
+case "$*" in
+*"Draft the plan"*)
+${printed({ app: "A library.", records: ["Book: title"], access: ["admin: everything"], never: ["A guest never lends"], parts: ["Files"] })};;
+*--print*)
+${printed({ questions: [{ question: "Who lends?", options: ["Members", "Guests"] }] })};;
+*)
+echo 'stand-in agent ready'
+exec cat;;
+esac
+`;
 mkdirSync(agents);
 for (const name of ["claude", "codex", "opencode", "pi"]) {
   const file = join(agents, name);
-  writeFileSync(file, "#!/bin/sh\necho 'stand-in agent ready'\nexec cat\n");
+  writeFileSync(file, STAND_IN);
   chmodSync(file, 0o755);
 }
 const env = {
@@ -56,10 +78,10 @@ const check = (what, ok, more = "") => {
   );
 };
 
-/** `proton serve`, and the address it prints. */
-function serve() {
+/** `proton serve` on a project, and the address it prints. */
+function serve(cwd = dir) {
   return new Promise((ok, fail) => {
-    const p = spawn(resolve(proton), ["serve", "."], { cwd: dir, env });
+    const p = spawn(resolve(proton), ["serve", "."], { cwd, env });
     let said = "";
     const take = (d) => {
       said += d;
@@ -258,6 +280,53 @@ try {
     "opened again where it was left",
     back === left,
     `${back}, not ${left}`,
+  );
+  await again.close();
+  await stop(server);
+
+  // An empty folder: from a document to a plan, and to an agent building it.
+  const empty = join(scratch, "library");
+  mkdirSync(empty);
+  const spec = join(scratch, "spec.md");
+  writeFileSync(spec, "A library lends books.");
+  server = await serve(empty);
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto(server.url);
+  await page
+    .getByRole("heading", { name: "What do you want to build?" })
+    .waitFor();
+  await page.locator("input[type=file]").setInputFiles(spec);
+  await page.getByText("spec.md").waitFor();
+  await page.getByRole("button", { name: "Continue" }).click();
+  const members = page.getByRole("button", { name: "Members" });
+  await members.waitFor({ timeout: 20_000 });
+  check("an agent's questions about a document are asked", true);
+  await members.click();
+  await page.getByRole("button", { name: "Draft the plan" }).click();
+  const records = page.getByLabel("What it keeps");
+  await records.waitFor({ timeout: 20_000 });
+  check(
+    "the plan is there to correct",
+    (await records.inputValue()) === "Book: title",
+  );
+  await records.fill("Book: title, author");
+  await page.getByRole("button", { name: "Build it" }).click();
+  await page
+    .getByRole("complementary", { name: "Agents" })
+    .getByText("stand-in agent ready")
+    .waitFor({ timeout: 20_000 });
+  const plan = readFileSync(join(empty, ".proton/new-app.md"), "utf8");
+  check(
+    "the agent begins with the plan as it was corrected",
+    /Book: title, author/.test(plan) && /- Files/.test(plan),
+    plan,
+  );
+  check(
+    "what is built so far is shown",
+    await page
+      .getByRole("heading", { name: "Your app is being built" })
+      .isVisible(),
   );
   check("no page errors", errors.length === 0, errors.join("; "));
 } catch (e) {
