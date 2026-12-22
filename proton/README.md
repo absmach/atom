@@ -48,16 +48,29 @@ the same proofs from the command line.
 
 ### Prebuilt, for Linux
 
-Each `proton-vX.Y.Z` release of
+The setup of `install.sh` sets a machine up for Proton: it finds the system
+and its package manager (apt, dnf, pacman or zypper), installs what Studio's
+window needs (WebKitGTK 4.1), Docker, which runs PostgreSQL and Atom, and
+Node.js, which builds an app's own UI, asking first; then Studio from the
+release, and pulls the images of PostgreSQL and of Atom (`ATOM_IMAGE` and
+`PROTON_PG_IMAGE` name others). It says what is left to do by hand, such as
+signing in again to be in Docker's group:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
+```
+
+`--yes` answers its questions. Each `proton-vX.Y.Z` release of
 [absmach/atom](https://github.com/absmach/atom/releases) has an archive for
-Linux x86_64 with both programs, Z3 compiled in, and the plugin. It needs
-glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) and X11
-or Wayland with Vulkan, and no Rust or Z3:
+Linux x86_64 with the three programs, Z3 compiled in, and the plugin. It
+needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) and
+WebKitGTK 4.1, and no Rust or Z3:
 
 ```sh
 tar xzf proton-X.Y.Z-linux-x86_64.tar.gz
 cd proton-X.Y.Z-linux-x86_64
 ./install.sh                  # into ~/.local, or ./install.sh PREFIX
+./install.sh --setup          # with what it needs, as above
 ./install.sh --uninstall      # remove it again
 ```
 

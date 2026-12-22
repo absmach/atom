@@ -1,77 +1,289 @@
 #!/bin/sh
 # Install Proton into PREFIX (default ~/.local): bin/proton, bin/proton-server,
-# bin/proton-studio, the Claude Code plugin in share/proton, and Studio's icon
-# and menu entry. Studio's pages are built into the programs.
+# bin/proton-studio, the Claude Code plugin in share/proton, and, on Linux,
+# Studio's icon and menu entry. Studio's pages are built into the programs.
 #
-#   ./install.sh [PREFIX]              install
-#   ./install.sh --download [PREFIX]   fetch and install the Linux release
-#   ./install.sh --uninstall [PREFIX]  remove what it installed
+#   ./install.sh [PREFIX]                install
+#   ./install.sh --setup [--yes] [PREFIX]
+#                                        set this machine up: what Studio needs,
+#                                        Docker and Node.js, Studio itself (from
+#                                        here, or the release), and the images
+#                                        of Atom and PostgreSQL
+#   ./install.sh --download [PREFIX]     fetch and install the release
+#   ./install.sh --uninstall [PREFIX]    remove what it installed
 #
 # It runs from a release archive (binaries in bin/) or from the source tree
-# after `cargo build --release` (binaries in target/release/).
+# after `cargo build --release` (binaries in target/release/), and, for
+# --setup and --download, from anywhere:
+#
+#   curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
+#
+# --setup asks before it installs anything, unless --yes. ATOM_IMAGE and
+# PROTON_PG_IMAGE name other images than Atom's and PostgreSQL's.
 set -eu
 
-if [ "${1:-}" = "--download" ]; then
-	shift
-	if [ "$(uname -s)-$(uname -m)" != Linux-x86_64 ]; then
-		echo "The prebuilt Proton package requires Linux x86_64." >&2
-		exit 1
-	fi
-	version=2.0.0-rc.1
+version=2.0.0-rc.1
+atom_image=${ATOM_IMAGE:-ghcr.io/absmach/atom:latest}
+pg_image=${PROTON_PG_IMAGE:-postgres:17-alpine}
+
+say() { printf '%s\n' "$*"; }
+fail() {
+	printf 'error: %s\n' "$*" >&2
+	exit 1
+}
+
+mode=install
+yes=false
+prefix=
+for a in "$@"; do
+	case "$a" in
+	--setup) mode=setup ;;
+	--download) mode=download ;;
+	--uninstall) mode=uninstall ;;
+	--yes | -y) yes=true ;;
+	-*) fail "no option $a: see the top of install.sh" ;;
+	*) prefix=$a ;;
+	esac
+done
+prefix=${prefix:-$HOME/.local}
+
+# This machine: linux or macos, and its processor.
+case "$(uname -s)" in
+Linux) os=linux ;;
+Darwin) os=macos ;;
+*) fail "Proton runs on Linux and macOS, not $(uname -s)" ;;
+esac
+case "$(uname -m)" in
+x86_64 | amd64) arch=x86_64 ;;
+arm64 | aarch64) arch=aarch64 ;;
+*) arch=$(uname -m) ;;
+esac
+
+# Where this script is, when it is a file: piped to sh, it is nowhere.
+here=
+case "$0" in */install.sh | install.sh) here=$(cd "$(dirname "$0")" && pwd) ;; esac
+
+# The programs beside this script, if there are.
+local_bin() {
+	[ -n "$here" ] || return 1
+	for b in "$here/bin" "$here/target/release"; do
+		[ -x "$b/proton-studio" ] && {
+			bin=$b
+			return 0
+		}
+	done
+	return 1
+}
+
+# Fetch the release for this machine and run its install.sh.
+download() {
+	case "$os-$arch" in
+	linux-x86_64 | macos-aarch64) ;;
+	*) fail "there is no prebuilt Proton for $os $arch: build it from source, as README.md says" ;;
+	esac
 	base=https://github.com/absmach/atom/releases/download/proton-v$version
-	dir=proton-$version-linux-x86_64
+	dir=proton-$version-$os-$arch
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"' EXIT
 	(
 		cd "$tmp"
 		curl -fSL "$base/$dir.tar.gz" -o "$dir.tar.gz"
 		curl -fsSL "$base/$dir.tar.gz.sha256" -o "$dir.tar.gz.sha256"
-		sha256sum -c "$dir.tar.gz.sha256"
+		if command -v sha256sum >/dev/null 2>&1; then
+			sha256sum -c "$dir.tar.gz.sha256"
+		else
+			shasum -a 256 -c "$dir.tar.gz.sha256"
+		fi
 		tar -xzf "$dir.tar.gz"
 	)
-	"$tmp/$dir/install.sh" "$@"
-	exit 0
-fi
+	"$tmp/$dir/install.sh" "$prefix"
+}
 
-here=$(cd "$(dirname "$0")" && pwd)
-remove=false
-if [ "${1:-}" = "--uninstall" ]; then
-	remove=true
-	shift
-fi
-prefix=${1:-$HOME/.local}
-icons=$prefix/share/icons/hicolor
-desktop=$prefix/share/applications/proton-studio.desktop
+# As root: this user if it is, else through sudo.
+root() {
+	if [ "$(id -u)" = 0 ]; then
+		"$@"
+	elif command -v sudo >/dev/null 2>&1; then
+		sudo "$@"
+	else
+		fail "installing needs root: run this as root, or install sudo"
+	fi
+}
+
+# Yes, unless the person says no; --yes says yes, and nobody to ask is no.
+agree() {
+	$yes && return 0
+	(: </dev/tty) 2>/dev/null || return 1
+	printf '%s [Y/n] ' "$1" >/dev/tty
+	read -r answer </dev/tty || return 1
+	case "$answer" in "" | y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
+}
+
+has() { command -v "$1" >/dev/null 2>&1; }
+
+# A shared library this machine has.
+has_library() {
+	PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null | grep -q "$1"
+}
+
+# The package manager, and the names of what Proton needs in it.
+packages() {
+	pm=
+	if [ "$os" = macos ]; then
+		has brew && pm=brew
+	else
+		for p in apt-get dnf pacman zypper; do
+			if has $p; then
+				pm=$p
+				break
+			fi
+		done
+	fi
+	case "$pm" in
+	apt-get) webkit=libwebkit2gtk-4.1-0 docker=docker.io node="nodejs npm" ;;
+	dnf) webkit=webkit2gtk4.1 docker=moby-engine node="nodejs nodejs-npm" ;;
+	pacman) webkit=webkit2gtk-4.1 docker=docker node="nodejs npm" ;;
+	zypper) webkit=libwebkit2gtk-4_1-0 docker=docker node="nodejs-default npm-default" ;;
+	brew) webkit='' docker='' node=node ;;
+	*) webkit='' docker='' node='' ;;
+	esac
+}
+
+install_packages() {
+	case "$pm" in
+	apt-get)
+		root env DEBIAN_FRONTEND=noninteractive apt-get update -q
+		root env DEBIAN_FRONTEND=noninteractive apt-get install -yq --no-install-recommends "$@"
+		;;
+	dnf) root dnf install -y "$@" ;;
+	pacman) root pacman -S --needed --noconfirm "$@" ;;
+	zypper) root zypper --non-interactive install "$@" ;;
+	brew) brew install "$@" ;;
+	esac
+}
+
+# Docker as this user, or as root while this user is not in its group yet.
+docker_as() {
+	if docker info >/dev/null 2>&1; then
+		docker "$@"
+	elif [ "$(id -u)" != 0 ] && has sudo && sudo docker info >/dev/null 2>&1; then
+		sudo docker "$@"
+	else
+		return 1
+	fi
+}
+
+setup() {
+	packages
+	say "Setting Proton up on $os $arch${pm:+, with $pm}."
+	want=
+	later=
+	if [ "$os" = linux ] && ! has_library libwebkit2gtk-4.1.so.0; then
+		if [ -n "$webkit" ]; then
+			want="$want $webkit"
+		else
+			later="$later\n  WebKitGTK 4.1, which Studio's window needs"
+		fi
+	fi
+	for t in curl tar; do
+		has $t || { [ -n "$pm" ] && want="$want $t" || later="$later\n  $t"; }
+	done
+	[ "$pm" = apt-get ] && [ ! -d /etc/ssl/certs ] && want="$want ca-certificates"
+	new_docker=false
+	if ! has docker; then
+		if [ -n "$docker" ] && agree "Install Docker, which runs PostgreSQL and Atom for Proton?"; then
+			want="$want $docker"
+			new_docker=true
+		else
+			later="$later\n  Docker, which runs PostgreSQL and Atom: https://docs.docker.com/get-docker/"
+		fi
+	fi
+	if ! has node; then
+		if [ -n "$node" ] && agree "Install Node.js, which builds and serves an app's own UI?"; then
+			want="$want $node"
+		else
+			later="$later\n  Node.js 20 or newer, for an app's own UI: https://nodejs.org"
+		fi
+	fi
+	if [ -n "$want" ]; then
+		say "Proton needs:$want"
+		agree "Install them with $pm?" || fail "nothing installed; install them and run this again"
+		# shellcheck disable=SC2086 # the names are words
+		install_packages $want
+	fi
+
+	if $new_docker && [ "$os" = linux ]; then
+		if has systemctl && [ -d /run/systemd/system ]; then
+			root systemctl enable --now docker
+		fi
+		if [ "$(id -u)" != 0 ] && ! id -nG | grep -qw docker; then
+			root usermod -aG docker "$(id -un)"
+			later="$later\n  sign out and in again: you are in Docker's group from then on"
+		fi
+	fi
+
+	if has node; then
+		major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
+		[ "$major" -ge 20 ] ||
+			later="$later\n  Node.js $(node --version) is older than an app's UI needs: 20 or newer from https://nodejs.org"
+	fi
+
+	if local_bin; then
+		install_proton
+	else
+		download
+	fi
+
+	if ! has docker; then
+		:
+	elif docker_as version >/dev/null 2>&1; then
+		for image in "$pg_image" "$atom_image"; do
+			say "pulling $image"
+			docker_as pull -q "$image" >/dev/null || later="$later\n  docker pull $image: it failed here"
+		done
+	else
+		later="$later\n  start Docker, then: docker pull $pg_image && docker pull $atom_image"
+	fi
+
+	if [ -n "$later" ]; then
+		printf 'Still to do by hand:%b\n' "$later"
+	fi
+	say "Proton is set up: open Proton Studio, or run proton-studio."
+}
 
 refresh() {
+	[ "$os" = linux ] || return 0
 	gtk-update-icon-cache -q -f -t "$icons" 2>/dev/null || true
 	update-desktop-database -q "$prefix/share/applications" 2>/dev/null || true
 }
 
-if $remove; then
+icons=$prefix/share/icons/hicolor
+desktop=$prefix/share/applications/proton-studio.desktop
+
+uninstall() {
 	rm -f "$prefix/bin/proton" "$prefix/bin/proton-server" "$prefix/bin/proton-studio" "$desktop" \
 		"$icons/scalable/apps/proton-studio.svg" "$icons/512x512/apps/proton-studio.png"
 	rm -rf "$prefix/share/proton"
 	refresh
-	echo "removed proton and proton-studio from $prefix"
-	exit 0
-fi
+	say "removed proton and proton-studio from $prefix"
+}
 
-bin=$here/bin
-[ -x "$bin/proton-studio" ] || bin=$here/target/release
-for b in proton proton-server proton-studio; do
-	[ -x "$bin/$b" ] || { echo "error: no $b in $here/bin or $here/target/release" >&2; exit 1; }
-	install -Dm755 "$bin/$b" "$prefix/bin/$b"
-done
-rm -rf "$prefix/share/proton/plugin"
-mkdir -p "$prefix/share/proton"
-cp -r "$here/plugin" "$prefix/share/proton/plugin"
-# Pages that an older Proton installed beside its programs.
-rm -rf "$prefix/share/proton/studio"
-install -Dm644 "$here/proton.svg" "$icons/scalable/apps/proton-studio.svg"
-install -Dm644 "$here/proton.png" "$icons/512x512/apps/proton-studio.png"
-mkdir -p "$(dirname "$desktop")"
-cat > "$desktop" <<ENTRY
+install_proton() {
+	local_bin || fail "no proton-studio in ${here:-.}/bin or ${here:-.}/target/release: build it, or use --download"
+	mkdir -p "$prefix/bin" "$prefix/share/proton"
+	for b in proton proton-server proton-studio; do
+		[ -x "$bin/$b" ] || fail "no $b in $bin"
+		install -m 755 "$bin/$b" "$prefix/bin/$b"
+	done
+	rm -rf "$prefix/share/proton/plugin"
+	cp -R "$here/plugin" "$prefix/share/proton/plugin"
+	# Pages that an older Proton installed beside its programs.
+	rm -rf "$prefix/share/proton/studio"
+	if [ "$os" = linux ]; then
+		mkdir -p "$icons/scalable/apps" "$icons/512x512/apps" "$(dirname "$desktop")"
+		install -m 644 "$here/proton.svg" "$icons/scalable/apps/proton-studio.svg"
+		install -m 644 "$here/proton.png" "$icons/512x512/apps/proton-studio.png"
+		cat >"$desktop" <<ENTRY
 [Desktop Entry]
 Type=Application
 Name=Proton Studio
@@ -82,6 +294,15 @@ Categories=Development;
 StartupWMClass=proton-studio
 Terminal=false
 ENTRY
-refresh
-echo "installed proton and proton-studio into $prefix/bin"
-case ":$PATH:" in *":$prefix/bin:"*) ;; *) echo "note: $prefix/bin is not on PATH" ;; esac
+		refresh
+	fi
+	say "installed proton and proton-studio into $prefix/bin"
+	case ":$PATH:" in *":$prefix/bin:"*) ;; *) say "note: $prefix/bin is not on PATH" ;; esac
+}
+
+case "$mode" in
+setup) setup ;;
+download) download ;;
+uninstall) uninstall ;;
+install) install_proton ;;
+esac
