@@ -148,6 +148,10 @@ pub struct Encoder {
     /// Grant variables: template, record node, the parent field a write
     /// replaced (if any), and the variable.
     grants: Vec<(String, usize, Option<String>, String)>,
+    /// Whether the held roles are those given directly, each schema's rules
+    /// reading a role through its own `@includes`: to compare two schemas
+    /// whose roles include others differently.
+    direct: bool,
     /// Whether a rule read the calendar: a counterexample shows it then.
     clock_read: bool,
 }
@@ -198,6 +202,22 @@ fn num(n: i64) -> String {
 
 impl Encoder {
     pub fn new(schema: &Schema) -> Encoder {
+        Self::build(schema, false)
+    }
+
+    /// For rules of `schema` and of `old` side by side: the roles a caller
+    /// holds are the ones given, and what each includes is as the schema
+    /// whose rule asks says.
+    pub fn direct(schema: &Schema, old: &Schema) -> Encoder {
+        let mut e = Self::build(schema, true);
+        for r in old.roles.iter().filter(|r| !schema.roles.contains(*r)) {
+            let v = e.role(Roles::Held, r);
+            e.axioms.push(format!("(=> {v} {})", q("member")));
+        }
+        e
+    }
+
+    fn build(schema: &Schema, direct: bool) -> Encoder {
         let mut e = Encoder {
             nodes: Vec::new(),
             index: HashMap::new(),
@@ -209,6 +229,7 @@ impl Encoder {
             kind_names: Vec::new(),
             ent_model: HashMap::new(),
             grants: Vec::new(),
+            direct,
             clock_read: false,
         };
         e.kind_names = schema
@@ -253,7 +274,8 @@ impl Encoder {
                 self.axioms.push(format!("(=> {v} {held})"));
             }
         }
-        for (r, incs) in &schema.role_includes {
+        let direct = self.direct;
+        for (r, incs) in schema.role_includes.iter().filter(|_| !direct) {
             let v = self.role(ns, r);
             for i in incs {
                 let w = self.role(ns, i);
@@ -733,6 +755,16 @@ impl Encoder {
                         .push((grant.clone(), root.node, moved, name.clone()));
                 }
                 q(&name)
+            }
+            Pred::HasRole { role } if self.direct && ns == Roles::Held => {
+                // Held as given, or through a role that includes it here.
+                let mut by = vec![self.role(ns, role)];
+                for r in &schema.roles {
+                    if r != role && schema.role_closure(std::slice::from_ref(r)).contains(role) {
+                        by.push(self.role(ns, r));
+                    }
+                }
+                or(by)
             }
             Pred::HasRole { role } => self.role(ns, role),
             Pred::PlatformRole { role } => self.platform_role(role),

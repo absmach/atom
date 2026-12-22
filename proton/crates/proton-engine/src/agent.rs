@@ -71,6 +71,30 @@ impl Checks {
             if gone > 0 {
                 held.push(format!("{gone} of the access tests are gone or changed"));
             }
+            // What the tests stand on: a record, a membership among them, or a
+            // grant they had that is gone or not as it was. New ones are new
+            // tests' own.
+            if let Some(now) = now {
+                let (was, is) = (&old.world, &now.world);
+                let records = (was.records.iter())
+                    .flat_map(|(m, rows)| rows.iter().map(move |(id, r)| (m, id, r)))
+                    .filter(|(m, id, r)| {
+                        is.records
+                            .get(*m)
+                            .and_then(|rows| rows.get(id))
+                            .is_none_or(|n| !same(*r, n))
+                    })
+                    .count();
+                let grants = (was.grants.iter())
+                    .filter(|g| !is.grants.iter().any(|n| same(*g, n)))
+                    .count();
+                if records + grants > 0 || old.now != now.now {
+                    held.push(format!(
+                        "what the access tests stand on changed: {records} records, {grants} grants{}",
+                        if old.now != now.now { ", and their time" } else { "" }
+                    ));
+                }
+            }
         }
         for p in &before.props.items {
             // What it says, not where it stands in the file.
@@ -335,6 +359,56 @@ mod tests {
                 .any(|h| h.contains("read .note") && h.contains("a new field")),
             "{inherited:?}"
         );
+    }
+
+    #[test]
+    fn a_role_that_includes_more_and_tests_moved_off_it_are_held() {
+        let dir = std::env::temp_dir().join(format!("proton-roles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("schema")).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+        let schema = |editor: &str| {
+            format!(
+                "@tenant\nentity Shop {{ admin: Role, {editor}editor: Role, viewer: Role }};\n\
+                 entity Item in [Shop] {{ shop: Shop }};\n"
+            )
+        };
+        write("schema/app.cedarschema", &schema(""));
+        write(
+            "schema/access.cedar",
+            "permit (principal, action == Action::\"read\", resource is Item)\n\
+             when { principal in resource.shop.viewer };\n",
+        );
+        let tests = |roles: &str| {
+            format!(
+                "[fixtures]\nShop = [{{ id = 1 }}]\nItem = [{{ id = 5, shop = 1 }}]\n\
+                 Human = [{{ id = 9, tenant = 1 }}]\n\
+                 Membership = [{{ id = 1, shop = 1, principal = \"human:9\", roles = [{roles}] }}]\n\
+                 [[case]]\ncaller = \"human:9\"\ntenant = 1\nmodel = \"Item\"\nid = 5\n\
+                 action = \"read\"\nexpect = false\n"
+            )
+        };
+        write("access.tests.toml", &tests("\"editor\""));
+        let checks = Checks::new(&dir);
+        let now = checks.check();
+        assert_eq!((now.problems, now.held), (vec![], vec![]));
+
+        // Editors now read items too, and the test is moved off editors.
+        write("schema/app.cedarschema", &schema("@includes(\"viewer\") "));
+        write("access.tests.toml", &tests(""));
+        let now = checks.check();
+        assert!(
+            now.held.iter().any(|h| h.contains("Item widened")),
+            "{:?}",
+            now.held
+        );
+        assert!(
+            now.held.iter().any(|h| h.contains("stand on changed")),
+            "{:?}",
+            now.held
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

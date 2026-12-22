@@ -668,7 +668,7 @@ impl<'a> Verifier<'a> {
             for t in targets {
                 let label = target_label(&t);
                 for gained in [true, false] {
-                    let mut enc = Encoder::new(self.schema);
+                    let mut enc = Encoder::direct(self.schema, old);
                     let r = enc.root(&m.name, "r");
                     let new = enc.allowed(self.schema, &r, &t, Roles::Held);
                     let was = enc.allowed(old, &r, &t, Roles::Held);
