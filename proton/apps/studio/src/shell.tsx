@@ -80,6 +80,18 @@ export const opening = () =>
   ).Page.preload();
 const GUIDE = "/guide";
 
+/** The other tabs and the agents' pane, loaded once Studio is shown and has
+ * nothing to do, so that going to one does not wait for it. */
+function preloadTheRest() {
+  const all = () => {
+    for (const t of TABS) t.Page.preload().catch(() => {});
+    AgentPane.preload().catch(() => {});
+  };
+  if ("requestIdleCallback" in window)
+    requestIdleCallback(all, { timeout: 3000 });
+  else setTimeout(all, 1000);
+}
+
 export function Shell() {
   const connected = useNews();
   useKeepDrafts();
@@ -88,6 +100,7 @@ export function Shell() {
   const { pane, setPane } = useAgents();
   const { data: next } = useNext();
   const guide = pathname === GUIDE;
+  React.useEffect(preloadTheRest, []);
   const help = React.useEffectEvent((e: KeyboardEvent) => {
     if (e.key !== "F1") return;
     e.preventDefault();
