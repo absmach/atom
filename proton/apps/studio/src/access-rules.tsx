@@ -1,6 +1,6 @@
-import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
 import { Checkbox } from "@atom/ui/checkbox";
+import { cn } from "@atom/ui/cn";
 import {
   Table,
   TableBody,
@@ -10,11 +10,12 @@ import {
   TableRow,
 } from "@atom/ui/table";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy, X } from "lucide-react";
+import { ChevronRight, Copy } from "lucide-react";
 import * as React from "react";
 import { AskAgent } from "./ask-agent";
 import { copy } from "./copy";
 import { ask } from "./server";
+import { FILL, type Status, StatusChip, StatusIcon } from "./status";
 
 export function useRules<T>(name: string) {
   return useQuery({
@@ -113,12 +114,16 @@ export function Roles() {
 
 function MatrixCell({ cell }: { cell?: Cell }) {
   if (!cell || cell.kind === "never")
-    return <span className="text-muted-foreground">No</span>;
-  if (cell.kind === "always") return <span className="font-medium">Yes</span>;
-  if (cell.kind === "unknown") return <span>Not known</span>;
+    return <StatusChip status="none">No</StatusChip>;
+  if (cell.kind === "always") return <StatusChip status="good">Yes</StatusChip>;
+  if (cell.kind === "unknown")
+    return <StatusChip status="bad">Not known</StatusChip>;
   return (
-    <span className="block max-w-72 text-xs break-words whitespace-normal">
-      When <code>{cell.condition}</code>
+    <span className="grid max-w-72 justify-items-start gap-1 whitespace-normal">
+      <StatusChip status="wait">When</StatusChip>
+      <code className="text-xs break-words text-muted-foreground">
+        {cell.condition}
+      </code>
     </span>
   );
 }
@@ -137,8 +142,10 @@ type Asked = {
 };
 type Finding = {
   id: string;
+  model: string;
   title: string;
   message: string;
+  millis: number;
   /** What the solver was asked. */
   smt: string;
   status: "proved" | "refuted" | "unknown" | "skipped";
@@ -150,55 +157,155 @@ type Finding = {
   } | null;
 };
 
-const SAID = {
-  refuted: "Broken",
-  unknown: "Not known",
-  skipped: "Not asked",
-  proved: "Proved",
-};
+type Kind = Finding["status"];
+/** The worst first. */
+const KINDS: { kind: Kind; said: string; status: Status }[] = [
+  { kind: "refuted", said: "Broken", status: "bad" },
+  { kind: "unknown", said: "Not known", status: "wait" },
+  { kind: "skipped", said: "Not asked", status: "quiet" },
+  { kind: "proved", said: "Proved", status: "good" },
+];
 
 /** What holds of the rules whatever the data is, and where it does not, an
  * example of it. */
 export function Proofs() {
-  const { data, error } = useRules<{ solver: string; findings: Finding[] }>(
-    "checks",
-  );
+  const { data, error, isFetching } = useRules<{
+    solver: string;
+    findings: Finding[];
+  }>("checks");
+  const [only, setOnly] = React.useState<Kind | null>(null);
   if (error) return <Failure error={error} />;
   if (!data)
-    return <p className="text-sm text-muted-foreground">Proving the rules…</p>;
+    return (
+      <p className="animate-pulse text-sm text-muted-foreground">
+        Proving the rules…
+      </p>
+    );
   const by = Map.groupBy(data.findings, (f) => f.status);
+  const kinds = KINDS.filter((k) => by.has(k.kind));
+  const shown = kinds.filter((k) => !only || !by.has(only) || k.kind === only);
+  const spent = data.findings.reduce((n, f) => n + f.millis, 0);
+  const holds = by.get("proved")?.length === data.findings.length;
   return (
     <div className="grid gap-5">
-      {(["refuted", "unknown", "skipped", "proved"] as const).map((status) => {
-        const of = by.get(status);
-        return of ? (
-          <section key={status} className="grid gap-2">
-            <h2 className="flex items-center gap-2 font-semibold">
-              {SAID[status]} <Badge variant="secondary">{of.length}</Badge>
-            </h2>
-            <ul className="divide-y rounded-lg border bg-card">
-              {of.map((f) => (
-                <li key={f.id}>
-                  <FindingRow finding={f} />
+      <section
+        aria-label="All checks"
+        className="grid gap-3 rounded-lg border bg-card p-4"
+      >
+        <div className="flex items-center gap-2">
+          <h2 className="grow font-semibold">
+            {holds
+              ? `All ${data.findings.length} checks are proved`
+              : `${by.get("proved")?.length ?? 0} of ${data.findings.length} checks are proved`}
+          </h2>
+          <span className="text-xs text-muted-foreground">
+            {isFetching
+              ? "Proving again…"
+              : `${data.solver}, ${spent < 1000 ? `${spent} ms` : `${(spent / 1000).toFixed(1)} s`} of solving`}
+          </span>
+        </div>
+        <div
+          aria-hidden
+          className={cn(
+            "flex h-2 gap-0.5 overflow-hidden rounded-full",
+            isFetching && "animate-pulse",
+          )}
+        >
+          {kinds.map(({ kind, status }) => (
+            <span
+              key={kind}
+              className={cn("min-w-1.5", FILL[status])}
+              style={{ flexGrow: by.get(kind)?.length }}
+            />
+          ))}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {kinds.map(({ kind, said, status }) => (
+            <button
+              key={kind}
+              type="button"
+              aria-pressed={only === kind}
+              title={only === kind ? "Show all" : `Show only these`}
+              className="rounded-md ring-link aria-pressed:ring-2"
+              onClick={() => setOnly(only === kind ? null : kind)}
+            >
+              <StatusChip status={status}>
+                {said} {by.get(kind)?.length}
+              </StatusChip>
+            </button>
+          ))}
+        </div>
+      </section>
+      {shown.map(({ kind, said, status }) => (
+        <section key={kind} className="grid gap-2">
+          <h2 className="font-semibold">{said}</h2>
+          {kind === "proved" ? (
+            <Proved findings={by.get(kind) ?? []} />
+          ) : (
+            <ul className="grid gap-2">
+              {by.get(kind)?.map((f) => (
+                <li
+                  key={f.id}
+                  className="relative overflow-hidden rounded-lg border bg-card pl-1"
+                >
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "absolute inset-y-0 left-0 w-1",
+                      FILL[status],
+                    )}
+                  />
+                  <FindingRow finding={f} status={status} />
                 </li>
               ))}
             </ul>
-          </section>
-        ) : null;
-      })}
-      <p className="text-xs text-muted-foreground">Proved by {data.solver}</p>
+          )}
+        </section>
+      ))}
     </div>
   );
 }
 
-function FindingRow({ finding: f }: { finding: Finding }) {
+/** What holds needs no reading: a line for each model, and all of it inside. */
+function Proved({ findings }: { findings: Finding[] }) {
+  return (
+    <div className="divide-y rounded-lg border bg-card">
+      {[...Map.groupBy(findings, (f) => f.model)].map(([model, of]) => (
+        <details key={model} className="group">
+          <summary className="flex cursor-pointer items-center gap-2 px-4 py-2.5 text-sm">
+            <ChevronRight className="size-4 text-muted-foreground transition-transform group-open:rotate-90" />
+            <span className="grow font-medium">{model || "The app"}</span>
+            <StatusChip status="good">{of.length}</StatusChip>
+          </summary>
+          <ul className="grid gap-1.5 px-4 pb-3 pl-10">
+            {of.map((f) => (
+              <li key={f.id} className="flex items-start gap-2 text-sm">
+                <StatusIcon status="good" className="mt-0.5" />
+                {f.title}
+              </li>
+            ))}
+          </ul>
+        </details>
+      ))}
+    </div>
+  );
+}
+
+function FindingRow({
+  finding: f,
+  status,
+}: {
+  finding: Finding;
+  status: Status;
+}) {
   const example = f.counterexample;
   const about = (
-    <span className="grid gap-0.5">
-      <span className="text-sm">{f.title}</span>
-      {f.status === "proved" ? null : (
+    <span className="flex min-w-0 grow items-start gap-2">
+      <StatusIcon status={status} className="mt-0.5" />
+      <span className="grid min-w-0 gap-0.5">
+        <span className="text-sm font-medium">{f.title}</span>
         <span className="text-sm text-muted-foreground">{f.message}</span>
-      )}
+      </span>
     </span>
   );
   const fix =
@@ -216,9 +323,13 @@ function FindingRow({ finding: f }: { finding: Finding }) {
   }
   const { req, world, after } = example.decoded;
   return (
-    <details>
-      <summary className="cursor-pointer list-item px-4 py-2.5 [&>span]:inline-grid [&>span]:align-top">
+    <details className="group">
+      <summary className="flex cursor-pointer items-start gap-2 px-4 py-2.5">
         {about}
+        <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+          Example
+          <ChevronRight className="size-4 transition-transform group-open:rotate-90" />
+        </span>
       </summary>
       <div className="grid gap-4 border-t bg-muted/40 px-4 py-3 text-sm">
         <p>
@@ -233,8 +344,11 @@ function FindingRow({ finding: f }: { finding: Finding }) {
         </div>
         {example.steps.map((s) => (
           <div key={s.label} className="grid gap-1">
-            <h3 className="font-medium">
-              {s.label}: {s.decision.allowed ? "allowed" : "denied"}
+            <h3 className="flex items-center gap-2 font-medium">
+              {s.label}
+              <StatusChip status={s.decision.allowed ? "good" : "bad"}>
+                {s.decision.allowed ? "Allowed" : "Denied"}
+              </StatusChip>
             </h3>
             <TraceTree trace={s.decision.trace} />
           </div>
@@ -291,14 +405,14 @@ function said(value: unknown): string {
 }
 
 export function TraceTree({ trace }: { trace: Trace }) {
-  const Icon = trace.value ? Check : X;
   return (
     <ul className="grid gap-1 text-xs">
       <li className="grid gap-1">
         <span className="flex items-baseline gap-1.5">
-          <Icon
-            aria-label={trace.value ? "True" : "False"}
-            className="size-3 shrink-0 translate-y-0.5 text-muted-foreground"
+          <StatusIcon
+            status={trace.value ? "good" : "bad"}
+            label={trace.value ? "True" : "False"}
+            className="size-3 translate-y-0.5"
           />
           <span className="min-w-0 break-words">{trace.label}</span>
         </span>
