@@ -73,13 +73,20 @@ impl App {
 
     /// Change the project that is open, and say so.
     fn reopen(&self, change: impl FnOnce(&mut Open)) {
-        let version = {
+        let (version, other) = {
             let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            let was = open.database();
             change(Arc::make_mut(&mut open));
             follow(&open);
-            open.version
+            (open.version, open.database() != was)
         };
         self.tell("project", json!({ "version": version }));
+        // A project that names another database, by hand too, has no rows
+        // of the last one.
+        if other {
+            *self.conn() = None;
+            self.tell("database", Value::Null);
+        }
     }
 
     fn reload(&self) {

@@ -42,17 +42,9 @@ export function useProject() {
 
 /** What of the page each piece of news makes old. */
 const OLD: Record<Exclude<News["what"], "all">, string[]> = {
-  project: [
-    "project",
-    "design",
-    "database",
-    "database-query",
-    "state",
-    "data",
-    "rules",
-    "ui",
-    "next",
-  ],
+  // Not the database's tables or rows: a project that names another
+  // database is told as database news too.
+  project: ["project", "design", "state", "data", "rules", "ui", "next"],
   screens: ["project", "ui", "next"],
   notes: ["notes"],
   database: [

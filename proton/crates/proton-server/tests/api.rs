@@ -293,3 +293,57 @@ Tag = [{ id = 5, shop = 1, owner = 10, name = "a" }]
     assert_eq!(tests["ok"].as_array().map(Vec::len), Some(2));
     std::fs::remove_dir_all(&s.dir).unwrap();
 }
+
+/// News as the page hears it: what each says changed, as it comes.
+fn listen(s: &Studio) -> std::sync::mpsc::Receiver<String> {
+    let mut stream = TcpStream::connect(s.addr).unwrap();
+    let [host, auth] = s.own();
+    let ask = format!("GET /api/events HTTP/1.1\r\n{host}\r\n{auth}\r\n\r\n");
+    stream.write_all(ask.as_bytes()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let lines = std::io::BufRead::lines(std::io::BufReader::new(stream));
+        for line in lines.map_while(Result::ok) {
+            let Some(data) = line.strip_prefix("data: ") else {
+                continue;
+            };
+            let news: Value = serde_json::from_str(data).unwrap();
+            if tx
+                .send(news["what"].as_str().unwrap_or_default().to_string())
+                .is_err()
+            {
+                return;
+            }
+        }
+    });
+    rx
+}
+
+/// What news comes within a moment after the last.
+fn told(rx: &std::sync::mpsc::Receiver<String>) -> Vec<String> {
+    let first = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+    let rest = std::iter::from_fn(|| rx.recv_timeout(std::time::Duration::from_millis(800)).ok());
+    std::iter::once(first).chain(rest).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_database_named_by_hand_is_told_as_the_database() {
+    let s = studio("named").await;
+    let news = tokio::task::block_in_place(|| listen(&s));
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let write = |name: &str, text: &str| std::fs::write(s.dir.join(name), text).unwrap();
+    let edit = std::fs::read_to_string(s.dir.join("schema/app.cedarschema")).unwrap();
+    write("schema/app.cedarschema", &format!("{edit}\n"));
+    let heard = tokio::task::block_in_place(|| told(&news));
+    assert_eq!(
+        heard,
+        ["project"],
+        "an edit of the model leaves the database"
+    );
+    write(
+        "proton.toml",
+        "runtime = \"atom\"\ndatabase = \"postgres\"\n",
+    );
+    let heard = tokio::task::block_in_place(|| told(&news));
+    assert_eq!(heard, ["project", "database"]);
+}
