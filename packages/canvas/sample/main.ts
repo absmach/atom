@@ -104,10 +104,12 @@ if (files) {
     },
     q.get("styling") === "classes" ? "classes" : "style",
   );
+  /** What an agent would be asked for, where there is one. */
+  const asked: object[] = [];
   const editor = new Editor(board, source, {
-    ask: (tile, element, wish) => console.log("asked", tile, element.at, wish),
+    ask: (tile, { name }, wish, now) => asked.push({ tile, name, wish, now }),
   });
-  Object.assign(globalThis, { editor });
+  Object.assign(globalThis, { editor, asked });
   const panel = document.querySelector(
     "atom-canvas-inspector",
   ) as AtomCanvasInspector;

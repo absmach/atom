@@ -24,8 +24,17 @@ pub struct Note {
     /// What the element shows, to find it in words.
     pub shows: String,
     pub text: String,
+    /// The components that drew it, from the nearest, where each is used.
+    #[serde(default)]
+    pub used: Vec<Use>,
     #[serde(default)]
     pub state: State,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Use {
+    pub name: String,
+    pub at: String,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +112,8 @@ pub fn ask(dir: &Path, ids: &[u64]) -> Result<String> {
          Do what each asks, in the UI's code under `ui/`, keeping to `ui/DESIGN.md` \
          and `ui/AGENTS.md`. Where the element is written is given as file, line and \
          column under `ui/`; if the file has changed since, find it by what it shows. \
+         A component is often used in many places: change it where it is used here, as \
+         by what it is given, unless the note means every one of them. \
          If a note asks for what the rules or the API do not allow, say so and leave it. \
          As you finish each, call Proton's `ui_note_done` tool with its number.\n",
     );
@@ -112,6 +123,12 @@ pub fn ask(dir: &Path, ids: &[u64]) -> Result<String> {
         match &n.at {
             Some(at) => _ = writeln!(s, "- The element: `ui/{at}`"),
             None => _ = writeln!(s, "- The element: `{}` (not marked)", n.selector),
+        }
+        if !n.used.is_empty() {
+            let used: Vec<String> = (n.used.iter())
+                .map(|u| format!("`{}` at `ui/{}`", u.name, u.at))
+                .collect();
+            let _ = writeln!(s, "- It is drawn by: {}", used.join(", in "));
         }
         if !n.shows.trim().is_empty() {
             let shows: String = n.shows.chars().take(160).collect();
@@ -138,11 +155,21 @@ mod tests {
         assert_eq!(state(), State::Open);
         let asked = ask(&dir, &[4]).unwrap();
         assert!(asked.contains("## Note 4, on `orders`"), "{asked}");
+        assert!(!asked.contains("drawn by"), "{asked}");
         mark(&dir, &[4], State::Taken).unwrap();
         assert_eq!(state(), State::Taken);
         mark(&dir, &[4], State::Done).unwrap();
         assert_eq!(state(), State::Done);
         assert!(mark(&dir, &[9], State::Done).is_err());
+        let icon = r#"{"id":0,"screen":"orders","role":"clerk","at":"src/icon.tsx:2:4",
+                       "selector":"svg","shows":"","text":"Red",
+                       "used":[{"name":"Icon","at":"src/orders.tsx:9:8"}]}"#;
+        let icon = add(&dir, serde_json::from_str(icon).unwrap()).unwrap();
+        let asked = ask(&dir, &[icon.id]).unwrap();
+        assert!(
+            asked.contains("drawn by: `Icon` at `ui/src/orders.tsx:9:8`"),
+            "{asked}"
+        );
         change(&dir, 4, "Smaller").unwrap();
         assert_eq!(state(), State::Open);
         std::fs::remove_dir_all(&dir).unwrap();

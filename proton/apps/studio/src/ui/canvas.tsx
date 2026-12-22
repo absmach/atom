@@ -57,6 +57,7 @@ const TOOLS: [Mode, typeof Hand, string, string][] = [
 const THEME = {
   "--canvas-accent": "var(--primary)",
   "--canvas-alert": "var(--destructive)",
+  "--canvas-background": "var(--muted)",
   "--canvas-card": "var(--card)",
   "--canvas-foreground": "var(--foreground)",
   "--canvas-hover": "var(--muted)",
@@ -541,8 +542,8 @@ function Notes({
       </header>
       {notes.length === 0 ? (
         <p className="text-muted-foreground">
-          Click an element on a screen, then write what should change under “A
-          note for the agent”.
+          Click an element on a screen, then Annotate, and write what should
+          change.
         </p>
       ) : (
         <ol className="grid gap-2">

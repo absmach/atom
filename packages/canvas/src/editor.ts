@@ -18,8 +18,9 @@ import type {
 } from "./source";
 
 export type Options = {
-  /** Ask an agent for what cannot be changed by hand. */
-  ask?: (tile: string, element: Element, wish: string) => void;
+  /** Ask an agent for a change in words: now, or kept to ask for later with
+   * others. */
+  ask?: (tile: string, element: Element, wish: string, now: boolean) => void;
 };
 
 export type State = {
@@ -292,11 +293,18 @@ export class Editor extends EventTarget {
     return !!this.#options.ask;
   }
 
+  /** Write what an agent should change: whoever shows the editor has the
+   * field for it, and hears “annotate”. */
+  annotate() {
+    if (this.asks && this.state.element)
+      this.dispatchEvent(new Event("annotate"));
+  }
+
   /** Have an agent make the change that was refused, or another. */
-  ask(wish = this.state.refused?.wish) {
+  ask(wish = this.state.refused?.wish, now = true) {
     const { tile, element } = this.state;
     if (!tile || !element || !wish) return;
-    this.#options.ask?.(tile, element, cap(wish));
+    this.#options.ask?.(tile, element, cap(wish), now);
     this.#set({ refused: null });
   }
 
@@ -471,6 +479,7 @@ export class Editor extends EventTarget {
                     : this.goto("child"),
               tab: () => this.goto(e.shiftKey ? "previous" : "next"),
               escape: () => this.goto("none"),
+              ...(this.asks && !e.shiftKey ? { a: () => this.annotate() } : {}),
               delete: () => this.remove(),
               backspace: () => this.remove(),
             }

@@ -192,7 +192,9 @@ describe("the editor", () => {
 
   it("asks an agent for what it cannot write", async () => {
     const asked: string[] = [];
-    const t = start({ ask: (_, e, wish) => asked.push(`${e.name}: ${wish}`) });
+    const t = start({
+      ask: (_, e, wish, now) => asked.push(`${e.name}: ${wish} (${now})`),
+    });
     t.be(FILE.replace("<p>Two</p>", "{[1].map((i) => <p key={i}>Two</p>)}"));
     await t.pick(element("src/a.tsx:4:20", "p", "Two"));
     expect(t.editor.state.can?.remove).toMatch(/row of a list/);
@@ -200,7 +202,7 @@ describe("the editor", () => {
     await t.editor.idle();
     expect(t.editor.state.refused?.wish).toBe("remove it");
     t.editor.ask();
-    expect(asked).toEqual(["p: Remove it"]);
+    expect(asked).toEqual(["p: Remove it (true)"]);
     expect(t.editor.state.refused).toBeNull();
   });
 });

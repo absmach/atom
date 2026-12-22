@@ -263,11 +263,17 @@ abstract class Drawn extends HTMLElement {
 
 const BAR = `
 :host { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.body { position: absolute; left: 0; top: 0; visibility: hidden; display: grid; gap: 6px; max-width: min(600px, calc(100% - 16px)); }
-.body[data-on] { visibility: visible; }
+.body { position: absolute; left: 0; top: 0; visibility: hidden; display: grid; gap: 6px; max-width: min(680px, calc(100% - 16px)); }
+/* Not seen until the element's place is known, but typed in already: keys
+   would go to the board, where some are its tools. */
+.body[data-note] { visibility: visible; opacity: 0; }
+.body[data-on] { visibility: visible; opacity: 1; }
 .body > * { pointer-events: auto; background: var(--canvas-card, #fff); box-shadow: 0 2px 12px #0003; justify-self: start; }
 .bar, .pop { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
 .bar button { border-color: transparent; }
+.bar .ask { color: var(--canvas-accent, #6d5dfc); font-weight: 600; }
+.note { display: grid; gap: 6px; padding: 8px; width: 320px; max-width: 100%; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
+.note .row { justify-content: flex-end; }
 `;
 
 /** By the element: the changes made most. */
@@ -284,6 +290,13 @@ export class AtomCanvasToolbar extends Drawn {
   #rect: Rect | null = null;
   #open: string | null = null;
   #for = -1;
+  /** What was written for the agent and not sent, by the element: a click
+   * elsewhere loses none of it. */
+  #drafts = new Map<string, string>();
+  /** Whether the field is to take the keyboard as it is drawn. */
+  #toType = false;
+  /** The element whose note is being written. */
+  #about = "";
 
   constructor() {
     super(BAR);
@@ -303,6 +316,7 @@ export class AtomCanvasToolbar extends Drawn {
       { signal },
     );
     board.addEventListener("view", () => this.#place(), { signal });
+    editor.addEventListener("annotate", () => this.#annotate(true), { signal });
     this.shadowRoot?.addEventListener(
       "keydown",
       (e) => {
@@ -331,13 +345,83 @@ export class AtomCanvasToolbar extends Drawn {
     this.body.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(8, Math.min(hh - tall - 8, y)))}px)`;
   }
 
+  #annotate(open: boolean) {
+    this.#open = open ? "note" : null;
+    this.#toType = open;
+    this.draw();
+  }
+
+  /** What an agent should change, in words. */
+  #note(editor: Editor, about: string): HTMLElement {
+    const send = (now: boolean) => {
+      const wish = text.value.trim();
+      if (!wish) return text.focus();
+      this.#drafts.delete(about);
+      this.#annotate(false);
+      editor.ask(wish, now);
+      this.#board?.focus({ preventScroll: true });
+    };
+    const text = h("textarea", {
+      "data-key": "note",
+      "aria-label": "What should change here?",
+      placeholder: "What should change here?",
+      oninput: () => this.#drafts.set(about, text.value),
+      onkeydown: (e: KeyboardEvent) => {
+        if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+        e.preventDefault();
+        send(true);
+      },
+    }) as HTMLTextAreaElement;
+    text.value = this.#drafts.get(about) ?? "";
+    return h(
+      "div",
+      { class: "note", role: "group", "aria-label": "For the agent" },
+      text,
+      h(
+        "div",
+        { class: "row" },
+        h(
+          "button",
+          {
+            type: "button",
+            "data-key": "note later",
+            title: "Keep it, to send with others",
+            onclick: () => send(false),
+          },
+          "Add to notes",
+        ),
+        h(
+          "button",
+          {
+            type: "button",
+            class: "main",
+            "data-key": "note now",
+            title: "Enter; Shift+Enter for a new line",
+            onclick: () => send(true),
+          },
+          "Ask the agent",
+        ),
+      ),
+    );
+  }
+
   protected view(editor: Editor) {
-    const { element, can } = editor.state;
+    const { element, can, tile } = editor.state;
+    const about = `${tile} ${element?.selector}`;
     if (element?.ref !== this.#for) {
       this.#for = element?.ref ?? -1;
-      this.#open = null;
+      // Drawn anew by a change of the source, it is still the one written of.
+      if (this.#open !== "note" || about !== this.#about) this.#open = null;
     }
-    queueMicrotask(() => this.#place());
+    this.#about = about;
+    this.body.toggleAttribute("data-note", this.#open === "note");
+    // Once it is drawn.
+    queueMicrotask(() => {
+      this.#place();
+      if (!this.#toType) return;
+      this.#toType = false;
+      this.body.querySelector("textarea")?.focus({ preventScroll: true });
+    });
     if (!element) return [];
     const act = (
       key: string,
@@ -402,7 +486,21 @@ export class AtomCanvasToolbar extends Drawn {
         act("remove", "Delete", "Take it away", can?.remove, () =>
           editor.remove(),
         ),
+        editor.asks &&
+          h(
+            "button",
+            {
+              type: "button",
+              class: "ask",
+              "data-key": "annotate",
+              "aria-expanded": String(this.#open === "note"),
+              title: "Tell the agent what to change here (A)",
+              onclick: () => this.#annotate(this.#open !== "note"),
+            },
+            "Annotate",
+          ),
       ),
+      this.#open === "note" && this.#note(editor, about),
       group && h("div", { class: "pop" }, choices(editor, group)),
       refusal(editor),
     ];
@@ -632,7 +730,6 @@ export class AtomCanvasInspector extends Drawn {
             ),
           ),
       ),
-      editor.asks && this.#ask(editor),
       h(
         "details",
         { "data-key": "layers" },
@@ -657,38 +754,6 @@ export class AtomCanvasInspector extends Drawn {
           h("pre", {}, s.excerpt.lines.join("\n")),
         ),
     ];
-  }
-
-  #ask(editor: Editor) {
-    const text = h("textarea", {
-      "data-key": "ask",
-      placeholder: "What should change here?",
-      onkeydown: (ev: KeyboardEvent) => {
-        if (ev.key !== "Enter" || !(ev.metaKey || ev.ctrlKey)) return;
-        ev.preventDefault();
-        send();
-      },
-    }) as HTMLTextAreaElement;
-    const send = () => {
-      const wish = text.value.trim();
-      if (!wish) return;
-      text.value = "";
-      editor.ask(wish);
-    };
-    return h(
-      "section",
-      {},
-      h("label", {}, h("h3", {}, "A note for the agent"), text),
-      h(
-        "div",
-        { class: "row" },
-        h(
-          "button",
-          { type: "button", "data-key": "send", onclick: send },
-          "Add the note",
-        ),
-      ),
-    );
   }
 }
 

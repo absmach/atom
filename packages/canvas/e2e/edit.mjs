@@ -423,6 +423,72 @@ await on("plain", [
     },
   ],
   [
+    "an agent is told what to change, where a hand cannot too",
+    async (t) => {
+      const asked = () => t.page.evaluate(() => globalThis.asked.splice(0));
+      const note = t.page.getByLabel("What should change here?");
+      const bar = (name) =>
+        t.page.locator("atom-canvas-toolbar").getByRole("button", { name });
+      await asked();
+      await t.pick("li");
+      await t.page.keyboard.press("a");
+      // Its keys are the field's, and not the tools'.
+      await t.page.keyboard.type("dash the Delete");
+      await t.page.keyboard.press("Backspace");
+      await t.page.keyboard.press("Shift+Enter");
+      await t.page.keyboard.type("now");
+      if (show) await t.page.screenshot({ path: join(show, "note.png") });
+      await t.page.keyboard.press("Enter");
+      await note.waitFor({ state: "detached" });
+      assert.deepEqual(await asked(), [
+        { tile: "home", name: "li", wish: "Dash the Delet\nnow", now: true },
+      ]);
+      // What is half written is there again after a click elsewhere.
+      await t.pick("#first");
+      await bar("Annotate").click();
+      await t.page.keyboard.type("Larger");
+      await t.pick("#count");
+      assert.equal(await note.count(), 0);
+      await t.pick("#first");
+      await bar("Annotate").click();
+      assert.equal(await note.inputValue(), "Larger");
+      // It stays open as the page is drawn anew by a change.
+      await t.page.evaluate(() => globalThis.editor.look({ padding: "8px" }));
+      await t.idle();
+      assert.equal(await note.inputValue(), "Larger");
+      await bar("Add to notes").click();
+      assert.deepEqual(await asked(), [
+        { tile: "home", name: "p", wish: "Larger", now: false },
+      ]);
+      // Sent, it is not there again; Escape closes and asks for nothing.
+      await bar("Annotate").click();
+      assert.equal(await note.inputValue(), "");
+      await t.page.keyboard.press("Escape");
+      await note.waitFor({ state: "detached" });
+      assert.deepEqual(await asked(), []);
+    },
+  ],
+  [
+    "a pin is on the one that was picked, of many written at one place",
+    async (t) => {
+      await t.pick("li:nth-child(2)");
+      const { element } = await t.state();
+      assert.equal(element.same, 3);
+      await t.page.evaluate(({ at, selector }) => {
+        globalThis.board.pins = [
+          { key: "1", tile: "home", at, selector, label: "1" },
+        ];
+      }, element);
+      const pin = await t.page.getByLabel("Note 1").boundingBox();
+      const [x, y] = await t.at("li:nth-child(2)", 1, 0);
+      assert(Math.abs(pin.x + pin.width / 2 - x) < 2, `${pin.x} by ${x}`);
+      assert(Math.abs(pin.y + pin.height / 2 - y) < 2, `${pin.y} by ${y}`);
+      await t.page.evaluate(() => {
+        globalThis.board.pins = [];
+      });
+    },
+  ],
+  [
     "it works the same far away",
     async (t) => {
       await t.zoom(0.25);

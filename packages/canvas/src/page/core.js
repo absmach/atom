@@ -155,10 +155,14 @@ export function start(script, { origins = attributes(), updates } = {}) {
     }
     return parts.join(" > ");
   };
-  const find = (pin) =>
-    (pin.at && all(pin.at)[0]) ||
-    (pin.selector && document.querySelector(pin.selector)) ||
-    null;
+  /** Many can be written at one place, as each use of a component is: the one
+   * that the selector finds is meant, else one that shows. */
+  const find = (pin) => {
+    const one = pin.selector ? document.querySelector(pin.selector) : null;
+    const written = pin.at ? all(pin.at) : [];
+    if (!written.length || written.includes(one)) return one;
+    return written.find((el) => el.getClientRects().length) ?? written[0];
+  };
 
   /** The colours of the page's theme: its variables that are one. */
   const colours = () => {
@@ -212,7 +216,8 @@ export function start(script, { origins = attributes(), updates } = {}) {
       queued = false;
       const rects = {};
       for (const pin of pins) {
-        const r = find(pin)?.getBoundingClientRect();
+        const el = find(pin);
+        const r = el?.getClientRects().length && el.getBoundingClientRect();
         rects[pin.key] = r
           ? { x: r.x, y: r.y, width: r.width, height: r.height }
           : null;

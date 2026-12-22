@@ -9,6 +9,7 @@ import {
 import type { Kept } from "@atom/canvas/source";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { useAgents } from "../agent-context";
 import { ask, ServerError } from "../server";
 
 /** The app's files, as this Studio's server keeps them. */
@@ -33,9 +34,15 @@ export function useEditing(
   role: string,
 ) {
   const client = useQueryClient();
+  const agents = useAgents();
   const note = useMutation({
-    mutationFn: (n: { screen: string; element: Element; text: string }) =>
-      ask("/ui/notes", {
+    mutationFn: (n: {
+      screen: string;
+      element: Element;
+      text: string;
+      now: boolean;
+    }) =>
+      ask<{ id: number }>("/ui/notes", {
         body: {
           id: 0,
           screen: n.screen,
@@ -43,19 +50,25 @@ export function useEditing(
           at: n.element.at,
           selector: n.element.selector,
           shows: n.element.text,
+          used: n.element.marks
+            .filter((m) => m.at !== n.element.at)
+            .slice(0, 4)
+            .map(({ name, at }) => ({ name, at })),
           text: n.text,
         },
       }),
-    onSuccess: () => {
+    onSuccess: async ({ id }, { now }) => {
+      // Not sent, it waits among the notes.
+      if (now) await agents.request({ task: "notes", ids: [id] });
+      else toast.success("Added to Notes: send it to the agent from there");
       client.invalidateQueries({ queryKey: ["notes"] });
-      toast.success("Added to Notes: send it to the agent from there");
     },
     onError: (e) => toast.error(e.message),
   });
   const editor = useEditor(
     board,
     tailwind ? TAILWIND : PLAIN,
-    (screen, element, text) => note.mutate({ screen, element, text }),
+    (screen, element, text, now) => note.mutate({ screen, element, text, now }),
   );
   return { board, editor, state: useEditorState(editor) };
 }
