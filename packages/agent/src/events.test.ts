@@ -1,5 +1,11 @@
 import { expect, test } from "vitest";
-import { type AgentEvent, conversation, read, type Turn } from "./events";
+import {
+  type AgentEvent,
+  conversation,
+  read,
+  type Turn,
+  waits,
+} from "./events";
 
 test("a turn reads as steps, files and what it took", () => {
   const events: AgentEvent[] = [
@@ -36,4 +42,31 @@ test("a conversation is the turns that went on from one another", () => {
   const turns = [turn(4, 2), turn(3, null), turn(2, 1), turn(1, null)];
   expect(conversation(turns, turns[0]).map((t) => t.id)).toEqual([1, 2, 4]);
   expect(conversation(turns, undefined)).toEqual([]);
+});
+
+test("a person answers for what a turn holds, however it ended, and for one that died", () => {
+  const turn = (
+    status: Turn["status"],
+    held: string[] = [],
+    accepted = false,
+  ): Turn => ({
+    id: 1,
+    agent: "pi",
+    model: null,
+    prompt: "",
+    after: null,
+    status,
+    began: 0,
+    ended: null,
+    held,
+    accepted,
+  });
+  expect(waits(turn({ ended: "done" }))).toBe(false);
+  expect(waits(turn({ ended: "waiting" }, ["wider"]))).toBe(true);
+  expect(waits(turn({ ended: "failing" }, ["wider"]))).toBe(true);
+  expect(waits(turn({ ended: "stopped" }, ["wider"]))).toBe(true);
+  expect(waits(turn({ ended: "failing" }, ["wider"], true))).toBe(false);
+  expect(waits(turn("interrupted"))).toBe(true);
+  expect(waits(turn("interrupted", [], true))).toBe(false);
+  expect(waits(turn("recovered"))).toBe(false);
 });

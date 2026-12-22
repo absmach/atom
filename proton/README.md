@@ -400,6 +400,7 @@ proton agent run --continue "And close coupons again"    # the same conversation
 proton agent turns                                       # the newest first
 proton agent undo                                        # the last turn, every file
 proton agent accept                                      # agree to a turn that waits
+proton agent recover                                     # what an interrupted turn left
 ```
 
 A turn first checks the project as it is. When the agent is done, Proton checks
@@ -407,13 +408,26 @@ again: compiler diagnostics, refuted proofs, failing access tests and lists, and
 migrations that no longer match the model. Only what fails now and did not before
 goes back to the agent, at most `--repairs` times (3), all within `--minutes`
 (30). A turn that widens access, or removes or changes a test or property, waits
-for a person: `accept` or `undo`, and no other turn starts until then.
+for a person: `accept` or `undo`, and no other turn starts until then. That
+holds however the turn ended, failing, stopped or out of time included, since
+what it left is checked at the end either way. Access counts the app's own
+actions as it does the four, and whatever a new model or a new field allows is
+wider than before.
 
 Before the agent starts, every file of the project is kept, apart from `.git`,
 `.proton`, `node_modules`, `target` and other folders that tools fill. `undo`
 puts them back, newest turn first, and refuses when a file changed since
 (`--force` does it all the same). Rows in a database are not undone. The turns
 are in `.proton/turns/`, the last 50 of them.
+
+When whoever ran a turn dies at work, the turn reads as interrupted, and what it
+left is not known for sure: `undo` refuses it, and no other turn starts until a
+person answers for it. `recover` lists every file not as it was before the turn,
+with what tells who changed it: the turn said so after a round, a file changed
+after the turn's last sign of life, or nothing tells. It changes nothing until
+told: `--yes` puts back what is surely the turn's, `--only <path>...` the files
+named, `--all` every one; `accept` keeps them all as they are. A recovery keeps
+what the files were, and `--again` puts them back. Studio offers the same.
 
 With `--json` each event is a line: `started`, `conversation`, `text`, `tool`,
 `tool_end`, `question`, `usage`, `failure`, `file`, `checking`, `checked`,

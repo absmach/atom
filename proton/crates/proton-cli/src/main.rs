@@ -422,11 +422,31 @@ enum AgentCmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// What a turn that was interrupted left, and who changed each file.
+    /// Changes nothing unless told what to put back.
+    Recover {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Put back what is surely the turn's.
+        #[arg(long, conflicts_with_all = ["only", "all", "again"])]
+        yes: bool,
+        /// Put back these files, by their path in the project.
+        #[arg(long, num_args = 1.., conflicts_with_all = ["all", "again"])]
+        only: Vec<String>,
+        /// Put back every file not as it was before the turn.
+        #[arg(long, conflicts_with = "again")]
+        all: bool,
+        /// Undo the last recovery: the files are as they were before it.
+        #[arg(long)]
+        again: bool,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 fn agent(cmd: AgentCmd) -> Result<bool> {
     use proton_harness::event::{Event, Outcome};
-    use proton_harness::store::{Status, Store};
+    use proton_harness::store::{Choose, Evidence, Status, Store};
     use proton_harness::turn::{self, Request};
     let store = |dir: PathBuf| -> Result<Store> {
         let dir = dir
@@ -506,7 +526,9 @@ fn agent(cmd: AgentCmd) -> Result<bool> {
             std::process::exit(code)
         }
         AgentCmd::Turns { dir, json } => {
-            let turns = store(dir)?.turns();
+            let store = store(dir)?;
+            store.settle()?;
+            let turns = store.turns();
             if json {
                 println!("{}", serde_json::to_string_pretty(&turns)?);
                 return Ok(true);
@@ -531,6 +553,81 @@ fn agent(cmd: AgentCmd) -> Result<bool> {
             let store = store(dir)?;
             let turn = store.accept(last(&store)?.id)?;
             println!("accepted turn {}", turn.id);
+            Ok(true)
+        }
+        AgentCmd::Recover {
+            dir,
+            yes,
+            only,
+            all,
+            again,
+            json,
+        } => {
+            let store = store(dir)?;
+            store.settle()?;
+            if again {
+                let turn = store
+                    .turns()
+                    .into_iter()
+                    .find(|t| t.status != Status::Undone);
+                let id = match turn {
+                    Some(t) if t.status == Status::Recovered => t.id,
+                    // Recovered whole, a turn reads as undone.
+                    _ => store.turns().first().context("no turn was taken here")?.id,
+                };
+                for path in store.unrecover(id)? {
+                    println!("as before the recovery: {path}");
+                }
+                return Ok(true);
+            }
+            let turn = last(&store)?;
+            let choose = match (yes, all, only.is_empty()) {
+                (true, _, _) => Some(Choose::Surely),
+                (_, true, _) => Some(Choose::All),
+                (_, _, false) => Some(Choose::Only(&only)),
+                _ => None,
+            };
+            let Some(choose) = choose else {
+                let plan = store.recovery(turn.id)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&plan)?);
+                    return Ok(true);
+                }
+                if plan.is_empty() {
+                    println!("every file is as it was before turn {}", turn.id);
+                    return Ok(true);
+                }
+                println!("Files not as they were before turn {}:\n", turn.id);
+                for d in &plan {
+                    let why = match d.evidence {
+                        Evidence::Turns => "the turn's",
+                        Evidence::ChangedSince => "the turn's, changed since",
+                        Evidence::Later => "changed after the turn",
+                        Evidence::Unknown => "not known",
+                    };
+                    let change = serde_json::to_value(d.change)?;
+                    let mark = if d.restore { "*" } else { " " };
+                    println!(
+                        "  {mark} {:<8} {:<26} {}",
+                        change.as_str().unwrap_or_default(),
+                        why,
+                        d.path
+                    );
+                }
+                println!(
+                    "\n--yes puts back what is marked *; --only <path>... the files named; \
+                     --all every one. What they are now is kept, for --again."
+                );
+                return Ok(true);
+            };
+            let put = store.recover(turn.id, choose)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&put)?);
+            } else {
+                for d in &put {
+                    println!("put back {}", d.path);
+                }
+            }
             Ok(true)
         }
     }

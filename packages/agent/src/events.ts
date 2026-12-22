@@ -33,10 +33,38 @@ export type Turn = {
   model: string | null;
   prompt: string;
   after: number | null;
-  status: "running" | "undone" | { ended: Outcome };
+  status:
+    | "running"
+    | "undone"
+    /** Whoever ran it died at work: what it left is not known for sure. */
+    | "interrupted"
+    /** Recovered, but not all of it was put back. */
+    | "recovered"
+    | { ended: Outcome };
   began: number;
   ended: number | null;
   held: string[];
+  /** A person agreed to what it held, or to what it left. */
+  accepted?: boolean;
+};
+
+/** Whether a person has to answer for the turn before another begins:
+ * it holds something, however it ended, or it died at work. */
+export const waits = (t: Turn) =>
+  !t.accepted &&
+  (t.held.length > 0 ||
+    t.status === "interrupted" ||
+    (typeof t.status === "object" && t.status.ended === "waiting"));
+
+/** Who changed a file a turn that was interrupted may have left. */
+export type Evidence = "turns" | "changed_since" | "later" | "unknown";
+
+export type Differs = {
+  path: string;
+  change: "added" | "changed" | "removed";
+  evidence: Evidence;
+  /** Put back unless a person says otherwise: only what is surely the turn's. */
+  restore: boolean;
 };
 
 type Of<E extends AgentEvent["event"]> = Extract<AgentEvent, { event: E }>;

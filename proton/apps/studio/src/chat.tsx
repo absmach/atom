@@ -1,5 +1,6 @@
 import {
   type AgentEvent,
+  waits as asks,
   Composer,
   conversation,
   type Turn,
@@ -34,6 +35,7 @@ import { MessageSquarePlus } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
+import { Recover } from "./recover";
 import { ask } from "./server";
 
 type Said = { turn: Turn; events: AgentEvent[] };
@@ -64,6 +66,7 @@ export function Chat() {
   const { work, terminals, installed, chosen, choose, request, last, begin } =
     useAgents();
   const [forcing, setForcing] = React.useState<[Turn, string] | null>(null);
+  const [recovering, setRecovering] = React.useState<Turn | null>(null);
   const turns = work?.turns ?? [];
   const shown = conversation(turns, last);
   const said = useQueries({
@@ -92,6 +95,12 @@ export function Chat() {
     onSuccess: refresh,
     onError: (e) => toast.error(e.message),
   });
+  const unrecover = useMutation({
+    mutationFn: (turn: Turn) =>
+      ask<{ files: number }>(`/agent/${turn.id}/unrecover`, { method: "POST" }),
+    onSuccess: refresh,
+    onError: (e) => toast.error(e.message),
+  });
 
   // Follow what is said, unless the person reads further up.
   const pane = React.useRef<HTMLDivElement>(null);
@@ -106,7 +115,7 @@ export function Chat() {
     terminals?.agents.find((a) => a.kind === kind)?.label ?? kind;
   const undoable = turns.find((t) => t.status !== "undone");
   const running = last?.status === "running" && !!work?.busy;
-  const waits = undoable && isWaiting(undoable);
+  const waits = undoable && asks(undoable);
   const can = work?.agents.find((a) => a.kind === chosen?.kind)?.can;
   return (
     <div className="flex min-h-0 grow flex-col">
@@ -142,9 +151,11 @@ export function Chat() {
             label={label(turn.agent)}
             last={turn.id === undoable?.id}
             actions={{
-              busy: undo.isPending || accept.isPending,
+              busy: undo.isPending || accept.isPending || unrecover.isPending,
               onUndo: (turn) => undo.mutate({ turn, force: false }),
               onAccept: (turn) => accept.mutate(turn),
+              onRecover: setRecovering,
+              onUnrecover: (turn) => unrecover.mutate(turn),
             }}
           />
         ))}
@@ -156,7 +167,9 @@ export function Chat() {
           !chosen
             ? "No agent is installed"
             : waits
-              ? `Accept or undo turn ${undoable.id} first`
+              ? undoable.status === "interrupted"
+                ? `Recover turn ${undoable.id}, or keep what it left, first`
+                : `Accept or undo turn ${undoable.id} first`
               : "What should change?"
         }
         onSend={(text) => request({ task: "said", text }, text)}
@@ -199,6 +212,11 @@ export function Chat() {
           </>
         ) : null}
       </Composer>
+      <Recover
+        turn={recovering}
+        onClose={() => setRecovering(null)}
+        onDone={refresh}
+      />
       <AlertDialog open={!!forcing} onOpenChange={() => setForcing(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -223,9 +241,6 @@ export function Chat() {
     </div>
   );
 }
-
-const isWaiting = (t: Turn) =>
-  typeof t.status === "object" && t.status.ended === "waiting";
 
 function Model() {
   const { model, setModel } = useAgents();

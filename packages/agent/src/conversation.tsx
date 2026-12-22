@@ -12,6 +12,7 @@ import {
   read,
   type Step,
   type Turn,
+  waits,
 } from "./events";
 
 export * from "./events";
@@ -30,6 +31,10 @@ const WAIT = "text-amber-700 dark:text-amber-400";
 export type Actions = {
   onUndo: (turn: Turn) => void;
   onAccept: (turn: Turn) => void;
+  /** Choose what of an interrupted turn is put back. */
+  onRecover?: (turn: Turn) => void;
+  /** Put the files back as they were before the recovery. */
+  onUnrecover?: (turn: Turn) => void;
   /** While one is on its way. */
   busy: boolean;
 };
@@ -53,6 +58,9 @@ export function TurnView({
   const { steps, files, used } = React.useMemo(() => read(events), [events]);
   const outcome = typeof turn.status === "object" ? turn.status.ended : null;
   const undone = turn.status === "undone";
+  const interrupted = turn.status === "interrupted";
+  const recovered = turn.status === "recovered";
+  const asks = last && waits(turn);
   return (
     <article
       aria-label={`Turn ${turn.id}`}
@@ -88,7 +96,36 @@ export function TurnView({
           </ul>
         </details>
       ) : null}
-      {outcome === "waiting" ? (
+      {asks && interrupted ? (
+        <section className="grid gap-2 rounded-lg border border-amber-500/50 p-3">
+          <h3 className="font-semibold">The agent stopped without a word</h3>
+          <p className="text-muted-foreground">
+            What it left is not known for sure, so it cannot simply be undone.
+            Look at the files that differ and choose what to put back, or keep
+            them as they are.
+          </p>
+          <div className="flex gap-2">
+            {actions.onRecover ? (
+              <Button
+                size="sm"
+                disabled={actions.busy}
+                onClick={() => actions.onRecover?.(turn)}
+              >
+                <Undo2 /> Choose what to put back
+              </Button>
+            ) : null}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={actions.busy}
+              onClick={() => actions.onAccept(turn)}
+            >
+              <Check /> Keep the files
+            </Button>
+          </div>
+        </section>
+      ) : null}
+      {asks && turn.held.length > 0 ? (
         <section className="grid gap-2 rounded-lg border border-amber-500/50 p-3">
           <h3 className="font-semibold">Do you agree to this?</h3>
           <ul className="grid list-disc gap-1 pl-5">
@@ -115,19 +152,25 @@ export function TurnView({
           </div>
         </section>
       ) : null}
-      {outcome || undone ? (
+      {outcome || undone || interrupted || recovered ? (
         <footer className="flex min-h-7 items-center gap-2 text-xs text-muted-foreground">
           <span
             className={cn(
               "font-medium",
               outcome === "done" && GOOD,
-              outcome === "waiting" && WAIT,
+              (outcome === "waiting" || interrupted) && WAIT,
               outcome &&
                 ["failing", "failed", "out_of_time"].includes(outcome) &&
                 "text-destructive",
             )}
           >
-            {outcome ? SAID[outcome] : "Undone"}
+            {outcome
+              ? SAID[outcome]
+              : interrupted
+                ? "Interrupted"
+                : recovered
+                  ? "Recovered"
+                  : "Undone"}
           </span>
           {used.output > 0 ? (
             <span>
@@ -135,7 +178,19 @@ export function TurnView({
               {used.cost ? `, $${used.cost.toFixed(2)}` : ""}
             </span>
           ) : null}
-          {last && outcome && outcome !== "waiting" && files.length > 0 ? (
+          {last && recovered && actions.onUnrecover ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="ml-auto"
+              title="Put the files back as they were before the recovery"
+              disabled={actions.busy}
+              onClick={() => actions.onUnrecover?.(turn)}
+            >
+              <Undo2 /> Undo the recovery
+            </Button>
+          ) : null}
+          {last && outcome && !asks && files.length > 0 ? (
             <Button
               size="xs"
               variant="ghost"

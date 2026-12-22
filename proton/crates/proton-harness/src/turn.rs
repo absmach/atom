@@ -67,7 +67,16 @@ pub fn run(
     say: &mut dyn FnMut(&Event),
 ) -> Result<Turn> {
     let _lock = store.lock()?;
+    store.settle_held()?;
     if let Some(t) = store.waiting() {
+        if t.status == Status::Interrupted {
+            bail!(
+                "turn {} was interrupted, so what it left is not known. Recover it \
+                 (`proton agent recover {}`), undo it, or accept what it left first",
+                t.id,
+                t.id
+            );
+        }
         bail!(
             "turn {} waits for a person: {}. Accept or undo it first",
             t.id,
@@ -96,6 +105,7 @@ pub fn run(
         began: store::now(),
         ended: None,
         held: Vec::new(),
+        accepted: false,
     })?;
     let mut log = store.log(turn.id)?;
     let mut running = Running {
@@ -105,6 +115,7 @@ pub fn run(
         stop,
         deadline: Instant::now() + request.within,
         turn,
+        checked: None,
         say: &mut |e| {
             // A full disk must not end the turn, which can still be undone.
             let _ = store::note(&mut log, e);
@@ -116,15 +127,30 @@ pub fn run(
         turn: running.turn.id,
         agent: request.agent.into(),
     });
-    let outcome = running.work(checks, &files, &mut told).unwrap_or_else(|e| {
-        running.tell(Event::Failure {
-            message: format!("{e:#}"),
+    // What fails already is not this turn's to repair.
+    let old = checks.check().problems;
+    let outcome = running
+        .work(checks, &old, &files, &mut told)
+        .unwrap_or_else(|e| {
+            running.tell(Event::Failure {
+                message: format!("{e:#}"),
+            });
+            Outcome::Failed
         });
-        Outcome::Failed
-    });
     // Again, for a turn that was stopped midway.
     let after = Snapshot::take(store.dir(), None)?;
     running.changed(&files, &after, &mut told);
+    // However it ended, what it left is checked: what a person has to agree
+    // to is held, even when the agent failed, was stopped or ran out of time.
+    if after == files {
+        running.turn.held.clear();
+    } else if running.checked.as_ref() != Some(&after) {
+        running.check(checks, &old);
+    }
+    let outcome = match outcome {
+        Outcome::Done if !running.turn.held.is_empty() => Outcome::Waiting,
+        outcome => outcome,
+    };
     running.turn.status = Status::Ended(outcome);
     running.turn.ended = Some(store::now());
     store.finish(&running.turn, &after)?;
@@ -141,6 +167,8 @@ struct Running<'a> {
     stop: &'a AtomicBool,
     deadline: Instant,
     turn: Turn,
+    /// The files as the checks last saw them.
+    checked: Option<Snapshot>,
     say: &'a mut dyn FnMut(&Event),
 }
 
@@ -161,42 +189,48 @@ impl Running<'_> {
         (Instant::now() >= self.deadline).then_some(Outcome::OutOfTime)
     }
 
+    /// Check the files as they are: what fails that did not before.
+    fn check(&mut self, checks: &dyn Checks, old: &[String]) -> Vec<String> {
+        self.tell(Event::Checking);
+        let files = Snapshot::take(self.store.dir(), None).ok();
+        let Checked { problems, held } = checks.check();
+        let (before, problems): (Vec<_>, Vec<_>) =
+            problems.into_iter().partition(|p| old.contains(p));
+        self.turn.held.clone_from(&held);
+        self.checked = files;
+        self.tell(Event::Checked {
+            problems: problems.clone(),
+            before: before.len(),
+            held,
+        });
+        problems
+    }
+
     fn work(
         &mut self,
         checks: &dyn Checks,
+        old: &[String],
         files: &Snapshot,
         told: &mut Vec<(String, crate::event::Change)>,
     ) -> Result<Outcome> {
-        // What fails already is not this turn's to repair.
-        let old = checks.check().problems;
         let mut prompt = self.request.prompt.to_owned();
         for round in 0.. {
             if let Some(outcome) = self.ask(&prompt)? {
                 return Ok(outcome);
             }
             let now = Snapshot::take(self.store.dir(), None)?;
+            // Should whoever runs this die, what the last round left is known.
+            let _ = self.store.seen(self.turn.id, &now);
             self.changed(files, &now, told);
             if files == &now {
                 return Ok(Outcome::Done);
             }
-            self.tell(Event::Checking);
-            let Checked { problems, held } = checks.check();
-            let (before, problems): (Vec<_>, Vec<_>) =
-                problems.into_iter().partition(|p| old.contains(p));
-            self.turn.held.clone_from(&held);
-            self.tell(Event::Checked {
-                problems: problems.clone(),
-                before: before.len(),
-                held: held.clone(),
-            });
+            let problems = self.check(checks, old);
             if let Some(outcome) = self.over() {
                 return Ok(outcome);
             }
             if problems.is_empty() {
-                return Ok(match held.is_empty() {
-                    true => Outcome::Done,
-                    false => Outcome::Waiting,
-                });
+                return Ok(Outcome::Done);
             }
             if round == self.request.repairs {
                 return Ok(Outcome::Failing);

@@ -11,7 +11,7 @@ use axum::Json;
 use proton_engine::studio::agent::{installed, AGENTS};
 use proton_harness::agents;
 use proton_harness::event::Event;
-use proton_harness::store::Store;
+use proton_harness::store::{Choose, Store};
 use proton_harness::turn::{self, Request};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -48,6 +48,7 @@ impl Work {
 pub async fn turns(State(app): Shared) -> Answer {
     work(app, |app| {
         let store = Store::of(&app.dir);
+        store.settle()?;
         let agents: Vec<Value> = AGENTS
             .iter()
             .map(|(label, kind)| {
@@ -183,6 +184,45 @@ pub struct Undo {
 pub async fn undo(State(app): Shared, Path(id): Path<u64>, Json(undo): Json<Undo>) -> Answer {
     work(app, move |app| {
         let files = Store::of(&app.dir).undo(id, undo.force)?;
+        app.reload();
+        app.tell("agent", Value::Null);
+        Ok(json!({ "files": files.len() }))
+    })
+    .await
+}
+
+/// What an interrupted turn left, and who changed each file.
+pub async fn recovery(State(app): Shared, Path(id): Path<u64>) -> Answer {
+    work(app, move |app| {
+        Ok(json!({ "files": Store::of(&app.dir).recovery(id)? }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Recover {
+    /// The files to put back; none, those surely the turn's.
+    #[serde(default)]
+    only: Vec<String>,
+}
+
+pub async fn recover(State(app): Shared, Path(id): Path<u64>, Json(r): Json<Recover>) -> Answer {
+    work(app, move |app| {
+        let choose = match r.only.is_empty() {
+            true => Choose::Surely,
+            false => Choose::Only(&r.only),
+        };
+        let files = Store::of(&app.dir).recover(id, choose)?;
+        app.reload();
+        app.tell("agent", Value::Null);
+        Ok(json!({ "files": files.len() }))
+    })
+    .await
+}
+
+pub async fn unrecover(State(app): Shared, Path(id): Path<u64>) -> Answer {
+    work(app, move |app| {
+        let files = Store::of(&app.dir).unrecover(id)?;
         app.reload();
         app.tell("agent", Value::Null);
         Ok(json!({ "files": files.len() }))
