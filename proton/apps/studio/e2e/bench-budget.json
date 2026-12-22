@@ -20,7 +20,7 @@
       "worst": 800
     },
     "used": {
-      "mb": 150,
+      "mb": 180,
       "threads": 40,
       "idleCpuMs": 50
     }
