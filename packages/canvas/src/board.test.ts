@@ -2,6 +2,7 @@
 // takes from them.
 
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { VERSION } from "./protocol";
 
 /** jsdom lays nothing out: each board is told its size as a browser would. */
 const sized = new Set<() => void>();
@@ -143,18 +144,18 @@ describe("the board", () => {
       );
     const element = { at: "src/a.tsx:1:0", tag: "h1" };
     send(
-      { atom: "canvas", v: 1, token: "wrong", type: "picked", element },
+      { atom: "canvas", v: VERSION, token: "wrong", type: "picked", element },
       f?.contentWindow,
     );
     send(
-      { atom: "canvas", v: 1, token: "t0k3n", type: "picked", element },
+      { atom: "canvas", v: VERSION, token: "t0k3n", type: "picked", element },
       window,
     );
     await frames();
     expect(picks).toEqual([]);
     // Its own page, with the token, is heard.
     send(
-      { atom: "canvas", v: 1, token: "t0k3n", type: "picked", element },
+      { atom: "canvas", v: VERSION, token: "t0k3n", type: "picked", element },
       f?.contentWindow,
     );
     await frames();

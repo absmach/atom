@@ -36,6 +36,7 @@ export interface Host {
 const STYLE = `
 :host { position: absolute; inset: 0; pointer-events: none; font: 13px/1.4 system-ui, sans-serif; color: var(--canvas-foreground, #1d1d1b); }
 .card { position: absolute; width: 300px; max-height: 60%; overflow: auto; pointer-events: auto; background: var(--canvas-card, #fff); border: 1px solid var(--canvas-line, #e4e4df); border-radius: 10px; box-shadow: 0 8px 28px #0002; padding: 12px; display: grid; gap: 8px; }
+.card[hidden] { display: none; }
 .card p { margin: 0; white-space: pre-wrap; }
 .who { font-weight: 600; } .when { color: var(--canvas-muted, #6b6b66); font-size: 12px; margin-left: 6px; }
 textarea { font: inherit; min-height: 60px; padding: 6px 8px; border: 1px solid var(--canvas-line, #e4e4df); border-radius: 6px; resize: vertical; }

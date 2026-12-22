@@ -1,0 +1,484 @@
+/**
+ * What is done by hand on a board: which element is picked, the changes to it
+ * one after another, undo and redo, and why a change cannot be made. The pages
+ * show each change before it is written; a `Source` writes it.
+ */
+
+import type { AtomCanvas, Element, Mark, Where } from "./board";
+import { inWords, type Look } from "./looks";
+import type {
+  Can,
+  Excerpt,
+  Intent,
+  Kept,
+  Piece,
+  Source,
+  Target,
+  Written,
+} from "./source";
+
+export type Options = {
+  /** Ask an agent for what cannot be changed by hand. */
+  ask?: (tile: string, element: Element, wish: string) => void;
+};
+
+export type State = {
+  tile: string | null;
+  element: Element | null;
+  can: Can | null;
+  /** The element's piece of source. */
+  excerpt: Excerpt | null;
+  /** The theme's colours, by variable. */
+  colours: Record<string, string>;
+  busy: boolean;
+  typing: boolean;
+  copied: boolean;
+  undoable: number;
+  redoable: number;
+  /** A change that was not made: why, and what it was. */
+  refused: { why: string; wish: string } | null;
+  /** What was last done. */
+  said: string | null;
+};
+
+/** An element that was picked, its places kept true as it is written. */
+type Picked = Target & { tile: string; element: Element };
+type Job = { picked: Picked; intent: Intent };
+
+const DONE: Record<Intent["kind"], string> = {
+  words: "Changed its text",
+  look: "Changed its look",
+  classes: "Changed its classes",
+  duplicate: "Copied it",
+  remove: "Removed it",
+  group: "Put it in a box",
+  insert: "Added it",
+  paste: "Pasted it",
+  move: "Moved it",
+};
+
+/** What is wanted, in words that an agent can go by. */
+function asWish(intent: Intent): string {
+  switch (intent.kind) {
+    case "words":
+      return `change its text from “${intent.was}” to “${intent.text}”`;
+    case "look":
+      return inWords(intent.look);
+    case "classes":
+      return `set its classes to “${intent.classes}”`;
+    case "duplicate":
+      return "copy it right after itself";
+    case "remove":
+      return "remove it";
+    case "group":
+      return "put it in a box";
+    case "insert":
+      return `add a ${intent.piece} ${intent.where} it`;
+    case "paste":
+      return `put this after it: ${intent.copied}`;
+    case "move": {
+      const to = intent.to.filter((m) => m.whole);
+      return `move it ${intent.where} the ${to.at(-1)?.name ?? "other"} at ${to[0]?.at ?? "?"}`;
+    }
+  }
+}
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+
+export class Editor extends EventTarget {
+  state: State = {
+    tile: null,
+    element: null,
+    can: null,
+    excerpt: null,
+    colours: {},
+    busy: false,
+    typing: false,
+    copied: false,
+    undoable: 0,
+    redoable: 0,
+    refused: null,
+    said: null,
+  };
+  #board: AtomCanvas;
+  #source: Source;
+  #options: Options;
+  #picked: Picked | null = null;
+  #jobs = new Set<Job>();
+  #tail: Promise<unknown> = Promise.resolve();
+  /** What is written and not shown yet: places the page tells are from before
+   * it. `null` when they cannot be known, as when a change is undone. */
+  #ahead: Written["forward"] | null = (marks) => marks;
+  /** Called when the page shows what was written. */
+  #settled: ((shown: boolean) => void) | null = null;
+  /** Where each change left the element, and where it was before. */
+  #past: { from: string | null; to: string | null }[] = [];
+  #future: { from: string | null; to: string | null }[] = [];
+  /** Whether what was tried stays, of what is being written. */
+  #keeps = false;
+  #copied: string | null = null;
+  #off = new AbortController();
+
+  constructor(board: AtomCanvas, source: Source, options: Options = {}) {
+    super();
+    this.#board = board;
+    this.#source = source;
+    this.#options = options;
+    const on = <T>(type: string, f: (d: T & { key: string }) => void) =>
+      board.addEventListener(type, (e) => f((e as CustomEvent).detail), {
+        signal: this.#off.signal,
+      });
+    on<{ element: Element | null; behind?: boolean }>("selected", (d) =>
+      this.#pick(d.key, d.element, d.behind),
+    );
+    on<{ style: Record<string, string> }>("resized", (d) => this.look(d.style));
+    on<{ marks: Mark[]; where: Where; behind?: boolean }>("dropped", (d) =>
+      this.#do({
+        kind: "move",
+        to: d.behind ? this.#forward(d.marks) : d.marks,
+        where: d.where,
+      }),
+    );
+    on<{ text: string; was: string }>("retyped", (d) =>
+      this.words(d.text, d.was),
+    );
+    on<{ on: boolean }>("typing", (d) => this.#set({ typing: d.on }));
+    on("settled", () => this.#settled?.(true));
+    on<{ colours: Record<string, string> }>("ready", (d) => {
+      if (Object.keys(d.colours ?? {}).length)
+        this.#set({ colours: d.colours });
+      // The page was loaded again, with what was written.
+      if (d.key === this.#picked?.tile || d.key === this.state.tile)
+        this.#settled?.(false);
+    });
+    board.addEventListener("keydown", (e) => this.#key(e), {
+      capture: true,
+      signal: this.#off.signal,
+    });
+  }
+
+  close() {
+    this.#off.abort();
+    this.#settled?.(false);
+  }
+
+  #set(some: Partial<State>) {
+    this.state = { ...this.state, ...some };
+    this.dispatchEvent(new Event("change"));
+  }
+
+  // ---- What is picked ----
+
+  #forward(marks: Mark[]) {
+    return this.#ahead?.(marks) ?? [];
+  }
+
+  #pick(tile: string, element: Element | null, behind = false) {
+    // One screen says it has none as another is picked on.
+    if (!element && this.#picked && this.#picked.tile !== tile) return;
+    const was = this.#picked;
+    if (!element) {
+      this.#picked = null;
+      this.#set({ tile, element, can: null, excerpt: null, refused: null });
+      if (this.#settled)
+        this.#board.say({ type: "written", keep: this.#keeps }, tile);
+      return;
+    }
+    const picked: Picked = {
+      tile,
+      element,
+      marks: behind ? this.#forward(element.marks) : element.marks,
+    };
+    const same = was?.tile === tile && was.element.ref === element.ref;
+    if (same) {
+      // The same element told again: what is waiting is for it as it is now.
+      for (const job of this.#jobs) if (job.picked === was) job.picked = picked;
+    }
+    this.#picked = picked;
+    this.#set({
+      tile,
+      element,
+      ...(same ? {} : { can: null, excerpt: null, refused: null }),
+    });
+    this.#learn(picked).catch(() => {});
+    // Another than what the page was told to pick once it shows the change.
+    if (!same && behind && this.#settled)
+      this.#board.say(
+        { type: "written", at: picked.marks[0]?.at, keep: this.#keeps },
+        tile,
+      );
+  }
+
+  /** What can be done to it, and where it is written. */
+  async #learn(picked: Picked) {
+    const known = await this.#source.learn(picked, picked.element.words);
+    if (this.#picked === picked) this.#set(known);
+  }
+
+  goto(to: "parent" | "child" | "next" | "previous" | "none" | number) {
+    this.#say({ type: "goto", to });
+  }
+
+  #say(m: Parameters<AtomCanvas["say"]>[0]) {
+    this.#board.say(m, this.state.tile);
+  }
+
+  // ---- Changes ----
+
+  /** Type over its words on the page. */
+  type() {
+    this.#say({ type: "type" });
+  }
+
+  words(text: string, was = this.state.element?.words ?? "") {
+    if (text !== was) this.#do({ kind: "words", text, was });
+  }
+
+  /** Change how it looks: shown at once, then written. */
+  look(look: Look) {
+    const e = this.state.element;
+    if (!e) return;
+    this.#say({
+      type: "try",
+      key: "look",
+      at: e.marks[0]?.at ?? null,
+      selector: e.selector,
+      style: look,
+    });
+    this.#do({ kind: "look", look });
+  }
+
+  /** All of its classes, as typed. */
+  classes(classes: string) {
+    this.#do({ kind: "classes", classes });
+  }
+
+  duplicate() {
+    this.#do({ kind: "duplicate" });
+  }
+
+  remove() {
+    this.#do({ kind: "remove" });
+  }
+
+  group() {
+    this.#do({ kind: "group" });
+  }
+
+  insert(piece: Piece, where: "after" | "inside") {
+    this.#do({ kind: "insert", piece, where });
+  }
+
+  paste() {
+    if (this.#copied) this.#do({ kind: "paste", copied: this.#copied });
+  }
+
+  /** Take its source, to paste after another. */
+  async copy() {
+    if (!this.#picked) return;
+    const out = await this.#source.copy(this.#picked);
+    if ("refused" in out) {
+      this.#set({ refused: { why: out.refused, wish: "" } });
+      return;
+    }
+    this.#copied = out.text;
+    // For the person's own editor too, where the browser allows it.
+    navigator.clipboard?.writeText(out.text).catch(() => {});
+    this.#set({ copied: true, said: "Copied: paste it after another" });
+  }
+
+  /** Whether there is an agent to ask. */
+  get asks() {
+    return !!this.#options.ask;
+  }
+
+  /** Have an agent make the change that was refused, or another. */
+  ask(wish = this.state.refused?.wish) {
+    const { tile, element } = this.state;
+    if (!tile || !element || !wish) return;
+    this.#options.ask?.(tile, element, cap(wish));
+    this.#set({ refused: null });
+  }
+
+  // ---- One after another ----
+
+  /** Everything that was asked for is written, or refused. */
+  async idle() {
+    let tail: unknown;
+    while (tail !== this.#tail) {
+      tail = this.#tail;
+      await tail;
+    }
+  }
+
+  #queue(run: () => Promise<void>) {
+    this.#set({ busy: true });
+    const mine = this.#tail.then(run).finally(() => {
+      if (this.#tail === mine) this.#set({ busy: false });
+    });
+    this.#tail = mine;
+  }
+
+  #do(intent: Intent) {
+    if (!this.#picked) return;
+    const job: Job = { intent, picked: this.#picked };
+    this.#jobs.add(job);
+    this.#set({ refused: null });
+    this.#queue(async () => {
+      let why: string | null;
+      try {
+        why = await this.#write(job);
+      } catch (e) {
+        why = (e as Error).message;
+      }
+      this.#jobs.delete(job);
+      if (why == null) return;
+      const { tile } = job.picked;
+      this.#board.say({ type: "unwritten" }, tile);
+      this.#board.say({ type: "untry" }, tile);
+      this.#set({ refused: { why, wish: asWish(intent) } });
+    });
+  }
+
+  /** Have it written, and wait until the page shows it; why not, if not. */
+  async #write(job: Job): Promise<string | null> {
+    const { tile, marks } = job.picked;
+    const from = marks[0]?.at ?? null;
+    this.#board.say({ type: "writing" }, tile);
+    const out = await this.#source.edit(job.picked, job.intent);
+    if (!out) {
+      this.#board.say({ type: "unwritten" }, tile);
+      this.#board.say({ type: "forget" }, tile);
+      return null;
+    }
+    if ("refused" in out) return out.refused;
+    // What waits goes on to where its element is now.
+    this.#ahead = out.forward;
+    const all = new Set([...this.#jobs].map((j) => j.picked));
+    if (this.#picked) all.add(this.#picked);
+    for (const p of all) p.marks = out.forward(p.marks);
+    this.#past.push({ from, to: out.at });
+    this.#future = [];
+    this.#set({
+      undoable: out.undoable,
+      redoable: out.redoable,
+      said: `${DONE[job.intent.kind]} in ${out.file}`,
+    });
+    await this.#shown(tile, job.picked, out.at, out.tried);
+    return null;
+  }
+
+  /** Wait until the page shows what was written, and pick what is at `at`:
+   * or what was picked since instead of `picked`. */
+  async #shown(
+    tile: string,
+    picked: Picked | null,
+    at: string | null,
+    keep: boolean,
+  ) {
+    const now = this.#picked;
+    const mine = now === picked;
+    const pick = mine ? at : now?.tile === tile ? now.marks[0]?.at : undefined;
+    const by = new Promise<boolean>((done) => {
+      const late = setTimeout(() => done(true), 5000);
+      this.#settled = (shown) => {
+        clearTimeout(late);
+        done(shown);
+      };
+    });
+    this.#keeps = keep;
+    this.#board.say({ type: "written", at: pick, keep }, tile);
+    const shown = await by;
+    this.#settled = null;
+    this.#ahead = (marks) => marks;
+    // Loaded again, it has forgotten what was picked.
+    if (!shown && pick) this.#board.say({ type: "find", at: pick }, tile);
+  }
+
+  undo() {
+    this.#step("undo");
+  }
+
+  redo() {
+    this.#step("redo");
+  }
+
+  #step(way: "undo" | "redo") {
+    this.#queue(async () => {
+      const tile = this.state.tile ?? this.#board.selected;
+      const picked = this.#picked;
+      if (tile) this.#board.say({ type: "writing" }, tile);
+      try {
+        this.#ahead = null;
+        const kept: Kept = await this.#source[way]();
+        const [out, into] =
+          way === "undo"
+            ? [this.#past, this.#future]
+            : [this.#future, this.#past];
+        const step = out.pop();
+        if (step) into.push(step);
+        this.#set({
+          undoable: kept.undoable,
+          redoable: kept.redoable,
+          refused: null,
+          said: `${way === "undo" ? "Put back" : "Did again in"} ${kept.file}`,
+        });
+        const at = (way === "undo" ? step?.from : step?.to) ?? null;
+        if (tile) {
+          // The one that was picked, told again since, is still that one.
+          const same = this.#picked?.element.ref === picked?.element.ref;
+          await this.#shown(tile, same ? this.#picked : picked, at, false);
+        }
+      } catch (e) {
+        if (tile) this.#board.say({ type: "unwritten" }, tile);
+        this.#ahead = (marks) => marks;
+        this.#set({ refused: { why: (e as Error).message, wish: "" } });
+      }
+    });
+  }
+
+  // ---- Keys, as in drawing programs ----
+
+  #key(e: KeyboardEvent) {
+    if (this.#board.mode !== "edit" || e.altKey || e.isComposing) return;
+    // Those typed in a field over the board are the field's.
+    const at = e.composedPath()[0];
+    if (at instanceof HTMLElement && at.closest("input, textarea, select"))
+      return;
+    const key = e.key.toLowerCase();
+    const has = !!this.state.element;
+    const acts: Record<string, () => void> =
+      e.ctrlKey || e.metaKey
+        ? {
+            z: () => (e.shiftKey ? this.redo() : this.undo()),
+            y: () => this.redo(),
+            ...(has && !e.shiftKey
+              ? {
+                  d: () => this.duplicate(),
+                  g: () => this.group(),
+                  c: () => this.copy(),
+                  v: () => this.paste(),
+                }
+              : {}),
+          }
+        : has
+          ? {
+              enter: () =>
+                e.shiftKey
+                  ? this.goto("parent")
+                  : this.state.element?.words != null && !this.state.can?.words
+                    ? this.type()
+                    : this.goto("child"),
+              tab: () => this.goto(e.shiftKey ? "previous" : "next"),
+              escape: () => this.goto("none"),
+              delete: () => this.remove(),
+              backspace: () => this.remove(),
+            }
+          : {};
+    const act = acts[key];
+    if (!act) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    act();
+  }
+}

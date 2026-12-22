@@ -6,8 +6,10 @@
   "exports": {
     ".": "./src/board.ts",
     "./react": "./src/react.tsx",
-    "./source": "./src/jsx/edit.js",
+    "./source": "./src/source.ts",
+    "./jsx": "./src/jsx/source.ts",
     "./page/*": "./src/page/*",
+    "./editor": "./src/editor.ts",
     "./comments": "./src/comments.ts"
   },
   "scripts": {

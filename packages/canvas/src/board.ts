@@ -30,7 +30,9 @@ export type Tile = {
   picture?: string | null;
 };
 
-export type Mode = "move" | "use" | "point";
+/** What the pointer does on a screen: moves the board, changes elements by
+ * hand, uses the app, or points at an element. */
+export type Mode = "move" | "edit" | "use" | "point";
 
 /** How smooth it was while it moved: frames, those over 20 ms, the worst. */
 export type Smooth = { frames: number; slow: number; worst: number };
@@ -46,6 +48,7 @@ const GAP = 160;
 const HEAD = 40;
 const STYLE = `
 :host { display: block; position: relative; overflow: hidden; contain: strict; background: var(--canvas-background, #f1f1ee); color: var(--canvas-foreground, #1d1d1b); font: 13px/1.4 system-ui, sans-serif; touch-action: none; user-select: none; }
+:host(:focus-visible) { outline: 2px solid var(--canvas-accent, #6d5dfc); outline-offset: -2px; }
 .board { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 .tile { position: absolute; }
 .head { position: absolute; left: 0; right: 0; bottom: 100%; height: ${HEAD}px; display: flex; align-items: flex-end; gap: 8px; padding-bottom: 8px; transform-origin: 0 100%; transform: scale(var(--head, 1)); font-size: 20px; white-space: nowrap; overflow: hidden; cursor: pointer; }
@@ -62,6 +65,9 @@ iframe { position: absolute; z-index: 1; inset: 0; will-change: transform; width
 .none { position: absolute; inset: 0; display: grid; place-items: center; padding: 48px; text-align: center; font-size: 28px; color: var(--canvas-muted, #6b6b66); }
 .cover { position: absolute; z-index: 2; inset: 0; cursor: pointer; }
 .tile[aria-selected="true"][data-mode="use"] .cover, .tile[aria-selected="true"][data-mode="point"] .cover { display: none; }
+.tile[data-mode="edit"] .cover { cursor: var(--cursor, default); }
+.tile[data-typing] iframe { pointer-events: auto; }
+.tile[data-typing] .cover { display: none; }
 .shield { position: absolute; inset: 0; display: none; cursor: grab; z-index: 3; }
 :host([data-panning]) .shield { display: block; }
 :host([data-panning]) .shield:active { cursor: grabbing; }
@@ -100,6 +106,9 @@ export class AtomCanvas extends HTMLElement {
   #told = 0;
   #size = { width: 0, height: 0 };
   #fitted = false;
+  /** Where a press on a screen that was not live yet goes once it is. */
+  #pressed: { key: string; x: number; y: number } | null = null;
+  #typing: string | null = null;
 
   constructor() {
     super();
@@ -172,6 +181,7 @@ export class AtomCanvas extends HTMLElement {
     this.#mode = mode;
     for (const node of this.#nodes.values()) node.dataset.mode = mode;
     this.#tell("pick", { on: mode === "point" });
+    for (const key of this.#live.keys()) this.#hands(key);
   }
 
   get selected() {
@@ -180,7 +190,10 @@ export class AtomCanvas extends HTMLElement {
 
   set selected(key: string | null) {
     if (key === this.#selected) return;
-    if (this.#selected) this.#tell("pick", { on: false });
+    if (this.#selected) {
+      this.#tell("pick", { on: false });
+      if (this.#mode === "edit") this.say({ type: "goto", to: "none" });
+    }
     this.#selected = key;
     for (const [k, node] of this.#nodes)
       node.setAttribute("aria-selected", String(k === key));
@@ -207,11 +220,48 @@ export class AtomCanvas extends HTMLElement {
   say(message: ToPage, key = this.#selected) {
     const live = key ? this.#live.get(key) : undefined;
     if (!live?.ready || !live.frame.contentWindow) return;
+    // WebKit lets no page of another origin take the keyboard by itself: it is
+    // handed over, and comes back when there is nothing to type in.
+    if (
+      message.type === "type" ||
+      (message.type === "point" && message.kind === "double")
+    )
+      live.frame.focus();
     const origin = live.frame.src ? new URL(live.frame.src).origin : "*";
     live.frame.contentWindow.postMessage(
       { atom: "canvas", v: VERSION, token: this.token, ...message },
       origin,
     );
+  }
+
+  /** Whether a screen's elements are changed by hand, and at what zoom. */
+  #hands(key: string) {
+    const on = this.#mode === "edit";
+    this.say({ type: "edit", on, zoom: this.#view.zoom }, key);
+  }
+
+  /** Where a part of a screen is on this element, from the page's pixels. */
+  place(key: string, rect: Rect): Rect | null {
+    const at = this.#at.get(key);
+    if (!at) return null;
+    const { x, y, zoom } = this.#view;
+    return {
+      x: x + (at.x + rect.x) * zoom,
+      y: y + (at.y + rect.y) * zoom,
+      width: rect.width * zoom,
+      height: rect.height * zoom,
+    };
+  }
+
+  /** The page's pixels under a point of the window. */
+  #inPage(key: string, e: { clientX: number; clientY: number }) {
+    const box = this.getBoundingClientRect();
+    const at = this.#at.get(key) ?? { x: 0, y: 0 };
+    const { x, y, zoom } = this.#view;
+    return {
+      x: (e.clientX - box.left - x) / zoom - at.x,
+      y: (e.clientY - box.top - y) / zoom - at.y,
+    };
   }
 
   /** Load a screen again, as after its source changed. */
@@ -286,6 +336,9 @@ export class AtomCanvas extends HTMLElement {
     this.#zoomed = window.setTimeout(() => {
       this.removeAttribute("data-zooming");
       this.#paint();
+      // Handles in the pages keep their size.
+      if (this.#mode === "edit")
+        for (const key of this.#live.keys()) this.#hands(key);
     }, 160);
     this.#draw();
   }
@@ -373,6 +426,8 @@ export class AtomCanvas extends HTMLElement {
 
   #drop(key: string) {
     const live = this.#live.get(key);
+    // What was picked on it goes with it.
+    if (live) this.#emit("selected", { key, element: null });
     live?.frame.remove();
     this.#nodes.get(key)?.removeAttribute("data-live");
     this.#live.delete(key);
@@ -541,7 +596,45 @@ export class AtomCanvas extends HTMLElement {
           this.#tell("pick", { on: this.#mode === "point" });
           this.#sendPins();
         }
-        this.#emit("ready", { key, path: m.path, marks: m.marks });
+        if (this.#mode === "edit") this.#hands(key);
+        this.#emit("ready", {
+          key,
+          path: m.path,
+          marks: m.marks,
+          colours: m.colours,
+        });
+        if (this.#pressed?.key === key) {
+          const { x, y } = this.#pressed;
+          this.#pressed = null;
+          this.say({ type: "point", kind: "down", x, y }, key);
+          this.say({ type: "point", kind: "up", x, y }, key);
+        }
+        break;
+      case "cursor":
+        this.style.setProperty("--cursor", m.cursor);
+        break;
+      case "typing": {
+        this.#typing = m.on ? key : null;
+        this.#nodes.get(key)?.toggleAttribute("data-typing", m.on);
+        const frame = this.#live.get(key)?.frame;
+        if (!m.on) this.focus({ preventScroll: true });
+        else if (this.shadowRoot?.activeElement !== frame) frame?.focus();
+        this.#emit("typing", { key, on: m.on });
+        break;
+      }
+      case "unused":
+        this.#view.x -= m.dx * this.#view.zoom;
+        this.#view.y -= m.dy * this.#view.zoom;
+        this.#draw();
+        break;
+      // What was done by hand, for whoever writes it: see `editor.ts`.
+      case "selected":
+      case "box":
+      case "resized":
+      case "dropped":
+      case "retyped":
+      case "settled":
+        this.#emit(m.type, { ...m, key });
         break;
       case "picked":
         this.#emit("pick", { key, element: m.element satisfies Element });
@@ -597,6 +690,14 @@ export class AtomCanvas extends HTMLElement {
     }
   }
 
+  /** The screen whose page is at a point: not its title. */
+  #pageAt(x: number, y: number) {
+    const under = (this.shadowRoot as ShadowRoot).elementsFromPoint(x, y);
+    const screen = under.find((n) => n.classList.contains("screen"));
+    const tile = screen?.closest<HTMLElement>(".tile");
+    return tile?.dataset.key ?? null;
+  }
+
   #tileAt(x: number, y: number) {
     const under = (this.shadowRoot as ShadowRoot).elementsFromPoint(x, y);
     const tile = under.find((n) => n.classList.contains("tile"));
@@ -606,10 +707,43 @@ export class AtomCanvas extends HTMLElement {
   #listen() {
     let drag: { x: number; y: number; id: number } | null = null;
     let moved = false;
+    /** The screen a press began on, while it is changed by hand. */
+    let hand: { key: string; id: number } | null = null;
+    let over: string | null = null;
+    let next: { key: string; x: number; y: number; alt: boolean } | null = null;
+    // The page hears of a move once a frame.
+    const point = (e: PointerEvent, key: string) => {
+      const first = !next;
+      next = { key, ...this.#inPage(key, e), alt: e.altKey };
+      if (first)
+        requestAnimationFrame(() => {
+          const m = next;
+          next = null;
+          if (!m) return;
+          const { key, ...at } = m;
+          this.say({ type: "point", kind: "move", ...at }, key);
+        });
+    };
+    /** Where a run of the wheel goes, from where it began. */
+    const run = { page: false, at: 0 };
     this.addEventListener(
       "wheel",
       (e) => {
         e.preventDefault();
+        const mine =
+          this.#mode === "edit" && !e.ctrlKey && !e.metaKey && this.#selected;
+        if (mine) {
+          if (performance.now() - run.at > 200)
+            run.page = this.#pageAt(e.clientX, e.clientY) === mine;
+          run.at = performance.now();
+          if (run.page && this.#live.get(mine)?.ready) {
+            const k = (e.deltaMode ? 30 : 1) / this.#view.zoom;
+            const dx = (e.shiftKey ? e.deltaY : e.deltaX) * k;
+            const dy = (e.shiftKey ? 0 : e.deltaY) * k;
+            this.say({ type: "scroll", ...this.#inPage(mine, e), dx, dy });
+            return;
+          }
+        }
         const r = this.getBoundingClientRect();
         if (e.ctrlKey || e.metaKey) {
           // A pinch comes as a wheel with Ctrl.
@@ -632,16 +766,38 @@ export class AtomCanvas extends HTMLElement {
       const panning = e.button === 1 || this.hasAttribute("data-panning");
       if (
         !panning &&
-        this.#mode !== "move" &&
+        (this.#mode === "use" || this.#mode === "point") &&
         this.#tileAt(e.clientX, e.clientY) === this.#selected &&
         this.#selected
       )
         return;
+      const key = this.#pageAt(e.clientX, e.clientY);
+      if (this.#typing && key !== this.#typing)
+        this.say({ type: "typed" }, this.#typing);
+      if (!panning && this.#mode === "edit" && key) {
+        const at = this.#inPage(key, e);
+        this.selected = key;
+        this.focus({ preventScroll: true });
+        this.setPointerCapture(e.pointerId);
+        if (this.#live.get(key)?.ready) {
+          hand = { key, id: e.pointerId };
+          this.say({ type: "point", kind: "down", ...at }, key);
+        } else this.#pressed = { key, ...at };
+        return;
+      }
       drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
       moved = false;
       this.setPointerCapture(e.pointerId);
     });
     this.addEventListener("pointermove", (e) => {
+      if (hand?.id === e.pointerId) return point(e, hand.key);
+      if (!drag && this.#mode === "edit") {
+        const key = this.#pageAt(e.clientX, e.clientY);
+        if (over && over !== key)
+          this.say({ type: "point", kind: "leave", x: 0, y: 0 }, over);
+        over = key;
+        if (key) point(e, key);
+      }
       if (!drag || drag.id !== e.pointerId) return;
       const dx = e.clientX - drag.x;
       const dy = e.clientY - drag.y;
@@ -652,7 +808,29 @@ export class AtomCanvas extends HTMLElement {
       drag = { ...drag, x: e.clientX, y: e.clientY };
       this.#draw();
     });
+    const release = (e: PointerEvent, kind: "up" | "cancel") => {
+      if (hand?.id !== e.pointerId) return false;
+      const { key } = hand;
+      hand = null;
+      const at = this.#inPage(key, e);
+      // The last move, should its frame not have come.
+      if (next && kind === "up")
+        this.say({ type: "point", kind: "move", ...at, alt: e.altKey }, key);
+      next = null;
+      this.say({ type: "point", kind, ...at }, key);
+      return true;
+    };
+    this.addEventListener("pointercancel", (e) => {
+      release(e, "cancel");
+      drag = null;
+    });
+    this.addEventListener("pointerleave", () => {
+      if (over && !hand)
+        this.say({ type: "point", kind: "leave", x: 0, y: 0 }, over);
+      over = null;
+    });
     this.addEventListener("pointerup", (e) => {
+      if (release(e, "up")) return;
       if (!drag) return;
       drag = null;
       if (moved) return;
@@ -661,6 +839,12 @@ export class AtomCanvas extends HTMLElement {
       this.selected = this.#tileAt(e.clientX, e.clientY);
     });
     this.addEventListener("dblclick", (e) => {
+      const on = this.#pageAt(e.clientX, e.clientY);
+      if (this.#mode === "edit" && on && this.#live.get(on)?.ready) {
+        const at = this.#inPage(on, e);
+        this.say({ type: "point", kind: "double", ...at }, on);
+        return;
+      }
       const key = this.#tileAt(e.clientX, e.clientY);
       if (key) this.fit(key);
     });
