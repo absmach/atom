@@ -344,8 +344,10 @@ checks the result in a browser:
    own models, for a typed client in any language, and `ui/AGENTS.md`: what
    you asked for when the app was made in Studio, the screens and their
    addresses, how records are shared, how to sign in, what each role reaches,
-   what good design means here, and how the work is checked. The screens are
-   the least the UI must have, not its design. Only the part between its
+   what good design means here, and how the work is checked. The theme's main
+   values have the same names in every app (`--look-primary`, `--look-radius`
+   and so on), so that Studio can change them. The screens are the least the
+   UI must have, not its design. Only the part between its
    markers is rewritten.
    Run it again when the models or the screens change.
 4. Have the agent build it.

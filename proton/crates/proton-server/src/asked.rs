@@ -44,6 +44,8 @@ pub enum Task {
     },
     BuildUi,
     FixUi,
+    /// Name the main values of the UI's theme, to be changed by hand.
+    NameTheme,
     /// Notes left on the canvas.
     Notes {
         ids: Vec<u64>,
@@ -98,6 +100,7 @@ impl Task {
                 asks::build_ui(!Settings::load(&app.dir)?.dev.trim().is_empty())
             }
             Self::Notes { ids } => proton_engine::ui::notes::ask(&app.dir, ids)?,
+            Self::NameTheme => asks::name_theme(),
             Self::FixUi => {
                 let report = Report::load(&app.dir);
                 let wrong: Vec<&Visit> = (report.visits.iter())

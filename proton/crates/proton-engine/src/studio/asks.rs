@@ -5,6 +5,7 @@ use crate::db;
 use crate::drift::Finding as Drift;
 use crate::studio::database::Plan;
 use crate::ui::test::Visit;
+use crate::ui::theme;
 use crate::ui::GUIDE;
 use proton_core::sql::Dialect;
 use proton_core::verify::{Finding, Status};
@@ -122,6 +123,21 @@ pub fn build_ui(built: bool) -> String {
         "{what} Read {GUIDE} first and work as it says: one screen at a time, each checked with \
          the ui_test tool before the next. Ask me only when something is missing that you cannot \
          decide."
+    )
+}
+
+/// To have a UI's theme in the terms that Studio changes one by.
+pub fn name_theme() -> String {
+    format!(
+        "Give the main values of the UI's theme the names they have in every app, so that they can \
+         be changed by hand in Studio: {}. Find the theme's stylesheet in ui/, rename what is \
+         there under other names, and change every use. Declare each once, in the block for the \
+         whole page, with a plain value. Where a library needs a name of its own, give it the \
+         value of one of these with var(). Work out the shades that go with a main colour, such \
+         as hover, from it with color-mix(). The UI must look as it did. Then have color, accent, \
+         background and text in ui/ui.toml say the same values, name the variables in \
+         ui/DESIGN.md, and run the UI's own check.",
+        theme::names()
     )
 }
 

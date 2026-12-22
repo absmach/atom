@@ -71,6 +71,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/ui/see-tenant", post(ui::see_tenant))
         .route("/ui/notes", get(ui::notes).post(ui::note))
         .route("/ui/edit", post(ui::edit))
+        .route("/ui/theme", get(ui::theme).post(ui::change_theme))
         .route("/ui/edit/undo", post(ui::undo_edit))
         .route("/ui/edit/redo", post(ui::redo_edit))
         .route(

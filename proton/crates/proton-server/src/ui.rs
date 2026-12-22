@@ -18,9 +18,10 @@ use proton_engine::ui::ideas::{self, Ideas};
 use proton_engine::ui::looks::{FONTS, LAYOUTS, PALETTES};
 use proton_engine::ui::settings::{Settings, DEVICES, STYLES, TECHNOLOGIES};
 use proton_engine::ui::test::{self, Report, SIGN_IN};
-use proton_engine::ui::{edit, notes};
+use proton_engine::ui::{edit, notes, theme};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 
 /// How far the UI is.
 pub fn state(open: &Open, rules: &Rules) -> next::Screens {
@@ -464,6 +465,31 @@ fn written(dir: &std::path::Path, file: String) -> Value {
     json!({ "file": file, "undoable": undoable, "redoable": redoable })
 }
 
+/// The values that the whole UI is drawn with.
+pub async fn theme(State(app): Shared) -> Answer {
+    work(app, |app| Ok(json!(theme::load(&app.dir)?))).await
+}
+
+/// Give some of them others, by name.
+pub async fn change_theme(
+    State(app): Shared,
+    Json(values): Json<BTreeMap<String, String>>,
+) -> Answer {
+    work(app, move |app| {
+        let file = theme::write(&app.dir, &values)?;
+        Ok(written(&app.dir, file))
+    })
+    .await
+}
+
+/// After a step back or forth: when it was the theme's, the settings follow.
+fn stepped(dir: &std::path::Path, file: String) -> Result<Value> {
+    if file.ends_with(".css") {
+        theme::tell(dir)?;
+    }
+    Ok(written(dir, file))
+}
+
 /// Write a change made on the canvas into the UI's source.
 pub async fn edit(State(app): Shared, Json(change): Json<edit::Change>) -> Answer {
     work(app, move |app| {
@@ -476,7 +502,7 @@ pub async fn edit(State(app): Shared, Json(change): Json<edit::Change>) -> Answe
 pub async fn undo_edit(State(app): Shared) -> Answer {
     work(app, |app| {
         let file = edit::undo(&app.dir)?;
-        Ok(written(&app.dir, file))
+        stepped(&app.dir, file)
     })
     .await
 }
@@ -484,7 +510,7 @@ pub async fn undo_edit(State(app): Shared) -> Answer {
 pub async fn redo_edit(State(app): Shared) -> Answer {
     work(app, |app| {
         let file = edit::redo(&app.dir)?;
-        Ok(written(&app.dir, file))
+        stepped(&app.dir, file)
     })
     .await
 }

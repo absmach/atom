@@ -191,6 +191,33 @@ async fn only_the_projects_own_files_are_read_and_written() {
     assert_eq!(steps(&undone), (json!(0), json!(1)));
     let again = s.good("POST /api/ui/edit/redo", Value::Null).await;
     assert_eq!(steps(&again), (json!(1), json!(0)));
+    // The theme's values are changed by name, among the same steps, and the
+    // settings follow.
+    assert_eq!(
+        s.good("GET /api/ui/theme", Value::Null).await,
+        json!({ "file": null, "variables": [] })
+    );
+    let css = ":root { --look-primary: #111111; --gap: 4px; }";
+    std::fs::write(s.dir.join("ui/src/theme.css"), css).unwrap();
+    let main = |s: &Studio| {
+        let settings = std::fs::read_to_string(s.dir.join("ui/ui.toml")).unwrap();
+        settings.contains("color = \"#222222\"")
+    };
+    let to = json!({ "--look-primary": "#222222" });
+    let done = s.good("POST /api/ui/theme", to).await;
+    assert_eq!(done["file"], "ui/src/theme.css");
+    assert_eq!(steps(&done), (json!(2), json!(0)));
+    let theme = s.good("GET /api/ui/theme", Value::Null).await;
+    assert_eq!(
+        theme["variables"][0],
+        json!({ "name": "--look-primary", "value": "#222222", "kind": "colour" })
+    );
+    assert!(main(&s));
+    s.good("POST /api/ui/edit/undo", Value::Null).await;
+    assert!(!main(&s));
+    let bad = json!({ "--gap": "4px; color: red" });
+    let (status, _) = s.ask("POST /api/ui/theme", bad).await;
+    assert_eq!(status, 400);
     // How Studio was left is kept with the project, small and an object.
     assert_eq!(s.good("GET /api/studio/view", Value::Null).await, json!({}));
     let left = json!({ "path": "/ui?view=canvas", "role": "admin" });

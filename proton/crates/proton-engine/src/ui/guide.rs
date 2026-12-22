@@ -3,6 +3,7 @@
 
 use super::looks::{FONTS, LAYOUTS};
 use super::settings::{Settings, COMPACT, STYLES};
+use super::theme;
 use proton_core::schema::{Field, FieldType};
 use proton_core::screens::{forms, needs, Access, Kind, Rules, Screen, Screens, FILE, MEMBER};
 use std::fmt::Write as _;
@@ -135,7 +136,7 @@ pub fn text(plan: &Screens, settings: &Settings, rules: &Rules, answers: &str) -
     }
     s.push_str(CONTRACT_RULES);
     reach(plan, rules, &mut s);
-    s.push_str(WORK);
+    s.push_str(&WORK.replace("{MAIN}", &theme::names()));
     s
 }
 
@@ -430,10 +431,19 @@ const WORK: &str = "
 
 Write `DESIGN.md` here first, for this app and its people: its colours with
 what each is for, type sizes, spacing, corners, how lists, forms, buttons,
-badges and empty states look, and a few dos and don'ts. Then put its values in
-one theme, and take every colour, size and font from there; no screen has a
-colour of its own. If the file is there already, keep to it, and change it
-only when the person changes the look.
+badges and empty states look, and a few dos and don'ts. If the file is there
+already, keep to it, and change it only when the person changes the look.
+
+Its values are in one theme, as CSS variables of the whole page in one
+stylesheet, and every colour, size and font is taken from there; no screen has
+a colour of its own. `DESIGN.md` names the variables and not their values: the
+person changes these by hand in Studio, and the theme is right.
+
+The main values have the same names in every app: {MAIN}. Declare each once,
+with a plain value. Work out the shades that go with a main colour, such as
+hover or a soft background, from it with `color-mix()`, so that they follow
+when it is changed. Where a library has names of its own, give them the value
+of one of these with `var()`.
 
 - One main action per screen stands out. Others are quieter, and dangerous ones
   ask first. An action sits next to what it changes.
