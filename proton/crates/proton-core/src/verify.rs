@@ -618,13 +618,32 @@ impl<'a> Verifier<'a> {
     }
 
     /// Semantic diff from `old` to this schema: for each decision, whether
-    /// some request gains or loses access.
+    /// some request gains or loses access. The app's own actions count as
+    /// the four do. What is new, a model or a field with rules of its own,
+    /// had no access before: whatever it allows is gained.
     pub fn diff(&self, old: &Schema) -> Vec<Finding> {
         let mut out = Vec::new();
         for m in self.schema.models.values() {
             let Some(om) = old.models.get(&m.name) else {
+                let mut targets: Vec<Target> =
+                    Action::ALL.into_iter().map(Target::Action).collect();
+                for (f, rules) in &m.access.fields {
+                    targets.extend(rules.keys().map(|fa| Target::Field(f.clone(), *fa)));
+                }
+                targets.extend(m.actions.iter().map(|n| Target::Custom(n.clone())));
+                for t in targets {
+                    out.push(self.new_access(m, t, "a new model"));
+                }
                 continue;
             };
+            for (f, rules) in &m.access.fields {
+                if !om.fields.contains_key(f) {
+                    for fa in rules.keys() {
+                        let t = Target::Field(f.clone(), *fa);
+                        out.push(self.new_access(m, t, "a new field"));
+                    }
+                }
+            }
             if m.access.is_empty() && om.access.is_empty() {
                 continue;
             }
@@ -638,6 +657,9 @@ impl<'a> Verifier<'a> {
                         }
                     }
                 }
+            }
+            for n in m.actions.iter().chain(&om.actions) {
+                targets.insert(Target::Custom(n.clone()));
             }
             for t in targets {
                 let label = target_label(&t);
@@ -690,6 +712,39 @@ impl<'a> Verifier<'a> {
             }
         }
         out
+    }
+
+    /// Whether anyone may do `t` on what is new in this schema: had it been
+    /// there before, nobody could have.
+    fn new_access(&self, m: &Model, t: Target, what: &str) -> Finding {
+        let label = target_label(&t);
+        let mut enc = Encoder::new(self.schema);
+        let r = enc.root(&m.name, "r");
+        let goal = enc.allowed(self.schema, &r, &t, Roles::Held);
+        self.run(
+            Query {
+                id: format!("diff.{}.{label}.gained", m.name),
+                group: "diff",
+                property: "gained".into(),
+                model: m.name.clone(),
+                title: format!("{} `{label}`, {what}: nobody gained access", m.name),
+                holds_if_unsat: true,
+                pass_msg: "nobody may".into(),
+                fail_msg: format!("{what}, and some requests may `{label}`"),
+                claims: vec![Claim {
+                    label: label.clone(),
+                    after: false,
+                    subset: false,
+                    target: t,
+                    expect: true,
+                    schema_old: false,
+                }],
+                script: enc.script(&goal),
+                enc,
+                ns: Roles::Held,
+            },
+            None,
+        )
     }
 }
 

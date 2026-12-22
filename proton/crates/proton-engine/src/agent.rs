@@ -214,4 +214,95 @@ mod tests {
         assert!(now.held.iter().any(|h| h.contains("tests are gone")));
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// A project with an item that may be published, and whose access is
+    /// changed by `edit`: what that holds for a person.
+    fn widened(edit: impl Fn(&dyn Fn(&str, &str))) -> Vec<String> {
+        let dir = std::env::temp_dir().join(format!(
+            "proton-widened-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("schema")).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+        write(
+            "schema/app.cedarschema",
+            "entity Shop {};\nentity Item in [Shop] { shop: Shop, listed: Bool };\n\
+             action \"publish\" appliesTo { principal: [Human], resource: [Item] };\n",
+        );
+        write(
+            "schema/access.cedar",
+            "permit (principal, action == Action::\"read\", resource is Item) when { resource.listed };\n\
+             permit (principal, action == Action::\"publish\", resource is Item) when { resource.listed };\n",
+        );
+        let checks = Checks::new(&dir);
+        assert_eq!(checks.check().held, Vec::<String>::new());
+        edit(&write);
+        let held = checks.check().held;
+        fs::remove_dir_all(&dir).unwrap();
+        held
+    }
+
+    #[test]
+    fn widened_custom_actions_new_models_and_new_fields_are_held() {
+        let unchanged = widened(|_: &dyn Fn(&str, &str)| {});
+        assert_eq!(unchanged, Vec::<String>::new());
+
+        let custom = widened(|write: &dyn Fn(&str, &str)| {
+            write(
+                "schema/access.cedar",
+                "permit (principal, action == Action::\"read\", resource is Item) when { resource.listed };\n\
+                 permit (principal, action == Action::\"publish\", resource is Item);\n",
+            )
+        });
+        assert!(
+            custom
+                .iter()
+                .any(|h| h.contains("Item widened") && h.contains("publish")),
+            "{custom:?}"
+        );
+
+        let model = widened(|write: &dyn Fn(&str, &str)| {
+            write(
+                "schema/app.cedarschema",
+                "entity Shop {};\nentity Item in [Shop] { shop: Shop, listed: Bool };\n\
+                 entity Secret in [Shop] { shop: Shop };\n\
+                 action \"publish\" appliesTo { principal: [Human], resource: [Item] };\n",
+            );
+            write(
+                "schema/access.cedar",
+                "permit (principal, action == Action::\"read\", resource is Item) when { resource.listed };\n\
+                 permit (principal, action == Action::\"publish\", resource is Item) when { resource.listed };\n\
+                 permit (principal, action == Action::\"read\", resource is Secret);\n",
+            );
+        });
+        assert!(
+            model
+                .iter()
+                .any(|h| h.contains("Secret widened") && h.contains("a new model")),
+            "{model:?}"
+        );
+
+        let field = widened(|write: &dyn Fn(&str, &str)| {
+            write(
+                "schema/app.cedarschema",
+                "entity Shop {};\nentity Item in [Shop] { shop: Shop, listed: Bool, note: String };\n\
+                 action \"publish\" appliesTo { principal: [Human], resource: [Item] };\n",
+            );
+            write(
+                "schema/access.cedar",
+                "permit (principal, action == Action::\"read\", resource is Item) when { resource.listed };\n\
+                 permit (principal, action == Action::\"publish\", resource is Item) when { resource.listed };\n\
+                 permit (principal, action == Action::\"read.note\", resource is Item);\n",
+            );
+        });
+        assert!(
+            field
+                .iter()
+                .any(|h| h.contains("read .note") && h.contains("a new field")),
+            "{field:?}"
+        );
+    }
 }
