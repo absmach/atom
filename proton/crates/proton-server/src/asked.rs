@@ -161,7 +161,16 @@ fn facts(app: &App) -> Result<Facts> {
     let Ok((p, s)) = compiled(&open) else {
         return Ok(facts);
     };
-    let proofs = app.proofs(&open)?;
+    // The proofs, the access tests and what each role may do take a solver
+    // each and need nothing of one another: side by side, they take as long
+    // as the longest.
+    let (proofs, cases, matrix) = std::thread::scope(|side| {
+        let cases = side.spawn(|| app.cases(&open));
+        let matrix = side.spawn(|| app.matrix(&open));
+        let proofs = app.proofs(&open);
+        (proofs, joined(cases.join()), joined(matrix.join()))
+    });
+    let proofs = proofs?;
     let of = |status| proofs.1.iter().filter(move |f| f.status == status);
     facts.refuted = of(Status::Refuted).count();
     facts.refuted_title = of(Status::Refuted)
@@ -169,11 +178,7 @@ fn facts(app: &App) -> Result<Facts> {
         .map(|f| f.title.clone())
         .unwrap_or_default();
     facts.undecided = of(Status::Unknown).count();
-    facts.failing_tests = app
-        .cases(&open)?
-        .as_ref()
-        .as_ref()
-        .map_or(0, |r| r.failing());
+    facts.failing_tests = cases?.as_ref().as_ref().map_or(0, |r| r.failing());
     let m = migrations::load(&app.dir, s, open.database())?;
     facts.migrations = !m.files.is_empty();
     facts.changed = !m.up_to_date();
@@ -184,8 +189,13 @@ fn facts(app: &App) -> Result<Facts> {
     .map_or(0, |s| s.pending.len());
     facts.runs = p.runtime == Runtime::Atom;
     facts.running = app.heard().running();
-    facts.screens = crate::ui::state(&open, &Rules::new(s, &*app.matrix(&open)?));
+    facts.screens = crate::ui::state(&open, &Rules::new(s, &*matrix?));
     Ok(facts)
+}
+
+/// What a thread gave back; its panic goes on here.
+fn joined<T>(r: std::thread::Result<T>) -> T {
+    r.unwrap_or_else(|e| std::panic::resume_unwind(e))
 }
 
 /// What to do next, and how each tab stands.

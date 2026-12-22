@@ -30,7 +30,9 @@ pub enum SatResult {
 }
 
 /// A decision procedure for SMT-LIB scripts.
-pub trait Solver {
+/// Shared by the threads that check scripts side by side; each keeps its
+/// own solver state.
+pub trait Solver: Sync {
     fn name(&self) -> String;
     /// Check a script of declarations and assertions (without `check-sat`).
     fn check(&self, script: &str) -> SatResult;

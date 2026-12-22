@@ -111,6 +111,12 @@ impl<'a> Verifier<'a> {
         Verifier { schema, solver }
     }
 
+    /// Each query through the solver, a few at once, in their order; a
+    /// finding already made (a check skipped) as it is.
+    fn run_all(&self, queries: Vec<Result<Query, Finding>>, old: Option<&Schema>) -> Vec<Finding> {
+        side_by_side(queries, |q| q.map_or_else(|f| f, |q| self.run(q, old)))
+    }
+
     fn run(&self, q: Query, old: Option<&Schema>) -> Finding {
         let start = Instant::now();
         let res = self.solver.check(&q.script);
@@ -220,9 +226,9 @@ impl<'a> Verifier<'a> {
                     .or_else(|| m.skip.get(&format!("{}.{field}", q.property)))
                     .cloned()
             };
-            let push = |q: Query, out: &mut Vec<Finding>| {
+            let push = |q: Query, out: &mut Vec<Result<Query, Finding>>| {
                 if let Some(reason) = skip(&q) {
-                    out.push(Finding {
+                    out.push(Err(Finding {
                         id: q.id,
                         group: "builtin".into(),
                         property: q.property,
@@ -233,9 +239,9 @@ impl<'a> Verifier<'a> {
                         counterexample: None,
                         smt: String::new(),
                         millis: 0,
-                    });
+                    }));
                 } else {
-                    out.push(self.run(q, None));
+                    out.push(Ok(q));
                 }
             };
             for q in self.tenant_isolation(m) {
@@ -254,7 +260,7 @@ impl<'a> Verifier<'a> {
                 push(q, &mut out);
             }
         }
-        out
+        self.run_all(out, None)
     }
 
     fn tenant_isolation(&self, m: &Model) -> Vec<Query> {
@@ -539,25 +545,22 @@ impl<'a> Verifier<'a> {
             } else {
                 ("never", format!("`{label}` is allowed"))
             };
-            out.push(self.run(
-                Query {
-                    id: format!("property.{}", p.name),
-                    group: "property",
-                    property: title_kind.into(),
-                    model: m.name.clone(),
-                    title: p.name.clone(),
-                    holds_if_unsat: true,
-                    pass_msg: "holds for every record and caller".into(),
-                    fail_msg: fail,
-                    claims: vec![claim(&label, p.target.clone(), true)],
-                    script: enc.script(&goal),
-                    enc,
-                    ns: Roles::Held,
-                },
-                None,
-            ));
+            out.push(Ok(Query {
+                id: format!("property.{}", p.name),
+                group: "property",
+                property: title_kind.into(),
+                model: m.name.clone(),
+                title: p.name.clone(),
+                holds_if_unsat: true,
+                pass_msg: "holds for every record and caller".into(),
+                fail_msg: fail,
+                claims: vec![claim(&label, p.target.clone(), true)],
+                script: enc.script(&goal),
+                enc,
+                ns: Roles::Held,
+            }));
         }
-        out
+        self.run_all(out, None)
     }
 
     /// Who can do what: one row per role (exactly that role and the roles it
@@ -570,7 +573,7 @@ impl<'a> Verifier<'a> {
             .map(|r| (r.clone(), self.schema.role_closure(std::slice::from_ref(r))))
             .collect();
         rows.push(("member".into(), BTreeSet::new()));
-        let mut cells = Vec::new();
+        let mut asked = Vec::new();
         for m in self.models() {
             let mut targets: Vec<Target> = Action::ALL.into_iter().map(Target::Action).collect();
             for (f, rules) in &m.access.fields {
@@ -578,39 +581,40 @@ impl<'a> Verifier<'a> {
                     targets.push(Target::Field(f.clone(), *fa));
                 }
             }
-            for t in &targets {
+            for t in targets {
                 for (role, closure) in &rows {
-                    let mut enc = Encoder::new(self.schema);
-                    let r = enc.root(&m.name, "r");
-                    let fix = enc.exact_roles(closure, true);
-                    let allowed = enc.allowed(self.schema, &r, t, Roles::Held);
-                    let never = self
-                        .solver
-                        .check(&enc.script(&format!("(and {fix} {allowed})")));
-                    let guard = enc.guard(self.schema, &r);
-                    let always = self
-                        .solver
-                        .check(&enc.script(&format!("(and {fix} {guard} (not {allowed}))")));
-                    let kind = match (never, always) {
-                        (SatResult::Unsat, _) => CellKind::Never,
-                        (_, SatResult::Unsat) => CellKind::Always,
-                        (SatResult::Unknown(_), _) | (_, SatResult::Unknown(_)) => {
-                            CellKind::Unknown
-                        }
-                        _ => CellKind::Conditional,
-                    };
-                    let condition =
-                        (kind == CellKind::Conditional).then(|| condition(m, t, closure));
-                    cells.push(Cell {
-                        model: m.name.clone(),
-                        target: target_label(t),
-                        role: role.clone(),
-                        kind,
-                        condition,
-                    });
+                    asked.push((m, t.clone(), role, closure));
                 }
             }
         }
+        // Two scripts a cell, each cell on its own.
+        let cells = side_by_side(asked, |(m, t, role, closure)| {
+            let mut enc = Encoder::new(self.schema);
+            let r = enc.root(&m.name, "r");
+            let fix = enc.exact_roles(closure, true);
+            let allowed = enc.allowed(self.schema, &r, &t, Roles::Held);
+            let never = self
+                .solver
+                .check(&enc.script(&format!("(and {fix} {allowed})")));
+            let guard = enc.guard(self.schema, &r);
+            let always = self
+                .solver
+                .check(&enc.script(&format!("(and {fix} {guard} (not {allowed}))")));
+            let kind = match (never, always) {
+                (SatResult::Unsat, _) => CellKind::Never,
+                (_, SatResult::Unsat) => CellKind::Always,
+                (SatResult::Unknown(_), _) | (_, SatResult::Unknown(_)) => CellKind::Unknown,
+                _ => CellKind::Conditional,
+            };
+            let condition = (kind == CellKind::Conditional).then(|| condition(m, &t, closure));
+            Cell {
+                model: m.name.clone(),
+                target: target_label(&t),
+                role: role.clone(),
+                kind,
+                condition,
+            }
+        });
         Matrix {
             roles: rows.into_iter().map(|(r, _)| r).collect(),
             cells,
@@ -920,4 +924,46 @@ fn prop(schema: &Schema, p: &cedar_policy::Policy) -> Result<Prop, Diagnostic> {
         needs,
         without_grants: p.annotation("without_grants").is_some(),
     })
+}
+
+/// `f` of each item, in their order, on a few threads at once: for solver
+/// scripts, which need nothing of one another and each of which a thread's
+/// own solver checks.
+fn side_by_side<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(4)
+        .min(items.len());
+    if threads <= 1 {
+        return items.into_iter().map(f).collect();
+    }
+    let slots: Vec<Mutex<Option<T>>> = items.into_iter().map(|i| Mutex::new(Some(i))).collect();
+    let next = AtomicUsize::new(0);
+    let mut out: Vec<Option<R>> = (0..slots.len()).map(|_| None).collect();
+    std::thread::scope(|side| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                side.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(slot) = slots.get(i) else { break };
+                        let item = slot.lock().unwrap_or_else(|e| e.into_inner()).take();
+                        if let Some(item) = item {
+                            done.push((i, f(item)));
+                        }
+                    }
+                    done
+                })
+            })
+            .collect();
+        for w in workers {
+            for (i, r) in w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)) {
+                out[i] = Some(r);
+            }
+        }
+    });
+    out.into_iter().flatten().collect()
 }
