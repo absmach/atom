@@ -1,16 +1,23 @@
-import { cn } from "@atom/ui/cn";
+import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
 import { Textarea } from "@atom/ui/textarea";
+import { useMutation } from "@tanstack/react-query";
+import { LoaderCircle, Sparkles } from "lucide-react";
 import * as React from "react";
+import { toast } from "sonner";
+import { useAgents } from "../agent-context";
+import { Choice } from "../choices";
 import { ask } from "../server";
 import { useWork } from "../work";
-import type { Ui } from "./ui";
+import { Cards, Palettes } from "./looks";
+import { Making } from "./making";
+import { SeeTenant } from "./see-tenant";
+import { problems, type Settings, type Ui } from "./ui";
 
-type Settings = Omit<Ui["settings"], "dev">;
-
-/** How the UI should look, and what it is built with. */
+/** A few choices about how the app looks, and then an agent makes it. */
 export function Look({ ui }: { ui: Ui }) {
-  const { offers } = ui;
+  const { offers, ideas } = ui;
+  const { chosen, request } = useAgents();
   // Chosen here and on its way to the file.
   const [mine, setMine] = React.useState<Partial<Settings>>({});
   const [file, setFile] = React.useState(ui.settings);
@@ -26,74 +33,179 @@ export function Look({ ui }: { ui: Ui }) {
     setMine({ ...mine, ...change });
     write.mutate(change, { onError: () => setMine({}) });
   };
+  const [questions, setQuestions] = React.useState(ideas.questions);
+  const [asked, setAsked] = React.useState(ideas.asked);
+  if (asked !== ideas.asked) {
+    setAsked(ideas.asked);
+    setQuestions(ideas.questions);
+  }
+  const thinking = useIdeas(ui, chosen?.kind);
+  const make = useMutation({
+    mutationFn: async () => {
+      await ask("/ui/ideas", { method: "PUT", body: { questions } });
+      if (await request({ task: "build_ui" }))
+        await ask("/ui/ideas", { method: "PUT", body: { making: true } });
+    },
+    onError: (e) => toast.error(e.message),
+  });
   if (ui.settings_error)
     return <p className="p-6 text-sm text-destructive">{ui.settings_error}</p>;
+  if (ideas.making) return <Making ui={ui} />;
+  const built = !!ui.settings.dev.trim();
+  // The rest is mended when the UI is made.
+  const stuck = problems(ui).filter((f) => !f.fix && !ui.blind.length);
   return (
-    <div className="mx-auto grid max-w-3xl gap-7 p-6">
-      <Part title="Style">
+    <div className="mx-auto grid max-w-3xl gap-8 p-6 pb-0">
+      <header className="grid gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">
+          How should it look?
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Pick what you like and skip the rest. The agent makes{" "}
+          {(ui.plan ?? ui.suggested).length} screens that show each role what
+          the rules let it see, and they open on the canvas.
+        </p>
+      </header>
+      <SeeTenant ui={ui} />
+      {thinking ? (
+        <output className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle className="size-4 animate-spin text-link" />
+          Thinking of questions and colors for this app. You can go on
+          meanwhile.
+        </output>
+      ) : null}
+      {questions.map((q, i) => (
+        <Choice
+          key={q.question}
+          title={q.question}
+          options={q.options}
+          picked={q.picked}
+          said={q.said}
+          onChange={(change) =>
+            setQuestions(questions.with(i, { ...q, ...change }))
+          }
+        />
+      ))}
+      <Part title="Colors">
+        <Palettes
+          own={ideas.palettes}
+          all={offers.palettes}
+          color={s.color}
+          background={s.background}
+          onPick={(p) =>
+            save({
+              color: p?.colors.primary ?? "",
+              accent: p?.colors.accent ?? "",
+              background: p?.colors.background ?? "",
+              text: p?.colors.text ?? "",
+            })
+          }
+        />
+      </Part>
+      <Part title="Layout">
         <Cards
-          name="style"
+          label="Layout"
+          of={offers.layouts}
+          few={6}
+          value={s.layout}
+          onPick={(layout) => save({ layout })}
+        />
+      </Part>
+      <Part title="Feel">
+        <Cards
+          label="Feel"
           of={offers.styles}
           value={s.style}
-          onChange={(style) => save({ style })}
+          onPick={(style) => save({ style })}
         />
       </Part>
-      <Part title="Accent colour">
-        <div className="flex flex-wrap items-center gap-2">
-          {offers.palettes.map((p) => p.colors.primary).map((color) => (
-            <button
-              key={color}
-              type="button"
-              aria-label={color}
-              aria-pressed={s.color === color}
-              style={{ backgroundColor: color }}
-              className="size-8 rounded-full ring-offset-2 ring-offset-background aria-pressed:ring-2 aria-pressed:ring-foreground"
-              onClick={() => save({ color })}
-            />
-          ))}
-          <Text
-            label="Another colour"
-            placeholder="#2563eb"
-            className="w-32"
-            value={s.color}
-            onSave={(color) => save({ color })}
-          />
-        </div>
-      </Part>
-      <Part title="Designed first for">
+      <Part title="Type">
         <Cards
-          name="device"
-          className="sm:grid-cols-2"
+          label="Type"
+          of={offers.fonts.map((f) => [f.label, fontsOf(f)])}
+          few={6}
+          value={s.font}
+          sample={(label) => ({
+            fontFamily: offers.fonts.find((f) => f.label === label)?.stack,
+          })}
+          onPick={(font) => save({ font })}
+        />
+      </Part>
+      <Part title="Mostly used on">
+        <Cards
+          label="Mostly used on"
           of={offers.devices.map((d) => [d, "It has to work on both"])}
           value={s.device || offers.devices[0]}
-          onChange={(device) => save({ device })}
+          onPick={(device) => device && save({ device })}
         />
       </Part>
-      <Part title="Built with">
-        <Cards
-          name="technology"
-          of={offers.technologies}
-          value={s.technology || offers.technologies[0][0]}
-          onChange={(technology) => save({ technology })}
-        />
-        <Text
-          label="Something else to build it with"
-          placeholder="Something else: a framework, a language…"
-          value={
-            offers.technologies.some(([t]) => t === s.technology)
-              ? ""
-              : s.technology
+      <details className="grid gap-4">
+        <summary className="cursor-pointer text-sm font-medium">
+          Technology and notes
+        </summary>
+        <div className="mt-4 grid gap-4">
+          <Cards
+            label="Built with"
+            of={offers.technologies}
+            value={s.technology || offers.technologies[0][0]}
+            onPick={(technology) => technology && save({ technology })}
+          />
+          <Typed
+            label="Something else to build it with"
+            placeholder="Something else: a framework, a language…"
+            value={
+              offers.technologies.some(([t]) => t === s.technology)
+                ? ""
+                : s.technology
+            }
+            onSave={(technology) => technology && save({ technology })}
+          />
+          <Typed
+            label="Notes for the agent"
+            placeholder="Anything else: a site to look like, words to use, a logo…"
+            long
+            value={s.notes}
+            onSave={(notes) => save({ notes })}
+          />
+        </div>
+      </details>
+      <footer className="sticky bottom-0 -mx-2 flex flex-wrap items-center gap-3 border-t bg-background px-2 py-3">
+        <Button
+          disabled={
+            !chosen || make.isPending || !!ui.blind.length || !!stuck.length
           }
-          onSave={(technology) => {
-            if (technology) save({ technology });
-          }}
-        />
-      </Part>
-      <Part title="Notes for the agent">
-        <Notes value={s.notes} onSave={(notes) => save({ notes })} />
-      </Part>
+          onClick={() => make.mutate()}
+        >
+          <Sparkles /> {built ? "Make it again with this" : "Make the UI"}
+        </Button>
+        <p className="text-sm text-muted-foreground">
+          {stuck.length
+            ? stuck[0].message
+            : ui.blind.length
+              ? "One rule is missing first: see above."
+              : `${chosen?.label ?? "An agent"} writes the code in ui/.`}
+        </p>
+      </footer>
     </div>
   );
+}
+
+const fontsOf = (f: { heading: string; body: string }) =>
+  f.heading === f.body ? f.heading : `${f.heading} and ${f.body}`;
+
+/** Asks once for ideas about this app. Whether an agent is at it. */
+function useIdeas(ui: Ui, agent: string | undefined) {
+  const { mutate, isPending } = useMutation({
+    mutationFn: (agent: string) => ask("/ui/ideas", { body: { agent } }),
+  });
+  const begun = React.useRef(false);
+  const wanted = !ui.ideas.asked && ui.suggested.length > 0;
+  React.useEffect(() => {
+    if (!wanted || !agent || begun.current) return;
+    begun.current = true;
+    mutate(agent);
+  }, [wanted, agent, mutate]);
+  return isPending;
 }
 
 function Part({
@@ -105,58 +217,31 @@ function Part({
 }) {
   return (
     <section className="grid gap-2.5">
-      <h2 className="font-semibold">{title}</h2>
+      <h2 className="font-medium">{title}</h2>
       {children}
     </section>
   );
 }
 
-function Cards({
-  name,
-  of,
-  value,
-  className,
-  onChange,
-}: {
-  name: string;
-  of: [string, string][];
-  value: string;
-  className?: string;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div className={cn("grid gap-2", className)}>
-      {of.map(([v, about]) => (
-        <label
-          key={v}
-          htmlFor={`${name}-${v}`}
-          className="flex cursor-pointer items-start gap-3 rounded-lg border bg-card p-3 text-sm hover:bg-muted has-checked:border-link has-checked:bg-tint"
-        >
-          <input
-            id={`${name}-${v}`}
-            type="radio"
-            name={name}
-            className="mt-1"
-            checked={v === value}
-            onChange={() => onChange(v)}
-          />
-          <span>
-            <span className="block font-medium first-letter:uppercase">
-              {v}
-            </span>
-            <span className="text-muted-foreground">{about}</span>
-          </span>
-        </label>
-      ))}
-    </div>
-  );
-}
-
 /** Typed text, saved when it is left. What another program writes meanwhile
  * is shown, unless someone is typing. */
-function useTyped(value: string, onSave: (value: string) => void) {
+function Typed({
+  label,
+  placeholder,
+  long,
+  value,
+  onSave,
+}: {
+  label: string;
+  placeholder: string;
+  long?: boolean;
+  value: string;
+  onSave: (value: string) => void;
+}) {
   const [typed, setTyped] = React.useState<string | null>(null);
-  return {
+  const props = {
+    "aria-label": label,
+    placeholder,
     value: typed ?? value,
     onChange: (e: { target: { value: string } }) => setTyped(e.target.value),
     onBlur: () => {
@@ -164,47 +249,15 @@ function useTyped(value: string, onSave: (value: string) => void) {
       setTyped(null);
     },
   };
-}
-
-function Text({
-  label,
-  placeholder,
-  className,
-  value,
-  onSave,
-}: {
-  label: string;
-  placeholder: string;
-  className?: string;
-  value: string;
-  onSave: (value: string) => void;
-}) {
-  return (
+  return long ? (
+    <Textarea className="min-h-24 bg-card" {...props} />
+  ) : (
     <Input
-      aria-label={label}
-      placeholder={placeholder}
-      className={className}
-      {...useTyped(value, onSave)}
+      className="bg-card"
+      {...props}
       onKeyDown={(e) => {
         if (e.key === "Enter") e.currentTarget.blur();
       }}
-    />
-  );
-}
-
-function Notes({
-  value,
-  onSave,
-}: {
-  value: string;
-  onSave: (value: string) => void;
-}) {
-  return (
-    <Textarea
-      aria-label="Notes for the agent"
-      placeholder="Anything else: a site to look like, words to use, a logo…"
-      className="min-h-28"
-      {...useTyped(value, onSave)}
     />
   );
 }
