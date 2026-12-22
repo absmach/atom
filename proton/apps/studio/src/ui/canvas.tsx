@@ -36,6 +36,7 @@ import { toast } from "sonner";
 import { useAgents } from "../agent-context";
 import { said, useRun, useStart } from "../run";
 import { ask, ServerError, send } from "../server";
+import { keepView, loadView, view } from "../view";
 import { choose, chosen, GROUPS } from "./styles";
 import type { Ui } from "./ui";
 
@@ -76,8 +77,11 @@ export function useNotes() {
 export function Canvas({ ui }: { ui: Ui }) {
   const roles = ui.people;
   const [role, setRole] = React.useState(
-    () => localStorage.getItem(ROLE) ?? roles[0] ?? "",
+    () => view().role ?? localStorage.getItem(ROLE) ?? roles[0] ?? "",
   );
+  React.useEffect(() => {
+    loadView().then((v) => v.role && setRole(v.role));
+  }, []);
   const chosen = roles.includes(role) ? role : (roles[0] ?? "");
   const [mode, setMode] = React.useState<Mode>("move");
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -114,6 +118,7 @@ export function Canvas({ ui }: { ui: Ui }) {
     leave(() => {
       setRole(to);
       localStorage.setItem(ROLE, to);
+      keepView({ role: to });
       setSelected(null);
       // What was tried goes with the element it was tried on.
       setPicked(null);
@@ -149,6 +154,17 @@ export function Canvas({ ui }: { ui: Ui }) {
       })),
     [data, pictures],
   );
+  // The board where it was left for the role, once its screens are known.
+  const looked = React.useRef("");
+  React.useEffect(() => {
+    if (!tiles.length || looked.current === chosen) return;
+    looked.current = chosen;
+    loadView().then((v) => {
+      const left = v.boards?.[chosen];
+      if (left) board.current?.look(left);
+    });
+  }, [chosen, tiles.length]);
+
   // A screen that went takes what was picked on it along.
   if (picked && data && !tiles.some((t) => t.key === picked.tile)) {
     dirty.current = false;
@@ -399,6 +415,9 @@ export function Canvas({ ui }: { ui: Ui }) {
               if (!key && mode !== "move") setMode("move");
             }}
             onZoom={setZoom}
+            onView={(v) =>
+              keepView({ boards: { ...view().boards, [chosen]: v } })
+            }
             onOutdated={() => setOutdated(true)}
             onPick={(tile, element) =>
               leave(() => {

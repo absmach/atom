@@ -291,6 +291,20 @@ export class AtomCanvas extends HTMLElement {
     return this.#view.zoom;
   }
 
+  /** Where the board is: its offset and zoom. */
+  get view() {
+    return { ...this.#view };
+  }
+
+  /** Go back to a view seen before, rather than every screen. */
+  look(view: { x: number; y: number; zoom: number }) {
+    const ok = [view.x, view.y, view.zoom].every(Number.isFinite);
+    if (!ok || view.zoom <= 0) return;
+    this.#fitted = true;
+    this.#view = { ...view, zoom: Math.min(2, Math.max(0.03, view.zoom)) };
+    this.#draw();
+  }
+
   #emit(type: string, detail: unknown) {
     this.dispatchEvent(new CustomEvent(type, { detail }));
   }
@@ -394,6 +408,7 @@ export class AtomCanvas extends HTMLElement {
         this.#told = zoom;
         this.#emit("zoom", { zoom });
       }
+      this.#emit("view", { x, y, zoom });
       // One property, which titles and pins read: no style per screen.
       if (!this.hasAttribute("data-zooming")) {
         this.#board.style.setProperty(

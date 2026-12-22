@@ -1,0 +1,40 @@
+// How Studio was left on this project, kept by the server with the project:
+// each run of Studio is at another address, whose page keeps nothing.
+
+import { ask } from "./server";
+
+export type View = {
+  /** The page: its path and query. */
+  path?: string;
+  /** The role the canvas shows. */
+  role?: string;
+  /** Where the canvas's board was, by role. */
+  boards?: Record<string, { x: number; y: number; zoom: number }>;
+};
+
+let now: View = {};
+let loading: Promise<View> | null = null;
+let timer = 0;
+
+/** The view as it was left, asked once. */
+export function loadView(): Promise<View> {
+  loading ??= ask<View>("/studio/view")
+    .catch(() => ({}))
+    .then((v) => {
+      now = { ...v, ...now };
+      return now;
+    });
+  return loading;
+}
+
+/** The view as known now, without asking. */
+export const view = () => now;
+
+/** Keep a change of the view, written a moment after the last. */
+export function keepView(change: Partial<View>) {
+  now = { ...now, ...change };
+  clearTimeout(timer);
+  timer = window.setTimeout(() => {
+    ask("/studio/view", { method: "PUT", body: now }).catch(() => {});
+  }, 600);
+}

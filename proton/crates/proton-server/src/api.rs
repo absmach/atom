@@ -58,6 +58,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/project", get(project))
         .route("/projects", get(projects).post(open_project))
         .route("/files", get(read_file).put(write_file))
+        .route("/studio/view", get(view).put(keep_view))
         .route("/design", get(design::design).post(design::change))
         .route("/ui", get(ui::ui).put(ui::look))
         .route("/ui/screens", post(ui::change))
@@ -226,6 +227,32 @@ async fn write_file(State(app): Shared, Json(f): Json<File>) -> Answer {
         files::write(&app.dir, &f.name, &f.text, f.was.as_deref())?;
         app.reload();
         Ok(json!({ "name": f.name }))
+    })
+    .await
+}
+
+/// How Studio was left on this project: the page, the role on the canvas and
+/// where its board was. Kept with the project, since each run of Studio is at
+/// another address, whose page keeps nothing of the last.
+const VIEW: &str = ".proton/studio.json";
+
+async fn view(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let kept: Option<Value> = proton_engine::kept::load(&app.dir.join(VIEW))
+            .ok()
+            .flatten();
+        Ok(kept.filter(Value::is_object).unwrap_or_else(|| json!({})))
+    })
+    .await
+}
+
+async fn keep_view(State(app): Shared, Json(view): Json<Value>) -> Answer {
+    work(app, move |app| {
+        anyhow::ensure!(view.is_object(), "a view is an object");
+        let bytes = serde_json::to_vec(&view)?;
+        anyhow::ensure!(bytes.len() <= 16 * 1024, "a view is small");
+        proton_engine::kept::replace(&app.dir.join(VIEW), &bytes)?;
+        Ok(Value::Null)
     })
     .await
 }

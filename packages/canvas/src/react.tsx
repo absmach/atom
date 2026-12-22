@@ -13,6 +13,8 @@ type Events = {
   onReady?: (key: string, path: string, marks: boolean) => void;
   onMoved?: (key: string, path: string) => void;
   onZoom?: (zoom: number) => void;
+  /** Where the board is, as it moves: once a frame at most. */
+  onView?: (view: { x: number; y: number; zoom: number }) => void;
   /** The page's half of the canvas speaks another version than the board. */
   onOutdated?: (key: string, page: number | null, board: number) => void;
 };
@@ -89,6 +91,7 @@ export const Canvas = React.forwardRef<
       ],
       ["moved", (e) => events.current.onMoved?.(detail(e).key, detail(e).path)],
       ["zoom", (e) => events.current.onZoom?.(detail(e).zoom)],
+      ["view", (e) => events.current.onView?.(detail(e))],
       [
         "outdated",
         (e) =>

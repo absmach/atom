@@ -184,6 +184,22 @@ async fn only_the_projects_own_files_are_read_and_written() {
     std::fs::write(s.dir.join("ui/src/a.tsx"), "<p>Mine</p>\n").unwrap();
     let (status, answer) = s.ask("POST /api/ui/edit/undo", Value::Null).await;
     assert_eq!(status, 409, "{answer}");
+    // How Studio was left is kept with the project, small and an object.
+    assert_eq!(s.good("GET /api/studio/view", Value::Null).await, json!({}));
+    let left = json!({ "path": "/ui?view=canvas", "role": "admin" });
+    s.good("PUT /api/studio/view", left.clone()).await;
+    assert_eq!(s.good("GET /api/studio/view", Value::Null).await, left);
+    let (status, _) = s.ask("PUT /api/studio/view", json!(["no"])).await;
+    assert_eq!(status, 400);
+    let big = json!({ "path": "x".repeat(20_000) });
+    let (status, _) = s.ask("PUT /api/studio/view", big).await;
+    assert_eq!(status, 400);
+    std::fs::write(s.dir.join(".proton/studio.json"), "{").unwrap();
+    assert_eq!(
+        s.good("GET /api/studio/view", Value::Null).await,
+        json!({}),
+        "broken, none"
+    );
     let (status, _) = s
         .ask(
             "GET /api/ui/source?at=..%2Fproton.toml%3A1%3A0",

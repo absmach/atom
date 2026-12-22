@@ -4,6 +4,7 @@ import {
   NavigationProvider,
 } from "@atom/ui/navigation";
 import * as React from "react";
+import { keepView, loadView } from "./view";
 
 /** The page's address is its place in Studio, so that going back works. */
 const listeners = new Set<() => void>();
@@ -12,6 +13,7 @@ function go(href: string, replace = false) {
   if (replace) history.replaceState(null, "", href);
   else history.pushState(null, "", href);
   for (const tell of listeners) tell();
+  keepView({ path: location.pathname + location.search });
 }
 
 function subscribe(tell: () => void) {
@@ -50,6 +52,20 @@ export function StudioNavigation({ children }: { children: React.ReactNode }) {
     subscribe,
     () => location.pathname + location.search,
   );
+  // A window opened at the start goes back where the last one was left.
+  React.useEffect(() => {
+    if (location.pathname !== "/" || location.search) return;
+    loadView().then((v) => {
+      const own = v.path?.startsWith("/") && !v.path.startsWith("//");
+      if (own && v.path !== "/" && location.pathname === "/")
+        go(v.path ?? "/", true);
+    });
+  }, []);
+  React.useEffect(() => {
+    const back = () => keepView({ path: location.pathname + location.search });
+    addEventListener("popstate", back);
+    return () => removeEventListener("popstate", back);
+  }, []);
   const value = React.useMemo<Navigation>(() => {
     const url = new URL(at, location.origin);
     return {
