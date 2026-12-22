@@ -52,8 +52,10 @@ export function SqlEditor({
     [catalog],
   );
 
+  // Lines a whole number of pixels high: what is below starts on one too, or
+  // WebKit shows a line of the rows above their header.
   return (
-    <div className="min-h-[41px]">
+    <div className="min-h-[42px]">
       <CodeEditor
         value={value}
         onChange={onChange}
@@ -63,7 +65,7 @@ export function SqlEditor({
           foldGutter: false,
           highlightActiveLine: false,
         }}
-        className="overflow-hidden rounded-md border bg-card text-sm focus-within:border-ring [&_.cm-content]:py-2.5! [&_.cm-editor]:max-h-[40vh] [&_.cm-editor]:bg-transparent! [&_.cm-editor]:outline-none! [&_.cm-line]:px-3! [&_.cm-scroller]:font-mono"
+        className="overflow-hidden rounded-md border bg-card text-sm focus-within:border-ring [&_.cm-content]:py-2.5! [&_.cm-editor]:max-h-[40vh] [&_.cm-editor]:bg-transparent! [&_.cm-editor]:outline-none! [&_.cm-line]:px-3! [&_.cm-scroller]:font-mono [&_.cm-scroller]:leading-5!"
       />
     </div>
   );
