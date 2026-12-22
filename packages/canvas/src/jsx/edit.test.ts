@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
-import type { Shape } from "./source";
-import { change, copy, shape } from "./source.js";
+import type { Where } from "../protocol";
+import type { Shape } from "./edit";
+import { change, copy, remap, shape } from "./edit.js";
 
 const file = `export function A() {
   return (
@@ -60,7 +61,6 @@ test("what code works out is refused, with why", () => {
   );
   expect(refused("src/a.tsx:4:7", { text: "x" })).toMatch(/changed since/);
   expect(refused("src/a.tsx:40:0", { text: "x" })).toMatch(/shorter/);
-  expect(refused("src/a.tsx:4:6", { text: "a <b>" })).toMatch(/JSX/);
 });
 
 /** What `change` makes of `file` at line `line`, column `column`. */
@@ -127,10 +127,13 @@ test("what reads as a tag's end inside code is not its end", () => {
   );
 });
 
-test("a component with type arguments keeps them", () => {
+test("a component gets a class or a style only where it takes one already", () => {
   const src = `const a = <List<Item> items={items} />;`;
-  expect(at(src, 1, 10, { classes: "list" })).toBe(
-    `const a = <List<Item> className="list" items={items} />;`,
+  expect(at(src, 1, 10, { classes: "list" })).toMatch(/List is a component/);
+  expect(at(src, 1, 10, { style: { width: "9px" } })).toMatch(/no style/);
+  const has = `const a = <Ui.List<Item> className="list" />;`;
+  expect(at(has, 1, 10, { classes: "row" })).toBe(
+    `const a = <Ui.List<Item> className="row" />;`,
   );
 });
 
@@ -182,8 +185,11 @@ test("a file that does not parse is refused, and so is a mark between elements",
   expect(at(`const a = <p>x</p>;`, 1, 9, { text: "y" })).toMatch(
     /changed since/,
   );
-  const spread = `const a = <p {...props} className="a">x</p>;`;
+  const spread = `const a = <p className="a" {...props}>x</p>;`;
   expect(at(spread, 1, 10, { classes: "b" })).toMatch(/elsewhere/);
+  // What is said after them wins.
+  const after = `const a = <p {...props} className="a">x</p>;`;
+  expect(at(after, 1, 10, { classes: "b" })).toContain(`className="b"`);
 });
 
 const page = `import { Card } from "./card";
@@ -292,7 +298,7 @@ test("what would break the code is refused, and says why", () => {
   // The root and an element made in a callback are code's values.
   expect(refused("a.tsx:5:4", { kind: "duplicate" })).toMatch(/value of/);
   expect(refused("a.tsx:5:4", { kind: "remove" })).toMatch(/value of/);
-  expect(refused("a.tsx:10:24", { kind: "remove" })).toMatch(/value of/);
+  expect(refused("a.tsx:10:24", { kind: "remove" })).toMatch(/row of a list/);
   expect(
     refused("a.tsx:6:6", {
       kind: "insert",
@@ -302,7 +308,7 @@ test("what would break the code is refused, and says why", () => {
   ).toMatch(/no piece/);
   expect(
     refused("a.tsx:10:24", { kind: "insert", where: "after", piece: "text" }),
-  ).toMatch(/value of/);
+  ).toMatch(/row of a list/);
   expect(refused("a.tsx:3:0", { kind: "group" })).toMatch(/changed since/);
 });
 
@@ -335,4 +341,142 @@ test("a copied element is pasted only where its parts are", () => {
   expect(paste(`<p className={"x"}>Plain</p>`)).toContain(
     `    <p>x</p>\n    <p className={"x"}>Plain</p>`,
   );
+});
+
+// ---- As the UIs that agents make are written ----
+
+const kit = `export function Favorites({ rows, error, mark }) {
+  return (
+    <Screen id="favorites" title="My favorites">
+      <Head title="Favorites" hint="Starred"><Link className="btn" to="/new"><Icon name="plus" />Add one</Link></Head>
+      {error && <p className="error">{error}</p>}
+      <span className={cn("row p-2", mark && "p-4")}>Tags</span>
+      <ul className="items">
+        {rows.map((d) => (
+          <li key={d.id}>
+            <b>Name</b>
+            <i style={{ width: 10, color: "red" }}>x</i>
+          </li>
+        ))}
+      </ul>
+      {mark ? <em>On</em> : <em>Off</em>}
+    </Screen>
+  );
+}
+`;
+/** The mark of what begins with `text` in `kit`. */
+const mark = (text: string, source = kit) => {
+  const before = source.slice(0, source.indexOf(text)).split("\n");
+  return `src/kit.tsx:${before.length}:${before.at(-1)?.length}`;
+};
+const made = (out: ReturnType<typeof shape> | ReturnType<typeof change>) =>
+  "refused" in out ? `refused: ${out.refused}` : out.text;
+
+test("words a component is given as a prop are changed there", () => {
+  const head = (text: string, was: string) =>
+    made(change(kit, mark("<Head"), { text, was }));
+  expect(head("Starred things", "Favorites")).toBe(
+    kit.replace(`title="Favorites"`, `title="Starred things"`),
+  );
+  expect(head('The "best"', "Starred")).toContain(`hint='The "best"'`);
+  expect(head("x", "Elsewhere")).toMatch(/^refused: /);
+});
+
+test("words beside other elements are changed alone", () => {
+  expect(
+    made(change(kit, mark("<Link"), { text: "New {one}", was: "Add one" })),
+  ).toBe(kit.replace("/>Add one", `/>{"New {one}"}`));
+});
+
+test("a style is added, changed and taken away, and only that", () => {
+  const style = (at: string, style: Record<string, string | null>) =>
+    made(change(kit, mark(at), { style }));
+  expect(style("<ul", { padding: "12px", color: "var(--text)" })).toBe(
+    kit.replace("<ul ", `<ul style={{ padding: 12, color: "var(--text)" }} `),
+  );
+  const own = '{{ width: 10, color: "red" }}';
+  const to = (s: string) => kit.replace(own, s);
+  expect(style("<i ", { width: "20.5px" })).toBe(
+    to(`{{ width: 20.5, color: "red" }}`),
+  );
+  expect(style("<i ", { width: null })).toBe(to(`{{ color: "red" }}`));
+  expect(style("<i ", { color: null })).toBe(to(`{{ width: 10 }}`));
+  expect(style("<i ", { color: null, gap: "4px" })).toBe(
+    to(`{{ width: 10, gap: 4 }}`),
+  );
+  expect(style("<i ", { color: null, width: null })).toBe(
+    kit.replace(` style=${own}`, ""),
+  );
+  expect(
+    at(`const a = <p style={s}>x</p>;`, 1, 10, { style: { gap: "1px" } }),
+  ).toMatch(/worked out by code/);
+  expect(
+    at(`const a = <p style={{ ...s }}>x</p>;`, 1, 10, {
+      style: { gap: "1px" },
+    }),
+  ).toBe(`const a = <p style={{ ...s, gap: 1 }}>x</p>;`);
+});
+
+test("a class takes the place of its kind, in cn() too", () => {
+  const swap = [{ owns: (c: string) => /^p-/.test(c), value: "p-6" }];
+  expect(at(`const a = <p className="p-2 md:p-3 b" />;`, 1, 10, { swap })).toBe(
+    `const a = <p className="p-6 md:p-3 b" />;`,
+  );
+  expect(made(change(kit, mark("<span"), { swap }))).toContain(
+    `cn("row", mark && "p-4", "p-6")`,
+  );
+  expect(at(`const a = <p className={x} />;`, 1, 10, { swap })).toMatch(
+    /worked out by code/,
+  );
+});
+
+test("an element is moved with its lines, and stays picked", () => {
+  const move = (from: string, to: string, where: Where) =>
+    shape(kit, mark(from), { kind: "move", to: mark(to), where });
+  const lines = kit.split("\n");
+  const error = lines.findIndex((l) => l.includes("{error &&"));
+  const span = lines.findIndex((l) => l.includes("<span"));
+  const swappedLines = [...lines];
+  [swappedLines[error], swappedLines[span]] = [lines[span], lines[error]];
+  // What shows it at times goes with it.
+  for (const out of [
+    move("<p className", "<span", "after"),
+    move("<span", "<p className", "before"),
+  ])
+    expect(made(out)).toBe(swappedLines.join("\n"));
+  const out = move("<p className", "<span", "after");
+  expect("at" in out && out.at).toBe(
+    mark("<p className", swappedLines.join("\n")),
+  );
+  // Into another, with its lines' indent.
+  const list = move("<ul", "<Head", "before");
+  expect(made(list)).toContain(`      <ul className="items">
+        {rows.map((d) => (
+          <li key={d.id}>`);
+  expect("at" in list && list.at).toBe(mark("<ul", made(list)));
+  const b = move("<b>", "<i ", "after");
+  expect(made(b)).toContain(`x</i>\n            <b>Name</b>\n`);
+});
+
+test("a move that would break the code, or the data's order, is refused", () => {
+  const move = (from: string, to: string, where: Where = "after") =>
+    made(shape(kit, mark(from), { kind: "move", to: mark(to), where }));
+  expect(move("<li", "<span")).toMatch(/row of a list/);
+  expect(move("<b>", "<span")).toMatch(/leave the code/);
+  expect(move("<span", "<b>")).toMatch(/leave the code/);
+  expect(move("<em>On", "<span")).toMatch(/another in its place/);
+  expect(move("<ul", "<ul", "inside")).toMatch(/itself/);
+  expect(move("<Screen", "<ul")).toMatch(/^refused/);
+});
+
+test("what is made is picked next, and marks follow a change", () => {
+  const twice = shape(kit, mark("<span"), { kind: "duplicate" });
+  if ("refused" in twice) throw new Error(twice.refused);
+  const line = Number(mark("<span").split(":")[1]);
+  expect(twice.at).toBe(`src/kit.tsx:${line + 1}:6`);
+  expect(remap(kit, twice.edits, mark("<ul"))).toBe(mark("<ul", twice.text));
+  expect(remap(kit, twice.edits, mark("<Head"))).toBe(mark("<Head"));
+  const gone = shape(kit, mark("<ul"), { kind: "remove" });
+  if ("refused" in gone) throw new Error(gone.refused);
+  expect([gone.at, remap(kit, gone.edits, mark("<b>"))]).toEqual([null, null]);
 });

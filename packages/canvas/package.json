@@ -6,7 +6,7 @@
   "exports": {
     ".": "./src/board.ts",
     "./react": "./src/react.tsx",
-    "./source": "./src/source.js",
+    "./source": "./src/jsx/edit.js",
     "./page.js": "./src/page.js",
     "./comments": "./src/comments.ts"
   },
