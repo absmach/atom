@@ -10,23 +10,18 @@
 //! With [`Sight`]s it sees what they say of the tables, not the tables: on
 //! its connection, a temporary view stands before each table it names.
 
-use std::{ffi::CStr, ptr, time::Instant};
+mod postgres;
+mod sqlite;
 
 use futures_util::{Stream, StreamExt as _};
-use libsqlite3_sys as ffi;
 pub use proton_core::explore::{listed, Naming, Page, Query, SeenAs, Sight, Table, Tables};
 use proton_core::{
-    explore::{self as shared, Cells, Reading, Refusal, Veil, LONGEST, MOST_ROWS},
+    explore::{self as shared, Cells, Refusal, Veil, MOST_ROWS},
     sql::Dialect,
 };
-use sqlx::{
-    postgres::{PgDatabaseError, PgRow},
-    sqlite::SqliteRow,
-    Column as _, Either, Executor as _, PgConnection, Row as _, SqliteConnection, Statement as _,
-    TypeInfo as _, ValueRef as _,
-};
+use sqlx::{Column as _, Either};
 
-use atom_core::db::{sqlite::SqliteLocation, Database, DbConn};
+use atom_core::db::{Database, DbConn};
 
 #[derive(Debug)]
 pub enum Refused {
@@ -51,10 +46,7 @@ impl From<sqlx::Error> for Refused {
         let sqlx::Error::Database(d) = &e else {
             return Self::Database(e);
         };
-        let hint = d
-            .try_downcast_ref::<PgDatabaseError>()
-            .and_then(|p| p.hint());
-        Refusal::of(d.code().as_deref(), d.message(), hint).into()
+        Refusal::of(d.code().as_deref(), d.message(), postgres::hint(&**d)).into()
     }
 }
 
@@ -117,208 +109,24 @@ async fn run_past(
     db: &Database,
     sql: &str,
     write: bool,
-    (skip, limit): (usize, usize),
+    rows: (usize, usize),
     names: &[Naming],
     veil: Option<&Veil>,
 ) -> Result<Page, Refused> {
     match db.acquire().await? {
-        DbConn::Postgres(mut c) => {
-            c.close_on_drop();
-            // The views come first; from then on nothing may change.
-            let access = match write || veil.is_some() {
-                true => "READ WRITE",
-                false => "READ ONLY",
-            };
-            let limits = LONGEST.as_millis();
-            (&mut *c)
-                .execute(&*format!(
-                    "BEGIN {access}; SET LOCAL statement_timeout = {limits}"
-                ))
-                .await?;
-            if write {
-                let page = take((&mut *c).fetch_many(sql), pg, (0, limit), false).await?;
-                (&mut *c).execute("COMMIT").await?;
-                return Ok(page);
-            }
-            if let Some(veil) = veil {
-                let put = format!("{}; SET TRANSACTION READ ONLY", veil.put);
-                (&mut *c).execute(&*put).await?;
-            }
-            let mut page = read_pg(&mut c, sql, skip, limit).await?;
-            for n in names {
-                let Some(sql) = shared::naming(&page, n, Dialect::Postgres) else {
-                    continue;
-                };
-                let found = (&mut *c).fetch_all(&*sql).await;
-                let found = found.map(|rows| rows.iter().map(pg).collect());
-                // Only the names are lost, and with the transaction the rest.
-                let Ok(found) = found else { break };
-                page.name(n, found);
-            }
-            Ok(page)
-        }
-        DbConn::Sqlite(mut c) => {
+        DbConn::Postgres(c) => postgres::run(c, sql, write, rows, names, veil).await,
+        DbConn::Sqlite(c) => {
             let Database::Sqlite(at) = db else {
                 unreachable!("a SQLite connection comes from a SQLite database")
             };
-            // The database in memory is its connection.
-            let memory = at.location == SqliteLocation::Memory;
-            if !memory {
-                c.close_on_drop();
-            }
-            let started = Instant::now();
-            c.lock_handle()
-                .await?
-                .set_progress_handler(10_000, move || started.elapsed() < LONGEST);
-            let page = async {
-                if let Some(veil) = veil {
-                    (&mut *c).execute(&*veil.put).await?;
-                }
-                match write {
-                    true => write_lite(&mut c, sql, limit).await,
-                    false => read_lite(&mut c, sql, (skip, limit), names).await,
-                }
-            }
-            .await;
-            if memory {
-                c.lock_handle().await?.remove_progress_handler();
-                (&mut *c).execute("PRAGMA query_only = OFF").await?;
-                if let Some(veil) = veil {
-                    (&mut *c).execute(&*veil.lift).await?;
-                }
-            }
-            page
+            sqlite::run(c, &at.location, sql, write, rows, names, veil).await
         }
-    }
-}
-
-async fn read_pg(
-    c: &mut PgConnection,
-    sql: &str,
-    skip: usize,
-    limit: usize,
-) -> Result<Page, Refused> {
-    // Takes a single statement, so none can end the transaction.
-    let one = match (&mut *c).prepare(sql).await {
-        Err(sqlx::Error::Database(d)) if d.message().contains("multiple commands") => {
-            return Err(Refused::Writes)
-        }
-        one => one?,
-    };
-    if let Some(Either::Right(1..)) | Some(Either::Left([_, ..])) = one.parameters() {
-        let why = "write the values in place of $1, $2, …";
-        return Err(Refused::Statement(why.into()));
-    }
-    let columns: Vec<String> = one.columns().iter().map(|c| c.name().into()).collect();
-    let mut page = match shared::reading(sql, Dialect::Postgres) {
-        Some(Reading::Paged) if !columns.is_empty() => {
-            let open = format!("DECLARE page NO SCROLL CURSOR FOR {sql}");
-            match (&mut *c).execute(&*open).await {
-                // It is well formed, as it was prepared: a `WITH` that writes.
-                Err(sqlx::Error::Database(d)) if d.code().as_deref() == Some("42601") => {
-                    return Err(Refused::Writes)
-                }
-                opened => opened?,
-            };
-            if skip > 0 {
-                let past = format!("MOVE FORWARD {skip} FROM page");
-                (&mut *c).execute(&*past).await?;
-            }
-            let next = format!("FETCH {} FROM page", limit + 1);
-            take((&mut *c).fetch_many(&*next), pg, (0, limit), true).await?
-        }
-        Some(Reading::Whole) => take((&mut *c).fetch_many(sql), pg, (0, MOST_ROWS), true).await?,
-        _ => return Err(Refused::Writes),
-    };
-    page.columns = columns;
-    page.changed = None;
-    Ok(page)
-}
-
-async fn read_lite(
-    c: &mut SqliteConnection,
-    sql: &str,
-    (skip, limit): (usize, usize),
-    names: &[Naming],
-) -> Result<Page, Refused> {
-    let columns = reads(c, sql).await?.ok_or(Refused::Writes)?;
-    (&mut *c).execute("PRAGMA query_only = ON").await?;
-    let mut page = take((&mut *c).fetch_many(sql), lite, (skip, limit), true).await?;
-    page.columns = columns;
-    page.changed = None;
-    for n in names {
-        if let Some(sql) = shared::naming(&page, n, Dialect::Sqlite) {
-            let found = (&mut *c).fetch_all(&*sql).await;
-            let found = found.unwrap_or_default().iter().map(lite).collect();
-            page.name(n, found);
-        }
-    }
-    Ok(page)
-}
-
-async fn write_lite(c: &mut SqliteConnection, sql: &str, limit: usize) -> Result<Page, Refused> {
-    (&mut *c).execute("BEGIN IMMEDIATE").await?;
-    let page = async {
-        let before = total_changes(c).await?;
-        let mut page = take((&mut *c).fetch_many(sql), lite, (0, limit), false).await?;
-        page.changed = Some(total_changes(c).await?.saturating_sub(before));
-        (&mut *c).execute("COMMIT").await?;
-        Ok(page)
-    }
-    .await;
-    if page.is_err() {
-        // Its own error is the one to tell; it may have ended it already.
-        let _ = (&mut *c).execute("ROLLBACK").await;
-    }
-    page
-}
-
-async fn total_changes(c: &mut SqliteConnection) -> Result<u64, sqlx::Error> {
-    let row = c.fetch_one("SELECT total_changes()").await?;
-    Ok(row.try_get_unchecked::<i64, _>(0)?.unsigned_abs())
-}
-
-/// The columns of `sql` when it is one statement that only reads.
-async fn reads(c: &mut SqliteConnection, sql: &str) -> Result<Option<Vec<String>>, Refused> {
-    if shared::reading(sql, Dialect::Sqlite).is_none() {
-        return Ok(None);
-    }
-    let length = i32::try_from(sql.len())
-        .map_err(|_| Refused::Statement("the statement is too long".into()))?;
-    let mut handle = c.lock_handle().await?;
-    let db = handle.as_raw_handle().as_ptr();
-    let mut stmt = ptr::null_mut();
-    let mut tail = ptr::null();
-    // SAFETY: the handle is locked, so `db` is open and used here alone.
-    // SQLite reads `length` bytes of `sql`, and `tail` points into them. The
-    // statement is finalized before it leaves, and its strings are copied.
-    unsafe {
-        let text = sql.as_ptr().cast();
-        let code = ffi::sqlite3_prepare_v2(db, text, length, &mut stmt, &mut tail);
-        if code != ffi::SQLITE_OK {
-            let why = CStr::from_ptr(ffi::sqlite3_errmsg(db));
-            return Err(Refused::Statement(why.to_string_lossy().into_owned()));
-        }
-        let read = usize::try_from(tail.cast::<u8>().offset_from(sql.as_ptr())).unwrap_or(0);
-        let more = !shared::verb(&sql[read..]).is_empty();
-        let count = ffi::sqlite3_column_count(stmt);
-        let only = ffi::sqlite3_stmt_readonly(stmt) != 0 && count > 0 && !more;
-        let columns = (0..count).map(|i| {
-            let name = ffi::sqlite3_column_name(stmt, i);
-            match name.is_null() {
-                true => String::new(),
-                false => CStr::from_ptr(name).to_string_lossy().into_owned(),
-            }
-        });
-        let columns = columns.collect();
-        ffi::sqlite3_finalize(stmt);
-        Ok(only.then_some(columns))
     }
 }
 
 /// `limit` rows after `skip` of the last statement that gives any, or of
 /// the only one when `only` that is wanted.
-async fn take<Q: Affected, R: sqlx::Row>(
+pub(super) async fn take<Q: Affected, R: sqlx::Row>(
     mut said: impl Stream<Item = Result<Either<Q, R>, sqlx::Error>> + Unpin,
     cells: fn(&R) -> Vec<Option<String>>,
     (skip, limit): (usize, usize),
@@ -359,66 +167,19 @@ async fn take<Q: Affected, R: sqlx::Row>(
     Ok(page)
 }
 
-trait Affected {
+pub(super) trait Affected {
     fn affected(&self) -> u64;
 }
 
-impl Affected for sqlx::postgres::PgQueryResult {
-    fn affected(&self) -> u64 {
-        self.rows_affected()
-    }
-}
-
-impl Affected for sqlx::sqlite::SqliteQueryResult {
-    fn affected(&self) -> u64 {
-        self.rows_affected()
-    }
-}
-
 /// Every row of a query of this module's own.
-async fn all(conn: &mut DbConn, sql: &str) -> Result<Vec<Vec<Option<String>>>, sqlx::Error> {
+async fn all(conn: &mut DbConn, sql: &str) -> Result<Vec<Cells>, sqlx::Error> {
     if sql.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(match conn {
-        DbConn::Postgres(c) => {
-            let rows = (&mut **c).fetch_all(sql).await?;
-            rows.iter().map(pg).collect()
-        }
-        DbConn::Sqlite(c) => {
-            let rows = (&mut **c).fetch_all(sql).await?;
-            rows.iter().map(lite).collect()
-        }
-    })
-}
-
-/// The values of a row that came as text, as unprepared statements give it.
-fn pg(row: &PgRow) -> Vec<Option<String>> {
-    let cell = |i| {
-        let value = row.try_get_raw(i).ok().filter(|v| !v.is_null())?;
-        Some(shared::cut(value.as_str().ok()?))
-    };
-    (0..row.len()).map(cell).collect()
-}
-
-fn lite(row: &SqliteRow) -> Vec<Option<String>> {
-    let cell = |i| {
-        let value = row.try_get_raw(i).ok().filter(|v| !v.is_null())?;
-        let kind = value.type_info().name().to_string();
-        match kind.as_str() {
-            "INTEGER" => row
-                .try_get_unchecked::<i64, _>(i)
-                .ok()
-                .map(|n| n.to_string()),
-            "REAL" => row
-                .try_get_unchecked::<f64, _>(i)
-                .ok()
-                .map(|n| n.to_string()),
-            "BLOB" => row.try_get_unchecked::<&[u8], _>(i).ok().map(shared::blob),
-            _ => row.try_get_unchecked::<&str, _>(i).ok().map(shared::cut),
-        }
-    };
-    (0..row.len()).map(cell).collect()
+    match conn {
+        DbConn::Postgres(c) => postgres::all(c, sql).await,
+        DbConn::Sqlite(c) => sqlite::all(c, sql).await,
+    }
 }
 
 #[cfg(test)]

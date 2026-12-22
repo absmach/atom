@@ -4,7 +4,6 @@
 use atom_core::db::{Database, DbTransaction};
 use proton_core::access::{self, Access};
 use proton_core::explore::{self, Sight};
-use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::{App, ListError, Who};
@@ -37,22 +36,10 @@ impl App {
         let id = id.to_string();
         let survey = access::survey(self.schema(), model, &id, &ctx, crate::dialect(db.kind()))
             .map_err(ListError::Plan)?;
-        // The values are in it, so it is not one to keep prepared.
-
-        let all = 0..survey.columns();
+        let (sql, columns) = (&survey.sql, survey.columns());
         let held = match &mut tx {
-            DbTransaction::Postgres(tx) => {
-                let ask = sqlx::query(&survey.sql).persistent(false);
-                let row = ask.fetch_one(&mut **tx).await?;
-                all.map(|i| Ok(row.try_get::<i32, _>(i)? == 1))
-                    .collect::<Result<_, sqlx::Error>>()?
-            }
-            DbTransaction::Sqlite(tx) => {
-                let ask = sqlx::query(&survey.sql).persistent(false);
-                let row = ask.fetch_one(&mut **tx).await?;
-                all.map(|i| Ok(row.try_get::<i64, _>(i)? == 1))
-                    .collect::<Result<_, sqlx::Error>>()?
-            }
+            DbTransaction::Postgres(tx) => crate::postgres::survey(tx, sql, columns).await?,
+            DbTransaction::Sqlite(tx) => crate::sqlite::survey(tx, sql, columns).await?,
         };
         Ok(survey.answer(held))
     }

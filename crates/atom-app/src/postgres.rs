@@ -505,6 +505,20 @@ pub(crate) async fn run(
     Ok(out)
 }
 
+/// Whether each of the `columns` of the one row of an access survey is 1.
+pub(crate) async fn survey(
+    c: &mut sqlx::PgConnection,
+    sql: &str,
+    columns: usize,
+) -> Result<Vec<bool>, sqlx::Error> {
+    use sqlx::Row as _;
+    // The values are in it, so it is not one to keep prepared.
+    let row = sqlx::query(sql).persistent(false).fetch_one(c).await?;
+    (0..columns)
+        .map(|i| Ok(row.try_get::<i32, _>(i)? == 1))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
