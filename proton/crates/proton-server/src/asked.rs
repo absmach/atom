@@ -91,9 +91,9 @@ impl Task {
             Self::BuildUi => {
                 let schema = compiled(&open)?.1;
                 let matrix = app.matrix(&open)?;
+                crate::ui::plan(app, &open, &Rules::new(schema, &matrix))?;
                 // Asked for, it is no longer skipped.
                 open.skip_ui(false).map_err(|e| anyhow!(e))?;
-                crate::ui::plan(app, &open, &Rules::new(schema, &matrix))?;
                 proton_engine::ui::prepare(&app.dir, schema, &matrix)?;
                 asks::build_ui(!Settings::load(&app.dir)?.dev.trim().is_empty())
             }

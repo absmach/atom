@@ -196,6 +196,10 @@ pub fn plan(app: &App, open: &Open, rules: &Rules) -> Result<()> {
     let was = open.screens().map_err(|e| anyhow!(e))?;
     let mut plan = was.clone().unwrap_or_else(|| suggest(rules));
     fix_all(&mut plan, rules);
+    ensure!(
+        !plan.screens.is_empty(),
+        "every screen is left out: take one that the UI is to have"
+    );
     if was.as_ref() != Some(&plan) {
         open.save(FILE, &plan.to_toml())?;
         app.tell("screens", Value::Null);

@@ -141,7 +141,9 @@ pub async fn document(
         std::fs::write(&file, &body)?;
         let taken = spec::take(&app.dir, &[file])?;
         let mut w = Wizard::load(&app.dir);
-        w.files.retain(|f| !taken.files.contains(f));
+        // One of the same name is replaced, with its text and what was said
+        // of it.
+        w.leave_out(&format!("{}/{name_s}", spec::SPEC));
         w.files.extend(taken.files);
         w.notes.extend(taken.notes);
         w.save(&app.dir)?;
@@ -155,16 +157,14 @@ pub async fn forget(State(app): Shared, Query(of): Query<Document>) -> Answer {
     work(app, move |app| {
         let mut w = Wizard::load(&app.dir);
         let file = format!("{}/{}", spec::SPEC, of.name);
-        let text = format!("{file}.txt");
         anyhow::ensure!(
             w.files.contains(&file),
             "there is no document `{}`",
             of.name
         );
-        for f in w.files.extract_if(.., |f| *f == file || *f == text) {
+        for f in w.leave_out(&file) {
             let _ = std::fs::remove_file(app.dir.join(f));
         }
-        w.notes.retain(|n| !n.starts_with(&file));
         w.save(&app.dir)?;
         Ok(state(app))
     })

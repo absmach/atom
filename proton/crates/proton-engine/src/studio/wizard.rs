@@ -73,6 +73,15 @@ impl Wizard {
             .with_context(|| format!("saving {FILE}"))
     }
 
+    /// Take out a document, with its text and the notes on it: its files.
+    pub fn leave_out(&mut self, file: &str) -> Vec<String> {
+        let text = format!("{file}.txt");
+        self.notes.retain(|n| !n.starts_with(&format!("{file} ")));
+        self.files
+            .extract_if(.., |f| f == file || *f == text)
+            .collect()
+    }
+
     /// What the person said the app is, with the text of their documents.
     fn wanted(&self, dir: &Path) -> String {
         let mut s = format!("<request>\n{}\n</request>\n", self.about.trim());
@@ -327,6 +336,13 @@ mod tests {
         assert!(!asked.contains("%PDF") && asked.contains("cut here"));
         assert!(asked.len() < proton_harness::question::MOST);
         assert!(!asked.contains("Past the limit"));
+
+        let mut w = w;
+        w.notes = ["a.pdf has no text", "a.pdf.old has none"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(w.leave_out("a.pdf"), ["a.pdf", "a.pdf.txt"]);
+        assert_eq!((w.files.len(), w.notes.len()), (1, 1));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

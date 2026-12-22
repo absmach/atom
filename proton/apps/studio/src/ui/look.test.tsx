@@ -1,0 +1,115 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import type { Ui } from "./ui";
+
+const said = vi.hoisted(() => ({
+  /** What was asked of the server, and of an agent, in order. */
+  asked: [] as string[],
+  answer: [] as ((ok: boolean) => void)[],
+}));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("@atom/ui/navigation", () => ({
+  useNavigation: () => ({ navigate: vi.fn() }),
+}));
+vi.mock("../agent-context", () => ({
+  useAgents: () => ({
+    agents: "none",
+    chosen: { kind: "claude", label: "Claude Code" },
+    request: async ({ task }: { task: string }) => said.asked.push(task),
+  }),
+}));
+vi.mock("../server", () => ({
+  ask: (path: string, { body }: { body: object }) => {
+    said.asked.push(`${path} ${Object.keys(body)}`);
+    if (path !== "/ui") return Promise.resolve(null);
+    return new Promise((done, fail) =>
+      said.answer.push((ok) => (ok ? done(null) : fail(new Error("no")))),
+    );
+  },
+}));
+
+import { Look } from "./look";
+
+afterEach(() => {
+  cleanup();
+  said.asked.length = 0;
+  said.answer.length = 0;
+});
+
+const shop = { id: "orders", title: "Orders", roles: ["admin"] };
+const ui = (plan: object[]) =>
+  ({
+    plan,
+    suggested: [shop],
+    made: [],
+    found: [],
+    report: [],
+    blind: [],
+    people: [],
+    sign_in: "sign-in",
+    settings: { dev: "", notes: "", technology: "" },
+    offers: {
+      styles: [],
+      technologies: [["React", "x"]],
+      devices: ["desktop", "phone"],
+      palettes: [],
+      fonts: [],
+      layouts: [
+        ["Sidebar", "x"],
+        ["Top bar", "x"],
+      ],
+    },
+    ideas: { asked: true, making: false, questions: [], palettes: [] },
+  }) as unknown as Ui;
+const look = (plan: object[]) =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Look ui={ui(plan)} />
+    </QueryClientProvider>,
+  );
+const make = () => screen.getByRole("button", { name: "Make the UI" });
+const answer = async (ok: boolean) => {
+  await waitFor(() => expect(said.answer.length).toBeGreaterThan(0));
+  said.answer.shift()?.(ok);
+};
+const settle = () => new Promise((r) => setTimeout(r, 20));
+
+it("asks the agent only once each choice is in the file, one after another", async () => {
+  look([shop]);
+  fireEvent.click(screen.getByText("Sidebar"));
+  fireEvent.click(screen.getByText("phone"));
+  fireEvent.click(make());
+  await settle();
+  expect(said.asked).toEqual(["/ui layout"]);
+  await answer(true);
+  await waitFor(() => expect(said.asked).toHaveLength(2));
+  await settle();
+  expect(said.asked).toEqual(["/ui layout", "/ui device"]);
+  await answer(true);
+  await waitFor(() => expect(said.asked.at(-1)).toBe("build_ui"));
+});
+
+it("does not ask with a choice that was not kept, and does the next time", async () => {
+  look([shop]);
+  fireEvent.click(screen.getByText("Sidebar"));
+  fireEvent.click(make());
+  await answer(false);
+  await settle();
+  expect(said.asked).toEqual(["/ui layout"]);
+  await waitFor(() => expect(make().hasAttribute("disabled")).toBe(false));
+  fireEvent.click(make());
+  await waitFor(() => expect(said.asked.at(-1)).toBe("build_ui"));
+});
+
+it("makes no UI without a screen", () => {
+  look([]);
+  expect(make().hasAttribute("disabled")).toBe(true);
+  screen.getByText(/Every screen is left out/);
+});

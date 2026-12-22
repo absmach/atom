@@ -41,6 +41,11 @@ pub fn take(dir: &Path, files: &[PathBuf]) -> Result<Taken> {
         if fs::canonicalize(file).ok() != fs::canonicalize(&to).ok() {
             fs::copy(file, &to).with_context(|| format!("copying {}", file.display()))?;
         }
+        // What another document of this name said is not in this one.
+        let txt = into.join(format!("{}.txt", name.to_string_lossy()));
+        if matches!(ext.as_str(), "pdf" | "docx") && txt.exists() {
+            fs::remove_file(&txt).with_context(|| format!("removing {}", txt.display()))?;
+        }
         let shown = |p: &Path| p.strip_prefix(dir).unwrap_or(p).display().to_string();
         taken.files.push(shown(&to));
         let text = match ext.as_str() {
@@ -50,7 +55,6 @@ pub fn take(dir: &Path, files: &[PathBuf]) -> Result<Taken> {
         };
         match text {
             Ok(text) if !text.trim().is_empty() => {
-                let txt = to.with_extension(format!("{ext}.txt"));
                 fs::write(&txt, text).with_context(|| format!("writing {}", txt.display()))?;
                 taken.files.push(shown(&txt));
             }
@@ -177,12 +181,20 @@ mod tests {
             taken.files,
             [
                 format!("{SPEC}/Spec.DOCX"),
-                format!("{SPEC}/Spec.docx.txt"),
+                format!("{SPEC}/Spec.DOCX.txt"),
                 format!("{SPEC}/notes.md"),
             ]
         );
-        let txt = std::fs::read_to_string(app.join(SPEC).join("Spec.docx.txt")).unwrap();
-        assert!(txt.starts_with("Orders & lines"), "{txt}");
+        let txt = app.join(SPEC).join("Spec.DOCX.txt");
+        let text = std::fs::read_to_string(&txt).unwrap();
+        assert!(text.starts_with("Orders & lines"), "{text}");
+
+        // Another in its place, of which no text can be had, leaves none.
+        std::fs::write(dir.join("Spec.DOCX"), "not a zip").unwrap();
+        let taken = take(&app, &[dir.join("Spec.DOCX")]).unwrap();
+        assert_eq!(taken.files, [format!("{SPEC}/Spec.DOCX")]);
+        assert_eq!(taken.notes.len(), 1);
+        assert!(!txt.exists());
         assert!(take(&app, &[dir.join("x.exe")]).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

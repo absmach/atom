@@ -32,9 +32,17 @@ export function Look({ ui }: { ui: Ui }) {
   const write = useWork((change: Partial<Settings>) =>
     ask("/ui", { method: "PUT", body: change }),
   );
+  // One after another: each is a change to the same file, which the agent
+  // reads once it is asked.
+  const saved = React.useRef<Promise<unknown>>(Promise.resolve());
   const save = (change: Partial<Settings>) => {
-    setMine({ ...mine, ...change });
-    write.mutate(change, { onError: () => setMine({}) });
+    setMine((mine) => ({ ...mine, ...change }));
+    const mine = saved.current
+      .catch(() => {})
+      .then(() => write.mutateAsync(change));
+    // Said by `useWork`; what the file has is shown again.
+    mine.catch(() => setMine({}));
+    saved.current = mine;
   };
   const [questions, setQuestions] = React.useState(ideas.questions);
   const [asked, setAsked] = React.useState(ideas.asked);
@@ -45,6 +53,10 @@ export function Look({ ui }: { ui: Ui }) {
   const thinking = useIdeas(ui, chosen?.kind);
   const make = useMutation({
     mutationFn: async () => {
+      const last = saved.current;
+      // One that failed was said, and is not in the way of the next try.
+      saved.current = Promise.resolve();
+      await last;
       await ask("/ui/ideas", { method: "PUT", body: { questions } });
       await request({ task: "build_ui" });
     },
@@ -66,6 +78,7 @@ export function Look({ ui }: { ui: Ui }) {
   if (ideas.making) return <Making ui={ui} />;
   const built = !!ui.settings.dev.trim();
   const left = leftOut(ui).length;
+  const none = !planned(ui).length;
   // The rest is mended when the UI is made.
   const stuck = problems(ui).filter((f) => !f.fix && !ui.blind.length);
   return (
@@ -203,7 +216,11 @@ export function Look({ ui }: { ui: Ui }) {
       <footer className="sticky bottom-0 -mx-2 flex flex-wrap items-center gap-3 border-t bg-background px-2 py-3">
         <Button
           disabled={
-            !chosen || make.isPending || !!ui.blind.length || !!stuck.length
+            !chosen ||
+            make.isPending ||
+            none ||
+            !!ui.blind.length ||
+            !!stuck.length
           }
           onClick={() => make.mutate()}
         >
@@ -214,7 +231,9 @@ export function Look({ ui }: { ui: Ui }) {
             ? stuck[0].message
             : ui.blind.length
               ? "One rule is missing first: see above."
-              : `${chosen?.label ?? "An agent"} writes the code in ui/.`}
+              : none
+                ? "Every screen is left out: take one first, above."
+                : `${chosen?.label ?? "An agent"} writes the code in ui/.`}
         </p>
       </footer>
     </div>

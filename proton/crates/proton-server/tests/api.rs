@@ -564,7 +564,18 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
         let ui = s.good("GET /api/ui", Value::Null).await;
         assert_eq!(ui["plan"].as_array().unwrap().len(), left, "{change}");
     }
-    // It is not being made by an agent that does not start.
+    // With none left, there is nothing to make.
+    for one in suggested.as_array().unwrap() {
+        let body = json!({ "do": "remove", "id": one["id"] });
+        s.good("POST /api/ui/screens", body).await;
+    }
+    let (_, no) = s.ask("POST /api/terminals/ask", ask("build_ui")).await;
+    assert!(no["error"].as_str().unwrap().contains("left out"), "{no}");
+    for one in suggested.as_array().unwrap() {
+        let body = json!({ "do": "add", "id": one["id"] });
+        s.good("POST /api/ui/screens", body).await;
+    }
+    // Nor is it being made by an agent that does not start.
     let (status, _) = s.ask("POST /api/terminals/ask", ask("build_ui")).await;
     assert_eq!(status, 400);
     let ui = s.good("GET /api/ui", Value::Null).await;

@@ -11,7 +11,7 @@ use super::settings::Settings;
 use crate::run::{self, database, http, Event, Runner};
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::project;
-use proton_core::screens::Rules;
+use proton_core::screens::{Rules, Screens};
 use proton_harness::snapshot::{Hashes, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -97,6 +97,20 @@ impl Report {
         }
     }
 
+    /// Make room for the `wanted` screens, opened again on the source `now`.
+    /// What was found of the others stays, sign-in too, which no plan lists.
+    fn open_again(&mut self, plan: &Screens, wanted: &dyn Fn(&str) -> bool, now: &str) {
+        let there: Vec<&str> = std::iter::once(SIGN_IN)
+            .chain(plan.screens.iter().map(|s| s.id.as_str()))
+            .collect();
+        self.visits
+            .retain(|v| !wanted(&v.screen) && there.contains(&v.screen.as_str()));
+        self.sources.retain(|id, _| there.contains(&id.as_str()));
+        let anew = there.iter().filter(|id| wanted(id));
+        self.sources
+            .extend(anew.map(|id| (id.to_string(), now.to_string())));
+    }
+
     /// How many problems a screen has; none when it was never opened.
     pub fn problems(&self, screen: &str) -> Option<usize> {
         // A visit that opened no page (no one with the role) checked nothing.
@@ -147,17 +161,7 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
     };
     let wanted = |id: &str| only.is_empty() || only.iter().any(|o| o == id);
     let mut report = Report::load(dir);
-    report
-        .visits
-        .retain(|v| !wanted(&v.screen) && plan.screens.iter().any(|s| s.id == v.screen));
-    let opened: Vec<&str> = std::iter::once(SIGN_IN)
-        .chain(plan.screens.iter().map(|s| s.id.as_str()))
-        .collect();
-    report.sources.retain(|id, _| opened.contains(&id.as_str()));
-    let anew = opened.iter().filter(|id| wanted(id));
-    report
-        .sources
-        .extend(anew.map(|id| (id.to_string(), now.clone())));
+    report.open_again(&plan, &wanted, &now);
     let mut visits = Vec::new();
     if wanted(SIGN_IN) {
         visits.extend(check.sign_in()?);
@@ -303,6 +307,42 @@ mod tests {
             [Some(2), Some(0), None, None]
         );
         assert!(!r.ok());
+    }
+
+    #[test]
+    fn a_check_of_one_screen_keeps_what_was_found_of_the_rest() {
+        let plan = Screens::parse(
+            "[[screen]]\nid = \"a\"\ntitle = \"A\"\nkind = \"list\"\nmodel = \"Note\"\nroles = [\"admin\"]\n\
+             [[screen]]\nid = \"b\"\ntitle = \"B\"\nkind = \"list\"\nmodel = \"Note\"\nroles = [\"admin\"]\n",
+        )
+        .unwrap();
+        let visit = |screen: &str| Visit {
+            screen: screen.into(),
+            problems: vec!["wrong".into()],
+            ..Visit::default()
+        };
+        let all = [SIGN_IN, "a", "b", "gone"];
+        let report = Report {
+            visits: all.map(visit).into(),
+            sources: all.map(|id| (id.to_string(), "old".to_string())).into(),
+        };
+        let left = |wanted: &dyn Fn(&str) -> bool| {
+            let mut r = report.clone();
+            r.open_again(&plan, wanted, "new");
+            let visits: Vec<String> = r.visits.into_iter().map(|v| v.screen).collect();
+            let sources: Vec<String> = r.sources.into_values().collect();
+            (visits.join(" "), sources.join(" "))
+        };
+        // By id: `a`, `b`, `sign-in`.
+        assert_eq!(
+            left(&|id| id == "a"),
+            ("sign-in b".into(), "new old old".into())
+        );
+        assert_eq!(
+            left(&|id| id == SIGN_IN),
+            ("a b".into(), "old old new".into())
+        );
+        assert_eq!(left(&|_| true), (String::new(), "new new new".into()));
     }
 
     #[test]
