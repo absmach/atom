@@ -38,6 +38,9 @@ Thumbs.db
 
 .codex
 
+# Worktrees of agent sessions: each is a checkout with tool settings of its own
+/.claude/worktrees/
+
 # Local demo tooling downloaded by Codex/VHS runs
 .local-tools/
 console/.pnpm-store
