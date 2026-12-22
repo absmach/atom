@@ -69,6 +69,23 @@ Provide an AI-assisted Atom project helper in Atom Studio
 compiler, the prover and the `proton` command under it. Keep authoring separate
 from the running Atom console and reuse the compiler and test tooling.
 
+Studio is for one person on their own machine, with the agents they have. A
+hosted product, for many people at once, can lead its users through the same
+flow with pages of its own. When you work on Studio, keep that possible:
+
+- Put steps, prompts, checks and states in `proton-engine` or
+  `proton-harness`, not in a page or a request handler. Pages show them.
+- Let the host say which agent and model is asked. Choosing one is a page of
+  Studio's, never something the flow depends on.
+- Take who someone is, where things are kept, comments and permissions from
+  the host, as `Host` and `Source` of `@atom/canvas` do.
+- Make what both show on screen a custom element without React, as
+  `@atom/canvas` is. The React packages are for Studio and the console.
+- Do not build anything for a hosted product before it is asked for.
+
+The [shared core plan](product-docs/roadmap/SHARED-CORE-PLAN.md#what-a-hosted-product-cannot-use-yet)
+lists what falls short of this today.
+
 1. Start from a new project and a natural-language description of the app,
    its tenancy model, records, actors and permitted operations.
 2. Generate editable project inputs and code, including configuration,

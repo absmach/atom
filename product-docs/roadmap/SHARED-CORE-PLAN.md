@@ -248,6 +248,21 @@ is in the source and undone again. The sample host does the same without React.
   phase 6 has nothing missing; until then no earlier commit touches those
   commands.
 
+## What a hosted product cannot use yet
+
+Found on 2026-12-22, and left until one needs it:
+
+- **A model for questions.** `proton_harness::question::ask` takes none, and
+  `fast` picks a small one for Claude Code alone. A turn takes one
+  (`proton agent run --model`).
+- **Going on when an agent stops.** Making the database and starting the app is
+  in `proton-server/src/made.rs`, and looks at Studio's own terminals.
+- **Several people on one new app.** Its state is one file in the project,
+  without an author or a revision: the last to write wins.
+- **The pages of the flow.** The steps of a new app, the look, and the canvas's
+  search and Annotate bar are React in `proton/apps/studio`.
+- **People.** `proton-server` knows one token and one project.
+
 ## After this plan
 
 1. One Atomic template end to end on Atom v2, through `proton agent run`.
