@@ -104,6 +104,15 @@ function serve(cwd = dir) {
   });
 }
 
+/** What the server answers. Not asked in the page: a browser drops requests
+ * while Docker makes the app's network. */
+async function answer(url, path) {
+  const { origin, hash } = new URL(url);
+  const token = new URLSearchParams(hash.slice(1)).get("token");
+  const headers = { authorization: `Bearer ${token}` };
+  return (await fetch(`${origin}/api${path}`, { headers })).json();
+}
+
 async function stop({ p }) {
   p.removeAllListeners("exit");
   const ended = new Promise((r) => p.on("exit", r));
@@ -380,16 +389,16 @@ Membership = [{ id = 1, marketplace = 1, principal = "human:10", roles = ["provi
       !existsSync(join(empty, ".proton/atom.sqlite")),
     page.url(),
   );
+  // A browser drops requests while Docker makes the app's network: here one
+  // for sure, of what is opened next.
+  let dropped = 0;
+  await page.route("**/api/ui", (r) =>
+    dropped++ ? r.continue() : r.abort("connectionreset"),
+  );
   writeFileSync(join(empty, ".proton/finished"), "");
   const quiz = page.getByRole("button", { name: "Make the UI" });
   await quiz.waitFor({ timeout: 60_000 });
-  const run = await page.evaluate(
-    (token) =>
-      fetch("/api/run", { headers: { authorization: `Bearer ${token}` } }).then(
-        (r) => r.json(),
-      ),
-    new URLSearchParams(new URL(server.url).hash.slice(1)).get("token"),
-  );
+  const run = await answer(server.url, "/run");
   check("the app is run on it", run.on, JSON.stringify(run));
   check(
     "once it is built the app starts and its look is asked",
@@ -437,15 +446,7 @@ Membership = [{ id = 1, marketplace = 1, principal = "human:10", roles = ["provi
   }
   check("every choice of look is drawn", !bare.length, bare.join(", "));
   // A UI in which the last check found a problem: the way there is the canvas.
-  const id = (
-    await page.evaluate(
-      (token) =>
-        fetch("/api/ui", {
-          headers: { authorization: `Bearer ${token}` },
-        }).then((r) => r.json()),
-      new URLSearchParams(new URL(server.url).hash.slice(1)).get("token"),
-    )
-  ).plan[0];
+  const id = (await answer(server.url, "/ui")).plan[0];
   mkdirSync(join(empty, ".proton/ui"), { recursive: true });
   writeFileSync(
     join(empty, ".proton/ui/report.json"),

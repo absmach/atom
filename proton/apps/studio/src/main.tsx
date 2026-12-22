@@ -19,7 +19,10 @@ if (!root) throw new Error("index.html has no root");
 const queries = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: false,
+      // The server's answer stands. A browser drops what is on its way when
+      // Docker makes a network, as it does once the app starts.
+      retry: (tries, e) => e instanceof TypeError && tries < 4,
+      retryDelay: 300,
       staleTime: Number.POSITIVE_INFINITY,
       refetchOnWindowFocus: false,
       networkMode: "always",
