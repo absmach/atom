@@ -60,7 +60,7 @@ fn dialect(db: &Database) -> Dialect {
 /// The tables, by name.
 pub async fn tables(db: &Database) -> Result<Vec<Table>, sqlx::Error> {
     let mut conn = db.acquire().await?;
-    let mut catalog: [Vec<Cells>; 4] = Default::default();
+    let mut catalog: [Vec<Cells>; 5] = Default::default();
     for (rows, sql) in catalog.iter_mut().zip(shared::catalog(dialect(db))) {
         *rows = all(&mut conn, sql).await?;
     }
@@ -224,6 +224,7 @@ mod tests {
             CREATE TABLE shop (id BLOB PRIMARY KEY, name TEXT NOT NULL);
             CREATE TABLE item (id INTEGER PRIMARY KEY, shop_id BLOB NOT NULL REFERENCES shop (id), price REAL, open BOOLEAN DEFAULT 1);
             CREATE INDEX item_price ON item (price);
+            CREATE TRIGGER item_free AFTER INSERT ON item WHEN NEW.price IS NULL BEGIN UPDATE item SET price = 0 WHERE id = NEW.id; END;
             INSERT INTO shop VALUES (x'00000000000040008000000000000001', 'Acme'), (x'00000000000040008000000000000002', 'Bolt');
             INSERT INTO item (shop_id, price) SELECT id, 1.5 FROM shop;";
         run(&db, sql, true, (0, 10), &[], None)
@@ -242,6 +243,10 @@ mod tests {
         assert!(!shop.nullable && !shop.primary && tables[0].columns[0].primary);
         assert_eq!(tables[0].columns[3].default.as_deref(), Some("1"));
         assert_eq!(tables[0].indexes[0].name, "item_price");
+        let trigger = &tables[0].triggers[0];
+        assert!(trigger.name == "item_free" && trigger.enabled && !trigger.built_in);
+        assert!(trigger.definition.contains("SET price = 0") && trigger.function.is_none());
+        assert!(tables[1].triggers.is_empty());
     }
 
     #[tokio::test]

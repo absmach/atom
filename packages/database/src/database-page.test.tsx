@@ -35,6 +35,26 @@ const tables = ["audit_logs", "shop", "human"].map((name) => ({
   ],
   checks: [],
   indexes: [],
+  triggers:
+    name === "shop"
+      ? [
+          {
+            name: "shop_revision",
+            definition: "CREATE TRIGGER shop_revision AFTER UPDATE ON shop",
+            function: null,
+            enabled: true,
+            built_in: true,
+          },
+          {
+            name: "status_final",
+            definition:
+              "CREATE TRIGGER status_final BEFORE INSERT OR UPDATE OF status ON shop FOR EACH ROW EXECUTE FUNCTION final()",
+            function: "BEGIN RAISE EXCEPTION 'over'; END",
+            enabled: false,
+            built_in: false,
+          },
+        ]
+      : [],
 }));
 
 describe("DatabasePage", () => {
@@ -171,6 +191,20 @@ describe("DatabasePage", () => {
     expect(
       asked.filter((q) => q.sql === "DELETE FROM shop" && !q.write),
     ).toHaveLength(1);
+  });
+
+  it("says what the database runs by itself, the app's own first", async () => {
+    show();
+    await userEvent.click(await screen.findByRole("tab", { name: "Triggers" }));
+    const [own, atoms] = screen
+      .getByRole("tabpanel", { name: "Triggers" })
+      .querySelectorAll("li");
+    expect(own.textContent).toContain(
+      "status_finalbefore insert or update of statusDisabled",
+    );
+    expect(own.textContent).toContain("RAISE EXCEPTION 'over'");
+    expect(atoms.textContent).toContain("shop_revisionafter updateBuilt-in");
+    expect(atoms.querySelector("details")).toBeNull();
   });
 
   it("runs no SQL from its address", async () => {

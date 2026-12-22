@@ -41,7 +41,7 @@ import {
   type View,
 } from "./sql";
 import { SqlEditor } from "./sql-editor";
-import { ColumnList, IndexList } from "./table-facts";
+import { ColumnList, IndexList, TriggerList } from "./table-facts";
 import { rowCount } from "./table-list";
 import { SeenAsBar, ViewAs } from "./view-as";
 
@@ -205,6 +205,7 @@ export function TableView({
           <TabsTrigger value="rows">Rows</TabsTrigger>
           <TabsTrigger value="columns">Columns</TabsTrigger>
           <TabsTrigger value="indexes">Indexes</TabsTrigger>
+          <TabsTrigger value="triggers">Triggers</TabsTrigger>
         </TabsList>
       </div>
 
@@ -216,6 +217,9 @@ export function TableView({
       </TabsContent>
       <TabsContent value="indexes" className="overflow-y-auto p-4">
         <IndexList table={table} />
+      </TabsContent>
+      <TabsContent value="triggers" className="overflow-y-auto p-4">
+        <TriggerList table={table} />
       </TabsContent>
       <TabsContent value="rows" className="relative flex min-h-0">
         <div className="flex min-w-0 grow flex-col">

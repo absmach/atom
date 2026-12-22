@@ -484,13 +484,25 @@ mod tests {
         c.batch("CREATE TABLE org (id BIGINT PRIMARY KEY, name TEXT NOT NULL);\n\
                  CREATE TABLE doc (id BIGINT PRIMARY KEY, org_id BIGINT NOT NULL REFERENCES org (id), title TEXT DEFAULT 'x');\n\
                  CREATE INDEX doc_org ON doc (org_id, title);\n\
-                 CREATE INDEX doc_title ON doc USING hash (title);").unwrap();
+                 CREATE INDEX doc_title ON doc USING hash (title);\n\
+                 CREATE FUNCTION named() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.title := 'named'; RETURN NEW; END $$;\n\
+                 CREATE TRIGGER doc_named BEFORE INSERT ON doc FOR EACH ROW EXECUTE FUNCTION named();\n\
+                 ALTER TABLE doc DISABLE TRIGGER doc_named;").unwrap();
         let shape = c.shape().unwrap();
+        let tables = crate::explore::tables(&mut c).unwrap();
         c.drop_scratch();
         let doc = shape.iter().find(|t| t.name == "doc").unwrap();
         assert!(doc.columns[2].nullable);
         assert_eq!(doc.columns[2].default.as_deref(), Some("'x'::text"));
         assert_eq!(doc.keys, ["(org_id) → org(id)"]);
         assert_eq!(doc.indexes, ["(org_id, title)", "hash (title)"]);
+        // Foreign keys have triggers of their own, which nobody wrote.
+        assert!(tables[1].triggers.is_empty());
+        let [named] = &tables[0].triggers[..] else {
+            panic!("{:?}", tables[0].triggers)
+        };
+        assert!(named.name == "doc_named" && !named.enabled && !named.built_in);
+        assert!(named.definition.contains("BEFORE INSERT ON"));
+        assert!((named.function.as_deref()).is_some_and(|f| f.contains("NEW.title := 'named'")));
     }
 }

@@ -50,7 +50,7 @@ pub struct View {
 /// The tables with their references and row counts, by name.
 pub fn tables(c: &mut Conn) -> Result<Vec<Table>> {
     let d = c.dialect();
-    let mut catalog: [Vec<Cells>; 4] = Default::default();
+    let mut catalog: [Vec<Cells>; 5] = Default::default();
     for (rows, sql) in catalog.iter_mut().zip(shared::catalog(d)) {
         if !sql.is_empty() {
             *rows = all(c, sql)?;
@@ -1070,6 +1070,7 @@ mod tests {
             rows: None,
             estimated: false,
             indexes: Vec::new(),
+            triggers: vec![],
         };
         let status = |check: &str| of(check).chosen("status");
         assert!(status(

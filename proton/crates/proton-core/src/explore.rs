@@ -40,6 +40,7 @@ pub struct Table {
     pub columns: Vec<Column>,
     pub checks: Vec<String>,
     pub indexes: Vec<Index>,
+    pub triggers: Vec<Trigger>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -59,6 +60,17 @@ pub struct Index {
     pub name: String,
     pub definition: String,
     pub unique: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Trigger {
+    pub name: String,
+    pub definition: String,
+    /// The function it runs; SQLite has what runs in the definition.
+    pub function: Option<String>,
+    pub enabled: bool,
+    /// Atom or Proton makes it, not the app's migrations.
+    pub built_in: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -204,16 +216,19 @@ impl Table {
 
 /// The queries whose rows [`tables`] takes, in that order; an empty one has
 /// none.
-pub fn catalog(d: Dialect) -> [&'static str; 4] {
+pub fn catalog(d: Dialect) -> [&'static str; 5] {
     match d {
-        Dialect::Postgres => [PG_COLUMNS, PG_INDEXES, PG_CHECKS, PG_SIZES],
-        Dialect::Sqlite => [LITE_COLUMNS, LITE_INDEXES, LITE_CHECKS, ""],
+        Dialect::Postgres => [PG_COLUMNS, PG_INDEXES, PG_CHECKS, PG_TRIGGERS, PG_SIZES],
+        Dialect::Sqlite => [LITE_COLUMNS, LITE_INDEXES, LITE_CHECKS, LITE_TRIGGERS, ""],
     }
 }
 
 /// The tables by name, from what [`catalog`] gave. [`counts`] still has to
 /// say how many rows those have that are not estimated.
-pub fn tables([columns, indexes, checks, sizes]: [Vec<Cells>; 4], d: Dialect) -> Vec<Table> {
+pub fn tables(
+    [columns, indexes, checks, triggers, sizes]: [Vec<Cells>; 5],
+    d: Dialect,
+) -> Vec<Table> {
     let mut out: Vec<Table> = Vec::new();
     for mut r in columns.into_iter().filter(|r| r.len() == 7) {
         let mut next = || r.remove(0);
@@ -235,6 +250,7 @@ pub fn tables([columns, indexes, checks, sizes]: [Vec<Cells>; 4], d: Dialect) ->
                 columns: vec![column],
                 checks: Vec::new(),
                 indexes: Vec::new(),
+                triggers: Vec::new(),
             }),
         }
     }
@@ -264,6 +280,20 @@ pub fn tables([columns, indexes, checks, sizes]: [Vec<Cells>; 4], d: Dialect) ->
             }
         }
     }
+    for r in triggers {
+        let [Some(table), Some(name), Some(definition), function, enabled] = &r[..] else {
+            continue;
+        };
+        if let Some(&i) = at.get(table) {
+            out[i].triggers.push(Trigger {
+                name: name.clone(),
+                definition: definition.clone(),
+                function: function.clone(),
+                enabled: yes(enabled),
+                built_in: built_in(table, name, definition),
+            });
+        }
+    }
     for r in &sizes {
         let [Some(table), Some(estimate), Some(bytes)] = &r[..] else {
             continue;
@@ -275,6 +305,36 @@ pub fn tables([columns, indexes, checks, sizes]: [Vec<Cells>; 4], d: Dialect) ->
         }
     }
     out
+}
+
+/// Whether Atom or Proton makes a trigger, by its name: the database does not
+/// say who did.
+fn built_in(table: &str, name: &str, definition: &str) -> bool {
+    const NAMES: [&str; 5] = [
+        "principal_gone",
+        "caller_revision",
+        "issuer_bound_tenant",
+        "resources_revision",
+        "proton_fields",
+    ];
+    const STARTS: [&str; 6] = [
+        "file_objects_queue_",
+        "trg_certificate_",
+        "trg_credentials_",
+        "trg_direct_policies_",
+        "trg_pki_authorities_",
+        "trg_role_assignments_",
+    ];
+    // SQLite's triggers share one set of names, so theirs start with the table.
+    let own = name.strip_prefix(table).and_then(|n| n.strip_prefix('_'));
+    NAMES.contains(&name)
+        || STARTS.iter().any(|s| name.starts_with(s))
+        || own.is_some_and(|n| n == "revision" || NAMES.contains(&n))
+        // Who may read each record of a model, kept by `materialize`.
+        || definition.contains(&format!("{name}_refresh"))
+        || ["insert", "update", "delete"]
+            .iter()
+            .any(|event| name.ends_with(&format!("_access_{table}_{event}")))
 }
 
 /// The queries that count the rows of the tables that are not estimated, for
@@ -1296,6 +1356,12 @@ SELECT t.relname, pg_get_constraintdef(c.oid)
  WHERE c.contype = 'c' AND t.relnamespace = current_schema()::regnamespace
  ORDER BY 1, c.conname";
 
+const PG_TRIGGERS: &str = "
+SELECT t.relname, g.tgname, pg_get_triggerdef(g.oid, true), pg_get_functiondef(g.tgfoid), g.tgenabled <> 'D'
+  FROM pg_trigger g JOIN pg_class t ON t.oid = g.tgrelid
+ WHERE NOT g.tgisinternal AND t.relnamespace = current_schema()::regnamespace
+ ORDER BY 1, 2";
+
 const PG_SIZES: &str = "
 SELECT relname, reltuples::bigint, pg_table_size(oid)
   FROM pg_class
@@ -1323,6 +1389,11 @@ const LITE_CHECKS: &str = "
 SELECT name, sql FROM sqlite_master
  WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
  ORDER BY name";
+
+const LITE_TRIGGERS: &str = "
+SELECT tbl_name, name, sql, NULL, 1 FROM sqlite_master
+ WHERE type = 'trigger'
+ ORDER BY 1, 2";
 
 #[cfg(test)]
 mod tests {
@@ -1496,6 +1567,52 @@ mod tests {
                 "CHECK (length(a) > (1))"
             ]
         );
+    }
+
+    /// Those that Atom's migrations leave, on both databases.
+    #[test]
+    fn atoms_own_triggers_are_told_from_the_apps() {
+        let atoms = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../migrations");
+        for folder in [atoms.to_string(), format!("{atoms}/sqlite")] {
+            let mut files: Vec<_> = (std::fs::read_dir(&folder).unwrap())
+                .map(|f| f.unwrap().path())
+                .filter(|f| f.extension().is_some_and(|e| e == "sql"))
+                .collect();
+            files.sort();
+            let mut live = BTreeSet::new();
+            for file in files {
+                let text = std::fs::read_to_string(file).unwrap();
+                let words: Vec<&str> = (text.split_whitespace())
+                    .filter(|w| !["IF", "EXISTS"].contains(w))
+                    .collect();
+                for w in words.windows(3).filter(|w| w[1] == "TRIGGER") {
+                    let name = w[2].trim_matches(['"', ';']).to_string();
+                    match w[0] {
+                        "DROP" => live.remove(&name),
+                        _ => live.insert(name),
+                    };
+                }
+            }
+            assert!(live.len() > 10, "{live:?}");
+            live.retain(|name| !built_in("credentials", name, ""));
+            assert!(live.is_empty(), "not told as Atom's: {live:?}");
+        }
+        for (table, name) in [
+            ("human", "human_principal_gone"),
+            ("human", "human_revision"),
+            ("tag", "note_access_tag_insert"),
+        ] {
+            assert!(built_in(table, name, ""), "{name}");
+        }
+        let refresh = "EXECUTE FUNCTION note_access_refresh()";
+        assert!(built_in("tag", "note_access", refresh));
+        for own in [
+            "profile_follows_membership",
+            "trg_order_total",
+            "log_access",
+        ] {
+            assert!(!built_in("human", own, ""), "{own}");
+        }
     }
 
     #[test]

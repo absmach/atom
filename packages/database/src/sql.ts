@@ -10,6 +10,16 @@ export type DbColumn = {
   references: string | null;
 };
 
+export type DbTrigger = {
+  name: string;
+  definition: string;
+  /** The function it runs; SQLite has what runs in the definition. */
+  function: string | null;
+  enabled: boolean;
+  /** Atom or Proton makes it, not the app's migrations. */
+  built_in: boolean;
+};
+
 export type DbTable = {
   name: string;
   app: boolean;
@@ -20,6 +30,7 @@ export type DbTable = {
   columns: DbColumn[];
   checks: string[];
   indexes: { name: string; definition: string; unique: boolean }[];
+  triggers: DbTrigger[];
 };
 
 export type Catalog = { dialect: Dialect; items: DbTable[] };

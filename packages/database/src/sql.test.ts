@@ -33,7 +33,7 @@ function column(name: string, type = "text", more: Partial<DbColumn> = {}) {
 
 function table(name: string, columns: DbColumn[]): DbTable {
   const facts = { model: null, app: true, rows: 0, estimated: false };
-  return { name, columns, checks: [], indexes: [], ...facts };
+  return { name, columns, checks: [], indexes: [], triggers: [], ...facts };
 }
 
 const human = table("human", [
