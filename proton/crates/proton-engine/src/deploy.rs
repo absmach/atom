@@ -10,6 +10,7 @@ use crate::migrations;
 use crate::ui::settings::Settings;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
+use proton_core::atom;
 use proton_core::sql::Dialect;
 use std::path::{Path, PathBuf};
 
@@ -31,14 +32,16 @@ pub struct Written {
 
 /// Write the deployment of the project in `dir` to `out`, a folder of the
 /// project (`deploy/`). `ui_out` is where the UI's build puts its files,
-/// relative to `ui/`.
-pub fn write(dir: &Path, out: &Path, ui_out: &str) -> Result<Written> {
+/// relative to `ui/`. `without` names the optional parts of Atom the app
+/// leaves out on purpose (`ATOM_APP_WITHOUT`).
+pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result<Written> {
     let p =
         proton_core::project::load(dir).with_context(|| format!("reading {}", dir.display()))?;
     let schema = p
         .schema
         .as_ref()
         .context("the sources do not compile: `proton check` says what is wrong")?;
+    refuse_incomplete(schema, without)?;
     let m = migrations::load(dir, schema, Dialect::Postgres)?;
     if m.files.is_empty() {
         bail!(
@@ -81,7 +84,7 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str) -> Result<Written> {
         Ok(())
     };
     let at = relative(dir, out)?;
-    put("compose.yml", compose(&name, &from, &at, ui))?;
+    put("compose.yml", compose(&name, &from, &at, ui, without))?;
     put(".gitignore", ".env\n".into())?;
     if ui {
         put("Caddyfile", CADDYFILE.into())?;
@@ -101,6 +104,33 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str) -> Result<Written> {
         written.wrote.push(".env".into());
     }
     Ok(written)
+}
+
+/// Atom in production starts only an app that declares what Atom's own
+/// APIs check, but for the optional parts it leaves out by name; it would
+/// refuse this one, so nothing is written.
+fn refuse_incomplete(schema: &proton_core::Schema, without: &[String]) -> Result<()> {
+    let refused = atom::refused(schema, without)
+        .map_err(|f| anyhow::anyhow!("--without names `{f}`, not one of {:?}", atom::FEATURES))?;
+    if refused.is_empty() {
+        return Ok(());
+    }
+    let list: String = refused.iter().map(|r| format!("\n  {r}")).collect();
+    let optional: Vec<&str> = (atom::FEATURES.into_iter())
+        .filter(|f| refused.iter().any(|r| r.feature() == Some(f)))
+        .collect();
+    let leave = if optional.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ", or leave out what is optional on purpose with --without {}",
+            optional.join(",")
+        )
+    };
+    bail!(
+        "Atom in production would refuse this app: it does not declare{list}\n\
+         Declare them in the rules{leave}. `proton check` lists them too."
+    )
 }
 
 /// Whether the app has a UI of its own to deploy.
@@ -156,7 +186,7 @@ fn relative(from: &Path, to: &Path) -> Result<String> {
 
 /// `project` is the project seen from the deployment's folder, `deploy` that
 /// folder seen from the project, where the UI's build starts.
-fn compose(name: &str, project: &str, deploy: &str, ui: bool) -> String {
+fn compose(name: &str, project: &str, deploy: &str, ui: bool, without: &[String]) -> String {
     let atom_port = if ui {
         // The console and the API, on this machine only: the UI forwards
         // what it needs.
@@ -205,6 +235,7 @@ fn compose(name: &str, project: &str, deploy: &str, ui: bool) -> String {
          \x20     DATABASE_URL: postgres://atom:${{POSTGRES_PASSWORD}}@postgres:5432/atom\n\
          \x20     LISTEN_ADDR: 0.0.0.0:8080\n\
          \x20     ATOM_APP_DIR: /app/project\n\
+         {without}\
          \x20     ADMIN_SECRET: ${{ADMIN_SECRET:?set it in .env}}\n\
          \x20     ATOM_KEY_ENCRYPTION_KEY: ${{ATOM_KEY_ENCRYPTION_KEY:?set it in .env}}\n\
          \x20     ATOM_PKI_CA_KEY_ENCRYPTION_KEY: ${{ATOM_PKI_CA_KEY_ENCRYPTION_KEY:?set it in .env}}\n\
@@ -230,6 +261,15 @@ fn compose(name: &str, project: &str, deploy: &str, ui: bool) -> String {
             ""
         },
         web = web.replace("PROJECT", project).replace("DEPLOY", deploy),
+        without = if without.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "\x20     # Left out on purpose: `proton deploy --without`.\n\
+                 \x20     ATOM_APP_WITHOUT: {}\n",
+                without.join(",")
+            )
+        },
     )
 }
 
@@ -341,7 +381,7 @@ mod tests {
     #[test]
     fn an_app_without_a_ui_is_atom_and_its_database() {
         let dir = example("api");
-        let w = write(&dir, &dir.join("deploy"), "dist").unwrap();
+        let w = write(&dir, &dir.join("deploy"), "dist", &[]).unwrap();
         assert_eq!(w.wrote, ["compose.yml", ".gitignore", ".env"]);
         assert!(!w.ui);
         let compose = read(&dir, "compose.yml");
@@ -355,8 +395,8 @@ mod tests {
     #[test]
     fn the_secrets_are_made_once_for_this_deployment_alone() {
         let (a, b) = (example("a"), example("b"));
-        write(&a, &a.join("deploy"), "dist").unwrap();
-        write(&b, &b.join("deploy"), "dist").unwrap();
+        write(&a, &a.join("deploy"), "dist", &[]).unwrap();
+        write(&b, &b.join("deploy"), "dist", &[]).unwrap();
         let env = read(&a, ".env");
         assert_ne!(env, read(&b, ".env"));
         for key in ["ATOM_KEY_ENCRYPTION_KEY", "ATOM_PKI_CA_KEY_ENCRYPTION_KEY"] {
@@ -379,7 +419,7 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         // Written again, the files follow the project and the secrets stay.
-        let again = write(&a, &a.join("deploy"), "dist").unwrap();
+        let again = write(&a, &a.join("deploy"), "dist", &[]).unwrap();
         assert_eq!(again.kept, [".env"]);
         assert_eq!(read(&a, ".env"), env);
         std::fs::remove_dir_all(&a).unwrap();
@@ -391,7 +431,7 @@ mod tests {
         let dir = example("ui");
         std::fs::create_dir_all(dir.join("ui")).unwrap();
         std::fs::write(dir.join("ui/package.json"), "{}").unwrap();
-        let no_build = write(&dir, &dir.join("deploy"), "dist").unwrap_err();
+        let no_build = write(&dir, &dir.join("deploy"), "dist", &[]).unwrap_err();
         assert!(
             no_build.to_string().contains("no `build` command"),
             "{no_build}"
@@ -403,9 +443,9 @@ mod tests {
         };
         ui.save(&dir).unwrap();
         for bad in ["", "../out", "/srv"] {
-            assert!(write(&dir, &dir.join("deploy"), bad).is_err(), "{bad}");
+            assert!(write(&dir, &dir.join("deploy"), bad, &[]).is_err(), "{bad}");
         }
-        let w = write(&dir, &dir.join("deploy"), "build").unwrap();
+        let w = write(&dir, &dir.join("deploy"), "build", &[]).unwrap();
         assert!(w.ui);
         let compose = read(&dir, "compose.yml");
         assert!(
@@ -435,7 +475,49 @@ mod tests {
         // A UI that is skipped is not deployed.
         std::fs::create_dir_all(dir.join(".proton")).unwrap();
         std::fs::write(dir.join(".proton/ui-skipped"), "").unwrap();
-        assert!(!write(&dir, &dir.join("deploy"), "dist").unwrap().ui);
+        assert!(!write(&dir, &dir.join("deploy"), "dist", &[]).unwrap().ui);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn it_deploys_only_what_atom_in_production_starts() {
+        let dir = example("strict");
+        // Optional parts are left out by name, and Atom is told.
+        write(
+            &dir,
+            &dir.join("deploy"),
+            "dist",
+            &["files".into(), "pki".into()],
+        )
+        .unwrap();
+        let compose = read(&dir, "compose.yml");
+        assert!(
+            compose.contains("ATOM_APP_WITHOUT: files,pki\n"),
+            "{compose}"
+        );
+        let typo = write(&dir, &dir.join("deploy"), "dist", &["file".into()]).unwrap_err();
+        assert!(typo.to_string().contains("`file`"), "{typo:#}");
+        // Without what Atom's own APIs check, nothing is written.
+        std::fs::remove_dir_all(dir.join("deploy")).unwrap();
+        // The app's own sharing stays; Atom's own objects go.
+        std::fs::remove_file(dir.join("schema/core.cedar")).unwrap();
+        std::fs::write(
+            dir.join("schema/core.cedarschema"),
+            "action \"manage_access\" appliesTo { principal: [Human], resource: [Business, Booking] };\n",
+        )
+        .unwrap();
+        let refused = write(&dir, &dir.join("deploy"), "dist", &[])
+            .unwrap_err()
+            .to_string();
+        for says in [
+            "would refuse",
+            "Platform:create_tenant",
+            "Marketplace:manage_members",
+            "--without files,pki,endpoints,check",
+        ] {
+            assert!(refused.contains(says), "{says}: {refused}");
+        }
+        assert!(!dir.join("deploy/compose.yml").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -446,13 +528,13 @@ mod tests {
         let text = std::fs::read_to_string(&schema).unwrap();
         // One more model the migrations do not have yet.
         std::fs::write(&schema, format!("{text}\nentity Note in [Marketplace] {{ marketplace: Marketplace, text: String }};\n")).unwrap();
-        let behind = write(&dir, &dir.join("deploy"), "dist").unwrap_err();
+        let behind = write(&dir, &dir.join("deploy"), "dist", &[]).unwrap_err();
         assert!(
             behind.to_string().contains("behind the model"),
             "{behind:#}"
         );
         std::fs::remove_dir_all(dir.join("migrations/postgres")).unwrap();
-        let none = write(&dir, &dir.join("deploy"), "dist").unwrap_err();
+        let none = write(&dir, &dir.join("deploy"), "dist", &[]).unwrap_err();
         assert!(
             none.to_string().contains("no PostgreSQL migrations"),
             "{none:#}"

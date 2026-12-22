@@ -168,19 +168,11 @@ fn lists(setting: Option<&str>) -> Strategy {
 /// then. Reading `entities` `FOR UPDATE` locks nothing.
 pub const LOCK_CALLERS: &str = "SELECT 1 FROM principals WHERE id = ANY($1) ORDER BY id FOR UPDATE";
 
-/// The model of the platform Atom runs: one record, what is done above any
-/// tenant is done to it (`create_tenant`, `rotate_keys`, ...).
-pub const PLATFORM_MODEL: &str = "Platform";
+pub use proton_core::atom;
+pub use proton_core::atom::{DEFAULT_TENANT_MODEL, FILE_MODEL, PLATFORM_MODEL};
 
 /// The platform's one record.
 pub const PLATFORM: uuid::Uuid = uuid::Uuid::nil();
-
-/// The model of Atom's app whose records are files (`atom-files`).
-pub const FILE_MODEL: &str = "File";
-
-/// The model of Atom's tenants in Atom's default app. An app of its own names
-/// its tenant model as it likes (`@tenant`); see [`App::tenant_model`].
-pub const DEFAULT_TENANT_MODEL: &str = "Tenant";
 
 /// The environment variable naming the folder of the Proton app Atom runs.
 pub const APP_DIR: &str = "ATOM_APP_DIR";

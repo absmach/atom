@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import * as React from "react";
-import type { Problem, Project } from "../project";
+import type { Problem, Project, Requirement } from "../project";
 import { ask } from "../server";
 import { useWork } from "../work";
 import { place } from "./cedar";
@@ -153,7 +153,47 @@ export function Source({
             </li>
           ))}
         </ul>
+        <Production missing={project.production ?? []} />
       </section>
+    </div>
+  );
+}
+
+/**
+ * What Atom in production refuses the app for. A run lets it pass, so it is
+ * no problem yet: `proton deploy` refuses it, unless the optional ones are
+ * left out by name.
+ */
+export function Production({ missing }: { missing: Requirement[] }) {
+  if (missing.length === 0) return null;
+  const optional = [
+    ...new Set(missing.flatMap((r) => (r.feature ? [r.feature] : []))),
+  ];
+  return (
+    <div className="border-t px-3 py-2">
+      <p className="text-amber-700 dark:text-amber-400">
+        Atom in production refuses this app until it declares{" "}
+        {missing.length === 1 ? "this" : `these ${missing.length}`}:
+      </p>
+      <ul className="mt-1 grid gap-0.5">
+        {missing.map((r) => (
+          <li key={`${r.model}:${r.action}`}>
+            <code>
+              {r.model}:{r.action}
+            </code>{" "}
+            <span className="text-muted-foreground">
+              {r.guards}
+              {r.feature ? ` (optional: ${r.feature})` : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-1 text-muted-foreground">
+        A run lets them pass.
+        {optional.length > 0
+          ? ` What is optional can be left out on purpose: proton deploy --without ${optional.join(",")}.`
+          : ""}
+      </p>
     </div>
   );
 }

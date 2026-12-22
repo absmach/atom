@@ -1,0 +1,40 @@
+// What Atom's own APIs check in every app: the platform, the tenant, the
+// callers and files. The app's own models are in app.cedarschema.
+
+// One record: what is done above any tenant is done to it.
+entity Platform;
+
+action "create_tenant", "manage_platform", "read_platform", "rotate_keys" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Platform],
+};
+action "check_access", "provision_pki" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Platform, Marketplace],
+};
+action "manage_members", "call_endpoints" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Marketplace],
+};
+action "manage_credentials" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Human, Device, ServiceAccount, Workload, Application, Agent],
+};
+
+// Who shares a record: makes and takes back grants on it, on Atom's objects
+// and on the businesses and bookings the app's grants point at.
+action "manage_access" appliesTo {
+  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
+  resource: [Marketplace, Human, Device, ServiceAccount, Workload, Application, Agent, File, Business, Booking],
+};
+
+// Files: Atom keeps each one's record; the bytes live in the deployment's
+// store. Uploading one is updating its tenant.
+@external
+@table("file_objects")
+entity File in [Marketplace] {
+  tenant?: Marketplace,
+  name?: String,
+  alias?: String,
+  public: Bool,
+};

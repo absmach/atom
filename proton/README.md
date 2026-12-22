@@ -882,8 +882,11 @@ image from the committed files, and `make push-proton-image` publishes it;
 apps. In production Atom starts only when the app declares what Atom needs of it,
 such as who may make a tenant or manage its members, and leaves out the
 optional parts (files, certificate authorities, endpoints, the check API)
-only by name, in `ATOM_APP_WITHOUT`; `proton run` lets them be left out.
-`docker compose logs atom` says what is missing. The UI's build is served as
+only by name; `proton run` lets them be left out. `proton check` and Studio's
+Problems list what the app leaves out, and `proton deploy` writes nothing
+while Atom would refuse it: declare them, as a new app does in
+`schema/core.cedar`, or leave out what is optional on purpose with
+`proton deploy --without files,pki`, which writes `ATOM_APP_WITHOUT`. The UI's build is served as
 files, so a UI with a server of its own (Next.js, SvelteKit with a server,
 htmx) is not deployed this way yet.
 

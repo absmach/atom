@@ -18,7 +18,7 @@ mod store;
 
 /// The action of the app that managing access to a record is: making and
 /// taking back grants on it, and seeing them and who may do what on it.
-pub const MANAGE_ACCESS: &str = "manage_access";
+pub use proton_core::atom::MANAGE_ACCESS;
 
 /// A record, by model and id: `{ "type": "Rack", "id": "…" }`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -67,7 +67,7 @@ impl App {
     /// name, what their records are in, and the tenant. None without
     /// templates.
     pub fn grantable(&self) -> &[String] {
-        values(self, proton_core::schema::GRANT, "resource_type")
+        proton_core::atom::grantable(self.schema())
     }
 }
 

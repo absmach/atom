@@ -151,6 +151,11 @@ enum Cmd {
         /// Where the UI's build puts its files, inside ui/.
         #[arg(long, default_value = "dist")]
         ui_out: String,
+        /// Optional parts of Atom the app leaves out on purpose, which Atom
+        /// in production would otherwise refuse it for: files, pki,
+        /// endpoints, check (ATOM_APP_WITHOUT).
+        #[arg(long, value_delimiter = ',')]
+        without: Vec<String>,
     },
     /// Have a coding agent work on the project without a window, check what it
     /// did, and undo it.
@@ -704,6 +709,31 @@ fn print_run(e: app::Event, verbose: bool) {
 }
 
 /// The drift of one dialect's migrations, one line per finding.
+/// What Atom in production refuses the app for: a run lets it pass, so it
+/// is said and does not fail the check.
+fn print_production(schema: &proton_core::Schema) {
+    let missing = proton_core::atom::for_production(schema);
+    if missing.is_empty() {
+        return;
+    }
+    println!(
+        "\x1b[33m! Atom in production refuses this app until it declares {}:\x1b[0m",
+        missing.len()
+    );
+    for r in &missing {
+        println!("    {r}");
+    }
+    let optional: Vec<&str> = (proton_core::atom::FEATURES.into_iter())
+        .filter(|f| missing.iter().any(|r| r.feature() == Some(f)))
+        .collect();
+    if !optional.is_empty() {
+        println!(
+            "  what is optional can be left out on purpose: proton deploy --without {}",
+            optional.join(",")
+        );
+    }
+}
+
 fn print_drift(r: &drift::Report) {
     let d = match r.dialect {
         Dialect::Sqlite => "sqlite",
@@ -801,6 +831,12 @@ fn run(cli: Cli) -> Result<bool> {
                         "problems": p.diagnostics,
                         "drift": drift,
                         "seeds": wrong_seeds(&dir, &p),
+                        "production": p.schema.as_ref().map(|s| {
+                            proton_core::atom::for_production(s)
+                                .iter()
+                                .map(ToString::to_string)
+                                .collect::<Vec<_>>()
+                        }),
                     }))?
                 );
                 return Ok(p.diagnostics.is_empty() && !drifted);
@@ -813,6 +849,7 @@ fn run(cli: Cli) -> Result<bool> {
             for s in wrong_seeds(&dir, &p) {
                 println!("\x1b[33m! {s}\x1b[0m");
             }
+            print_production(schema);
             Ok(!drifted)
         }
         Cmd::Db {
@@ -871,9 +908,14 @@ fn run(cli: Cli) -> Result<bool> {
             }
             Ok(report.ok())
         }
-        Cmd::Deploy { dir, out, ui_out } => {
+        Cmd::Deploy {
+            dir,
+            out,
+            ui_out,
+            without,
+        } => {
             let out = out.unwrap_or_else(|| dir.join("deploy"));
-            let w = proton_engine::deploy::write(&dir, &out, &ui_out)?;
+            let w = proton_engine::deploy::write(&dir, &out, &ui_out, &without)?;
             for f in &w.wrote {
                 println!("wrote {}", w.dir.join(f).display());
             }

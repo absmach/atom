@@ -12,6 +12,15 @@ export type Problem = {
   help: string | null;
 };
 
+/** Something Atom in production refuses the app for, which a run lets pass. */
+export type Requirement = {
+  model: string;
+  action: string;
+  guards: string;
+  /** The optional feature it is part of, which a deploy may leave out. */
+  feature: string | null;
+};
+
 /** A file the project is written in. */
 export type Input = { name: string; label: string; text: string };
 
@@ -25,6 +34,7 @@ export type Project = {
   database: "sqlite" | "postgres";
   runtime: string | null;
   diagnostics: Problem[] | null;
+  production: Requirement[] | null;
   schema: {
     models: Models;
     roles: string[];

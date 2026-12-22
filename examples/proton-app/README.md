@@ -53,12 +53,16 @@ the project extends, and a `Membership` its test fixtures name. The `@tenant`
 model is Atom's own `tenants`, and the roles it declares are the ones Atom
 keeps on a membership.
 
-This example focuses on marketplace policies and omits some Atom
-administrative actions. Run it locally in warning mode. Those operations
-remain denied and the app contract reports degraded status.
+`schema/core.cedarschema` and `schema/core.cedar` declare what Atom's own APIs
+check in every app, as a new Proton app starts with: the platform, the
+marketplace as the tenant, the callers' credentials and files. Platform
+administrators (`atom-admin`) run the platform, the marketplace's admins run
+it, and each caller manages its own credentials. So Atom starts the app in
+production as it is, with no `ATOM_APP_STRICT=false`; `proton check` says what
+an app leaves out, and `proton deploy` refuses it.
 
 ```bash
-ATOM_APP_STRICT=false ATOM_APP_DIR=examples/proton-app cargo run
+ATOM_APP_DIR=examples/proton-app cargo run
 ```
 
 Atom installs the app's tables at startup and serves its models at

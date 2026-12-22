@@ -160,6 +160,21 @@ async fn project(State(app): Shared) -> Answer {
             "runtime": p.map(|p| p.runtime),
             "skips_ui": open.skips_ui(),
             "diagnostics": p.map(|p| &p.diagnostics),
+            // What Atom in production refuses the app for, which a run lets
+            // pass: each with the optional feature it is part of, if any.
+            "production": p.and_then(|p| p.schema.as_ref()).map(|s| {
+                proton_core::atom::for_production(s)
+                    .into_iter()
+                    .map(|r| {
+                        json!({
+                            "model": r.model,
+                            "action": r.action,
+                            "guards": r.guards,
+                            "feature": r.feature(),
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            }),
             "schema": open.schema(),
             "inputs": open.inputs(),
         }))
