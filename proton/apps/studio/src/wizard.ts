@@ -3,7 +3,7 @@ import { ask } from "./server";
 
 /** How far a new app is: see `studio/wizard.rs`. */
 export type Stage = "about" | "questions" | "plan" | "building" | "done";
-type Asked = {
+export type Asked = {
   question: string;
   options: string[];
   picked: string[];

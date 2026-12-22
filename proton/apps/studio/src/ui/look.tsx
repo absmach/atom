@@ -40,7 +40,7 @@ export function Look({ ui }: { ui: Ui }) {
       </Part>
       <Part title="Accent colour">
         <div className="flex flex-wrap items-center gap-2">
-          {offers.colors.map((color) => (
+          {offers.palettes.map((p) => p.colors.primary).map((color) => (
             <button
               key={color}
               type="button"

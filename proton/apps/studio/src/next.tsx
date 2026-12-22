@@ -80,7 +80,7 @@ export function NextLine({ project }: { project: Project }) {
   }
   const { step } = data;
   const view = step.go?.[1].access ?? step.go?.[1].ui;
-  const first = view === "who" || view === "screens";
+  const first = view === "who" || view === "look";
   const to = step.go
     ? `${PATHS[step.go[1].tab]}${view && !first ? `?view=${view}` : ""}`
     : null;

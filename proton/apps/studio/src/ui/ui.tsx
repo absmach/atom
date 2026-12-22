@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { ask } from "../server";
 import { useView, Views } from "../views";
+import type { Asked } from "../wizard";
 import { useWork } from "../work";
-import { Build } from "./build";
 import { Canvas } from "./canvas";
+import { Check } from "./check";
 import { Look } from "./look";
 import { Screens } from "./screens";
 
@@ -46,6 +47,25 @@ export type Visit = {
   picture: string | null;
 };
 
+export type Palette = {
+  label: string;
+  colors: { primary: string; accent: string; background: string; text: string };
+};
+
+/** What a person chooses of the look. */
+export type Settings = {
+  technology: string;
+  style: string;
+  color: string;
+  accent: string;
+  background: string;
+  text: string;
+  font: string;
+  layout: string;
+  device: string;
+  notes: string;
+};
+
 export type Ui = {
   error: string | null;
   plan: Screen[] | null;
@@ -53,21 +73,25 @@ export type Ui = {
   people: string[];
   found: Found[];
   choices: Record<string, Choices>;
-  settings: {
-    technology: string;
-    style: string;
-    color: string;
-    device: string;
-    notes: string;
-    dev: string;
-  };
+  settings: Settings & { dev: string };
   settings_error: string | null;
   offers: {
     styles: [string, string][];
     technologies: [string, string][];
-    colors: string[];
     devices: string[];
+    palettes: Palette[];
+    fonts: { label: string; heading: string; body: string; stack: string }[];
+    layouts: [string, string][];
   };
+  /** What an agent suggests for this app, and whether it makes the UI. */
+  ideas: {
+    questions: Asked[];
+    palettes: Palette[];
+    asked: boolean;
+    making: boolean;
+  };
+  /** The roles that may not see their own tenant. */
+  blind: string[];
   report: Visit[];
   sign_in: string;
   checking: string | null;
@@ -94,9 +118,9 @@ export const problems = (ui: Ui) =>
   ui.found.filter((f) => f.level === "problem");
 
 const VIEWS = {
-  screens: { label: "Screens", View: Screens },
   look: { label: "Look", View: Look },
-  build: { label: "Build", View: Build },
+  screens: { label: "Screens", View: Screens },
+  check: { label: "Check", View: Check },
   canvas: { label: "Canvas", View: Canvas },
 };
 

@@ -13,10 +13,9 @@ import { ask, send } from "../server";
 import { useWork } from "../work";
 import { problems, type Ui, type Visit } from "./ui";
 
-/** Have an agent write the UI, and a browser check it. */
-export function Build({ ui }: { ui: Ui }) {
+/** What a browser found of the UI, opened as people of each role. */
+export function Check({ ui }: { ui: Ui }) {
   const built = !!ui.settings.dev.trim();
-  const made = ui.settings.technology || ui.offers.technologies[0][0];
   const good = !!ui.plan && !ui.error && problems(ui).length === 0;
   const wrong = ui.report.some((v) => v.problems.length > 0);
   const [seen, setSeen] = React.useState<Visit | null>(null);
@@ -25,13 +24,6 @@ export function Build({ ui }: { ui: Ui }) {
     ({ problems }) =>
       problems === 0 ? "Every screen is fine" : "The browser found problems",
   );
-  const says = !ui.plan
-    ? "Plan the screens first."
-    : !good
-      ? "The rules do not allow the screens as planned: see Screens."
-      : built
-        ? `Built with ${made}. After a change of the models, the screens or the look, have the agent bring the UI up to date.`
-        : `The agent gets ${ui.plan.length} screens, the look, ${made}, the app's API with its own models, and how its work is checked. It writes the code in ui/.`;
   const screens = [
     { id: ui.sign_in, title: "Sign in" },
     ...(ui.plan ?? []).map(({ id, title }) => ({ id, title })),
@@ -40,18 +32,17 @@ export function Build({ ui }: { ui: Ui }) {
     <div className="mx-auto grid max-w-3xl gap-5 p-6">
       <header>
         <h1 className="text-xl font-semibold tracking-tight">
-          Build the app's UI
+          Check the UI in a browser
         </h1>
-        <p className="text-sm text-muted-foreground">{says}</p>
+        <p className="text-sm text-muted-foreground">
+          {!built
+            ? "There is no UI yet: choose its look first."
+            : good
+              ? "Each screen is opened as a person of each role: whether it shows what the rules allow, and offers nothing they refuse."
+              : "The rules do not allow the screens as planned: see Screens."}
+        </p>
       </header>
       <div className="flex flex-wrap items-center gap-2">
-        <AskAgent
-          task={{ task: "build_ui" }}
-          variant={built ? "outline" : "default"}
-          disabled={!good}
-        >
-          {built ? "Update it" : "Build it"}
-        </AskAgent>
         {built ? (
           <Button
             size="sm"
@@ -59,7 +50,7 @@ export function Build({ ui }: { ui: Ui }) {
             title="Open each screen as a person of each role"
             onClick={() => check.mutate()}
           >
-            <ScanEye /> Check it in a browser
+            <ScanEye /> Check every screen
           </Button>
         ) : null}
         {wrong && !ui.checking ? (

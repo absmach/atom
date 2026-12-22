@@ -14,6 +14,7 @@ import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
 import { Input } from "@atom/ui/input";
 import * as React from "react";
+import { SeeTenant } from "./see-tenant";
 import { type Found, problems, type Screen, type Ui, useScreens } from "./ui";
 
 const KINDS = { list: "List", detail: "Page", create: "New", edit: "Edit" };
@@ -156,7 +157,10 @@ function Top({ ui, plan }: { ui: Ui; plan: Screen[] }) {
   const change = useScreens();
   const wrong = problems(ui);
   const fixes = wrong.filter((f) => f.fix).length;
-  const general = ui.found.filter((f) => !f.screen);
+  // The missing rule has a place of its own, with a button.
+  const general = ui.found.filter(
+    (f) => !f.screen && !(ui.blind.length && f.level === "problem"),
+  );
   return (
     <div className="grid gap-2 border-b p-3 text-sm">
       <div className="flex flex-wrap items-center gap-2">
@@ -223,6 +227,7 @@ function Top({ ui, plan }: { ui: Ui; plan: Screen[] }) {
           </AlertDialog>
         ) : null}
       </div>
+      <SeeTenant ui={ui} />
       {general.map((f) => (
         <p key={f.message} className={tint(f)}>
           {f.message}

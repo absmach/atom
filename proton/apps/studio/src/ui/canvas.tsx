@@ -226,7 +226,9 @@ export function Canvas({ ui }: { ui: Ui }) {
   }, [leave]);
 
   if (!ui.settings.dev.trim())
-    return <Say>Build the UI first: the canvas shows it running.</Say>;
+    return (
+      <Say>Make the UI first, under Look: the canvas shows it running.</Say>
+    );
   const failed = said(run.data?.heard.state ?? null, "failed");
   const missing = said(run.data?.heard.web ?? null, "missing");
   const denied = !!data?.screens.length && data.screens.every((s) => !s.src);
