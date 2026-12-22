@@ -637,7 +637,23 @@ budget of `e2e/bench-budget.json`: the server's memory, threads and idle CPU
 at rest and after use, how long Studio takes to open and to change tabs,
 cold and warm, and Atom's start, footprint and answers once the app runs
 (`ATOM_BIN` names the Atom; without one the run is not measured).
-`BENCH_OUT=file.json` keeps the numbers. The measures are
+`BENCH_OUT=file.json` keeps the numbers.
+
+Studio's own window is driven through WebDriver, on Linux, where
+`tauri-driver` (`cargo install tauri-driver --locked`) and WebKitWebDriver
+(Debian and Ubuntu's `webkit2gtk-driver`) are on PATH; Arch's WebKitGTK has
+no WebKitWebDriver. It opens on a copy of the project, shows each tab, pops a
+stand-in agent's terminal out and back, and checks that closing the window
+leaves nothing running; `--bench` also keeps what the window costs, its web
+views included, how long it works after opening, tab changes and the frames
+of the model diagram zoomed, within the budget's `desktop` part:
+
+```sh
+(cd proton && cargo build -p proton-desktop)
+xvfb-run -a node proton/apps/studio/e2e/desktop.mjs "$PWD/proton/target/debug/proton-studio" "$PWD/examples/proton-app" --bench desktop.json
+```
+
+The measures are
 tests of their own, run by name with `--ignored --nocapture`: `bench_` in the
 gateway (answers through the canvas's gateway), the harness (a round of an
 agent's turn) and the explorer in `atom-app` (a page of rows as someone

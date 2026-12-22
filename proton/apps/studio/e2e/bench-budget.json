@@ -1,15 +1,57 @@
 {
   "studio": {
-    "rest": { "mb": 60, "threads": 8, "idleCpuMs": 50 },
-    "openDesign": { "coldMs": 1500, "warmMs": 800, "heapMb": 12 },
-    "openData": { "coldMs": 1500, "warmMs": 800, "heapMb": 12 },
-    "tabSwitchMs": { "median": 250, "worst": 800 },
-    "used": { "mb": 150, "threads": 40, "idleCpuMs": 50 }
+    "rest": {
+      "mb": 60,
+      "threads": 8,
+      "idleCpuMs": 50
+    },
+    "openDesign": {
+      "coldMs": 1500,
+      "warmMs": 800,
+      "heapMb": 12
+    },
+    "openData": {
+      "coldMs": 1500,
+      "warmMs": 800,
+      "heapMb": 12
+    },
+    "tabSwitchMs": {
+      "median": 250,
+      "worst": 800
+    },
+    "used": {
+      "mb": 150,
+      "threads": 40,
+      "idleCpuMs": 50
+    }
   },
   "atom": {
     "startMs": 20000,
-    "rest": { "mb": 150, "threads": 12, "idleCpuMs": 100 },
+    "rest": {
+      "mb": 150,
+      "threads": 12,
+      "idleCpuMs": 100
+    },
     "healthMs": 20,
     "consoleSignInPageMs": 1500
+  },
+  "desktop": {
+    "openMs": 15000,
+    "busyAfterOpenMs": 25000,
+    "rest": {
+      "mb": 1300,
+      "threads": 200,
+      "idleCpuMs": 200
+    },
+    "used": {
+      "mb": 1500,
+      "threads": 200,
+      "idleCpuMs": 300
+    },
+    "tabSwitchMs": {
+      "median": 400,
+      "worst": 1500
+    },
+    "diagramP95Ms": 34
   }
 }

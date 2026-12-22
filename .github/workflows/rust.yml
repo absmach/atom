@@ -322,6 +322,28 @@ jobs:
           path: ${{ runner.temp }}/studio-bench.json
           if-no-files-found: ignore
 
+      # Studio's own window, driven through tauri-driver and WebKitWebDriver
+      # on a virtual screen: it opens on the project, each tab shows itself, a
+      # terminal pops out and back, closing it leaves nothing running; and
+      # what the window costs, within the "desktop" budget.
+      - name: Studio's window
+        working-directory: .
+        run: |
+          sudo apt-get install -y webkit2gtk-driver xvfb
+          cargo install tauri-driver --locked --version 2.2.0
+          (cd proton && cargo build --locked -p proton-desktop)
+          xvfb-run -a node proton/apps/studio/e2e/desktop.mjs \
+            "$PWD/proton/target/debug/proton-studio" "$PWD/examples/proton-app" \
+            --bench "$RUNNER_TEMP/desktop-bench.json"
+
+      - name: Keep the window's numbers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-bench
+          path: ${{ runner.temp }}/desktop-bench.json
+          if-no-files-found: ignore
+
   # Proton builds and passes its tests on macOS too; the release builds the
   # app there. Z3 is Homebrew's, found through pkg-config.
   proton-macos:
