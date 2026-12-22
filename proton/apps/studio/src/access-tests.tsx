@@ -71,6 +71,7 @@ type ListCheck = {
  * about. */
 export function Tests() {
   const { data, error } = useRules<Suite>("tests");
+  const [only, setOnly] = React.useState(false);
   if (error) return <Failure error={error} />;
   if (!data) return null;
   if (data.missing !== undefined)
@@ -81,7 +82,9 @@ export function Tests() {
   // Those that fail come first.
   const cases = run.results
     .map((r, i) => ({ ...r, ok: ok[i] }))
-    .toSorted((a, b) => Number(a.ok) - Number(b.ok));
+    .toSorted((a, b) => Number(a.ok) - Number(b.ok))
+    .filter((c) => !only || !c.ok);
+  const passing = ok.filter(Boolean).length;
   return (
     <div className="grid gap-6">
       <section className="grid gap-2">
@@ -90,6 +93,17 @@ export function Tests() {
           <Badge variant={failing ? "destructive" : "secondary"}>
             {failing ? `${failing} fail` : `${ok.length} pass`}
           </Badge>
+          {failing && passing ? (
+            <Button
+              size="xs"
+              variant={only ? "secondary" : "ghost"}
+              aria-pressed={only}
+              className="ml-auto font-normal"
+              onClick={() => setOnly(!only)}
+            >
+              {only ? `Show all ${ok.length}` : `Only the ${failing} that fail`}
+            </Button>
+          ) : null}
         </h2>
         {run.sql_error ? (
           <p className="text-sm text-destructive">
