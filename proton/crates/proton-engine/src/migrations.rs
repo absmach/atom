@@ -110,6 +110,19 @@ impl Migrations {
         self.view_change.as_ref().map(|v| v.as_deref())
     }
 
+    /// The first change a migration leaves for a person to make, its
+    /// `-- review:` marker still there, which Atom refuses to start with:
+    /// why, naming the file.
+    pub fn left_to_review(&self) -> Option<String> {
+        self.files.iter().find_map(|f| {
+            let note = proton_core::migrate::unhandled(&f.text).first().copied()?;
+            Some(format!(
+                "{}/{} has a change left for you to make: {note}",
+                self.dir, f.name
+            ))
+        })
+    }
+
     /// Nothing waits for a migration.
     pub fn up_to_date(&self) -> bool {
         self.pending.is_empty() && self.view_change.is_none()

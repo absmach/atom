@@ -196,13 +196,12 @@ fn check(dir: &Path) -> Result<(Dialect, String)> {
     );
     let (d, folder) = (p.database, db::dialect_dir(p.database));
     draft::follow(dir, schema, d)?;
-    for (name, text) in database::migrations(dir, d) {
-        if let Some(note) = proton_core::migrate::unhandled(&text).first() {
-            bail!("migrations/{folder}/{name} has a change left for you to make: {note}");
-        }
+    let m = migrations::load(dir, schema, d)?;
+    if let Some(why) = m.left_to_review() {
+        bail!("{why}");
     }
     ensure!(
-        migrations::load(dir, schema, d)?.up_to_date(),
+        m.up_to_date(),
         "the model changed: write a migration for it (`proton migrate --dialect {folder}`)"
     );
     let mut runs = serde_json::to_string(schema)?;

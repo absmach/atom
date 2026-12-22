@@ -48,6 +48,9 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
             "there are no PostgreSQL migrations: `proton migrate --dialect postgres` writes them"
         );
     }
+    if let Some(why) = m.left_to_review() {
+        bail!("{why}: Atom would not start with it");
+    }
     if !m.up_to_date() {
         bail!("the PostgreSQL migrations are behind the model: `proton migrate --dialect postgres` writes what is missing");
     }
@@ -476,6 +479,25 @@ mod tests {
         std::fs::create_dir_all(dir.join(".proton")).unwrap();
         std::fs::write(dir.join(".proton/ui-skipped"), "").unwrap();
         assert!(!write(&dir, &dir.join("deploy"), "dist", &[]).unwrap().ui);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_left_to_review_is_not_deployed() {
+        let dir = example("review");
+        std::fs::write(
+            dir.join("migrations/postgres/0099_left.sql"),
+            "-- review: drop the old column once its data is moved\n-- ALTER TABLE x DROP COLUMN y;\n",
+        )
+        .unwrap();
+        let refused = write(&dir, &dir.join("deploy"), "dist", &[]).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("0099_left.sql has a change left"),
+            "{refused:#}"
+        );
+        assert!(!dir.join("deploy").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
