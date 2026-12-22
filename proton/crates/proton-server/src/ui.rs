@@ -366,6 +366,7 @@ pub async fn canvas(State(app): Shared, Query(of): Query<Board>) -> Answer {
         Ok(json!({
             "token": token,
             "size": size,
+            "tailwind": proton_engine::ui::tailwind(&app.dir),
             "person": board.person.map(|p| p.1),
             "screens": screens,
         }))
@@ -448,11 +449,17 @@ pub async fn remove_note(State(app): Shared, Path(id): Path<u64>) -> Answer {
     .await
 }
 
+/// The file a change went to, and how many can be undone and done again.
+fn written(dir: &std::path::Path, file: String) -> Value {
+    let (undoable, redoable) = edit::steps(dir);
+    json!({ "file": file, "undoable": undoable, "redoable": redoable })
+}
+
 /// Write a change made on the canvas into the UI's source.
 pub async fn edit(State(app): Shared, Json(change): Json<edit::Change>) -> Answer {
     work(app, move |app| {
         let file = edit::write(&app.dir, &change)?;
-        Ok(json!({ "file": file, "undoable": edit::undoable(&app.dir) }))
+        Ok(written(&app.dir, file))
     })
     .await
 }
@@ -460,7 +467,15 @@ pub async fn edit(State(app): Shared, Json(change): Json<edit::Change>) -> Answe
 pub async fn undo_edit(State(app): Shared) -> Answer {
     work(app, |app| {
         let file = edit::undo(&app.dir)?;
-        Ok(json!({ "file": file, "undoable": edit::undoable(&app.dir) }))
+        Ok(written(&app.dir, file))
+    })
+    .await
+}
+
+pub async fn redo_edit(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let file = edit::redo(&app.dir)?;
+        Ok(written(&app.dir, file))
     })
     .await
 }

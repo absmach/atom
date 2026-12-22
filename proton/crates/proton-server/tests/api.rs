@@ -184,6 +184,13 @@ async fn only_the_projects_own_files_are_read_and_written() {
     std::fs::write(s.dir.join("ui/src/a.tsx"), "<p>Mine</p>\n").unwrap();
     let (status, answer) = s.ask("POST /api/ui/edit/undo", Value::Null).await;
     assert_eq!(status, 409, "{answer}");
+    // Undone while the file says what was written, and done again.
+    std::fs::write(s.dir.join("ui/src/a.tsx"), "<p>Two</p>\n").unwrap();
+    let steps = |v: &Value| (v["undoable"].clone(), v["redoable"].clone());
+    let undone = s.good("POST /api/ui/edit/undo", Value::Null).await;
+    assert_eq!(steps(&undone), (json!(0), json!(1)));
+    let again = s.good("POST /api/ui/edit/redo", Value::Null).await;
+    assert_eq!(steps(&again), (json!(1), json!(0)));
     // How Studio was left is kept with the project, small and an object.
     assert_eq!(s.good("GET /api/studio/view", Value::Null).await, json!({}));
     let left = json!({ "path": "/ui?view=canvas", "role": "admin" });

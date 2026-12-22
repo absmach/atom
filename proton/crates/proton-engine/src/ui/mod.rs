@@ -30,6 +30,16 @@ pub const GUIDE: &str = "ui/AGENTS.md";
 /// What the person said the app is for, as Studio kept it.
 pub const ASKED: &str = ".proton/new-app.md";
 
+/// Whether the UI is styled with Tailwind, by what it is made of: a class
+/// written into it then has a style.
+pub fn tailwind(dir: &Path) -> bool {
+    let text = fs::read(dir.join("ui/package.json")).unwrap_or_default();
+    let made: serde_json::Value = serde_json::from_slice(&text).unwrap_or_default();
+    ["dependencies", "devDependencies"]
+        .iter()
+        .any(|of| made[of].get("tailwindcss").is_some())
+}
+
 pub fn screens(dir: &Path) -> Result<Screens> {
     let file = dir.join(screens::FILE);
     let text = fs::read_to_string(&file).with_context(|| {

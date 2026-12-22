@@ -1,5 +1,5 @@
 //! Changes made on the canvas, written where the element is: its text and
-//! its classes. The page works them out, with `packages/canvas/src/source.js`
+//! its classes. The page works them out, with `packages/canvas/src/jsx/edit.js`
 //! and a parser of the source, from the file as it read it; here they are
 //! written only while the file is still that, and each can be undone while
 //! the file is as it left it.
@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 const DONE: &str = ".proton/canvas/edits.json";
+/// What was undone, to do again: until another change is made.
+const UNDONE: &str = ".proton/canvas/undone.json";
 /// How many are kept to undo.
 const KEPT: usize = 50;
 
@@ -53,7 +55,7 @@ pub fn source(dir: &Path, at: &str) -> Result<(String, String)> {
 /// it went to.
 pub fn write(dir: &Path, c: &Change) -> Result<String> {
     let (name, path) = file(dir, &c.at)?;
-    kept::update(&dir.join(DONE), |done: &mut Vec<Done>| {
+    lists(dir, |done, undone| {
         let now = std::fs::read_to_string(&path).with_context(|| format!("reading {name}"))?;
         if now != c.before {
             return Err(Stale(format!("{name} changed since the page read it: try again")).into());
@@ -69,32 +71,63 @@ pub fn write(dir: &Path, c: &Change) -> Result<String> {
         });
         let skip = done.len().saturating_sub(KEPT);
         done.drain(..skip);
+        // What was undone does not follow from this one.
+        undone.clear();
         Ok(name.clone())
     })
 }
 
 /// Undo the last change: the file it went to.
 pub fn undo(dir: &Path) -> Result<String> {
-    kept::update(&dir.join(DONE), |done: &mut Vec<Done>| {
-        let last = done.last().context("there is nothing to undo")?;
-        let path = dir.join(&last.file);
-        let now = std::fs::read_to_string(&path).context("the file is gone")?;
-        if now != last.after {
-            let why = format!(
-                "{} changed since: undo it there, or with the agent's own undo",
-                last.file
-            );
-            return Err(Stale(why).into());
-        }
-        kept::replace(&path, last.before.as_bytes())?;
+    lists(dir, |done, undone| {
         let last = done.pop().context("there is nothing to undo")?;
-        Ok(last.file)
+        put(dir, &last, &last.after, &last.before)?;
+        let file = last.file.clone();
+        undone.push(last);
+        Ok(file)
     })
 }
 
-/// How many can be undone.
-pub fn undoable(dir: &Path) -> usize {
-    kept::load::<Vec<Done>>(&dir.join(DONE)).map_or(0, |d| d.len())
+/// Do again what was last undone: the file it went to.
+pub fn redo(dir: &Path) -> Result<String> {
+    lists(dir, |done, undone| {
+        let last = undone.pop().context("there is nothing to do again")?;
+        put(dir, &last, &last.before, &last.after)?;
+        let file = last.file.clone();
+        done.push(last);
+        Ok(file)
+    })
+}
+
+/// Change what was done and undone, held in this order by all who do. Neither
+/// is written when `change` fails.
+fn lists<R>(
+    dir: &Path,
+    change: impl FnOnce(&mut Vec<Done>, &mut Vec<Done>) -> Result<R>,
+) -> Result<R> {
+    kept::update(&dir.join(DONE), |done| {
+        kept::update(&dir.join(UNDONE), |undone| change(done, undone))
+    })
+}
+
+/// Have the file of a change say `to`, while it says `from`.
+fn put(dir: &Path, c: &Done, from: &str, to: &str) -> Result<()> {
+    let path = dir.join(&c.file);
+    let now = std::fs::read_to_string(&path).context("the file is gone")?;
+    if now != from {
+        let why = format!(
+            "{} changed since: change it there, or with the agent's own undo",
+            c.file
+        );
+        return Err(Stale(why).into());
+    }
+    kept::replace(&path, to.as_bytes())
+}
+
+/// How many can be undone, and done again.
+pub fn steps(dir: &Path) -> (usize, usize) {
+    let of = |list| kept::load::<Vec<Done>>(&dir.join(list)).map_or(0, |d| d.len());
+    (of(DONE), of(UNDONE))
 }
 
 #[cfg(test)]
@@ -131,19 +164,35 @@ mod tests {
             "read before a change"
         );
         assert_eq!(fs::read_to_string(dir.join("ui/src/a.tsx")).unwrap(), "one");
-        assert_eq!(undoable(&dir), 0);
+        assert_eq!(steps(&dir), (0, 0));
         assert_eq!(write(&dir, &change("one", "two")).unwrap(), "ui/src/a.tsx");
         write(&dir, &change("two", "three")).unwrap();
-        assert_eq!(undoable(&dir), 2);
+        assert_eq!(steps(&dir), (2, 0));
 
         fs::write(dir.join("ui/src/a.tsx"), "mine").unwrap();
         assert!(stale(undo(&dir)), "it would lose mine");
-        assert_eq!(undoable(&dir), 2);
+        assert_eq!(steps(&dir), (2, 0));
         fs::write(dir.join("ui/src/a.tsx"), "three").unwrap();
         undo(&dir).unwrap();
         undo(&dir).unwrap();
         assert_eq!(fs::read_to_string(dir.join("ui/src/a.tsx")).unwrap(), "one");
         assert!(undo(&dir).is_err(), "nothing is left to undo");
+
+        // What was undone is done again, in order, until something else is.
+        let says = || fs::read_to_string(dir.join("ui/src/a.tsx")).unwrap();
+        redo(&dir).unwrap();
+        assert_eq!((says().as_str(), steps(&dir)), ("two", (1, 1)));
+        fs::write(dir.join("ui/src/a.tsx"), "mine").unwrap();
+        assert!(stale(redo(&dir)), "it would lose mine");
+        fs::write(dir.join("ui/src/a.tsx"), "two").unwrap();
+        redo(&dir).unwrap();
+        assert_eq!((says().as_str(), steps(&dir)), ("three", (2, 0)));
+        undo(&dir).unwrap();
+        write(&dir, &change("two", "four")).unwrap();
+        assert_eq!(steps(&dir), (2, 0));
+        assert!(redo(&dir).is_err(), "it followed from what is gone");
+        undo(&dir).unwrap();
+        undo(&dir).unwrap();
 
         for elsewhere in [
             "../outside.tsx:1:0",
