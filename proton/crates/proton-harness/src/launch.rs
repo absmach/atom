@@ -191,7 +191,17 @@ fn args(kind: &str, begin: Begin, exe: &str, dir: &str, plugin: Option<&Path>) -
     }
     let within = |p: &Path, name: &str| p.join(name).display().to_string();
     args.extend(match (kind, plugin) {
-        ("claude", Some(plugin)) => vec!["--plugin-dir".into(), plugin.display().to_string()],
+        // A skill names files beside it, which are outside the project: they
+        // are read without asking only where the folder is added.
+        ("claude", Some(plugin)) => {
+            let plugin = plugin.display().to_string();
+            vec![
+                "--plugin-dir".into(),
+                plugin.clone(),
+                "--add-dir".into(),
+                plugin,
+            ]
+        }
         ("claude", None) => {
             let config =
                 json!({ "mcpServers": { "proton": { "command": exe, "args": ["mcp", dir] } } });
@@ -270,11 +280,11 @@ mod tests {
         let claude = |b| args("claude", b, "/bin/ps", "/app", plugin);
         assert_eq!(
             claude(Begin::Continue),
-            ["--continue", "--plugin-dir", "/p"]
+            ["--continue", "--plugin-dir", "/p", "--add-dir", "/p"]
         );
         assert_eq!(
             claude(Begin::New(Some("hi"))),
-            ["--plugin-dir", "/p", "--", "hi"]
+            ["--plugin-dir", "/p", "--add-dir", "/p", "--", "hi"]
         );
         let codex = args("codex", Begin::Continue, "/bin/ps", "/app", None);
         assert_eq!(&codex[..3], ["resume", "--last", "-c"]);
