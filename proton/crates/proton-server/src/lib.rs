@@ -11,6 +11,7 @@ mod design;
 mod files;
 mod guard;
 mod kept;
+mod new_app;
 mod pages;
 mod terminal;
 mod ui;

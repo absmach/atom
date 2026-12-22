@@ -1,98 +1,60 @@
-//! What a new app needs to know before an agent writes it: the questions, and
-//! the file in the project that keeps the answers.
+//! What a new app is to be: the plan that a person agreed to in Studio, and
+//! the file in the project that keeps it for the agent that builds it.
 
+use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// Where the answers are kept, relative to the project.
+/// Where the plan is kept, relative to the project.
 pub const ANSWERS: &str = ".proton/new-app.md";
 const SKIPPED: &str = "(not answered)";
 
-/// One question with a text answer.
+/// One part of the plan, in words.
 pub struct Question {
-    /// The step it is asked in; step 0 picks the agent.
-    pub step: usize,
     /// Its name in the drafted plan.
     pub key: &'static str,
     /// Its heading in the file. The proton-new-app skill names these.
     heading: &'static str,
-    pub ask: &'static str,
-    pub example: &'static str,
-    pub required: bool,
-    pub height: f32,
+    pub label: &'static str,
+    /// What belongs there.
+    pub hint: &'static str,
 }
-
-pub const STEPS: [&str; 6] = [
-    "Agent",
-    "Your app",
-    "What it keeps",
-    "Access and relations",
-    "What must never happen",
-    "Parts and lists",
-];
 
 pub const QUESTIONS: [Question; 6] = [
     Question {
-        step: 1,
         key: "app",
         heading: "## The app",
-        ask: "Describe your app: what it does, and who uses it.",
-        example: "A web shop platform. Merchants run their own shops.\n\
-                  Customers order from them. Support staff help with problems.",
-        required: true,
-        height: 200.,
+        label: "The app",
+        hint: "What it does, and who uses it.",
     },
     Question {
-        step: 2,
         key: "records",
         heading: "## What it keeps",
-        ask: "Name the kinds of records it keeps, with their fields if you know them. \
-              Paste JSON if you have it; use made-up values, not real data or secrets.",
-        example: "Order: customer, status (new, paid, shipped), total, lines\n\n\
-                  or\n\n\
-                  { \"order\": { \"customer_id\": 7, \"status\": \"paid\", \"total\": 4990 } }",
-        required: true,
-        height: 300.,
+        label: "What it keeps",
+        hint: "Each kind of record, with its fields.",
     },
     Question {
-        step: 3,
         key: "access",
         heading: "## Access and relations",
-        ask: "Who may do what, and how do the records relate?",
-        example: "An order belongs to a customer and has many lines.\n\
-                  Customers see and cancel their own orders.\n\
-                  Shop managers read and change every order of their shop.",
-        required: true,
-        height: 220.,
+        label: "Who may do what",
+        hint: "Each role and what it may do, and how the records relate.",
     },
     Question {
-        step: 3,
         key: "spaces",
         heading: "## Separate spaces",
-        ask: "Who gets a space of their own, closed to the others? (optional)",
-        example: "Each shop. Anyone may sign up and open one.",
-        required: false,
-        height: 70.,
+        label: "Separate spaces",
+        hint: "Who gets a space of their own, closed to the others.",
     },
     Question {
-        step: 4,
         key: "never",
         heading: "## Must never happen",
-        ask: "One sentence per line. Each is proved and tested.",
-        example: "A customer never sees another customer's order.\n\
-                  Support reads orders but never changes one.\n\
-                  Nobody gives themselves a role.",
-        required: false,
-        height: 220.,
+        label: "What must never happen",
+        hint: "One sentence per line. Each is proved and tested.",
     },
     Question {
-        step: 5,
         key: "lists",
         heading: "## Main lists",
-        ask: "Which lists do people open most, in what order, and how long do they get? \
-              The indexes follow from this.",
-        example: "Open orders of a shop, newest first, up to a million.",
-        required: false,
-        height: 110.,
+        label: "Main lists",
+        hint: "The lists people open most, in what order. The indexes follow from this.",
     },
 ];
 
@@ -113,27 +75,19 @@ pub const PARTS: [(&str, &str); 6] = [
     ),
 ];
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Answers {
     pub text: [String; QUESTIONS.len()],
     pub parts: [bool; PARTS.len()],
 }
 
 impl Answers {
-    /// Whether every required question of `step` has an answer.
-    pub fn complete(&self, step: usize) -> bool {
-        QUESTIONS
-            .iter()
-            .zip(&self.text)
-            .all(|(q, a)| q.step != step || !q.required || !a.trim().is_empty())
-    }
-
     fn to_markdown(&self) -> String {
         let or_skipped = |s: &str| match s.trim() {
             "" => SKIPPED.to_string(),
             s => s.to_string(),
         };
-        let mut out = String::from("# New app: the answers\n");
+        let mut out = String::from("# New app: the plan\n");
         for (q, a) in QUESTIONS.iter().zip(&self.text) {
             out.push_str(&format!("\n{}\n\n{}\n", q.heading, or_skipped(a)));
         }
@@ -222,19 +176,6 @@ mod tests {
         let back = Answers::load(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(back, filled());
-    }
-
-    #[test]
-    fn only_required_questions_hold_a_step() {
-        let mut a = Answers::default();
-        assert_eq!(
-            [1, 2, 3, 4, 5].map(|s| a.complete(s)),
-            [false, false, false, true, true]
-        );
-        a.text[2] = " \n".into();
-        assert!(!a.complete(3));
-        a.text[2] = "Everyone reads.".into();
-        assert!(a.complete(3));
     }
 
     #[test]

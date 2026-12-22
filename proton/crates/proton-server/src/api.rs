@@ -1,6 +1,6 @@
 //! The calls. Those that work do so on a thread that may block.
 
-use crate::{asked, design, files, terminal, ui, App};
+use crate::{asked, design, files, new_app, terminal, ui, App};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
@@ -76,10 +76,14 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/next", get(asked::next))
         .route("/questions", get(asked::questions))
-        .route("/new-app", get(asked::new_app).put(asked::answer))
+        .route("/new-app", get(new_app::get).put(new_app::put))
+        .route("/new-app/questions", post(new_app::questions))
+        .route("/new-app/plan", post(new_app::plan))
         .route(
             "/new-app/document",
-            post(asked::document).layer(DefaultBodyLimit::max(64 << 20)),
+            post(new_app::document)
+                .delete(new_app::forget)
+                .layer(DefaultBodyLimit::max(64 << 20)),
         )
         .route("/guide", get(asked::guide))
         .route("/checks", get(proofs))

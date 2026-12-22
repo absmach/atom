@@ -3457,6 +3457,7 @@ dependencies = [
  "portable-pty",
  "proton-core",
  "proton-engine",
+ "proton-harness",
  "serde",
  "serde_json",
  "tokio",

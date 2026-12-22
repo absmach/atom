@@ -10,7 +10,7 @@ use proton_core::schema::Runtime;
 use proton_core::screens::Rules;
 use proton_core::verify::Status;
 use proton_engine::studio::next::{Facts, Tab};
-use proton_engine::studio::{answers, asks, brief, database, drift, next};
+use proton_engine::studio::{asks, brief, database, drift, next};
 use proton_engine::ui::settings::Settings;
 use proton_engine::ui::test::{Report, Visit};
 use proton_engine::{migrations, reset};
@@ -49,10 +49,6 @@ pub enum Task {
         ids: Vec<u64>,
     },
     NewApp,
-    FromSpec {
-        files: Vec<String>,
-        notes: Vec<String>,
-    },
 }
 
 impl Task {
@@ -63,11 +59,6 @@ impl Task {
         let d = open.database();
         let task = match self {
             Self::NewApp => return Ok(brief::new_app(&app.dir, &plugin)),
-            Self::FromSpec { files, notes } => {
-                let (files, notes) = (files.clone(), notes.clone());
-                let taken = proton_engine::studio::spec::Taken { files, notes };
-                return Ok(brief::from_spec(&app.dir, &plugin, &taken));
-            }
             Self::Said { text } => text.clone(),
             Self::Seed => asks::SEED.into(),
             Self::MoreRows { model } => asks::more_rows(model),
@@ -209,80 +200,6 @@ pub async fn next(State(app): Shared) -> Answer {
                 .into();
         let tones: std::collections::HashMap<_, _> = tones.into_iter().collect();
         Ok(json!({ "step": step, "skippable": step.skippable(), "tones": tones }))
-    })
-    .await
-}
-
-/// The questions of a new app, with the answers so far.
-pub async fn new_app(State(app): Shared) -> Answer {
-    work(app, |app| {
-        let questions: Vec<Value> = (answers::QUESTIONS.iter())
-            .map(|q| {
-                json!({
-                    "step": q.step,
-                    "ask": q.ask,
-                    "example": q.example,
-                    "required": q.required,
-                    "height": q.height,
-                })
-            })
-            .collect();
-        let a = answers::Answers::load(&app.dir);
-        Ok(json!({
-            "steps": answers::STEPS,
-            "questions": questions,
-            "parts": answers::PARTS,
-            "answers": { "text": a.text, "parts": a.parts },
-        }))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-pub struct Answered {
-    text: [String; answers::QUESTIONS.len()],
-    parts: [bool; answers::PARTS.len()],
-}
-
-pub async fn answer(State(app): Shared, Json(a): Json<Answered>) -> Answer {
-    work(app, move |app| {
-        let (text, parts) = (a.text, a.parts);
-        answers::Answers { text, parts }.save(&app.dir)?;
-        Ok(Value::Null)
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-pub struct Document {
-    name: String,
-}
-
-/// Take a document into the project, for an app that begins from it.
-pub async fn document(
-    State(app): Shared,
-    axum::extract::Query(of): axum::extract::Query<Document>,
-    body: axum::body::Bytes,
-) -> Answer {
-    work(app, move |app| {
-        // Its name alone: a document has no place of its own to say.
-        let name = std::path::Path::new(&of.name).file_name();
-        let name = name.context("a document needs a name")?;
-        let name_s = name.to_string_lossy();
-        anyhow::ensure!(!name_s.starts_with('.'), "`{name_s}` is hidden");
-        let kind = std::path::Path::new(name).extension();
-        let kind = kind.map(|k| k.to_string_lossy().to_lowercase());
-        let kinds = proton_engine::studio::spec::KINDS;
-        anyhow::ensure!(
-            kind.is_some_and(|k| kinds.contains(&k.as_str())),
-            "{name_s} is not a PDF, Markdown, Word (.docx) or text file"
-        );
-        let folder = app.dir.join(proton_engine::studio::spec::SPEC);
-        std::fs::create_dir_all(&folder)?;
-        let file = folder.join(name);
-        std::fs::write(&file, &body)?;
-        let taken = proton_engine::studio::spec::take(&app.dir, &[file])?;
-        Ok(json!({ "files": taken.files, "notes": taken.notes }))
     })
     .await
 }

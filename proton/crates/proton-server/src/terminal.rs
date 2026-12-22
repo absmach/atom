@@ -124,8 +124,11 @@ pub struct Request {
 pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
     work(app, move |app| {
         let text = r.task.text(app)?;
+        // An app is begun in a terminal of its own.
+        let new_app = matches!(r.task, Task::NewApp);
         let there =
-            r.id.and_then(|id| Some((id, lock(&app.terminals.all).get(&id)?.clone())));
+            r.id.filter(|_| !new_app)
+                .and_then(|id| Some((id, lock(&app.terminals.all).get(&id)?.clone())));
         let id = match there {
             Some((id, t)) => {
                 // Pasted, so that a line's end in it does not send it early.
@@ -141,6 +144,7 @@ pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
                     kind: r.kind,
                     prompt: Some(text),
                     again: false,
+                    agreed: new_app,
                     size: r.size,
                 },
             )?,
@@ -162,6 +166,9 @@ pub struct Start {
     /// Go on with the last conversation in this folder.
     #[serde(default, rename = "continue")]
     again: bool,
+    /// The person agreed to the prompt as a plan to build.
+    #[serde(skip)]
+    agreed: bool,
     size: (u16, u16),
 }
 
@@ -172,9 +179,10 @@ pub async fn start(State(app): Shared, Json(start): Json<Start>) -> Answer {
 fn open(app: &Arc<App>, start: Start) -> Result<u64> {
     let known = AGENTS.iter().any(|(_, kind)| *kind == start.kind);
     anyhow::ensure!(known, "there is no agent `{}`", start.kind);
-    let begin = match start.again {
-        true => Begin::Continue,
-        false => Begin::New(start.prompt.as_deref()),
+    let begin = match start.prompt.as_deref() {
+        _ if start.again => Begin::Continue,
+        Some(plan) if start.agreed => Begin::Build(plan),
+        prompt => Begin::New(prompt),
     };
     let how = agent::command(&start.kind, &app.dir, begin).map_err(|e| anyhow!(e))?;
     let mut command = CommandBuilder::new(&how.program);

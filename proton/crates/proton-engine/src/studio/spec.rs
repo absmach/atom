@@ -1,6 +1,6 @@
 //! A new app from documents the person already has: a spec, a design doc,
 //! notes. They are copied into the project, with a text copy of each PDF and
-//! Word file, and the agent reads them instead of the form's answers.
+//! Word file, for the agent that drafts the plan and the one that builds it.
 
 use anyhow::{bail, Context as _, Result};
 use std::fs;
