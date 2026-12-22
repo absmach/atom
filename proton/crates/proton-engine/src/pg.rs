@@ -89,9 +89,11 @@ pub fn local_url() -> Result<String> {
             None => bail!("no port published for the sandbox container {CONTAINER}"),
         }
     };
-    Ok(format!(
-        "postgres://postgres:proton@127.0.0.1:{port}/postgres"
-    ))
+    let url = format!("postgres://postgres:proton@127.0.0.1:{port}/postgres");
+    // A container just started takes connections only once it has made its
+    // database, and drops them before; the others wait here meanwhile.
+    connect(&url)?;
+    Ok(url)
 }
 
 pub(crate) fn connect(url: &str) -> Result<Client> {
