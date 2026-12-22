@@ -654,7 +654,7 @@ of the model diagram zoomed, within the budget's `desktop` part:
 
 ```sh
 (cd proton && cargo build -p proton-desktop)
-xvfb-run -a node proton/apps/studio/e2e/desktop.mjs "$PWD/proton/target/debug/proton-studio" "$PWD/examples/proton-app" --bench desktop.json
+xvfb-run -a dbus-run-session -- node proton/apps/studio/e2e/desktop.mjs "$PWD/proton/target/debug/proton-studio" "$PWD/examples/proton-app" --bench desktop.json
 ```
 
 The measures are

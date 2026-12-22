@@ -325,14 +325,16 @@ jobs:
       # Studio's own window, driven through tauri-driver and WebKitWebDriver
       # on a virtual screen: it opens on the project, each tab shows itself, a
       # terminal pops out and back, closing it leaves nothing running; and
-      # what the window costs, within the "desktop" budget.
+      # what the window costs, within the "desktop" budget. On a message bus of
+      # its own: on the runner's, WebKit waits half a minute for a desktop
+      # portal that has no desktop to start on.
       - name: Studio's window
         working-directory: .
         run: |
-          sudo apt-get install -y webkitgtk-webdriver xvfb
+          sudo apt-get install -y webkitgtk-webdriver xvfb dbus-daemon
           cargo install tauri-driver --locked --version 2.2.0
           (cd proton && cargo build --locked -p proton-desktop)
-          xvfb-run -a node proton/apps/studio/e2e/desktop.mjs \
+          xvfb-run -a dbus-run-session -- node proton/apps/studio/e2e/desktop.mjs \
             "$PWD/proton/target/debug/proton-studio" "$PWD/examples/proton-app" \
             --bench "$RUNNER_TEMP/desktop-bench.json"
 
