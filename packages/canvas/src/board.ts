@@ -535,6 +535,15 @@ export class AtomCanvas extends HTMLElement {
     });
   }
 
+  /** Whether screens are too small to be worth live pages, and show their
+   * pictures; unless all are live anyway. */
+  get distant() {
+    return (
+      this.#view.zoom * this.size[0] <= 160 &&
+      this.#tiles.length > this.capacity
+    );
+  }
+
   /** Which screens have frames: those in view, nearest the middle first. */
   #choose(now: number) {
     const { width, height } = this.#size;
@@ -563,13 +572,7 @@ export class AtomCanvas extends HTMLElement {
         return { t, shown, far: t.key === this.#selected ? -1 : far };
       })
       .filter((c) => c.shown || c.t.key === this.#selected)
-      // Too small to see is not worth a live page, unless all are live anyway.
-      .filter(
-        (c) =>
-          zoom * w > 160 ||
-          c.t.key === this.#selected ||
-          this.#tiles.length <= this.capacity,
-      )
+      .filter((c) => !this.distant || c.t.key === this.#selected)
       .sort((a, b) => a.far - b.far)
       .slice(0, this.capacity);
     for (const { t } of wanted) {

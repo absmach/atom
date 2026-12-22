@@ -12,7 +12,7 @@ use crate::run::{self, database, http, Event, Runner};
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::project;
 use proton_core::screens::{Rules, Screens};
-use proton_harness::snapshot::{Hashes, Snapshot};
+use proton_harness::snapshot::{File, Hashes, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -51,7 +51,7 @@ pub struct Report {
 
 /// What tools write into `ui/` beside its source, and may write again at any
 /// time.
-pub(super) fn made_by_tools(path: &str) -> bool {
+fn made_by_tools(path: &str) -> bool {
     path.starts_with("build/")
         || path.starts_with("out/")
         || path.ends_with(".tsbuildinfo")
@@ -59,20 +59,26 @@ pub(super) fn made_by_tools(path: &str) -> bool {
         || path.ends_with("next-env.d.ts")
 }
 
-/// A name for the UI's source as it is now, another once a file in it
-/// changes; `None` when it cannot be read. Asked for often: only files that
-/// changed are read again.
-pub fn source(dir: &Path) -> Option<String> {
+/// The files of the UI's source, by path under `ui/`. Asked for often: only
+/// those that changed are read again.
+pub(super) fn files(dir: &Path) -> Result<BTreeMap<String, File>> {
     static KNOWN: Mutex<Option<(PathBuf, Hashes)>> = Mutex::new(None);
     let ui = dir.join("ui");
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if known.as_ref().is_none_or(|k| k.0 != ui) {
         *known = Some((ui.clone(), Hashes::default()));
     }
-    let hashes = &mut known.as_mut()?.1;
-    let files = Snapshot::take_known(&ui, None, hashes).ok()?.0;
+    let hashes = &mut known.as_mut().context("no hashes")?.1;
+    let mut files = Snapshot::take_known(&ui, None, hashes)?.0;
+    files.retain(|path, _| !made_by_tools(path));
+    Ok(files)
+}
+
+/// A name for the UI's source as it is now, another once a file in it
+/// changes; `None` when it cannot be read.
+pub fn source(dir: &Path) -> Option<String> {
     let mut of = DefaultHasher::new();
-    for (path, file) in files.iter().filter(|f| !made_by_tools(f.0)) {
+    for (path, file) in files(dir).ok()? {
         path.hash(&mut of);
         format!("{file:?}").hash(&mut of);
     }

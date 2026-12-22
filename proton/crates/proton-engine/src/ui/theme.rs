@@ -4,9 +4,8 @@
 
 use super::edit::{self, Change};
 use super::settings::Settings;
-use super::test::made_by_tools;
+use super::test::files;
 use anyhow::{ensure, Context as _, Result};
-use proton_harness::snapshot::Snapshot;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -166,8 +165,7 @@ fn find(dir: &Path) -> Result<Option<(String, String)>> {
     if !ui.is_dir() {
         return Ok(None);
     }
-    let files = Snapshot::take(&ui, None)?.0.into_keys();
-    let sheets = files.filter(|f| f.ends_with(".css") && !made_by_tools(f));
+    let sheets = (files(dir)?.into_keys()).filter(|f| f.ends_with(".css"));
     let mut most = None;
     for file in sheets {
         let text = std::fs::read_to_string(ui.join(&file)).unwrap_or_default();
