@@ -2012,12 +2012,27 @@ mod tests {
     #[test]
     #[ignore]
     fn list_cases_find_in_postgres_what_the_evaluator_finds() {
-        let (schema, suite) = list_suite();
+        let (schema, mut suite) = list_suite();
         let mut sb =
             crate::pg::PgSandbox::new(None, &sql::ddl(&schema, Dialect::Postgres)).unwrap();
         sb.load(&schema, &suite).unwrap();
         let checks = sb.list_cases(&schema, &suite).unwrap();
         assert_eq!(checks.len(), 19);
+        for c in &checks {
+            assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
+        }
+        // With more records that a tag finds than a search has at hand, but
+        // none that the rest of the words do.
+        sb.batch(
+            "INSERT INTO note (id, shop_id, owner_id, title, body, sealed)
+             SELECT 1000 + n, 1, 7, 'More', 'none', FALSE FROM generate_series(1, 1500) n;
+             INSERT INTO note_tag (id, shop_id, note_id, name)
+             SELECT 1000 + n, 1, 1000 + n, 'urgent' FROM generate_series(1, 1500) n;",
+        )
+        .unwrap();
+        suite.lists.retain(|c| c.search.is_some());
+        let checks = sb.list_cases(&schema, &suite).unwrap();
+        assert!(checks.iter().any(|c| c.sql.contains("found0")));
         for c in &checks {
             assert!(c.passed, "{:?} listed {:?}\n{}", c.search, c.listed, c.sql);
         }

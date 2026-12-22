@@ -23,13 +23,18 @@ fn app() -> atom_app::App {
              tenant: Tenant, @search title: String,
              @search("unless sealed") body?: String, sealed: Bool, remark: String,
            };
-           entity Stamp in [Tenant] { tenant: Tenant, text: String };"#,
+           entity Stamp in [Tenant] { tenant: Tenant, text: String };
+           entity Topic in [Tenant] { tenant: Tenant, @search name: String };
+           @search("topic.name")
+           entity Story in [Tenant] { tenant: Tenant, topic: Topic, @search title: String };"#,
     )
     .expect("schema");
     std::fs::write(
         dir.join("schema/pages.cedar"),
         r#"permit (principal, action == Action::"read", resource is Page) when { principal in resource.tenant.member };
-           permit (principal, action == Action::"read", resource is Stamp) when { principal in resource.tenant.member };"#,
+           permit (principal, action == Action::"read", resource is Stamp) when { principal in resource.tenant.member };
+           permit (principal, action == Action::"read", resource is Topic) when { principal in resource.tenant.member };
+           permit (principal, action == Action::"read", resource is Story) when { principal in resource.tenant.member };"#,
     )
     .expect("rules");
     let app = atom_app::App::load(&dir).unwrap_or_else(|e| panic!("{e}"));
@@ -37,23 +42,24 @@ fn app() -> atom_app::App {
     app
 }
 
-#[tokio::test]
-#[ignore]
-async fn a_search_finds_marked_text_in_any_case() {
-    let db = crate::common::pool().await;
-    let app = app();
-    query_shared("DROP TABLE IF EXISTS page")
-        .execute(&db)
-        .await
-        .expect("drop");
-    for statement in (app.ddl(db.kind()).split(";\n"))
-        .filter(|s| s.contains("\"page\"") || s.contains("CREATE EXTENSION"))
-    {
+/// The tables of `models`, new and empty.
+async fn tables(db: &atom::db::Database, app: &atom_app::App, models: &[&str]) {
+    for model in models.iter().rev() {
+        let sql = format!("DROP TABLE IF EXISTS {model}");
+        query_shared(&sql).execute(db).await.expect("drop");
+    }
+    for statement in app.ddl(db.kind()).split(";\n").filter(|s| {
+        s.contains("CREATE EXTENSION") || models.iter().any(|m| s.contains(&format!(" \"{m}\"")))
+    }) {
         query_shared(statement)
-            .execute(&db)
+            .execute(db)
             .await
             .unwrap_or_else(|e| panic!("{e}: {statement}"));
     }
+}
+
+/// A tenant, and a member of it.
+async fn member(db: &atom::db::Database) -> (Uuid, Uuid) {
     let (acme, ada) = (Uuid::new_v4(), Uuid::new_v4());
     let tenant = "INSERT INTO tenants (id, name) VALUES ($1, $2)";
     let who = "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')";
@@ -61,7 +67,7 @@ async fn a_search_finds_marked_text_in_any_case() {
         query(sql, sql)
             .bind(id)
             .bind(format!("m70-{id}"))
-            .execute(&db)
+            .execute(db)
             .await
             .expect("a tenant and a member");
     }
@@ -71,9 +77,91 @@ async fn a_search_finds_marked_text_in_any_case() {
     )
     .bind(acme)
     .bind(ada)
-    .execute(&db)
+    .execute(db)
     .await
     .expect("a member");
+    (acme, ada)
+}
+
+/// Few records found through related ones and many are looked for in two
+/// ways on PostgreSQL (1,000 is where they part): both find all of them, on
+/// every page and in the total.
+#[tokio::test]
+#[ignore]
+async fn a_search_finds_records_by_related_ones() {
+    let db = crate::common::pool().await;
+    let app = app();
+    tables(&db, &app, &["topic", "story"]).await;
+    let (acme, ada) = member(&db).await;
+    let mut stories = 0;
+    for (name, count) in [("Quiet", 3), ("Crowded", 1200)] {
+        let topic = Uuid::new_v4();
+        let sql = "INSERT INTO topic (id, tenant_id, name) VALUES ($1, $2, $3)";
+        query(sql, sql)
+            .bind(topic)
+            .bind(acme)
+            .bind(name)
+            .execute(&db)
+            .await
+            .expect(name);
+        for n in 0..count {
+            stories += 1;
+            let sql = "INSERT INTO story (id, tenant_id, topic_id, title) VALUES ($1, $2, $3, $4)";
+            query(sql, sql)
+                .bind(Uuid::from_u128(stories))
+                .bind(acme)
+                .bind(topic)
+                .bind(format!("Story {n}."))
+                .execute(&db)
+                .await
+                .expect("a story");
+        }
+    }
+    for (words, expected) in [
+        ("quiet", 3),
+        ("crowded", 1200),
+        ("rowd", 1200),
+        // Too short for an index.
+        ("ow", 1200),
+        // Each word in its own place.
+        ("crowded 1199.", 1),
+        ("quiet 1199.", 0),
+        ("quiet crowded", 0),
+        ("story", 1203),
+        ("nowhere", 0),
+    ] {
+        let mut found = std::collections::BTreeSet::new();
+        let mut after = serde_json::Value::Null;
+        loop {
+            let q = serde_json::from_value(serde_json::json!({
+                "model": "Story", "search": words, "limit": 100, "after": after,
+            }))
+            .expect("a list");
+            let (rows, total) = (app.page(&db, ada.into(), Some(acme), &q, true).await)
+                .unwrap_or_else(|e| panic!("{words}: {e}"));
+            assert_eq!(total, Some(expected as i64), "{words}");
+            let ids: Vec<String> = rows
+                .iter()
+                .map(|r| r["id"].as_str().expect("an id").to_string())
+                .collect();
+            assert!(ids.is_sorted(), "{words}");
+            found.extend(ids.iter().cloned());
+            match ids.last() {
+                Some(id) if ids.len() == 100 => after = serde_json::json!({ "id": id }),
+                _ => break,
+            }
+        }
+        assert_eq!(found.len(), expected, "{words}");
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_search_finds_marked_text_in_any_case() {
+    let db = crate::common::pool().await;
+    let app = app();
+    tables(&db, &app, &["page"]).await;
+    let (acme, ada) = member(&db).await;
     for (title, body, sealed) in [
         ("Šljiva i ΑΒΓ", Some("50% off (a.b) c:\\d"), false),
         ("Invoice", Some("Q0lQSEVS Voice"), true),

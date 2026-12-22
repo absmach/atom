@@ -278,6 +278,31 @@ fn close(opens: Vec<(Option<String>, String)>, mut cond: String) -> String {
 /// How many words one search takes.
 const MAX_WORDS: usize = 10;
 
+/// Up to this many records found through related ones, a search has their ids
+/// at hand; past it, each record is looked at in turn.
+const FEW: usize = 1000;
+
+/// What a search asks of each record.
+struct Search {
+    /// For each word, wherever it is found.
+    conds: Vec<String>,
+    few: Option<Few>,
+}
+
+/// The same search where related records find few, on PostgreSQL. Beside a
+/// lookup for each record no index finds the text, and beside the ids of what
+/// was found every record is compared with each of them: the first is slow
+/// where little is found, the second where much is. Which it is shows only as
+/// the search runs, by a probe that stops past [`FEW`].
+struct Few {
+    /// `WITH` for the ids each word found.
+    with: String,
+    /// Whether some word found more.
+    more: String,
+    /// In place of `Search::conds` otherwise.
+    conds: Vec<String>,
+}
+
 /// The records whose `@search` text has every word of `words`, each in any
 /// field, whatever its case. A field the caller may not read is not searched:
 /// finding a record by it would tell what it says. PostgreSQL finds a word of
@@ -292,7 +317,7 @@ fn search(
     params: &mut Vec<(String, Value)>,
     outsider: &dyn Fn(&Model) -> bool,
     reached: &mut BTreeSet<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Search, String> {
     let text: Vec<_> = m.searched().collect();
     if text.is_empty() && m.searches.is_empty() {
         return Err(format!(
@@ -304,7 +329,8 @@ fn search(
     if words.len() > MAX_WORDS {
         return Err(format!("a search takes at most {MAX_WORDS} words"));
     }
-    let mut all = Vec::new();
+    let (mut all, mut few) = (Vec::new(), Vec::new());
+    let (mut with, mut more) = (Vec::new(), Vec::new());
     for (i, word) in words.iter().enumerate() {
         params.push((format!("s{i}"), Value::Text(pattern(word, d))));
         // `@search("tags.name")`: in related records too, as a filter
@@ -333,18 +359,9 @@ fn search(
             if let Some(g) = sql::field_guard(schema, &at.name, last, roles, d, &alias) {
                 conds.insert(0, format!("({g})"));
             }
-            let cond = close(opens, conds.join(" AND "));
-            far.push(match d {
-                // Found once, not for each record: beside a lookup of its
-                // own per record, no index finds the text.
-                Dialect::Postgres => format!(
-                    "(t.id = ANY(ARRAY(SELECT t.id FROM {} t WHERE {cond})))",
-                    ident(&m.table)
-                ),
-                Dialect::Sqlite => format!("({cond})"),
-            });
+            far.push(close(opens, conds.join(" AND ")));
         }
-        let any: Vec<String> = text
+        let own: Vec<String> = text
             .iter()
             .map(|f| {
                 let col = format!("t.{}", ident(&f.column));
@@ -358,11 +375,38 @@ fn search(
                 }
                 format!("({})", conds.join(" AND "))
             })
-            .chain(far)
             .collect();
-        all.push(any.join(" OR "));
+        let or = |far: &[String]| [&own, far].concat().join(" OR ");
+        let each: Vec<String> = far.iter().map(|cond| format!("({cond})")).collect();
+        all.push(or(&each));
+        // The indexes know three characters in a row: a shorter word has all
+        // the text read in any case.
+        if d == Dialect::Sqlite || far.is_empty() || word.chars().count() < 3 {
+            few.push(or(&each));
+            continue;
+        }
+        let ids: Vec<String> = far
+            .iter()
+            .map(|cond| format!("SELECT t.id FROM {} t WHERE {cond}", ident(&m.table)))
+            .collect();
+        with.push(format!(
+            "found{i} AS MATERIALIZED (SELECT ARRAY({} LIMIT {}) AS ids)",
+            ids.join(" UNION ALL "),
+            FEW + 1
+        ));
+        more.push(format!("(SELECT cardinality(ids) > {FEW} FROM found{i})"));
+        few.push(or(&[format!(
+            "(t.id = ANY(ARRAY(SELECT unnest(ids) FROM found{i})))"
+        )]));
     }
-    Ok(all)
+    Ok(Search {
+        conds: all,
+        few: (!with.is_empty()).then(|| Few {
+            with: with.join(",\n"),
+            more: format!("({})", more.join(" OR ")),
+            conds: few,
+        }),
+    })
 }
 
 /// What finds `word` anywhere in a text. SQLite's `LIKE` knows the case of
@@ -698,8 +742,10 @@ pub fn list_using(
         wh.push(close(opens, cond));
     }
 
+    // The conditions where a search finds few through related records.
+    let mut few = None;
     if let Some(words) = &q.search {
-        wh.extend(search(
+        let found = search(
             schema,
             m,
             words,
@@ -708,7 +754,12 @@ pub fn list_using(
             &mut params,
             &outsider,
             &mut reached,
-        )?);
+        )?;
+        few = found.few.map(|f| Few {
+            conds: [wh.clone(), f.conds].concat(),
+            ..f
+        });
+        wh.extend(found.conds);
     }
 
     let (order, cursor) = match &q.sort {
@@ -761,24 +812,69 @@ pub fn list_using(
             .collect::<Vec<_>>()
             .join("\n  AND ")
     };
+    // Where to look: the whole tenant in order where the caller may read all
+    // of it, what it holds otherwise. Each with when to.
+    let whole = paths.as_ref().and_then(|p| whole(p, d));
+    let mut with = few.as_ref().map_or(String::new(), |f| f.with.clone());
+    let whole = match (whole, &few) {
+        // Asked for each way, and worked out once.
+        (Some(w), Some(_)) => {
+            with.push_str(&format!(",\nwide AS MATERIALIZED (SELECT {w} AS it)"));
+            Some("(SELECT it FROM wide)".to_string())
+        }
+        (w, _) => w,
+    };
+    let mut places: Vec<(Option<String>, Option<String>)> = Vec::new();
+    if paths.is_none() || whole.is_some() {
+        places.push((whole.clone(), None));
+    }
+    if let Some(p) = &paths {
+        places.push((whole.map(|w| format!("NOT {w}")), Some(held(p, d))));
+    }
+    // What to look for: a search has two forms.
+    let forms = match few {
+        Some(f) => vec![
+            (Some(format!("NOT {}", f.more)), f.conds),
+            (Some(f.more), wh),
+        ],
+        None => vec![(None, wh)],
+    };
+    // Each place with each form: just one applies, the last when no other.
+    let mut ways: Vec<(String, Vec<String>)> = Vec::new();
+    for (here, held) in &places {
+        for (so, wh) in &forms {
+            let when: Vec<&str> = [here, so]
+                .into_iter()
+                .flatten()
+                .map(|s| s.as_str())
+                .collect();
+            let wh = held.iter().chain(wh).cloned().collect();
+            ways.push((when.join(" AND "), wh));
+        }
+    }
+    let with = match with.as_str() {
+        "" => String::new(),
+        with => format!("WITH {with}\n"),
+    };
     let table = ident(&m.table);
-    let count_sql = match &paths {
-        None => format!(
+    let count = |wh: &[String]| {
+        format!(
             "SELECT count(*)\nFROM {table} t{joins}\nWHERE {}",
-            conds(&wh)
-        ),
-        Some(p) => {
-            let narrow = format!(
-                "SELECT count(*)\nFROM {table} t{joins}\nWHERE {}",
-                conds(&[vec![held(p, d)], wh.clone()].concat())
-            );
-            match whole(p, d) {
-                None => narrow,
-                Some(w) => format!(
-                    "SELECT CASE WHEN {w}\nTHEN (SELECT count(*)\nFROM {table} t{joins}\nWHERE {})\nELSE ({narrow}) END",
-                    conds(&wh)
-                ),
-            }
+            conds(wh)
+        )
+    };
+    let count_sql = match ways.split_last().expect("there is one way at least") {
+        ((_, wh), []) => count(wh),
+        ((_, last), others) => {
+            let when: Vec<String> = others
+                .iter()
+                .map(|(when, wh)| format!("WHEN {when}\nTHEN ({})", count(wh)))
+                .collect();
+            format!(
+                "{with}SELECT CASE {}\nELSE ({}) END",
+                when.join("\n"),
+                count(last)
+            )
         }
     };
     if let Some(c) = cursor {
@@ -786,7 +882,7 @@ pub fn list_using(
             "after_id".into(),
             q.after.as_ref().map_or(Value::Int(0), |a| a.id.clone()),
         ));
-        wh.push(c);
+        ways.iter_mut().for_each(|(_, wh)| wh.push(c.clone()));
     }
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let select = cols
@@ -800,55 +896,46 @@ pub fn list_using(
             conds(wh)
         )
     };
-    let n = limit.to_string();
-    let sql = match &paths {
-        None => page(&wh, &n),
-        Some(p) => {
-            let narrow = page(&[vec![held(p, d)], wh.clone()].concat(), &n);
-            match whole(p, d) {
-                None => narrow,
-                // One of the two holds rows: the whole tenant in order where
-                // the caller may read all of it, what it holds otherwise.
-                // Each half is checked outside its limited page: a database
-                // does not move a condition into a subquery with a limit, so
-                // the half that does not apply is skipped whole (a condition
-                // inside would still have Postgres plan and start it).
-                Some(w) => {
+    let sql = match ways.as_slice() {
+        [(_, wh)] => page(wh, &limit.to_string()),
+        // Each way is checked outside its limited page: a database does not
+        // move a condition into a subquery with a limit, so a way that does
+        // not apply is skipped whole (a condition inside would still have
+        // Postgres plan and start it).
+        ways => {
+            let each: Vec<String> = ways
+                .iter()
+                .enumerate()
+                .map(|(i, (when, wh))| match d {
+                    Dialect::Postgres => {
+                        let page = page(wh, &limit.to_string());
+                        format!("SELECT * FROM (\n{page}\n) way{i} WHERE {when}")
+                    }
                     // SQLite runs a subquery whatever the condition outside
-                    // it: there each half is limited to no rows where it does
-                    // not apply, and so not read. Postgres skips it on the
-                    // condition alone, and would still plan it otherwise.
-                    let (wide_n, narrow_n) = match d {
-                        Dialect::Sqlite => (
-                            format!("CASE WHEN {w} THEN {limit} ELSE 0 END"),
-                            format!("CASE WHEN {w} THEN 0 ELSE {limit} END"),
-                        ),
-                        Dialect::Postgres => (n.clone(), n.clone()),
-                    };
-                    let wide = page(&wh, &wide_n);
-                    let narrow = page(&[vec![held(p, d)], wh.clone()].concat(), &narrow_n);
-                    let outer = match &q.sort {
-                        Some(s) if s.field == "id" => {
-                            format!("x.\"id\"{}", if s.desc { " DESC" } else { "" })
-                        }
-                        Some(s) => {
-                            let f = format!("x.{}", ident(&s.field));
-                            let dir = if s.desc { " DESC" } else { "" };
-                            format!("({f}) IS NULL, {f}{dir}, x.\"id\"{dir}")
-                        }
-                        None => "x.\"id\"".into(),
-                    };
-                    let (on_wide, on_narrow) = match d {
-                        Dialect::Postgres => (format!(" WHERE {w}"), format!(" WHERE NOT {w}")),
-                        // The limits already say; each copy of the
-                        // condition would be counted again.
-                        Dialect::Sqlite => (String::new(), String::new()),
-                    };
-                    format!(
-                        "SELECT * FROM (SELECT * FROM (\n{wide}\n) wide{on_wide}\nUNION ALL\nSELECT * FROM (\n{narrow}\n) narrow{on_narrow}) x\nORDER BY {outer}"
-                    )
+                    // it: there each is limited to no rows where it does not
+                    // apply, and so not read. The limits already say; each
+                    // copy of the condition would be counted again.
+                    Dialect::Sqlite => {
+                        let n = format!("CASE WHEN {when} THEN {limit} ELSE 0 END");
+                        format!("SELECT * FROM (\n{}\n) way{i}", page(wh, &n))
+                    }
+                })
+                .collect();
+            let outer = match &q.sort {
+                Some(s) if s.field == "id" => {
+                    format!("x.\"id\"{}", if s.desc { " DESC" } else { "" })
                 }
-            }
+                Some(s) => {
+                    let f = format!("x.{}", ident(&s.field));
+                    let dir = if s.desc { " DESC" } else { "" };
+                    format!("({f}) IS NULL, {f}{dir}, x.\"id\"{dir}")
+                }
+                None => "x.\"id\"".into(),
+            };
+            format!(
+                "{with}SELECT * FROM ({}) x\nORDER BY {outer}",
+                each.join("\nUNION ALL\n")
+            )
         }
     };
     Ok(ListSql {
@@ -1040,8 +1127,8 @@ mod tests {
             l.sql
         );
         assert!(!l.sql.contains(r#"(t."secret" REGEXP"#), "{}", l.sql);
-        // PostgreSQL finds the text of related records first, so that its
-        // indexes find the record's own.
+        // PostgreSQL has the ids of what related records find at hand while
+        // they are few, so that its indexes find the record's own.
         let c = crate::schema::compile(&[
             source(
                 "a.cedarschema",
@@ -1055,11 +1142,25 @@ mod tests {
             ),
         ]);
         let tagged = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
-        let of = |d| list(&tagged, &q(r#"{"model":"Item","search":"x"}"#), None, d);
-        let once =
-            r#"(t.id = ANY(ARRAY(SELECT t.id FROM "item" t WHERE EXISTS (SELECT 1 FROM "tag""#;
-        assert!(of(Dialect::Postgres).unwrap().sql.contains(once));
-        assert!(!of(Dialect::Sqlite).unwrap().sql.contains("ARRAY("));
+        let of = |words: &str, d| {
+            let q = q(&format!(r#"{{"model":"Item","search":"{words}"}}"#));
+            list(&tagged, &q, None, d).unwrap()
+        };
+        let long = of("xy abc", Dialect::Postgres);
+        let probe = r#"WITH found1 AS MATERIALIZED (SELECT ARRAY(SELECT t.id FROM "item" t WHERE EXISTS (SELECT 1 FROM "tag""#;
+        let few = "(t.id = ANY(ARRAY(SELECT unnest(ids) FROM found1)))";
+        let more = "((SELECT cardinality(ids) > 1000 FROM found1))";
+        for sql in [&long.sql, &long.count_sql] {
+            assert!(sql.starts_with(probe), "{sql}");
+            assert_eq!(sql.matches(few).count(), 1, "{sql}");
+            assert!(sql.contains(&format!("NOT {more}")), "{sql}");
+            // The short word in both ways, the long one in the probe and
+            // where it finds more.
+            assert_eq!(sql.matches("ILIKE :s0 ").count(), 4, "{sql}");
+        }
+        // A word no index finds has every record looked at in any case.
+        assert!(!of("xy", Dialect::Postgres).sql.contains("ARRAY("));
+        assert!(!of("abc", Dialect::Sqlite).sql.contains("ARRAY("));
         let open = r#"(t."body" REGEXP :s0 AND t."sealed" IS NOT TRUE)"#;
         assert!(l.sql.contains(open), "{}", l.sql);
         assert!(!l.sql.contains(r#""other" REGEXP"#), "{}", l.sql);
