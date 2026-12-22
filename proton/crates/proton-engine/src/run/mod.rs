@@ -105,6 +105,7 @@ impl Runner {
             dir,
             server: None,
             ran: None,
+            runs: None,
             tell: Arc::new(tell),
         };
         let (orders, inbox) = mpsc::channel();
@@ -173,8 +174,10 @@ fn inputs(dir: &Path) -> Vec<(String, String)> {
 }
 
 /// Whether Atom would run the project: it compiles for Atom, and its
-/// migrations give its tables. The database it runs on.
-fn check(dir: &Path) -> Result<Dialect> {
+/// migrations give its tables. The database it runs on, and what Atom would
+/// run: the compiled schema, the settings and the migrations, the same after
+/// a change to a comment or to the layout of the sources.
+fn check(dir: &Path) -> Result<(Dialect, String)> {
     let p = project::load(dir)?;
     if let Some(d) = p.diagnostics.iter().find(|d| {
         !matches!(
@@ -202,7 +205,13 @@ fn check(dir: &Path) -> Result<Dialect> {
         migrations::load(dir, schema, d)?.up_to_date(),
         "the model changed: write a migration for it (`proton migrate --dialect {folder}`)"
     );
-    Ok(d)
+    let mut runs = serde_json::to_string(schema)?;
+    runs.push_str(&std::fs::read_to_string(dir.join("proton.toml")).unwrap_or_default());
+    for (name, text) in database::migrations(dir, d) {
+        runs.push_str(&name);
+        runs.push_str(&text);
+    }
+    Ok((d, runs))
 }
 
 struct Run {
@@ -218,6 +227,8 @@ struct Run {
     /// The kind of database it ran on last, and the migrations that has,
     /// with their checksums.
     ran: Option<(Dialect, Vec<(String, String)>)>,
+    /// What the running Atom runs, as [`check`] says it.
+    runs: Option<String>,
     tell: Arc<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -233,13 +244,17 @@ impl Run {
 
     /// Run the project as it is now, if it would work.
     fn reload(&mut self) {
-        let ok = check(&self.dir).and_then(|d| match &self.ran {
-            Some((on, ran)) if *on == d => draft::step(&self.dir, d, ran).map(|_| ()),
+        let ok = check(&self.dir).and_then(|(d, runs)| match &self.ran {
+            Some((on, ran)) if *on == d => draft::step(&self.dir, d, ran).map(|_| runs),
             // Another database than it ran on.
-            _ => Ok(()),
+            _ => Ok(runs),
         });
         match ok {
-            Ok(()) => self.launch(false),
+            // Only a comment or the layout changed: Atom would run the same.
+            Ok(runs) if self.server.is_some() && self.runs.as_ref() == Some(&runs) => {
+                self.tell(Event::Running(self.address()));
+            }
+            Ok(_) => self.launch(false),
             Err(e) if self.server.is_some() => self.tell(Event::Kept(format!("{e:#}"))),
             Err(e) => self.tell(Event::Failed(format!("{e:#}"))),
         }
@@ -264,7 +279,8 @@ impl Run {
 
     /// Start Atom. The people and the models with records, of a new database.
     fn try_launch(&mut self, fresh: bool) -> Result<Option<(Vec<Person>, Vec<String>)>> {
-        let d = check(&self.dir)?;
+        let (d, runs) = check(&self.dir)?;
+        self.runs = None;
         self.tell(Event::Database(reset::describe(&self.dir, d)));
         // Atom holds the database: stop it before touching that.
         self.server = None;
@@ -298,6 +314,7 @@ impl Run {
         self.tell(Event::People(people.clone()));
         drop(c);
         self.server = Some(self.serve(d)?);
+        self.runs = Some(runs);
         self.ran = Some((d, db::checksums(&files)));
         Ok(models.filter(|m| !m.is_empty()).map(|m| (people, m)))
     }
@@ -381,5 +398,62 @@ impl Run {
             }
             Err(e) => self.tell(Event::NoConsole(format!("{e:#}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn atom_runs_the_same_after_a_comment_and_not_after_a_rule() {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/proton-app");
+        let dir = std::env::temp_dir().join(format!("proton_run_same_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for f in ["proton.toml", "schema", "migrations"] {
+            let to = dir.join(f);
+            if from.join(f).is_dir() {
+                for e in walk(&from.join(f)) {
+                    let at = to.join(e.strip_prefix(from.join(f)).unwrap());
+                    std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                    std::fs::copy(&e, at).unwrap();
+                }
+            } else {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::copy(from.join(f), to).unwrap();
+            }
+        }
+        let rules = dir.join("schema/access.cedar");
+        let text = std::fs::read_to_string(&rules).unwrap();
+        let (_, before) = check(&dir).unwrap();
+        std::fs::write(
+            &rules,
+            format!("// Said again.\n\n{}", text.replace("\n\n", "\n\n\n")),
+        )
+        .unwrap();
+        assert_eq!(check(&dir).unwrap().1, before);
+        let wider = text.replacen(
+            "when { principal in resource.member };",
+            "when { true };",
+            1,
+        );
+        assert_ne!(wider, text);
+        std::fs::write(&rules, wider).unwrap();
+        assert_ne!(check(&dir).unwrap().1, before);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn walk(dir: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flat_map(|e| {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    walk(&p)
+                } else {
+                    vec![p]
+                }
+            })
+            .collect()
     }
 }
