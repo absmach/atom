@@ -333,7 +333,16 @@ fn search(
             if let Some(g) = sql::field_guard(schema, &at.name, last, roles, d, &alias) {
                 conds.insert(0, format!("({g})"));
             }
-            far.push(format!("({})", close(opens, conds.join(" AND "))));
+            let cond = close(opens, conds.join(" AND "));
+            far.push(match d {
+                // Found once, not for each record: beside a lookup of its
+                // own per record, no index finds the text.
+                Dialect::Postgres => format!(
+                    "(t.id = ANY(ARRAY(SELECT t.id FROM {} t WHERE {cond})))",
+                    ident(&m.table)
+                ),
+                Dialect::Sqlite => format!("({cond})"),
+            });
         }
         let any: Vec<String> = text
             .iter()
@@ -1031,6 +1040,26 @@ mod tests {
             l.sql
         );
         assert!(!l.sql.contains(r#"(t."secret" REGEXP"#), "{}", l.sql);
+        // PostgreSQL finds the text of related records first, so that its
+        // indexes find the record's own.
+        let c = crate::schema::compile(&[
+            source(
+                "a.cedarschema",
+                "@tenant entity Shop { admin: Role }; entity Tag { shop: Shop, @search name: String }; @search(\"tag.name\") entity Item { shop: Shop, @search name: String, tag: Tag };",
+            ),
+            source(
+                "a.cedar",
+                r#"permit (principal, action == Action::"read", resource is Item);
+                   permit (principal, action == Action::"read", resource is Tag)
+                   when { principal in resource.shop.admin };"#,
+            ),
+        ]);
+        let tagged = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let of = |d| list(&tagged, &q(r#"{"model":"Item","search":"x"}"#), None, d);
+        let once =
+            r#"(t.id = ANY(ARRAY(SELECT t.id FROM "item" t WHERE EXISTS (SELECT 1 FROM "tag""#;
+        assert!(of(Dialect::Postgres).unwrap().sql.contains(once));
+        assert!(!of(Dialect::Sqlite).unwrap().sql.contains("ARRAY("));
         let open = r#"(t."body" REGEXP :s0 AND t."sealed" IS NOT TRUE)"#;
         assert!(l.sql.contains(open), "{}", l.sql);
         assert!(!l.sql.contains(r#""other" REGEXP"#), "{}", l.sql);
