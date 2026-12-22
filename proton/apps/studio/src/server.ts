@@ -6,13 +6,21 @@ const KEY = "proton-token";
  * so that a reload and a new tab still have it, and taken out of the address.
  * The server's port is new each run, and no other page on this machine can
  * read what is kept for this one. */
+/** Where the token is kept: none where a page may keep nothing. */
+const kept = (): Pick<Storage, "getItem" | "setItem" | "removeItem"> =>
+  globalThis.localStorage ?? {
+    getItem: () => null,
+    setItem: () => {},
+    removeItem: () => {},
+  };
+
 function takeToken() {
   const said = new URLSearchParams(location.hash.slice(1)).get("token");
   if (said) {
-    localStorage.setItem(KEY, said);
+    kept().setItem(KEY, said);
     history.replaceState(null, "", location.pathname + location.search);
   }
-  return said ?? localStorage.getItem(KEY) ?? "";
+  return said ?? kept().getItem(KEY) ?? "";
 }
 
 export const token = takeToken();
@@ -22,7 +30,7 @@ export function giveToken(said: string) {
   const text = said.trim();
   const found = /token=([0-9a-f]+)/i.exec(text)?.[1] ?? text;
   if (!/^[0-9a-f]{16,}$/i.test(found)) return false;
-  localStorage.setItem(KEY, found);
+  kept().setItem(KEY, found);
   location.reload();
   return true;
 }
@@ -57,7 +65,7 @@ export async function ask<T>(
   });
   const answer = await response.json().catch(() => null);
   if (response.status === 401) {
-    localStorage.removeItem(KEY);
+    kept().removeItem(KEY);
     window.dispatchEvent(new Event(REFUSED));
   }
   if (!response.ok) {
