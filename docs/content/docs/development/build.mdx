@@ -42,7 +42,7 @@ cargo test --locked --workspace -- --ignored   # needs Docker: Postgres and a br
 ```
 
 Studio is a page served by `proton-server`. Build the page with
-`pnpm --filter proton-studio build` at the root, then run it in a window with
+`pnpm --fail-if-no-match --filter proton-studio-web build` at the root, then run it in a window with
 `cargo run -p proton-desktop -- ../examples/proton-app` (`proton-studio`), or
 in a browser with `cargo run -p proton-cli -- serve ../examples/proton-app`.
 `make run` in `proton/` does both builds and opens the window.

@@ -13,6 +13,8 @@ type Events = {
   onReady?: (key: string, path: string, marks: boolean) => void;
   onMoved?: (key: string, path: string) => void;
   onZoom?: (zoom: number) => void;
+  /** The page's half of the canvas speaks another version than the board. */
+  onOutdated?: (key: string, page: number | null, board: number) => void;
 };
 
 /** The board, for React. Its element is the ref, for what props do not say. */
@@ -87,6 +89,15 @@ export const Canvas = React.forwardRef<
       ],
       ["moved", (e) => events.current.onMoved?.(detail(e).key, detail(e).path)],
       ["zoom", (e) => events.current.onZoom?.(detail(e).zoom)],
+      [
+        "outdated",
+        (e) =>
+          events.current.onOutdated?.(
+            detail(e).key,
+            detail(e).page,
+            detail(e).board,
+          ),
+      ],
     ];
     for (const [type, h] of handlers) c.addEventListener(type, h);
     return () => {

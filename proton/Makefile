@@ -37,7 +37,7 @@ test:
 
 # The pages are one project of the pnpm workspace at the repository's root.
 pages:
-	cd .. && pnpm install --frozen-lockfile && pnpm --filter proton-studio build
+	cd .. && pnpm install --frozen-lockfile && pnpm --fail-if-no-match --filter proton-studio-web build
 
 build: pages
 	cargo build --release -p proton-cli -p proton-server -p proton-desktop $(CARGO_FEATURES)

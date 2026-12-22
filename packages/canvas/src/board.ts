@@ -7,7 +7,14 @@
  * view are live, a few at a time, and the rest show a picture.
  */
 
-import type { Element, FromPage, Pin, Rect, ToPage } from "./protocol";
+import {
+  type Element,
+  type FromPage,
+  type Pin,
+  type Rect,
+  type ToPage,
+  VERSION,
+} from "./protocol";
 
 export type * from "./protocol";
 
@@ -199,7 +206,7 @@ export class AtomCanvas extends HTMLElement {
     if (!live?.ready || !live.frame.contentWindow) return;
     const origin = live.frame.src ? new URL(live.frame.src).origin : "*";
     live.frame.contentWindow.postMessage(
-      { atom: "canvas", v: 1, token: this.token, ...message },
+      { atom: "canvas", v: VERSION, token: this.token, ...message },
       origin,
     );
   }
@@ -492,10 +499,18 @@ export class AtomCanvas extends HTMLElement {
   }
 
   #heard = (e: MessageEvent) => {
-    const m = e.data as (FromPage & { atom?: string; token?: string }) | null;
+    const m = e.data as
+      | (FromPage & { atom?: string; token?: string; v?: number })
+      | null;
     if (m?.atom !== "canvas" || m.token !== this.token) return;
     const key = this.#which(e.source);
     if (!key) return;
+    // A page of another version would half work: say so, and hear no more.
+    if (m.v !== VERSION) {
+      if (m.type === "ready")
+        this.#emit("outdated", { key, page: m.v ?? null, board: VERSION });
+      return;
+    }
     switch (m.type) {
       case "ready":
         if (key === this.#selected) {

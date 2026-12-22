@@ -91,6 +91,7 @@ export function Canvas({ ui }: { ui: Ui }) {
     [all, chosen],
   );
   const [listing, setListing] = React.useState(false);
+  const [outdated, setOutdated] = React.useState(false);
   const pins = React.useMemo<Pin[]>(
     () =>
       notes.map((n, i) => ({
@@ -223,7 +224,16 @@ export function Canvas({ ui }: { ui: Ui }) {
       ) : !data ? (
         <Say>{isFetching ? "Finding what each screen shows…" : ""}</Say>
       ) : (
-        <div className="flex min-h-0 grow">
+        <div className="relative flex min-h-0 grow">
+          {outdated ? (
+            <p
+              role="alert"
+              className="absolute inset-x-0 top-0 z-10 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+            >
+              The app's screens run the canvas of another Proton. Stop the app
+              and run it again from this Studio.
+            </p>
+          ) : null}
           <Board
             ref={board}
             className="min-h-0 grow"
@@ -239,6 +249,7 @@ export function Canvas({ ui }: { ui: Ui }) {
               if (!key && mode !== "move") setMode("move");
             }}
             onZoom={setZoom}
+            onOutdated={() => setOutdated(true)}
             onPick={(tile, element) => {
               setPicked({ tile, element });
               setListing(false);
