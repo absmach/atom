@@ -21,13 +21,13 @@ use axum::extract::State;
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use axum::{middleware, Router};
-use proton_cli::db::Conn;
-use proton_cli::draft;
-use proton_cli::run::{self, Runner};
 use proton_core::verify::{Finding, Matrix};
-use proton_studio::checks;
-use proton_studio::project::{self, News, Open};
-use proton_studio::run::Heard;
+use proton_engine::db::Conn;
+use proton_engine::draft;
+use proton_engine::run::{self, Runner};
+use proton_engine::studio::checks;
+use proton_engine::studio::project::{self, News, Open};
+use proton_engine::studio::run::Heard;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -61,7 +61,7 @@ struct App {
     matrix: Kept<Matrix>,
     proofs: Kept<(String, Vec<Finding>)>,
     cases: Kept<Option<checks::Run>>,
-    drifted: Kept<Option<Vec<proton_cli::drift::Finding>>>,
+    drifted: Kept<Option<Vec<proton_engine::drift::Finding>>>,
     /// Where the check of the app's UI is, while one runs.
     checking: Mutex<Option<String>>,
 }
@@ -164,7 +164,7 @@ pub struct Server {
 /// Where Studio's built pages are: `PROTON_STUDIO_DIR`; next to an installed
 /// program, `<prefix>/share/proton/studio`; or this repository's build.
 fn pages() -> PathBuf {
-    proton_cli::shared::folder(
+    proton_engine::shared::folder(
         "PROTON_STUDIO_DIR",
         "studio",
         "apps/studio/dist",

@@ -2,7 +2,7 @@
 //! project is, what its files are for, the data model and access rules as
 //! they stand, and how to work on them with Proton.
 
-use crate::layout::type_text;
+use crate::studio::layout::type_text;
 use proton_core::project::Project;
 use proton_core::schema::Scope;
 use std::fmt::Write as _;
@@ -104,14 +104,14 @@ pub fn new_app(dir: &Path, plugin: &Path) -> String {
          {}: read them, ask me only about what is still open, show me the plan, then build it, as \
          the proton-new-app skill says. If you do not have that skill, read and follow {}.",
         dir.display(),
-        crate::answers::ANSWERS,
+        crate::studio::answers::ANSWERS,
         plugin.join("skills/proton-new-app/SKILL.md").display()
     )
 }
 
 /// The request that starts a new app from the person's documents, taken
-/// into the project by [`crate::spec::take`].
-pub fn from_spec(dir: &Path, plugin: &Path, spec: &crate::spec::Taken) -> String {
+/// into the project by [`crate::studio::spec::take`].
+pub fn from_spec(dir: &Path, plugin: &Path, spec: &crate::studio::spec::Taken) -> String {
     let mut s = format!(
         "Start a new Atom app in {}, which has none yet, from my documents: {}. Read them \
          (a .txt beside a PDF or Word file is its text), ask me only about what they leave \
@@ -148,7 +148,7 @@ mod tests {
     #[test]
     fn a_spec_names_its_files_and_a_section_that_is_there() {
         let plugin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
-        let spec = crate::spec::Taken {
+        let spec = crate::studio::spec::Taken {
             files: vec![".proton/spec/a.pdf".into(), ".proton/spec/a.pdf.txt".into()],
             notes: vec!["b.pdf has no text".into()],
         };

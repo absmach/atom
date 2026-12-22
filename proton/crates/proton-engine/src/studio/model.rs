@@ -3,8 +3,8 @@
 //! `.cedarschema` file; the project is then read again like after any other
 //! change.
 
-use crate::project::Open;
-use crate::schema_edit as edit;
+use crate::studio::project::Open;
+use crate::studio::schema_edit as edit;
 use proton_core::schema::{FieldType, Scalar, Schema};
 
 /// Scalar choices: the label, its `@type` and the Cedar type it refines.

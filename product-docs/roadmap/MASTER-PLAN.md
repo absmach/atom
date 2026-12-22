@@ -117,7 +117,7 @@ overlapping grants, denied batch members and conflicting revisions.
 
 ## M75 · Typed APIs and clients
 
-Extend [Proton's existing OpenAPI generation](../../proton/crates/proton-cli/src/ui/contract.rs)
+Extend [Proton's existing OpenAPI generation](../../proton/crates/proton-engine/src/ui/contract.rs)
 so it works independently of screen definitions. Generate model-specific
 GraphQL types and a first typed SDK from the compiled app contract.
 Start with TypeScript. Represent optional, hidden and

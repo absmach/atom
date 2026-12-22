@@ -1,0 +1,32 @@
+[package]
+name = "proton-engine"
+description = "What Proton does with a project: checks, database, migrations, the app's run, the canvas, and Studio's work on them"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+bundled = ["proton-z3/bundled"]
+
+[dependencies]
+proton-core.workspace = true
+proton-harness.workspace = true
+proton-z3.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+anyhow.workspace = true
+rusqlite.workspace = true
+regex.workspace = true
+postgres.workspace = true
+tokio.workspace = true
+sha2.workspace = true
+getrandom.workspace = true
+base64.workspace = true
+notify.workspace = true
+zip = { version = "9.8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+quick-xml = "0.41"
+
+[build-dependencies]
+serde_json.workspace = true

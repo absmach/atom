@@ -12,8 +12,8 @@ single-line title in the front matter. Keep these pages usable offline.
 Avoid JSX, imports, relative web links and site-specific components there.
 
 Add new pages to both `content/docs/guide/meta.json` and
-`proton/crates/proton-studio/src/guide.rs` in the same order. From `proton/`,
-run `cargo test -p proton-studio guide::` to check the catalog and search, then
+`proton/crates/proton-engine/src/studio/guide.rs` in the same order. From
+`proton/`, run `cargo test -p proton-engine studio::guide::` to check the catalog and search, then
 rebuild Studio. The site indexes the pages through Fumadocs. Keep future features
 in [the roadmap](../product-docs/roadmap/MASTER-PLAN.md).
 

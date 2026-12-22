@@ -6,14 +6,14 @@ use crate::App;
 use anyhow::{bail, Context as _, Result};
 use axum::extract::State;
 use axum::Json;
-use proton_cli::ui::settings::Settings;
-use proton_cli::ui::test::{Report, Visit};
-use proton_cli::{migrations, reset};
 use proton_core::schema::Runtime;
 use proton_core::screens::Rules;
 use proton_core::verify::Status;
-use proton_studio::next::{Facts, Tab};
-use proton_studio::{answers, asks, brief, database, drift, next};
+use proton_engine::studio::next::{Facts, Tab};
+use proton_engine::studio::{answers, asks, brief, database, drift, next};
+use proton_engine::ui::settings::Settings;
+use proton_engine::ui::test::{Report, Visit};
+use proton_engine::{migrations, reset};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -59,13 +59,13 @@ impl Task {
     /// The whole request, after a brief on the project as it stands.
     pub fn text(&self, app: &App) -> Result<String> {
         let open = app.open();
-        let plugin = proton_cli::shared::plugin_dir();
+        let plugin = proton_engine::shared::plugin_dir();
         let d = open.database();
         let task = match self {
             Self::NewApp => return Ok(brief::new_app(&app.dir, &plugin)),
             Self::FromSpec { files, notes } => {
                 let (files, notes) = (files.clone(), notes.clone());
-                let taken = proton_studio::spec::Taken { files, notes };
+                let taken = proton_engine::studio::spec::Taken { files, notes };
                 return Ok(brief::from_spec(&app.dir, &plugin, &taken));
             }
             Self::Said { text } => text.clone(),
@@ -99,10 +99,10 @@ impl Task {
             }
             Self::BuildUi => {
                 let schema = compiled(&open)?.1;
-                proton_cli::ui::prepare(&app.dir, schema, &*app.matrix(&open)?)?;
+                proton_engine::ui::prepare(&app.dir, schema, &*app.matrix(&open)?)?;
                 asks::build_ui(!Settings::load(&app.dir)?.dev.trim().is_empty())
             }
-            Self::Notes { ids } => proton_cli::ui::notes::ask(&app.dir, ids)?,
+            Self::Notes { ids } => proton_engine::ui::notes::ask(&app.dir, ids)?,
             Self::FixUi => {
                 let report = Report::load(&app.dir);
                 let wrong: Vec<&Visit> = (report.visits.iter())
@@ -135,8 +135,8 @@ impl App {
     /// Nothing when there are no migrations, or one of them fails to run.
     pub fn drift(
         &self,
-        open: &proton_studio::project::Open,
-    ) -> Result<std::sync::Arc<Option<Vec<proton_cli::drift::Finding>>>> {
+        open: &proton_engine::studio::project::Open,
+    ) -> Result<std::sync::Arc<Option<Vec<proton_engine::drift::Finding>>>> {
         let (s, d) = (compiled(open)?.1, open.database());
         Ok(self.drifted.get(open.version, || {
             let files = migrations::load(&self.dir, s, d).ok()?.files;
@@ -258,16 +258,16 @@ pub async fn document(
         anyhow::ensure!(!name_s.starts_with('.'), "`{name_s}` is hidden");
         let kind = std::path::Path::new(name).extension();
         let kind = kind.map(|k| k.to_string_lossy().to_lowercase());
-        let kinds = proton_studio::spec::KINDS;
+        let kinds = proton_engine::studio::spec::KINDS;
         anyhow::ensure!(
             kind.is_some_and(|k| kinds.contains(&k.as_str())),
             "{name_s} is not a PDF, Markdown, Word (.docx) or text file"
         );
-        let folder = app.dir.join(proton_studio::spec::SPEC);
+        let folder = app.dir.join(proton_engine::studio::spec::SPEC);
         std::fs::create_dir_all(&folder)?;
         let file = folder.join(name);
         std::fs::write(&file, &body)?;
-        let taken = proton_studio::spec::take(&app.dir, &[file])?;
+        let taken = proton_engine::studio::spec::take(&app.dir, &[file])?;
         Ok(json!({ "files": taken.files, "notes": taken.notes }))
     })
     .await
@@ -281,10 +281,10 @@ pub struct Search {
 
 /// The pages of the guide that hold the words, all of them without any.
 pub async fn guide(axum::extract::Query(s): axum::extract::Query<Search>) -> Answer {
-    let pages: Vec<Value> = proton_studio::guide::matches(&s.query)
+    let pages: Vec<Value> = proton_engine::studio::guide::matches(&s.query)
         .into_iter()
         .map(|i| {
-            let page = &proton_studio::guide::GUIDE[i];
+            let page = &proton_engine::studio::guide::GUIDE[i];
             json!({ "slug": page.slug, "title": page.title, "body": page.body })
         })
         .collect();
@@ -316,10 +316,10 @@ pub async fn migrating(State(app): Shared, Json(how): Json<How>) -> Answer {
             let (dir, s, d) = (&app.dir, compiled(&open)?.1, open.database());
             match how.what {
                 Migrating::Finish => {
-                    format!("{} is finished", proton_cli::draft::finish(dir, s, d)?)
+                    format!("{} is finished", proton_engine::draft::finish(dir, s, d)?)
                 }
                 Migrating::Discard => {
-                    let file = proton_cli::draft::discard(dir, s, d, how.force)?;
+                    let file = proton_engine::draft::discard(dir, s, d, how.force)?;
                     format!("{file} is gone, and the model keeps its changes")
                 }
                 Migrating::Squash => match migrations::squash(dir, s, d, how.force)? {

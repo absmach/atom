@@ -1,6 +1,6 @@
 //! The samples that turn a generated filter into a statement to run.
 
-use proton_cli::explore;
+use crate::explore;
 use proton_core::list::substitute;
 use proton_core::schema::Runtime;
 use proton_core::sql::Dialect;

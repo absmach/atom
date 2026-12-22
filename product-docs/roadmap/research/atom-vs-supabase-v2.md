@@ -117,7 +117,7 @@ language and a plugin system at the same time.
 These are proposals. They do not change the M72–M77 sequence.
 
 1. **Make the first useful app easier during M72.** Extract a headless
-   contract generator from [the UI generator](../../../proton/crates/proton-cli/src/ui/contract.rs).
+   contract generator from [the UI generator](../../../proton/crates/proton-engine/src/ui/contract.rs).
    In a temporary copy of the booking project, `proton ui plan` followed by
    `proton ui prepare` produced 11 API paths and 22 schemas. Today that
    process selects models through screens. Try a typed TypeScript client for

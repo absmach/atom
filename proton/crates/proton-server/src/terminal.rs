@@ -12,7 +12,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::Json;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
-use proton_studio::agent::{self, Begin, AGENTS};
+use proton_engine::studio::agent::{self, Begin, AGENTS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};

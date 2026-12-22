@@ -1,7 +1,7 @@
 //! Why a caller may do something or not: every answer for the callers and
 //! records of the test fixtures, by the evaluator and by Cedar.
 
-use crate::project::Open;
+use crate::studio::project::Open;
 use proton_core::cedar::{CedarDecision, Engine};
 use proton_core::eval::{principal_model, Decision, Ent, Evaluator, Request, Val, World};
 use proton_core::policy::{Action, Target};

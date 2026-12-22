@@ -7,8 +7,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use anyhow::{Context as _, Result};
+use proton_engine::studio::recent;
 use proton_server::{Server, Windows};
-use proton_studio::recent;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};

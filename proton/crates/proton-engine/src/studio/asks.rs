@@ -1,11 +1,11 @@
 //! What the agent is asked for, from the buttons of Studio. The brief on the
-//! project goes before each (see [`crate::brief`]).
+//! project goes before each (see [`crate::studio::brief`]).
 
-use crate::database::Plan;
-use proton_cli::db;
-use proton_cli::drift::Finding as Drift;
-use proton_cli::ui::test::Visit;
-use proton_cli::ui::GUIDE;
+use crate::db;
+use crate::drift::Finding as Drift;
+use crate::studio::database::Plan;
+use crate::ui::test::Visit;
+use crate::ui::GUIDE;
 use proton_core::sql::Dialect;
 use proton_core::verify::{Finding, Status};
 

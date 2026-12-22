@@ -9,8 +9,7 @@ repository.workspace = true
 [dependencies]
 proton-core.workspace = true
 proton-harness.workspace = true
-proton-cli.workspace = true
-proton-studio.workspace = true
+proton-engine.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 getrandom.workspace = true

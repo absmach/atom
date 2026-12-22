@@ -3371,20 +3371,13 @@ name = "proton-cli"
 version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "clap",
- "getrandom 0.3.4",
- "postgres",
  "proton-core",
+ "proton-engine",
  "proton-harness",
  "proton-z3",
- "regex",
- "rusqlite",
- "serde",
  "serde_json",
- "sha2 0.10.9",
  "tokio",
- "toml 0.8.23",
 ]
 
 [[package]]
@@ -3408,13 +3401,35 @@ version = "2.0.0-rc.1"
 dependencies = [
  "anyhow",
  "open",
- "proton-cli",
+ "proton-engine",
  "proton-server",
- "proton-studio",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+]
+
+[[package]]
+name = "proton-engine"
+version = "2.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "notify",
+ "postgres",
+ "proton-core",
+ "proton-harness",
+ "proton-z3",
+ "quick-xml 0.41.0",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "toml 0.8.23",
+ "zip",
 ]
 
 [[package]]
@@ -3436,31 +3451,14 @@ dependencies = [
  "getrandom 0.3.4",
  "notify",
  "portable-pty",
- "proton-cli",
  "proton-core",
+ "proton-engine",
  "proton-harness",
- "proton-studio",
  "serde",
  "serde_json",
  "tokio",
  "tokio-stream",
  "tower-http",
-]
-
-[[package]]
-name = "proton-studio"
-version = "2.0.0-rc.1"
-dependencies = [
- "anyhow",
- "notify",
- "proton-cli",
- "proton-core",
- "proton-harness",
- "proton-z3",
- "quick-xml 0.41.0",
- "serde",
- "serde_json",
- "zip",
 ]
 
 [[package]]

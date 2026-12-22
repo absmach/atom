@@ -857,8 +857,8 @@ entity Project in [Workspace] { ... };
 |---|---|
 | `crates/proton-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL, list queries, index advice, row-level security and materialized access, SMT generation, verification |
 | `crates/proton-z3` | Z3 as the solver (the system libz3, or compiled in with `bundled`) |
-| `crates/proton-cli` | the `proton` binary, the MCP server, the SQLite and Postgres sandboxes |
-| `crates/proton-studio` | what Studio does, without the windows: the project and its changes on disk, the checks, the database, migrations and seeds, starting the agents and what they are asked. It knows of no UI toolkit |
+| `crates/proton-engine` | what Proton does with a project: the checks, the MCP server, the SQLite and Postgres sandboxes, the database, migrations and seeds, the app's run and its gateways, the canvas; and in `studio`, what Studio does on top: the project and its changes on disk, starting the agents and what they are asked. It knows of no UI toolkit |
+| `crates/proton-cli` | the `proton` binary: its commands, over `proton-engine` |
 | `crates/proton-server` | `proton serve`: the same over HTTP, for a Studio in a browser or a web view on this machine |
 | `crates/proton-harness` | agent turns: running Claude Code, Codex, Pi or OpenCode, snapshots, checks, undo |
 | `apps/studio` | Studio's pages (React, Vite), built on the shared `packages/` |

@@ -1,15 +1,15 @@
 //! Work on the project's database: what it lacks, bringing it up to date,
 //! more rows, starting over, and reading the rows and plans on it.
 
+use crate::db::{self, Conn};
+use crate::draft;
+use crate::explore::{self, Named, Page, Table};
+use crate::indexes::Found;
+use crate::more;
+use crate::reset;
+use crate::run::database::give_passwords;
+use crate::seeds;
 use anyhow::{Context as _, Result};
-use proton_cli::db::{self, Conn};
-use proton_cli::draft;
-use proton_cli::explore::{self, Named, Page, Table};
-use proton_cli::indexes::Found;
-use proton_cli::more;
-use proton_cli::reset;
-use proton_cli::run::database::give_passwords;
-use proton_cli::seeds;
 use proton_core::list::{self, ListQuery, Value};
 use proton_core::schema::{Runtime, Schema};
 use proton_core::sql::Dialect;
@@ -231,7 +231,7 @@ mod tests {
                 .into(),
         };
         let schema = compile_for(&[source], Runtime::Atom).schema.unwrap();
-        let mut c = proton_cli::db::memory().unwrap();
+        let mut c = crate::db::memory().unwrap();
         c.batch(&proton_core::sql::ddl(&schema, Dialect::Sqlite))
             .unwrap();
         let tables = explore::tables(&mut c).unwrap();
@@ -259,9 +259,9 @@ mod tests {
             "@id(\"read\") permit (principal, action == Action::\"read\", resource is Tag);",
         );
         let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
-        let file = crate::data::generate(&dir, &schema, Dialect::Sqlite).unwrap();
+        let file = crate::studio::data::generate(&dir, &schema, Dialect::Sqlite).unwrap();
         assert_eq!(file.as_deref(), Some("migrations/sqlite/0001_init.sql"));
-        let mut c = proton_cli::db::memory().unwrap();
+        let mut c = crate::db::memory().unwrap();
         assert_eq!(state(&mut c, &dir).pending, ["0001_init.sql"]);
         apply(&mut c, &dir).unwrap();
         let after = state(&mut c, &dir);

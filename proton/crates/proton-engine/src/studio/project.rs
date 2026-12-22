@@ -58,9 +58,9 @@ pub fn watch(
     let ui = dir.join("ui");
     let ours = [
         FILE,
-        proton_cli::ui::settings::FILE,
-        proton_cli::ui::CONTRACT,
-        proton_cli::ui::test::REPORT,
+        crate::ui::settings::FILE,
+        crate::ui::CONTRACT,
+        crate::ui::test::REPORT,
     ]
     .map(|f| dir.join(f));
     let inputs = [
@@ -221,7 +221,8 @@ impl Open {
     /// The `.cedarschema` source declaring `entity <name>`, if one does: its
     /// name and text.
     pub fn declaring(&self, name: &str) -> Option<(String, String)> {
-        (self.schema_files()).find(|s| crate::schema_edit::find_entity(&s.1, name).is_some())
+        (self.schema_files())
+            .find(|s| crate::studio::schema_edit::find_entity(&s.1, name).is_some())
     }
 
     /// The `.cedarschema` sources: their names and texts.
@@ -265,7 +266,7 @@ impl Open {
 
 /// `text`, a `proton.toml`, with `database` set to `d` and the rest as it is.
 fn with_database(text: &str, d: Dialect) -> String {
-    let setting = format!("database = \"{}\"", proton_cli::db::dialect_dir(d));
+    let setting = format!("database = \"{}\"", crate::db::dialect_dir(d));
     let mut lines: Vec<&str> = text.lines().collect();
     // Only what stands before the first table is a setting of its own.
     let top = lines

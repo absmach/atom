@@ -6,9 +6,9 @@ use anyhow::{anyhow, Context as _, Result};
 use axum::extract::{Query, State};
 use axum::Json;
 use proton_core::schema::{Model, Origin};
-use proton_studio::layout::{layout, Show};
-use proton_studio::project::Open;
-use proton_studio::{model, schema_edit};
+use proton_engine::studio::layout::{layout, Show};
+use proton_engine::studio::project::Open;
+use proton_engine::studio::{model, schema_edit};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 

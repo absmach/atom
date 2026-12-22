@@ -1,9 +1,9 @@
 //! The app as it runs: what its runner has said so far.
 
-use crate::next::Running;
-use proton_cli::run::database::Person;
-use proton_cli::run::look::Seen;
-use proton_cli::run::Event;
+use crate::run::database::Person;
+use crate::run::look::Seen;
+use crate::run::Event;
+use crate::studio::next::Running;
 use std::collections::VecDeque;
 
 const LOG_LINES: usize = 200;

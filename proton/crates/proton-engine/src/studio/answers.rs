@@ -231,7 +231,7 @@ mod tests {
 
     #[test]
     fn the_skill_knows_the_file() {
-        let skill = include_str!("../../../plugin/skills/proton-new-app/SKILL.md");
+        let skill = include_str!("../../../../plugin/skills/proton-new-app/SKILL.md");
         let headings = QUESTIONS.iter().map(|q| q.heading).chain([PARTS_HEADING]);
         for name in headings.map(|h| h.trim_start_matches("## ")) {
             assert!(skill.contains(&format!("| {name} |")), "{name}");

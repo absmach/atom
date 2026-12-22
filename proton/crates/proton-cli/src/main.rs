@@ -1,7 +1,7 @@
-use proton_cli::{
+use proton_core::sql::Dialect;
+use proton_engine::{
     draft, drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, seeds, ui,
 };
-use proton_core::sql::Dialect;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
@@ -474,7 +474,7 @@ fn agent(cmd: AgentCmd) -> Result<bool> {
                     }
                 }
             });
-            let checks = proton_cli::agent::Checks::new(store.dir());
+            let checks = proton_engine::agent::Checks::new(store.dir());
             let request = Request {
                 model: model.as_deref(),
                 after,
@@ -483,7 +483,7 @@ fn agent(cmd: AgentCmd) -> Result<bool> {
                 ..Request::new(&agent, &prompt)
             };
             let mut outcome = Outcome::Failed;
-            let tools = proton_cli::agent::tools()?;
+            let tools = proton_engine::agent::tools()?;
             turn::run(&store, &tools, &checks, &request, &stop, &mut |e| {
                 if let Event::End { outcome: o } = e {
                     outcome = *o;
@@ -974,7 +974,7 @@ fn run(cli: Cli) -> Result<bool> {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
             let target = (pg || pg_url.is_some()).then_some(pg_url.as_deref());
-            let out = proton_cli::fuzz::run(schema, worlds, seed, target)?;
+            let out = proton_engine::fuzz::run(schema, worlds, seed, target)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {

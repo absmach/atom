@@ -170,7 +170,7 @@ crates/
      contract_tests.rs  cross-crate contract tests (wire formats, schemas, enums)
      tests/it/         all integration tests, one binary (`cargo test --test it`)
 migrations/          — Atom kernel migrations for PostgreSQL and migrations/sqlite/
-proton/              — crates/proton-core, crates/proton-cli, crates/proton-z3, crates/proton-studio (what Studio does, no UI code), crates/proton-server (its local HTTP API), crates/proton-harness (agent turns), apps/studio (its pages, React), apps/desktop (its window, Tauri)
+proton/              — crates/proton-core, crates/proton-z3, crates/proton-engine (what Proton and Studio do with a project, no UI code), crates/proton-cli (the `proton` command), crates/proton-server (its local HTTP API), crates/proton-harness (agent turns), apps/studio (its pages, React), apps/desktop (its window, Tauri)
 ui/                  — Atom web console, a static app Atom serves at /console/ (also read ui/AGENTS.md)
 packages/            — React components the console and Proton Studio share; one pnpm workspace with ui/
 ```

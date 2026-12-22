@@ -890,9 +890,9 @@ mark edited files, and the sandboxes create tables from the files when they
 exist. Row filters are not migrations: they are generated from the Policy IR
 and stay as proved. One folder per dialect for now; the design's single set
 of files for SQLite and Postgres needs a dialect-neutral DDL. Because the
-files are editable, `proton_cli::drift` checks them: the generated DDL and
+files are editable, `proton_engine::drift` checks them: the generated DDL and
 the migrations are each run in a scratch database, read back from the
-catalog (`proton_cli::catalog`) and compared under fixed rules, with each
+catalog (`proton_engine::catalog`) and compared under fixed rules, with each
 difference attributed to the first migration of the run that has it; a
 table or column no migration has yet is reported as pending.
 

@@ -3,8 +3,8 @@
 //! Docker container) and its catalog is read, so hand-edited migrations count
 //! as they really are.
 
-use proton_cli::db::{self, Shape};
-use proton_cli::drift::{self, Finding};
+use crate::db::{self, Shape};
+use crate::drift::{self, Finding};
 use proton_core::sql::Dialect;
 
 type ShapeResult = Result<Shape, String>;
@@ -114,7 +114,7 @@ mod tests {
         check(Dialect::Sqlite);
     }
 
-    /// Needs Docker: `cargo test -p proton-studio -- --ignored`.
+    /// Needs Docker: `cargo test -p proton-engine -- --ignored`.
     #[test]
     #[ignore]
     fn replays_postgres_migrations_in_order() {

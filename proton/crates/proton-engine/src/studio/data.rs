@@ -1,12 +1,12 @@
 //! What a project says of its data: its migrations and what waits for one,
 //! its seeds and indexes, and the filters its policies become.
 
-use crate::project::Open;
-use crate::samples::sample_without_roles;
-use proton_cli::draft;
-use proton_cli::indexes::{self, Row};
-use proton_cli::migrations::{self, Migrations};
-use proton_cli::seeds::{self, Seed};
+use crate::draft;
+use crate::indexes::{self, Row};
+use crate::migrations::{self, Migrations};
+use crate::seeds::{self, Seed};
+use crate::studio::project::Open;
+use crate::studio::samples::sample_without_roles;
 use proton_core::migrate::Change;
 use proton_core::policy::{Action, Target};
 use proton_core::schema::{Runtime, Schema};

@@ -1,0 +1,31 @@
+//! What Proton does with a project, for every program that shows it: the
+//! checks and proofs, the MCP server, the SQLite and Postgres sandboxes, the
+//! database with its migrations and seeds, the app's run and its gateways, the
+//! canvas, and in [`studio`] what Studio does on top of them. The `proton`
+//! command, `proton-server` and Studio's window are programs over it.
+
+pub mod agent;
+pub mod catalog;
+pub mod checks;
+pub mod db;
+pub mod docker_pg;
+pub mod draft;
+pub mod drift;
+pub mod equivalence;
+pub mod explain;
+pub mod explore;
+pub mod fuzz;
+pub mod generate;
+pub mod indexes;
+pub mod mcp;
+pub mod migrations;
+pub mod more;
+pub mod pg;
+pub mod report;
+pub mod reset;
+pub mod run;
+pub mod sandbox;
+pub mod seeds;
+pub mod shared;
+pub mod studio;
+pub mod ui;

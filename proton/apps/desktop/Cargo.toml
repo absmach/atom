@@ -11,15 +11,14 @@ name = "proton-studio"
 path = "src/main.rs"
 
 [features]
-bundled = ["proton-cli/bundled"]
+bundled = ["proton-engine/bundled"]
 
 [build-dependencies]
 tauri-build = "2"
 
 [dependencies]
-proton-cli.workspace = true
+proton-engine.workspace = true
 proton-server.workspace = true
-proton-studio.workspace = true
 anyhow.workspace = true
 open = "5"
 tauri = "2"

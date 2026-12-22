@@ -8,11 +8,11 @@ use crate::App;
 use anyhow::{bail, Result};
 use axum::extract::{Path, State};
 use axum::Json;
+use proton_engine::studio::agent::{installed, AGENTS};
 use proton_harness::agents;
 use proton_harness::event::Event;
 use proton_harness::store::Store;
 use proton_harness::turn::{self, Request};
-use proton_studio::agent::{installed, AGENTS};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -108,7 +108,7 @@ pub async fn run(State(app): Shared, Json(run): Json<Run>) -> Answer {
         match begins.recv() {
             Ok(Ok(turn)) => {
                 if let Task::Notes { ids } = &task {
-                    proton_cli::ui::notes::taken(&app.dir, ids, turn)?;
+                    proton_engine::ui::notes::taken(&app.dir, ids, turn)?;
                     app.tell("notes", Value::Null);
                 }
                 Ok(json!({ "turn": turn }))
@@ -127,8 +127,8 @@ fn follow(
     stop: &AtomicBool,
     begun: &mpsc::Sender<Result<u64, String>>,
 ) -> Result<()> {
-    let tools = proton_cli::agent::tools()?;
-    let checks = proton_cli::agent::Checks::new(&app.dir);
+    let tools = proton_engine::agent::tools()?;
+    let checks = proton_engine::agent::Checks::new(&app.dir);
     let request = Request {
         model: run.model.as_deref().filter(|m| !m.trim().is_empty()),
         asked: Some(&run.asked),

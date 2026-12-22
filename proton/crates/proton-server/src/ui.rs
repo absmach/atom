@@ -7,13 +7,13 @@ use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use proton_cli::run::gateway;
-use proton_cli::ui::settings::{Settings, COLORS, DEVICES, STYLES, TECHNOLOGIES};
-use proton_cli::ui::test::{self, Report, SIGN_IN};
-use proton_cli::ui::{edit, notes};
 use proton_core::screens::{choices, fix_all, suggest, Level, Rules, Screen, Screens, FILE};
-use proton_studio::next;
-use proton_studio::project::Open;
+use proton_engine::run::gateway;
+use proton_engine::studio::next;
+use proton_engine::studio::project::Open;
+use proton_engine::ui::settings::{Settings, COLORS, DEVICES, STYLES, TECHNOLOGIES};
+use proton_engine::ui::test::{self, Report, SIGN_IN};
+use proton_engine::ui::{edit, notes};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -25,7 +25,7 @@ pub fn state(open: &Open, rules: &Rules) -> next::Screens {
         Ok(Some(plan)) => plan,
     };
     let schema = rules.schema;
-    let found = proton_cli::ui::found(&open.dir, &plan, schema, rules);
+    let found = proton_engine::ui::found(&open.dir, &plan, schema, rules);
     let problems = found.iter().filter(|f| f.level == Level::Problem).count();
     if problems > 0 {
         return next::Screens::Broken(problems);
@@ -51,7 +51,7 @@ pub async fn ui(State(app): Shared) -> Answer {
             Err(e) => (None, Some(e)),
         };
         let found: Vec<Value> = (plan.iter())
-            .flat_map(|p| proton_cli::ui::found(&open.dir, p, schema, &rules))
+            .flat_map(|p| proton_engine::ui::found(&open.dir, p, schema, &rules))
             .map(|f| {
                 json!({
                     "level": f.level,
@@ -159,7 +159,7 @@ impl Change {
             Self::Action { id, action, role } => screen(plan, id)?.toggle_action(action, role),
             Self::Part { id, model } => screen(plan, id)?.toggle_part(model),
             Self::Fix { id, message } => {
-                let found = proton_cli::ui::found(&open.dir, plan, rules.schema, rules);
+                let found = proton_engine::ui::found(&open.dir, plan, rules.schema, rules);
                 let mut found = found.into_iter();
                 let f = found.find(|f| f.screen.as_ref() == Some(id) && f.message == *message);
                 let fix = f.and_then(|f| f.fix).context("this problem is gone")?;
@@ -291,12 +291,12 @@ pub async fn canvas(State(app): Shared, Query(of): Query<Board>) -> Answer {
         let (url, token, web) = {
             let heard = app.heard();
             let (url, token) = heard.canvas.clone().context("the app's UI does not run")?;
-            let proton_studio::run::Web::Ready(web) = &heard.web else {
+            let proton_engine::studio::run::Web::Ready(web) = &heard.web else {
                 anyhow::bail!("the app's UI does not run");
             };
             (url, token, web.clone())
         };
-        let board = proton_cli::ui::canvas::board(&app.dir, &web, &of.role)?;
+        let board = proton_engine::ui::canvas::board(&app.dir, &web, &of.role)?;
         let device = Settings::load(&app.dir)
             .map(|s| s.device)
             .unwrap_or_default();

@@ -60,11 +60,12 @@ mod tests {
     #[test]
     fn studio_ships_the_site_guide_in_order() {
         let nav: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../docs/content/docs/guide/meta.json"
+            "../../../../../docs/content/docs/guide/meta.json"
         ))
         .unwrap();
         let root: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../docs/content/docs/meta.json")).unwrap();
+            serde_json::from_str(include_str!("../../../../../docs/content/docs/meta.json"))
+                .unwrap();
         let sections: Vec<_> = root["pages"]
             .as_array()
             .unwrap()
