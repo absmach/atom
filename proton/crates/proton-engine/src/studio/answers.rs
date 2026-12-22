@@ -11,6 +11,8 @@ const SKIPPED: &str = "(not answered)";
 pub struct Question {
     /// The step it is asked in; step 0 picks the agent.
     pub step: usize,
+    /// Its name in the drafted plan.
+    pub key: &'static str,
     /// Its heading in the file. The proton-new-app skill names these.
     heading: &'static str,
     pub ask: &'static str,
@@ -31,6 +33,7 @@ pub const STEPS: [&str; 6] = [
 pub const QUESTIONS: [Question; 6] = [
     Question {
         step: 1,
+        key: "app",
         heading: "## The app",
         ask: "Describe your app: what it does, and who uses it.",
         example: "A web shop platform. Merchants run their own shops.\n\
@@ -40,6 +43,7 @@ pub const QUESTIONS: [Question; 6] = [
     },
     Question {
         step: 2,
+        key: "records",
         heading: "## What it keeps",
         ask: "Name the kinds of records it keeps, with their fields if you know them. \
               Paste JSON if you have it; use made-up values, not real data or secrets.",
@@ -51,6 +55,7 @@ pub const QUESTIONS: [Question; 6] = [
     },
     Question {
         step: 3,
+        key: "access",
         heading: "## Access and relations",
         ask: "Who may do what, and how do the records relate?",
         example: "An order belongs to a customer and has many lines.\n\
@@ -61,6 +66,7 @@ pub const QUESTIONS: [Question; 6] = [
     },
     Question {
         step: 3,
+        key: "spaces",
         heading: "## Separate spaces",
         ask: "Who gets a space of their own, closed to the others? (optional)",
         example: "Each shop. Anyone may sign up and open one.",
@@ -69,6 +75,7 @@ pub const QUESTIONS: [Question; 6] = [
     },
     Question {
         step: 4,
+        key: "never",
         heading: "## Must never happen",
         ask: "One sentence per line. Each is proved and tested.",
         example: "A customer never sees another customer's order.\n\
@@ -79,6 +86,7 @@ pub const QUESTIONS: [Question; 6] = [
     },
     Question {
         step: 5,
+        key: "lists",
         heading: "## Main lists",
         ask: "Which lists do people open most, in what order, and how long do they get? \
               The indexes follow from this.",
