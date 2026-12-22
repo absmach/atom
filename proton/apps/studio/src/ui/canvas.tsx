@@ -18,6 +18,7 @@ import {
   AlertDialogTitle,
 } from "@atom/ui/alert-dialog";
 import { Button } from "@atom/ui/button";
+import { useNavigation } from "@atom/ui/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Crosshair,
@@ -27,6 +28,7 @@ import {
   MousePointer2,
   Play,
   RotateCw,
+  ScanEye,
   X,
   ZoomIn,
   ZoomOut,
@@ -34,9 +36,11 @@ import {
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "../agent-context";
+import { CHECK } from "../next";
 import { said, useRun, useStart } from "../running";
 import { ask, send } from "../server";
 import { keepView, loadView, view } from "../view";
+import { Checks, wrong } from "./checks";
 import { Structure, writeAt } from "./structure";
 import { choose, chosen, GROUPS } from "./styles";
 import type { Ui } from "./ui";
@@ -133,6 +137,11 @@ export function Canvas({ ui }: { ui: Ui }) {
     [all, chosen],
   );
   const [listing, setListing] = React.useState(false);
+  // In the address, so that others can lead to it.
+  const { search, navigate } = useNavigation();
+  const checking = search.get("panel") === "check";
+  const setChecking = (on: boolean) =>
+    navigate(on ? `/ui${CHECK}` : "/ui?view=canvas", { scroll: false });
   const [outdated, setOutdated] = React.useState(false);
   const pins = React.useMemo<Pin[]>(
     () =>
@@ -154,8 +163,9 @@ export function Canvas({ ui }: { ui: Ui }) {
         src: s.src,
         why: s.why ?? undefined,
         picture: pictures[s.id] ?? null,
+        alert: found(ui, s.id, chosen),
       })),
-    [data, pictures],
+    [data, pictures, ui, chosen],
   );
   // The board where it was left for the role, once its screens are known.
   const looked = React.useRef("");
@@ -299,6 +309,16 @@ export function Canvas({ ui }: { ui: Ui }) {
               : ""}
           </Button>
           <Button
+            size="sm"
+            variant={checking ? "secondary" : "ghost"}
+            aria-pressed={checking}
+            title="What a browser finds of each screen"
+            onClick={() => setChecking(!checking)}
+          >
+            <ScanEye /> Check
+            {wrong(ui).size ? ` · ${wrong(ui).size}` : ""}
+          </Button>
+          <Button
             size="icon"
             variant="ghost"
             aria-label="Zoom out"
@@ -337,131 +357,150 @@ export function Canvas({ ui }: { ui: Ui }) {
           </Button>
         </div>
       </div>
-      {error && run.data && !run.data.on ? (
-        <Say
-          action={
-            <Button
-              size="sm"
-              disabled={start.isPending}
-              onClick={() => start.mutate()}
+      <div className="flex min-h-0 grow">
+        <div className="flex min-w-0 grow flex-col">
+          {error && run.data && !run.data.on ? (
+            <Say
+              action={
+                <Button
+                  size="sm"
+                  disabled={start.isPending}
+                  onClick={() => start.mutate()}
+                >
+                  <Play /> Start the app
+                </Button>
+              }
             >
-              <Play /> Start the app
-            </Button>
-          }
-        >
-          The app is not running. Its screens show here, live, once it runs.
-        </Say>
-      ) : error && (failed || missing) ? (
-        <Say
-          alert
-          action={
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={start.isPending}
-              onClick={() => start.mutate()}
+              The app is not running. Its screens show here, live, once it runs.
+            </Say>
+          ) : error && (failed || missing) ? (
+            <Say
+              alert
+              action={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={start.isPending}
+                  onClick={() => start.mutate()}
+                >
+                  <RotateCw /> Try again
+                </Button>
+              }
             >
-              <RotateCw /> Try again
-            </Button>
-          }
-        >
-          {failed
-            ? `The app does not run: ${failed}`
-            : `The app's UI does not run: ${missing}`}
-        </Say>
-      ) : error && run.data?.on ? (
-        <Say>The app is starting. Its screens show when its UI answers.</Say>
-      ) : error ? (
-        <Say
-          alert
-          action={
-            <Button size="sm" variant="outline" onClick={() => refetch()}>
-              <RotateCw /> Try again
-            </Button>
-          }
-        >
-          {error.message}
-        </Say>
-      ) : !data ? (
-        <Say>{isFetching ? "Finding what each screen shows…" : ""}</Say>
-      ) : data.screens.length === 0 ? (
-        <Say>
-          {data.person
-            ? `Nobody with the role ${chosen} opens a screen of this UI.`
-            : `Nobody with the role ${chosen} is in the seeds, so nobody shows its screens. Choose another role above, or seed a person with it.`}
-        </Say>
-      ) : (
-        <div className="relative flex min-h-0 grow">
-          {outdated ? (
-            <p
-              role="alert"
-              className="absolute inset-x-0 top-0 z-10 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+              {failed
+                ? `The app does not run: ${failed}`
+                : `The app's UI does not run: ${missing}`}
+            </Say>
+          ) : error && run.data?.on ? (
+            <Say>
+              The app is starting. Its screens show when its UI answers.
+            </Say>
+          ) : error ? (
+            <Say
+              alert
+              action={
+                <Button size="sm" variant="outline" onClick={() => refetch()}>
+                  <RotateCw /> Try again
+                </Button>
+              }
             >
-              The app's screens run the canvas of another Proton. Stop the app
-              and run it again from this Studio.
-            </p>
-          ) : denied ? (
-            <p className="absolute inset-x-0 top-0 z-10 bg-muted px-4 py-2 text-sm text-muted-foreground">
-              {chosen} may open none of these screens: each says why.
-            </p>
-          ) : null}
-          <Board
-            ref={board}
-            className="min-h-0 grow"
-            label={`The screens as ${chosen}`}
-            tiles={tiles}
-            token={data.token}
-            size={data.size}
-            mode={mode}
-            pins={pins}
-            selected={selected}
-            onSelect={(key) => {
-              setSelected(key);
-              if (!key && mode !== "move") setMode("move");
-            }}
-            onZoom={setZoom}
-            onView={(v) =>
-              keepView({ boards: { ...view().boards, [chosen]: v } })
-            }
-            onOutdated={() => setOutdated(true)}
-            onPick={(tile, element) =>
-              leave(() => {
-                setPicked({ tile, element });
-                setListing(false);
-              })
-            }
-            onPin={() =>
-              leave(() => {
-                setPicked(null);
-                setListing(true);
-              })
-            }
-          />
-          {listing && !picked ? (
-            <Notes
-              notes={notes}
-              titles={Object.fromEntries(tiles.map((t) => [t.key, t.title]))}
-              onClose={() => setListing(false)}
-              onShow={(n) => {
-                setSelected(n.screen);
-                board.current?.fit(n.screen);
-              }}
-            />
-          ) : null}
-          {picked ? (
-            <Picked
-              // Each element its own: nothing typed for one shows on another.
-              key={`${chosen}|${picked.tile}|${picked.element.at ?? ""}|${picked.element.selector}`}
-              {...picked}
-              say={(m) => board.current?.say(m)}
-              role={chosen}
-              title={tiles.find((t) => t.key === picked.tile)?.title ?? ""}
-              onDirty={markDirty}
-              onClose={() => leave(() => setPicked(null))}
-            />
-          ) : null}
+              {error.message}
+            </Say>
+          ) : !data ? (
+            <Say>{isFetching ? "Finding what each screen shows…" : ""}</Say>
+          ) : data.screens.length === 0 ? (
+            <Say>
+              {data.person
+                ? `Nobody with the role ${chosen} opens a screen of this UI.`
+                : `Nobody with the role ${chosen} is in the seeds, so nobody shows its screens. Choose another role above, or seed a person with it.`}
+            </Say>
+          ) : (
+            <div className="relative flex min-h-0 grow">
+              {outdated ? (
+                <p
+                  role="alert"
+                  className="absolute inset-x-0 top-0 z-10 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+                >
+                  The app's screens run the canvas of another Proton. Stop the
+                  app and run it again from this Studio.
+                </p>
+              ) : denied ? (
+                <p className="absolute inset-x-0 top-0 z-10 bg-muted px-4 py-2 text-sm text-muted-foreground">
+                  {chosen} may open none of these screens: each says why.
+                </p>
+              ) : null}
+              <Board
+                ref={board}
+                className="min-h-0 grow"
+                label={`The screens as ${chosen}`}
+                tiles={tiles}
+                token={data.token}
+                size={data.size}
+                mode={mode}
+                pins={pins}
+                selected={selected}
+                onSelect={(key) => {
+                  setSelected(key);
+                  if (!key && mode !== "move") setMode("move");
+                }}
+                onZoom={setZoom}
+                onView={(v) =>
+                  keepView({ boards: { ...view().boards, [chosen]: v } })
+                }
+                onOutdated={() => setOutdated(true)}
+                onPick={(tile, element) =>
+                  leave(() => {
+                    setPicked({ tile, element });
+                    setListing(false);
+                  })
+                }
+                onPin={() =>
+                  leave(() => {
+                    setPicked(null);
+                    setListing(true);
+                  })
+                }
+              />
+              {listing && !picked ? (
+                <Notes
+                  notes={notes}
+                  titles={Object.fromEntries(
+                    tiles.map((t) => [t.key, t.title]),
+                  )}
+                  onClose={() => setListing(false)}
+                  onShow={(n) => {
+                    setSelected(n.screen);
+                    board.current?.fit(n.screen);
+                  }}
+                />
+              ) : null}
+              {picked ? (
+                <Picked
+                  // Each element its own: nothing typed for one shows on another.
+                  key={`${chosen}|${picked.tile}|${picked.element.at ?? ""}|${picked.element.selector}`}
+                  {...picked}
+                  say={(m) => board.current?.say(m)}
+                  role={chosen}
+                  title={tiles.find((t) => t.key === picked.tile)?.title ?? ""}
+                  onDirty={markDirty}
+                  onClose={() => leave(() => setPicked(null))}
+                />
+              ) : null}
+            </div>
+          )}
         </div>
-      )}
+        {checking ? (
+          <Checks
+            ui={ui}
+            onShow={(id) => {
+              if (!tiles.some((t) => t.key === id)) return;
+              setSelected(id);
+              board.current?.fit(id);
+            }}
+            onClose={() => setChecking(false)}
+          />
+        ) : null}
+      </div>
       <AlertDialog
         open={!!leaving}
         onOpenChange={(open) => !open && setLeaving(null)}
@@ -514,6 +553,14 @@ function Say({
       {action}
     </div>
   );
+}
+
+/** How many problems the last check found of a screen, as the role. */
+function found(ui: Ui, screen: string, role: string) {
+  const n = ui.report
+    .filter((v) => v.screen === screen && v.role.split(", ").includes(role))
+    .reduce((all, v) => all + v.problems.length, 0);
+  return n ? `${n} ${n === 1 ? "problem" : "problems"}` : undefined;
 }
 
 /** What the last check saw of each screen, as someone with the role. */

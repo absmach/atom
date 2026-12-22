@@ -161,3 +161,13 @@ describe("the board", () => {
     expect(picks).toEqual([{ key: "s0", element }]);
   });
 });
+
+it("says beside a screen's title what is wrong with it, until it is not", () => {
+  const b = board(2);
+  const head = () => b.shadowRoot?.querySelector('[data-key="s0"] .head');
+  const [first, ...rest] = b.tiles;
+  b.tiles = [{ ...first, alert: "2 problems" }, ...rest];
+  expect(head()?.querySelector(".alert")?.textContent).toBe("2 problems");
+  b.tiles = [first, ...rest];
+  expect(head()?.querySelector(".alert")).toBeNull();
+});

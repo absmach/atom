@@ -4,7 +4,6 @@ import { useView, Views } from "../views";
 import type { Asked, Part } from "../wizard";
 import { useWork } from "../work";
 import { Canvas } from "./canvas";
-import { Check } from "./check";
 import { Look } from "./look";
 import { Screens } from "./screens";
 
@@ -124,7 +123,6 @@ export const problems = (ui: Ui) =>
 const VIEWS = {
   look: { label: "Look", View: Look },
   screens: { label: "Screens", View: Screens },
-  check: { label: "Check", View: Check },
   canvas: { label: "Canvas", View: Canvas },
 };
 

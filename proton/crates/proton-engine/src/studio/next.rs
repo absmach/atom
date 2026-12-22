@@ -18,6 +18,7 @@ pub enum Tab {
 pub enum UiView {
     Look,
     Screens,
+    /// The canvas, with what a browser found beside it.
     Check,
 }
 

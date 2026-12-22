@@ -1,15 +1,15 @@
 import { Button } from "@atom/ui/button";
 import { useNavigation } from "@atom/ui/navigation";
 import { useAgents } from "../agent-context";
-import { Parts } from "../parts";
 import { useRun } from "../running";
 import { ask } from "../server";
+import { ScreenList } from "./screen-list";
 import type { Ui } from "./ui";
 
 const SAID = {
   working: [
     "The UI is being made",
-    "Each screen is opened in a browser as people of each role before the next is made. All of them open on the canvas when they are ready.",
+    "A browser opens each screen as people of each role. All of them open on the canvas when they are ready.",
   ],
   waiting: [
     "The agent waits",
@@ -34,12 +34,7 @@ export function Making({ ui }: { ui: Ui }) {
     await stop();
     navigate("/ui?view=canvas");
   };
-  const titles = new Map(ui.plan?.map((s) => [s.id, s.title]));
-  titles.set(ui.sign_in, "Sign in");
-  const parts = ui.made.map((p) => ({
-    ...p,
-    name: titles.get(p.name) ?? p.name,
-  }));
+  const good = ui.made.filter((p) => p.stands === "valid").length;
   const [title, text] = SAID[agents];
   return (
     <div className="mx-auto grid max-w-3xl gap-4 p-6">
@@ -47,11 +42,12 @@ export function Making({ ui }: { ui: Ui }) {
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         <p className="text-sm text-muted-foreground">{text}</p>
       </header>
-      <Parts
-        parts={parts}
-        working={agents === "working"}
-        className="grid gap-2 rounded-lg border bg-card p-4"
-      />
+      <section className="grid gap-2 rounded-lg border bg-card p-4">
+        <h2 className="text-sm font-medium">
+          {good} of {ui.made.length} hold
+        </h2>
+        <ScreenList ui={ui} choose />
+      </section>
       <div className="flex gap-2">
         {agents === "none" ? null : (
           <Button variant="outline" onClick={() => setPane(true)}>

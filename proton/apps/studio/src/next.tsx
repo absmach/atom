@@ -39,6 +39,9 @@ const SAID: Record<Tone, string> = {
   quiet: "nothing to say yet",
 };
 
+/** The canvas, with what a browser found of its screens beside it. */
+export const CHECK = "?view=canvas&panel=check";
+
 export function useNext() {
   return useQuery({
     queryKey: ["next"],
@@ -82,11 +85,10 @@ export function NextLine({ project }: { project: Project }) {
   const { step } = data;
   const view = step.go?.[1].access ?? step.go?.[1].ui;
   const first = view === "who" || view === "look";
-  const to = step.go
-    ? `${PATHS[step.go[1].tab]}${view && !first ? `?view=${view}` : ""}`
-    : null;
-  const at = search.get("view");
-  const here = pathname + (at ? `?view=${at}` : "");
+  const query =
+    view === "check" ? CHECK : view && !first ? `?view=${view}` : "";
+  const to = step.go ? PATHS[step.go[1].tab] + query : null;
+  const here = pathname + (search.size ? `?${search}` : "");
   return (
     <div className="flex min-h-10 items-center gap-3 border-b bg-muted/40 px-3 py-1 text-sm">
       <strong className={COLORS[step.tone]}>Next</strong>

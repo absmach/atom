@@ -24,6 +24,8 @@ export type Tile = {
   /** Its address; none when it cannot be opened, with why. */
   src: string | null;
   why?: string;
+  /** What is wrong with it, in a word or two beside its title. */
+  alert?: string;
   /** What it looked like, to show while it is not live. */
   picture?: string | null;
 };
@@ -48,6 +50,7 @@ const STYLE = `
 .tile { position: absolute; }
 .head { position: absolute; left: 0; right: 0; bottom: 100%; height: ${HEAD}px; display: flex; align-items: flex-end; gap: 8px; padding-bottom: 8px; transform-origin: 0 100%; transform: scale(var(--head, 1)); font-size: 20px; white-space: nowrap; overflow: hidden; cursor: pointer; }
 .head small { color: var(--canvas-muted, #6b6b66); }
+.head .alert { color: var(--canvas-alert, #c22f2f); }
 /* An edge, not a blurred shadow: WebKitGTK draws a hundred of those again
    on every frame of a pan, a slow frame in twenty. */
 .screen { position: absolute; inset: 0; contain: strict; border-radius: 10px; overflow: hidden; background: var(--canvas-card, #fff); box-shadow: 0 0 0 1px var(--canvas-line, #e4e4df); }
@@ -345,6 +348,12 @@ export class AtomCanvas extends HTMLElement {
     if (!t.src && t.why) {
       const small = document.createElement("small");
       small.textContent = t.why;
+      head.append(small);
+    }
+    if (t.alert) {
+      const small = document.createElement("small");
+      small.className = "alert";
+      small.textContent = t.alert;
       head.append(small);
     }
     const screen = node.querySelector(".screen") as HTMLElement;
