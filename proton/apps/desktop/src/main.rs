@@ -1,4 +1,4 @@
-//! Proton Studio in windows of its own: `proton-studio [project]`.
+//! Atom Studio in windows of its own: `atom-studio [project]`.
 //!
 //! Each project has a window, and a server in this process that the window
 //! shows. The pages reach nothing but that server: they are given none of
@@ -59,7 +59,7 @@ fn say(app: &AppHandle, done: Result<()>) {
     if let Err(e) = done {
         app.dialog()
             .message(format!("{e:#}"))
-            .title("Proton Studio")
+            .title("Atom Studio")
             .kind(MessageDialogKind::Error)
             .show(|_| {});
     }
@@ -126,7 +126,7 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
     let (width, height, maximized) = size();
     let (of, parent, mine) = (app.clone(), label.clone(), own.clone());
     let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.parse()?))
-        .title(format!("{name} · Proton Studio"))
+        .title(format!("{name} · Atom Studio"))
         .inner_size(width, height)
         .min_inner_size(720., 480.)
         .maximized(maximized)
@@ -185,7 +185,7 @@ fn pop(
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(to))
         // Its size, and on Linux the web context it shares with its opener.
         .window_features(features)
-        .title("Proton Studio")
+        .title("Atom Studio")
         .on_navigation(move |to| {
             let ours = to.as_str().starts_with(&own);
             if !ours {

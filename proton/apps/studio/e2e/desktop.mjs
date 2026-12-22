@@ -1,11 +1,11 @@
-// Proton Studio's own window, driven through WebDriver: tauri-driver and
+// Atom Studio's own window, driven through WebDriver: tauri-driver and
 // WebKitWebDriver, which exist on Linux only. It opens on a copy of a
 // project, each tab shows itself, an agent's terminal pops out into a window
 // of its own and comes back, and closing the window ends what it started.
 // With --bench, also what the window costs and how quick it is, held to the
 // "desktop" part of e2e/bench-budget.json.
 //
-//   xvfb-run node e2e/desktop.mjs <proton-studio> <project> [--bench out.json]
+//   xvfb-run node e2e/desktop.mjs <atom-studio> <project> [--bench out.json]
 //
 // tauri-driver is found on PATH, and finds WebKitWebDriver there; the pages
 // are Studio's `dist`, built first, unless the program has them built in.
@@ -34,7 +34,7 @@ const bench = args.includes("--bench")
 const [studio, example] = args;
 if (!studio || !example) {
   console.error(
-    "usage: node e2e/desktop.mjs <proton-studio> <project> [--bench out.json]",
+    "usage: node e2e/desktop.mjs <atom-studio> <project> [--bench out.json]",
   );
   process.exit(2);
 }
@@ -61,7 +61,7 @@ const env = {
   ...process.env,
   HOME: join(scratch, "home"),
   PATH: `${agents}:${process.env.PATH}`,
-  PROTON_STUDIO_DIR: resolve(here, "../dist"),
+  ATOM_STUDIO_DIR: resolve(here, "../dist"),
 };
 
 let failed = 0;

@@ -62,11 +62,11 @@ Test two agents with different rights on the same records. Include a denied
 write, restricted list visibility, credential revocation and an attempted
 cross-tenant operation. Exercise MCP with each agent's own credentials.
 
-### Neutron Studio and Atom project creation
+### Atom Studio and project creation
 
-Provide an AI-assisted Atom project helper in Studio. The current in-repo
-editor is called Proton Studio (`proton/apps/studio`, in a window from
-`proton/apps/desktop`). Keep authoring separate
+Provide an AI-assisted Atom project helper in Atom Studio
+(`proton/apps/studio`, in a window from `proton/apps/desktop`). Proton is the
+compiler, the prover and the `proton` command under it. Keep authoring separate
 from the running Atom console and reuse the compiler and test tooling.
 
 1. Start from a new project and a natural-language description of the app,
@@ -172,7 +172,7 @@ crates/
 migrations/          — Atom kernel migrations for PostgreSQL and migrations/sqlite/
 proton/              — crates/proton-core, crates/proton-z3, crates/proton-engine (what Proton and Studio do with a project, no UI code), crates/proton-cli (the `proton` command), crates/proton-server (its local HTTP API), crates/proton-harness (agent turns), apps/studio (its pages, React), apps/desktop (its window, Tauri)
 ui/                  — Atom web console, a static app Atom serves at /console/ (also read ui/AGENTS.md)
-packages/            — React components the console and Proton Studio share; one pnpm workspace with ui/
+packages/            — React components the console and Atom Studio share; one pnpm workspace with ui/
 ```
 
 ## Architecture Patterns
@@ -238,7 +238,7 @@ packages/            — React components the console and Proton Studio share; o
   denies, empty results and multiple tenants on both databases.
 - Derive plans from the declared schema, policies and request. Keep optional
   trade-offs under app or query author control. Explain strategy selection,
-  index requirements and fallbacks in Proton Studio's SQL explorer when
+  index requirements and fallbacks in Atom Studio's SQL explorer when
   changing planning behavior. Keep Studio and runtime on the same compiler.
 - Measure representative distributions and report backend, cardinalities,
   indexes and plan evidence. Include both selective and tenant-wide reads.

@@ -20,8 +20,8 @@ name=proton-$version-$os-$arch
 
 rm -rf "dist/$name" "dist/$name.tar.gz" target/release/bundle
 mkdir -p "dist/$name/bin"
-install -m755 target/release/proton target/release/proton-server target/release/proton-studio "dist/$name/bin"
-cp -R plugin install.sh proton.svg proton.png "dist/$name/"
+install -m755 target/release/proton target/release/proton-server target/release/atom-studio "dist/$name/bin"
+cp -R plugin install.sh atom-studio.svg atom-studio.png "dist/$name/"
 cat >"dist/$name/README" <<README
 Proton $version
 
@@ -37,7 +37,7 @@ tar -C dist -czf "dist/$name.tar.gz" "$name"
 
 if [ "$os" = macos ]; then
 	(cd apps/desktop && $tauri build --bundles app,dmg --features "$features")
-	cp target/release/bundle/dmg/*.dmg "dist/proton-studio-$version-$os-$arch.dmg"
+	cp target/release/bundle/dmg/*.dmg "dist/atom-studio-$version-$os-$arch.dmg"
 else
 	(cd apps/desktop && $tauri build --bundles deb,appimage --features "$features")
 	cp target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage dist/

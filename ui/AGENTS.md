@@ -5,7 +5,7 @@ Always use `pnpm` for all package management tasks in this project — installin
 ## Atom v2 console
 
 Follow the root [AGENTS.md](../AGENTS.md) for app and authorization contracts.
-This console operates on the running Atom app. Proton Studio
+This console operates on the running Atom app. Atom Studio
 (`proton/apps/studio`) is the separate authoring and SQL exploration tool; it
 shares `packages/` with this console.
 
@@ -36,7 +36,7 @@ shares `packages/` with this console.
 - Use server-authorized rows, fields and totals. Preserve the server's sort
   and cursor semantics.
   Keep access denied, missing tenant, empty result and request failure distinct.
-- Components and styles shared with Proton Studio are in `packages/`. They do
+- Components and styles shared with Atom Studio are in `packages/`. They do
   not import the router or anything of the console: navigation comes from
   `@atom/ui/navigation`, data from what the console hands them.
 - Add focused tests for features and edge cases. From the root of the

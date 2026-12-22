@@ -1,4 +1,4 @@
-# Atom and Proton Studio: build, publish, install. `make` lists the targets.
+# Atom and Atom Studio: build, publish, install. `make` lists the targets.
 
 IMAGE ?= ghcr.io/absmach/atom
 # What `make release` publishes: the newest release tag, vX.Y.Z or proton-vX.Y.Z.
@@ -43,7 +43,7 @@ latest: ## Build this checkout's image and push it as :latest
 dev: ## Build this checkout's image as :latest, unoptimized and not pushed
 	$(HEAD_BUILD) --target dev -t "$(IMAGE):latest" .
 
-install: studio-build ## Build Proton Studio and its CLI and install them into ~/.local
+install: studio-build ## Build Atom Studio and its CLI and install them into ~/.local
 	proton/install.sh "$(PREFIX)"
 
 clean: ## Remove what the builds made
@@ -74,7 +74,7 @@ run: db web-deps ## Run Atom and its console from source, on :8090 and :3000
 
 # Agents started from Studio reach Proton through the `proton` beside it.
 studio: web-deps ## Run Studio from source on PROJECT
-	pnpm --fail-if-no-match --filter proton-studio-web build
+	pnpm --fail-if-no-match --filter atom-studio-web build
 	cd proton && cargo build -p proton-cli
 	cd proton && cargo run -p proton-desktop $(if $(FEATURES),--features $(FEATURES)) -- "$(abspath $(PROJECT))"
 
@@ -98,7 +98,7 @@ dist: studio-build ## Pack Studio's release archive and installers into proton/d
 	FEATURES="$(FEATURES)" proton/dist.sh $(VERSION)
 
 studio-build: web-deps
-	pnpm --fail-if-no-match --filter proton-studio-web build
+	pnpm --fail-if-no-match --filter atom-studio-web build
 	cd proton && cargo build --release -p proton-cli -p proton-server -p proton-desktop \
 		--features proton-server/embed$(if $(FEATURES),$(comma)proton-desktop/$(FEATURES))
 

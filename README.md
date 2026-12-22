@@ -37,7 +37,7 @@ With Docker instead, `make dev` builds Atom's image from the checkout and
 <http://localhost:8080/console/>. Sign in as `admin` with `12345678`, from the
 demo settings `make up` copies to `.env`, which are for local use only.
 
-## Proton Studio
+## Atom Studio
 
 Edit the [booking project](examples/proton-app/), inspect its SQL, test
 who can see each field and build a frontend. The current source build
@@ -95,6 +95,7 @@ After installing the libraries above, paste this
 block into a terminal. It uses `curl` to fetch the installer and the
 [Proton 2.0.0-rc.1 release](https://github.com/absmach/atom/releases/tag/proton-v2.0.0-rc.1),
 checks the archive with `sha256sum`, installs into `~/.local`, and opens Studio.
+This release still has Studio under its earlier name, Proton Studio.
 
 ```bash
 (
@@ -126,7 +127,7 @@ builds an app) and **proton-cedar** (writes and fixes models and access
 rules), and two MCP servers:
 
 - **proton** works on the project in the current folder: it checks, proves
-  and tests it. It runs the `proton` command, so [install Studio](#proton-studio)
+  and tests it. It runs the `proton` command, so [install Studio](#atom-studio)
   first and have `~/.local/bin` on your PATH.
 - **atom** works on a running Atom, as the owner of the token in
   `ATOM_TOKEN`. [Mint one](docs/content/docs/operations/mcp.mdx#1-mint-a-token-for-the-agent)
@@ -181,7 +182,7 @@ and the proton server by itself.
 | `make release` | Builds the image of the newest release tag and pushes it to ghcr.io under its version |
 | `make latest` | Builds the image of this checkout and pushes it as `ghcr.io/absmach/atom:latest` |
 | `make dev` | Builds the same image unoptimized, which is faster, and does not push it |
-| `make install` | Builds and installs Proton Studio and the CLI |
+| `make install` | Builds and installs Atom Studio and the CLI |
 | `make clean` | Removes what the builds made |
 
 The image holds all that runs in production: the server and its console.

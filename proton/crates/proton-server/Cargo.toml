@@ -1,6 +1,6 @@
 [package]
 name = "proton-server"
-description = "A Proton project over HTTP, for Proton Studio on the same machine"
+description = "A Proton project over HTTP, for Atom Studio on the same machine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

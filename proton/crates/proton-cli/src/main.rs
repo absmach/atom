@@ -163,7 +163,7 @@ enum Cmd {
         #[command(subcommand)]
         cmd: AgentCmd,
     },
-    /// Serve the project to Proton Studio in a browser on this machine.
+    /// Serve the project to Atom Studio in a browser on this machine.
     Serve {
         #[arg(default_value = ".")]
         dir: PathBuf,

@@ -31,18 +31,18 @@ documentation site.
 git clone --branch v2 https://github.com/absmach/atom.git
 cd atom
 make install
-proton-studio proton/examples/projects
+atom-studio proton/examples/projects
 ```
 
 `make install` builds in release mode and puts `proton` (the CLI),
-`proton-server` (behind `proton serve`) and `proton-studio` (the desktop app)
+`proton-server` (behind `proton serve`) and `atom-studio` (the desktop app)
 in `~/.local/bin`, with Studio's pages built in, the coding agents' plugin in
 `~/.local/share/proton`, Studio's icon and an entry in the desktop's menu
 that opens the project you had open last; it says so if `~/.local/bin` is
 not on your PATH. `make dist` packs the release archive, and a `.deb` and an
 AppImage of Studio with `proton` and `proton-server` inside, into `proton/dist`. A
 Studio built without `make` reads its pages from
-`apps/studio/dist`, or from the folder `PROTON_STUDIO_DIR` names, and says so
+`apps/studio/dist`, or from the folder `ATOM_STUDIO_DIR` names, and says so
 when they are missing or of another Proton. `proton prove proton/examples/projects` runs
 the same proofs from the command line.
 
@@ -79,7 +79,7 @@ cd proton-X.Y.Z-linux-x86_64
 The releases have the same archive for macOS 11 or newer on Apple silicon,
 `proton-X.Y.Z-macos-aarch64.tar.gz`, which `install.sh` installs as on Linux
 (its `--setup` installs Node.js with Homebrew and says where to get Docker
-Desktop), and a `.dmg` of Proton Studio's app with `proton` and
+Desktop), and a `.dmg` of Atom Studio's app with `proton` and
 `proton-server` inside. The app is signed for no Apple identity: the first
 time, open it with **Open** in its menu in Finder. From source, `brew install
 z3 pkgconf` and then `make install`, as above; `make dist` makes the
@@ -479,8 +479,8 @@ given the MCP server by a command of their own.
 
 ## Desktop app
 
-Proton Studio is a desktop app on [Tauri](https://tauri.app), made of the same
-React pages as Atom's console: `proton-studio [dir]`, or
+Atom Studio is a desktop app on [Tauri](https://tauri.app), made of the same
+React pages as Atom's console: `atom-studio [dir]`, or
 `make studio PROJECT=proton/examples/fleet`. `proton serve [dir]` opens the same Studio
 in a browser on this machine. Either way the pages talk to `proton-server`,
 which reads the project with Proton's own crates and tells every window
@@ -579,7 +579,7 @@ conversation in the folder, and in the terminal you select and copy
 shows that terminal in a window of its own, which closes with its project's
 window; closing it brings the terminal back to the pane. While an agent runs, the
 source editor is read-only. In a folder with no app yet
-(`proton-studio my-new-app` makes the folder), Studio asks what you want to
+(`atom-studio my-new-app` makes the folder), Studio asks what you want to
 build, in words or as a specification: PDF, Markdown, Word (.docx) or text
 files, copied into `.proton/spec/` with the text of each PDF (by `pdftotext`,
 from poppler) and Word file beside it. An agent asks a few questions with
@@ -602,13 +602,13 @@ Proton's MCP server through the `proton` installed beside Studio.
 --workspace` in `proton/` the server's. `cargo test --workspace -- --ignored
 --skip bench_` adds those that start PostgreSQL in Docker. Studio in a
 browser, against a copy of an example project, after `pnpm --filter
-proton-studio-web build` and building `proton` and `proton-server`:
+atom-studio-web build` and building `proton` and `proton-server`:
 
 ```sh
-pnpm --filter proton-studio-web e2e "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
+pnpm --filter atom-studio-web e2e "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
 ```
 
-`pnpm --filter proton-studio-web budget` fails when the first script of the
+`pnpm --filter atom-studio-web budget` fails when the first script of the
 built pages is over 450 KB or any later part over 500 KB, and `bench`, with
 the same arguments as `e2e`, when Studio or the Atom it runs is over the
 budget of `e2e/bench-budget.json`: the server's memory, threads and idle CPU
@@ -628,7 +628,7 @@ of the model diagram zoomed, within the budget's `desktop` part:
 
 ```sh
 (cd proton && cargo build -p proton-desktop)
-xvfb-run -a dbus-run-session -- node proton/apps/studio/e2e/desktop.mjs "$PWD/proton/target/debug/proton-studio" "$PWD/examples/proton-app" --bench desktop.json
+xvfb-run -a dbus-run-session -- node proton/apps/studio/e2e/desktop.mjs "$PWD/proton/target/debug/atom-studio" "$PWD/examples/proton-app" --bench desktop.json
 ```
 
 The measures are
@@ -990,7 +990,7 @@ entity Project in [Workspace] { ... };
 | `crates/proton-server` | `proton serve`: the same over HTTP, for a Studio in a browser or a web view on this machine |
 | `crates/proton-harness` | agent turns: running Claude Code, Codex, Pi or OpenCode, snapshots, checks, undo |
 | `apps/studio` | Studio's pages (React, Vite), built on the shared `packages/` |
-| `apps/desktop` | Proton Studio, the desktop app (Tauri): a window on `proton-server`, in process |
+| `apps/desktop` | Atom Studio, the desktop app (Tauri): a window on `proton-server`, in process |
 | `plugin` | the coding agents' plugin: its skills and the MCP server |
 
 `cargo test` runs the tests of the default crates, `make test-proton` those of

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Install Proton into PREFIX (default ~/.local): bin/proton, bin/proton-server,
-# bin/proton-studio, the Claude Code plugin in share/proton, and, on Linux,
+# bin/atom-studio, the Claude Code plugin in share/proton, and, on Linux,
 # Studio's icon and menu entry. Studio's pages are built into the programs.
 #
 #   ./install.sh [PREFIX]                install
@@ -68,7 +68,7 @@ case "$0" in */install.sh | install.sh) here=$(cd "$(dirname "$0")" && pwd) ;; e
 local_bin() {
 	[ -n "$here" ] || return 1
 	for b in "$here/bin" "$here/target/release"; do
-		[ -x "$b/proton-studio" ] && {
+		[ -x "$b/atom-studio" ] && {
 			bin=$b
 			return 0
 		}
@@ -249,7 +249,7 @@ setup() {
 	if [ -n "$later" ]; then
 		printf 'Still to do by hand:%b\n' "$later"
 	fi
-	say "Proton is set up: open Proton Studio, or run proton-studio."
+	say "Proton is set up. Studio is in $prefix/bin and, on Linux, in the applications menu."
 }
 
 refresh() {
@@ -259,45 +259,55 @@ refresh() {
 }
 
 icons=$prefix/share/icons/hicolor
-desktop=$prefix/share/applications/proton-studio.desktop
+desktop=$prefix/share/applications/atom-studio.desktop
+
+# Studio's program, menu entry and icons, by the name they have.
+remove_studio() {
+	rm -f "$prefix/bin/$1" "$prefix/share/applications/$1.desktop" \
+		"$icons/scalable/apps/$1.svg" "$icons/512x512/apps/$1.png"
+}
 
 uninstall() {
-	rm -f "$prefix/bin/proton" "$prefix/bin/proton-server" "$prefix/bin/proton-studio" "$desktop" \
-		"$icons/scalable/apps/proton-studio.svg" "$icons/512x512/apps/proton-studio.png"
+	rm -f "$prefix/bin/proton" "$prefix/bin/proton-server"
+	remove_studio atom-studio
+	# Its name up to 2.0.0-rc.1.
+	remove_studio proton-studio
 	rm -rf "$prefix/share/proton"
 	refresh
-	say "removed proton and proton-studio from $prefix"
+	say "removed proton and atom-studio from $prefix"
 }
 
 install_proton() {
-	local_bin || fail "no proton-studio in ${here:-.}/bin or ${here:-.}/target/release: build it, or use --download"
+	local_bin || fail "no atom-studio in ${here:-.}/bin or ${here:-.}/target/release: build it, or use --download"
 	mkdir -p "$prefix/bin" "$prefix/share/proton"
-	for b in proton proton-server proton-studio; do
+	for b in proton proton-server atom-studio; do
 		[ -x "$bin/$b" ] || fail "no $b in $bin"
 		install -m 755 "$bin/$b" "$prefix/bin/$b"
 	done
 	rm -rf "$prefix/share/proton/plugin"
 	cp -R "$here/plugin" "$prefix/share/proton/plugin"
-	# Pages that an older Proton installed beside its programs.
+	# What an older Proton installed: pages beside its programs, and Studio
+	# under its name up to 2.0.0-rc.1.
 	rm -rf "$prefix/share/proton/studio"
+	remove_studio proton-studio
 	if [ "$os" = linux ]; then
 		mkdir -p "$icons/scalable/apps" "$icons/512x512/apps" "$(dirname "$desktop")"
-		install -m 644 "$here/proton.svg" "$icons/scalable/apps/proton-studio.svg"
-		install -m 644 "$here/proton.png" "$icons/512x512/apps/proton-studio.png"
+		install -m 644 "$here/atom-studio.svg" "$icons/scalable/apps/atom-studio.svg"
+		install -m 644 "$here/atom-studio.png" "$icons/512x512/apps/atom-studio.png"
 		cat >"$desktop" <<ENTRY
 [Desktop Entry]
 Type=Application
-Name=Proton Studio
+Name=Atom Studio
 Comment=Design an app's data and access rules, and prove them
-Exec=$prefix/bin/proton-studio
-Icon=proton-studio
+Exec=$prefix/bin/atom-studio
+Icon=atom-studio
 Categories=Development;
-StartupWMClass=proton-studio
+StartupWMClass=atom-studio
 Terminal=false
 ENTRY
 		refresh
 	fi
-	say "installed proton and proton-studio into $prefix/bin"
+	say "installed proton and atom-studio into $prefix/bin"
 	case ":$PATH:" in *":$prefix/bin:"*) ;; *) say "note: $prefix/bin is not on PATH" ;; esac
 }
 

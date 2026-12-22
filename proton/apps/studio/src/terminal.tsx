@@ -129,7 +129,7 @@ export function TerminalView({
 /** A terminal in a window of its own, named as its program names it. */
 export function TerminalWindow({ id }: { id: number }) {
   const onTitle = React.useCallback((title: string) => {
-    document.title = `${bareTitle(title) || "Terminal"} · Proton Studio`;
+    document.title = `${bareTitle(title) || "Terminal"} · Atom Studio`;
   }, []);
   return (
     <main className="h-dvh bg-background">

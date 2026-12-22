@@ -2,7 +2,7 @@
 
 import type { Layout, Node } from "./model";
 
-/** As `proton-studio`'s layout has them. */
+/** As `proton-engine`'s layout has them. */
 export const WIDTH = 250;
 export const HEADER = 30;
 export const ROW = 21;

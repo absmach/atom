@@ -26,7 +26,7 @@ by path. A change to the compiler and the runtime that uses it is one commit.
 |---|---|---|
 | Role | Authoring: compile, check, prove, generate | Runtime: sign-in, tenants, memberships, serving the app |
 | Core | `proton/crates/proton-core`: the compiler, pure, no I/O | depends on it by path |
-| Tools | `proton` CLI, `proton-z3` prover, `proton-server`, `proton-harness`, Proton Studio (pages in `proton/apps/studio`, the window in `proton/apps/desktop`) | none of them: Atom never links Z3 or Studio |
+| Tools | `proton` CLI, `proton-z3` prover, `proton-server`, `proton-harness`, Atom Studio (pages in `proton/apps/studio`, the window in `proton/apps/desktop`) | none of them: Atom never links Z3 or Studio |
 | App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
 | Application operations | none | REST, GraphQL and MCP share `crates/atom-api/src/app.rs` |
 
@@ -67,7 +67,7 @@ LiveView hook can host them as well.
 
 <Mermaid chart={`flowchart LR
   subgraph author[Authoring: Proton tools]
-    studio[Proton Studio]
+    studio[Atom Studio]
     cli[proton CLI]
     agent[Coding agent over MCP]
   end

@@ -1,4 +1,4 @@
-# The web projects of this repository: Atom's console, Proton Studio, and the
+# The web projects of this repository: Atom's console, Atom Studio, and the
 # packages they share. `docs` is on its own, with its own lockfile.
 packages:
   - ui

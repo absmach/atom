@@ -292,10 +292,10 @@ jobs:
         working-directory: .
         run: |
           pnpm install --frozen-lockfile
-          pnpm --fail-if-no-match --filter proton-studio-web build
+          pnpm --fail-if-no-match --filter atom-studio-web build
           (cd proton && cargo build --locked -p proton-cli -p proton-server)
           (cd proton/apps/studio && pnpm exec playwright-core install --with-deps chromium-headless-shell)
-          E2E_SHOTS="$RUNNER_TEMP" pnpm --filter proton-studio-web e2e \
+          E2E_SHOTS="$RUNNER_TEMP" pnpm --filter atom-studio-web e2e \
             "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
 
       - name: Keep the page where Studio's test stopped
@@ -311,7 +311,7 @@ jobs:
       - name: Studio's footprint and speed within budget
         working-directory: .
         run: |
-          BENCH_OUT="$RUNNER_TEMP/studio-bench.json" pnpm --filter proton-studio-web bench \
+          BENCH_OUT="$RUNNER_TEMP/studio-bench.json" pnpm --filter atom-studio-web bench \
             "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
 
       - name: Keep Studio's numbers
@@ -335,7 +335,7 @@ jobs:
           cargo install tauri-driver --locked --version 2.2.0
           (cd proton && cargo build --locked -p proton-desktop)
           xvfb-run -a dbus-run-session -- node proton/apps/studio/e2e/desktop.mjs \
-            "$PWD/proton/target/debug/proton-studio" "$PWD/examples/proton-app" \
+            "$PWD/proton/target/debug/atom-studio" "$PWD/examples/proton-app" \
             --bench "$RUNNER_TEMP/desktop-bench.json"
 
       - name: Keep the window's numbers

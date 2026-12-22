@@ -17,7 +17,7 @@ Its experiments are separate from the agreed milestones.
 
 The [shared core plan](SHARED-CORE-PLAN.md) runs beside these milestones: one
 policy engine, database explorer, access playground and set of UI parts for
-Atom and Proton Studio.
+Atom and Atom Studio.
 
 ## Priorities
 

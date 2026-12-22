@@ -621,7 +621,7 @@ is the module split; the prototype already follows it inside `proton-core`.
 | `proton-host` | Files, watching, HTTP + WebSocket server, serves Studio | engine, solver, sandbox |
 | `proton-cli` | The `proton` binary | engine, host |
 | `proton-wasm` | Browser build of the engine (P2) | engine |
-| `apps/desktop`, `apps/studio` | Proton Studio: React pages on `proton-server`, in a Tauri window | engine, solver, sandbox |
+| `apps/desktop`, `apps/studio` | Atom Studio: React pages on `proton-server`, in a Tauri window | engine, solver, sandbox |
 
 ### 6.3 Core data structures
 
@@ -718,7 +718,7 @@ build can bundle them; the browser playground can use Z3's WASM build.
 | Need | Choice |
 |---|---|
 | App framework | **Tauri** around React pages (Vite) that share `packages/` with Atom's console; `proton-server` runs in process and serves them |
-| Desktop | Linux (Wayland and X11), macOS, Windows; one binary, `proton-studio` |
+| Desktop | Linux (Wayland and X11), macOS, Windows; one binary, `atom-studio` |
 | Data model diagram | a canvas drawn by the app: a layered layout (longest-path ranks, barycenter ordering), boxes that can be dragged, edges per reference |
 | Editors | CodeMirror: Cedar sources, migrations, queries |
 | Agent terminal | a pseudo-terminal in `proton-server`, drawn by xterm.js over a WebSocket |
@@ -736,8 +736,8 @@ proton/
     syntax/ diag/ schema/ policy/ sql/ verify/ check/ engine/
     solver/ sandbox/ host/ cli/ wasm/
   apps/
-    studio/                Proton Studio's pages (React)
-    desktop/               Proton Studio's window (Tauri)
+    studio/                Atom Studio's pages (React)
+    desktop/               Atom Studio's window (Tauri)
   prelude/                 User, Device, Product, Membership
   examples/
     projects/              Workspace / Project from the brief
@@ -779,7 +779,7 @@ counterexamples out, visible in Studio. Later milestones split and harden it.
 | `proton-core` | diagnostics, Cedar front end (schema and policy files), resolver, prelude, Cedar generation, validation and translation, Policy IR, evaluator, Cedar authorizer, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
 | `proton-z3` | `Solver` implemented with the `z3` crate, linked to the system libz3; the `bundled` feature compiles Z3 in for a binary that needs no install |
 | `proton-cli` | `proton` binary: `check`, `sql`, `list`, `advise`, `rls`, `materialize`, `migrate`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the SQLite and Postgres sandboxes |
-| `apps/studio`, `apps/desktop` | Proton Studio (React pages in a Tauri window): the views, the model graph, the agent terminal, the database panel |
+| `apps/studio`, `apps/desktop` | Atom Studio (React pages in a Tauri window): the views, the model graph, the agent terminal, the database panel |
 
 **Encoding choices.** Every entity is an integer id; every field read along a
 path becomes its own constant (`r.owner`, `r.owner.kind`), and congruence is
@@ -821,7 +821,7 @@ in that form.
 **Desktop app.** Studio is React pages, `apps/studio`, in a Tauri window,
 `apps/desktop`; `proton-server` reads the project with Proton's crates in process and reloads
 when any file in the folder changes. `make install` puts `proton` and
-`proton-studio` in `~/.local/bin` and the coding agents' plugin in
+`atom-studio` in `~/.local/bin` and the coding agents' plugin in
 `~/.local/share/proton/plugin`. Panels (Source, the model graph, the
 current view, the agent) resize and swap from the lines between them; the
 outer ones fold from the window's corners. The graph edits the model:
@@ -831,7 +831,7 @@ agent pane runs the developer's installed Claude Code or Codex in a
 pseudo-terminal (`alacritty_terminal`, drawn by the app) in the project
 folder, with Proton's MCP server passed for that run only: Claude Code gets
 the repository's plugin (`--plugin-dir`), Codex gets `-c mcp_servers...`;
-the MCP server is the app's own binary (`proton-studio mcp <dir>`). While
+the MCP server is the app's own binary (`atom-studio mcp <dir>`). While
 the agent runs, the source editor is read-only. Every request Studio hands
 the agent starts with a brief on the project (files, data model, rules,
 database in use). Opening another folder is still on the `tauri` branch.

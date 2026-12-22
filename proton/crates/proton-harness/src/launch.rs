@@ -153,7 +153,7 @@ fn link_skills(dir: &Path, skills: &Path) -> std::io::Result<()> {
     }
     names.sort();
     let ignore = format!(
-        "# Proton Studio links its skills here for Codex and OpenCode; they point into this machine's install.\n{}\n",
+        "# Atom Studio links its skills here for Codex and OpenCode; they point into this machine's install.\n{}\n",
         names.join("\n")
     );
     let path = into.join(".gitignore");
@@ -280,7 +280,7 @@ mod tests {
             "its own stays"
         );
         let ignore = std::fs::read_to_string(dir.join(SKILLS).join(".gitignore")).unwrap();
-        assert!(ignore.starts_with("mine\n# Proton"), "{ignore}");
+        assert!(ignore.starts_with("mine\n# Atom Studio"), "{ignore}");
         assert!(ignore.contains("\nproton-new-app\n"), "{ignore}");
         std::fs::remove_dir_all(&dir).unwrap();
     }

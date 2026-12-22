@@ -12,7 +12,7 @@ fn main() -> Result<()> {
     let runtime = proton_server::runtime()?;
     runtime.block_on(async {
         let server = proton_server::Server::bind(dir, port.unwrap_or(0)).await?;
-        println!("Proton Studio at {}", server.url());
+        println!("Atom Studio at {}", server.url());
         server.run(stopped()).await
     })
 }

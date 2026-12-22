@@ -75,7 +75,7 @@ const env = {
   ...process.env,
   HOME: join(scratch, "home"),
   PATH: `${agents}:${process.env.PATH}`,
-  PROTON_STUDIO_DIR: pages,
+  ATOM_STUDIO_DIR: pages,
 };
 
 let failed = 0;

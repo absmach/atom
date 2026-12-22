@@ -1,13 +1,13 @@
 [package]
 name = "proton-desktop"
-description = "Proton Studio in windows of its own (Tauri)"
+description = "Atom Studio in windows of its own (Tauri)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "proton-studio"
+name = "atom-studio"
 path = "src/main.rs"
 
 [features]

@@ -1,5 +1,5 @@
 //! Studio's pages: built into the program with `embed`, as release builds
-//! are, or read from a folder: `PROTON_STUDIO_DIR`, which wins, next to an
+//! are, or read from a folder: `ATOM_STUDIO_DIR`, which wins, next to an
 //! installed program, or this repository's build. Pages of another Proton
 //! than this server are not served: half of a page that expects other answers
 //! is worse than a page that says why there is none.
@@ -17,7 +17,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// What answers every address outside `/api`.
 pub fn router() -> Router {
-    if std::env::var_os("PROTON_STUDIO_DIR").is_none() && !EMBEDDED.is_empty() {
+    if std::env::var_os("ATOM_STUDIO_DIR").is_none() && !EMBEDDED.is_empty() {
         return Router::new().fallback(embedded);
     }
     let dir = folder();
@@ -32,7 +32,7 @@ pub fn router() -> Router {
 
 fn folder() -> PathBuf {
     proton_engine::shared::folder(
-        "PROTON_STUDIO_DIR",
+        "ATOM_STUDIO_DIR",
         "studio",
         "apps/studio/dist",
         "index.html",
@@ -49,8 +49,8 @@ pub fn version_of(index: &str) -> Option<&str> {
 pub fn check(dir: &Path) -> Result<(), String> {
     let Ok(index) = std::fs::read_to_string(dir.join("index.html")) else {
         return Err(format!(
-            "There are no Studio pages in {}. Build them with `pnpm --filter proton-studio-web build`, \
-             or name their folder in PROTON_STUDIO_DIR.",
+            "There are no Studio pages in {}. Build them with `pnpm --filter atom-studio-web build`, \
+             or name their folder in ATOM_STUDIO_DIR.",
             dir.display()
         ));
     };
@@ -58,7 +58,7 @@ pub fn check(dir: &Path) -> Result<(), String> {
         Some(v) if v == VERSION => Ok(()),
         theirs => Err(format!(
             "Studio's pages in {} are of Proton {}, and this is Proton {VERSION}. \
-             Install Proton again, or build the pages with `pnpm --filter proton-studio-web build`.",
+             Install Proton again, or build the pages with `pnpm --filter atom-studio-web build`.",
             dir.display(),
             theirs.unwrap_or("of no known version")
         )),
@@ -68,7 +68,7 @@ pub fn check(dir: &Path) -> Result<(), String> {
 fn refused(why: &str) -> Response {
     let text = why.replace('&', "&amp;").replace('<', "&lt;");
     let page = format!(
-        "<!doctype html><meta charset=\"utf-8\"><title>Proton Studio</title>\
+        "<!doctype html><meta charset=\"utf-8\"><title>Atom Studio</title>\
          <body style=\"font:15px system-ui;margin:3rem;max-width:40rem\">\
          <h1>Studio cannot open</h1><p>{text}</p>"
     );

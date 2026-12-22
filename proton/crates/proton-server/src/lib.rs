@@ -1,6 +1,6 @@
-//! A project over HTTP, for Proton Studio on the same machine: what it says,
+//! A project over HTTP, for Atom Studio on the same machine: what it says,
 //! the checks on it, its database, and the app as it runs. What each call
-//! does is in `proton-studio`; here is only who may ask, and the JSON.
+//! does is in `proton-engine`; here is only who may ask, and the JSON.
 //!
 //! `/api/database` and `/api/database/query` answer as Atom's `/database`
 //! does, so one explorer shows both.

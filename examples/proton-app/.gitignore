@@ -1,4 +1,4 @@
-# What Proton Studio and the CLI leave behind while you work.
+# What Atom Studio and the CLI leave behind while you work.
 *.db
 *.sqlite
 *.sqlite-journal

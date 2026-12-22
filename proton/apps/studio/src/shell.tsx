@@ -127,7 +127,7 @@ export function Shell() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-1 border-b bg-card px-3">
-        <img src="/proton.svg" alt="" className="mr-1 size-6" />
+        <img src="/atom-studio.svg" alt="" className="mr-1 size-6" />
         <ProjectMenu project={project} />
         <nav aria-label="Studio" className="ml-3 flex h-full">
           {TABS.map((t) => (

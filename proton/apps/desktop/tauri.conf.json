@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Proton Studio",
-  "mainBinaryName": "proton-studio",
-  "identifier": "com.absmach.proton.studio",
+  "productName": "Atom Studio",
+  "mainBinaryName": "atom-studio",
+  "identifier": "com.absmach.atom.studio",
   "build": {
     "frontendDist": "http://127.0.0.1"
   },
@@ -19,7 +19,7 @@
       "appimage"
     ],
     "icon": [
-      "../../proton.png"
+      "../../atom-studio.png"
     ],
     "category": "DeveloperTool",
     "shortDescription": "Design an app's data and access rules, and prove them",
@@ -39,7 +39,7 @@
         }
       }
     },
-    "longDescription": "Proton Studio designs an app's data model and access rules with you and your coding agent, proves the rules, and runs the app on Atom. The package also installs the proton command and proton-server.",
+    "longDescription": "Atom Studio designs an app's data model and access rules with you and your coding agent, proves the rules, and runs the app on Atom. The package also installs the proton command and proton-server.",
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-",

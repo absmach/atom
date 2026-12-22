@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Atom Studio logo">
+  <defs>
+    <linearGradient id="warm" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#FF876F"/>
+      <stop offset=".5" stop-color="#DC679C"/>
+      <stop offset="1" stop-color="#8772FF"/>
+    </linearGradient>
+    <linearGradient id="cool" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#4530D4"/>
+      <stop offset="1" stop-color="#8071FF"/>
+    </linearGradient>
+    <linearGradient id="canvas" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#5439E3"/>
+      <stop offset="1" stop-color="#8B77FF"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#warm)" d="M27 137V78C27 47 49 25 80 25H136C166 25 186 48 186 76C168 58 153 57 133 57H83C65 57 59 68 59 86V135C59 159 66 174 82 186C50 186 27 164 27 137Z"/>
+  <path fill="url(#cool)" transform="rotate(180 128 128)" d="M27 137V78C27 47 49 25 80 25H136C166 25 186 48 186 76C168 58 153 57 133 57H83C65 57 59 68 59 86V135C59 159 66 174 82 186C50 186 27 164 27 137Z"/>
+  <rect x="88" y="88" width="80" height="80" rx="22" fill="url(#canvas)" transform="rotate(-12 128 128)"/>
+</svg>

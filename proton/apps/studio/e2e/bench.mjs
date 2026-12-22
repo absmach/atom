@@ -46,7 +46,7 @@ if (!/^database\s*=/m.test(readFileSync(toml, "utf8")))
 const env = {
   ...process.env,
   HOME: join(scratch, "home"),
-  PROTON_STUDIO_DIR: resolve(here, "../dist"),
+  ATOM_STUDIO_DIR: resolve(here, "../dist"),
 };
 
 const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];

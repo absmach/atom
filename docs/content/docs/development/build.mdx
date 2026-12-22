@@ -17,7 +17,7 @@ compiler core.
 | `make dev` | Builds Atom's image from this checkout, unoptimized, as `ghcr.io/absmach/atom:latest`, and does not push it |
 | `make up` | Starts that image and PostgreSQL with Docker Compose |
 | `make run` | Runs Atom and its console from source on this machine |
-| `make install` | Builds and installs Proton Studio and the CLI |
+| `make install` | Builds and installs Atom Studio and the CLI |
 | `make latest` | Builds the optimized image and pushes `ghcr.io/absmach/atom:latest` |
 | `make release` | Builds the image of the newest release tag and pushes it under its version, such as `ghcr.io/absmach/atom:2.0.0` |
 | `make clean` | Removes what the builds made |
@@ -56,8 +56,8 @@ cargo test --locked --workspace -- --ignored   # needs Docker: Postgres and a br
 ```
 
 Studio is a page served by `proton-server`. Build the page with
-`pnpm --fail-if-no-match --filter proton-studio-web build` at the root, then run it in a window with
-`cargo run -p proton-desktop -- ../examples/proton-app` (`proton-studio`), or
+`pnpm --fail-if-no-match --filter atom-studio-web build` at the root, then run it in a window with
+`cargo run -p proton-desktop -- ../examples/proton-app` (`atom-studio`), or
 in a browser with `cargo run -p proton-cli -- serve ../examples/proton-app`.
 `make studio` at the root does both builds and opens the window, and
 `make install` installs Studio and the CLI.
@@ -67,7 +67,7 @@ in a browser with `cargo run -p proton-cli -- serve ../examples/proton-app`.
 
 At the root of the repository run `pnpm install --frozen-lockfile`, `pnpm lint`,
 `pnpm typecheck`, `pnpm test` and `pnpm build`: they cover the console in `ui/`
-Proton Studio in `proton/apps/studio`, and the packages they share in `packages/`. `pnpm build` puts
+Atom Studio in `proton/apps/studio`, and the packages they share in `packages/`. `pnpm build` puts
 the console in `ui/dist`, which Atom serves at `/console/` with
 `ATOM_UI_DIR=ui/dist`. `pnpm e2e` in `ui/` tests it in a browser, against a
 running Atom.

@@ -1,6 +1,6 @@
 ---
 name: proton-new-app
-description: Start a new Atom app by interviewing the person - what it keeps (in words or pasted JSON), who does what, how records relate, which optional parts it needs - then write the models, access rules, tests and migrations and prove them. Use when someone wants a new app or backend on Atom or Proton, or when Proton Studio asks for one.
+description: Start a new Atom app by interviewing the person - what it keeps (in words or pasted JSON), who does what, how records relate, which optional parts it needs - then write the models, access rules, tests and migrations and prove them. Use when someone wants a new app or backend on Atom or Proton, or when Atom Studio asks for one.
 ---
 
 # Starting a new app
@@ -30,7 +30,7 @@ How to write models, rules and tests is in the `proton-cedar` skill
 
 ## A plan from Studio
 
-Proton Studio leads the person through the interview and has them agree to a
+Atom Studio leads the person through the interview and has them agree to a
 plan, kept in `.proton/new-app.md`. Then the interview is over: do not ask for
 its answers again, do not show a plan and do not wait for a yes. Read the
 file, and the documents in `.proton/spec/` where there are some, and go to

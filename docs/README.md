@@ -6,7 +6,7 @@ The site is served under `/docs/atom/`.
 
 ## Editing the product guide
 
-The site and Proton Studio share [the quick start](content/docs/quickstart.mdx)
+The site and Atom Studio share [the quick start](content/docs/quickstart.mdx)
 and [the product guide](content/docs/guide/). Use plain Markdown with a
 single-line title in the front matter. Keep these pages usable offline.
 Avoid JSX, imports, relative web links and site-specific components there.

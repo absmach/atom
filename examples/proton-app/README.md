@@ -38,7 +38,7 @@ access.tests.toml     fixtures and expected decisions (optional)
 
 ## Working on it
 
-Open it in Proton Studio, from the root of the repository:
+Open it in Atom Studio, from the root of the repository:
 
 ```bash
 make studio
