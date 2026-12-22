@@ -330,26 +330,22 @@ pub struct At {
     at: String,
 }
 
-/// The lines about a marked element, to see what pointing at it means.
+/// The file of a marked element: the lines about it, to see what pointing at
+/// it means, and all of it, to work a change out from.
 pub async fn source(State(app): Shared, Query(of): Query<At>) -> Answer {
     work(app, move |app| {
-        let (file, line) = mark(&of.at).context("the mark names no place")?;
-        let root = app.dir.join("ui").canonicalize()?;
-        let path = root.join(file).canonicalize().context("the file is gone")?;
+        let (_, line) = mark(&of.at).context("the mark names no place")?;
         // A mark comes from the page: it may not lead out of the UI's source.
-        ensure!(
-            path.starts_with(&root) && !path.components().any(|c| c.as_os_str() == "node_modules"),
-            "the mark is not of the UI's source"
-        );
-        let text = std::fs::read_to_string(&path)?;
+        let (file, text) = edit::source(&app.dir, &of.at)?;
         let lines: Vec<&str> = text.lines().collect();
         let from = line.saturating_sub(4);
         let to = (line + 3).min(lines.len());
         Ok(json!({
-            "file": format!("ui/{file}"),
+            "file": file,
             "line": line,
             "from": from + 1,
             "lines": lines.get(from..to).unwrap_or_default(),
+            "text": text,
         }))
     })
     .await

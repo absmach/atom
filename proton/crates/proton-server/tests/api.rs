@@ -164,6 +164,33 @@ async fn only_the_projects_own_files_are_read_and_written() {
     let body = json!({ "name": "schema/more.cedar", "text": "// two", "was": "// more" });
     s.good("PUT /api/files", body).await;
 
+    // So is a change made on the canvas, worked out from the file it reads.
+    std::fs::create_dir_all(s.dir.join("ui/src")).unwrap();
+    std::fs::write(s.dir.join("ui/src/a.tsx"), "<p>One</p>\n").unwrap();
+    let at = "src%2Fa.tsx%3A1%3A0";
+    let read = s
+        .good(&format!("GET /api/ui/source?at={at}"), Value::Null)
+        .await;
+    assert_eq!(
+        (&read["file"], &read["text"]),
+        (&json!("ui/src/a.tsx"), &json!("<p>One</p>\n"))
+    );
+    let edit =
+        |before: &str| json!({ "at": "src/a.tsx:1:0", "before": before, "after": "<p>Two</p>\n" });
+    let (status, answer) = s.ask("POST /api/ui/edit", edit("<p>Zero</p>\n")).await;
+    assert_eq!(status, 409, "{answer}");
+    let done = s.good("POST /api/ui/edit", edit("<p>One</p>\n")).await;
+    assert_eq!(done["undoable"], 1);
+    std::fs::write(s.dir.join("ui/src/a.tsx"), "<p>Mine</p>\n").unwrap();
+    let (status, answer) = s.ask("POST /api/ui/edit/undo", Value::Null).await;
+    assert_eq!(status, 409, "{answer}");
+    let (status, _) = s
+        .ask(
+            "GET /api/ui/source?at=..%2Fproton.toml%3A1%3A0",
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, 400);
     std::fs::remove_dir_all(&s.dir).unwrap();
     std::fs::remove_dir_all(&outside).unwrap();
 }

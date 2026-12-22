@@ -22,7 +22,7 @@ import {
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "../agent-context";
-import { ask, send } from "../server";
+import { ask, ServerError, send } from "../server";
 import type { Ui } from "./ui";
 
 type Screens = {
@@ -580,14 +580,35 @@ function Change({
   // Put back what was tried when the panel goes.
   React.useEffect(() => () => say({ type: "untry" }), [say]);
   const write = useMutation({
-    mutationFn: () =>
-      ask<{ file: string; undoable: number }>("/ui/edit", {
-        body: {
-          at: e.at,
-          ...(e.leaf && text !== base.text ? { text, was: base.text } : {}),
-          ...(classes !== base.classes ? { classes } : {}),
-        },
-      }),
+    mutationFn: async () => {
+      const at = e.at;
+      if (!at)
+        throw new Error(
+          "Not written: the page does not say where this element is written",
+        );
+      // The parser comes only with the first change.
+      const { change } = await import("@atom/canvas/source");
+      const asked = {
+        ...(e.leaf && text !== base.text ? { text, was: base.text } : {}),
+        ...(classes !== base.classes ? { classes } : {}),
+      };
+      // Once more when the file changed between reading and writing it.
+      for (let tries = 2; ; tries--) {
+        const { text: before } = await ask<{ text: string }>(
+          `/ui/source?at=${encodeURIComponent(at)}`,
+        );
+        const out = change(before, at, asked);
+        if ("refused" in out) throw new Error(`Not written: ${out.refused}`);
+        try {
+          return await ask<{ file: string; undoable: number }>("/ui/edit", {
+            body: { at, before, after: out.text },
+          });
+        } catch (err) {
+          if (tries <= 1 || !(err instanceof ServerError && err.status === 409))
+            throw err;
+        }
+      }
+    },
     onSuccess: (r) => {
       say({ type: "forget" });
       setBase({ text, classes });
