@@ -20,7 +20,7 @@ export function Building({ state }: { state: NewAppState }) {
       <Parts progress={state.progress} atWork={atWork} className="grid gap-2" />
       <p className="text-sm text-muted-foreground">
         {atWork
-          ? "It takes some minutes. The agent works in the pane at the right, and asks there when it needs you."
+          ? "It takes some minutes. The agent works in the pane at the right and waits there when it needs an answer, such as whether you trust this folder, which it asks the first time."
           : "What it wrote is kept. Start it again and it goes on from the plan."}
       </p>
       <div className="flex gap-2">
