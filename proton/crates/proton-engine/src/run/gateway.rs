@@ -18,11 +18,11 @@ use super::http;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 use bytes::Bytes;
-use http_body_util::{combinators::BoxBody, BodyExt, Full, Limited};
-use hyper::body::Incoming;
+use http_body_util::{combinators::BoxBody, BodyExt, Empty, Full, Limited};
+use hyper::body::{Body as _, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
-use hyper::{Request, Response, StatusCode};
-use hyper_util::client::legacy::{connect::HttpConnector, Client};
+use hyper::{Request, Response, StatusCode, Version};
+use hyper_util::client::legacy::{connect::HttpConnector, Client, Error as ClientError};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use serde_json::json;
 use std::net::Ipv4Addr;
@@ -76,6 +76,8 @@ struct Ports {
     ui: u16,
     canvas: Option<Canvas>,
     client: Client<HttpConnector, Incoming>,
+    /// One that keeps no connection, to ask again on a new one.
+    again: Client<HttpConnector, Empty<Bytes>>,
 }
 
 struct Canvas {
@@ -120,6 +122,9 @@ impl Gateway {
                     connector.set_nodelay(true);
                     let client = Client::builder(TokioExecutor::new())
                         .pool_idle_timeout(Duration::from_secs(30))
+                        .build(connector.clone());
+                    let again = Client::builder(TokioExecutor::new())
+                        .pool_max_idle_per_host(0)
                         .build(connector);
                     let ports = Arc::new(Ports {
                         own: port,
@@ -127,6 +132,7 @@ impl Gateway {
                         ui,
                         canvas,
                         client,
+                        again,
                     });
                     tokio::select! {
                         () = accept(listener, ports) => {}
@@ -287,8 +293,11 @@ async fn answer(mut req: Request<Incoming>, ports: &Ports) -> Response<Body> {
     if req.headers().contains_key(header::UPGRADE) {
         return upgrade(req, port, &path, canvas.is_some()).await;
     }
+    // How the caller keeps its connection says nothing of the app's.
+    *req.version_mut() = Version::HTTP_11;
+    req.headers_mut().remove(header::CONNECTION);
     let get = req.method() == hyper::Method::GET;
-    let Ok(mut out) = ports.client.request(req).await else {
+    let Ok(mut out) = send(ports, req).await else {
         let says = "The app is not up yet. Studio's Run tab, or `proton run`, says why.";
         return say(StatusCode::BAD_GATEWAY, says);
     };
@@ -314,6 +323,24 @@ fn rename(headers: &mut HeaderMap) {
     headers.remove(header::SET_COOKIE);
     for v in set {
         headers.append(header::SET_COOKIE, v);
+    }
+}
+
+/// Ask the app. A server closes a connection that was idle for a while, maybe
+/// as the next request goes out on it. What only reads is then asked once
+/// more; anything else may have been done already.
+async fn send(ports: &Ports, req: Request<Incoming>) -> Result<Response<Incoming>, ClientError> {
+    let reads = req.method().is_safe() && req.body().is_end_stream();
+    let copy = reads.then(|| {
+        let mut copy = Request::new(Empty::new());
+        *copy.method_mut() = req.method().clone();
+        *copy.uri_mut() = req.uri().clone();
+        *copy.headers_mut() = req.headers().clone();
+        copy
+    });
+    match (ports.client.request(req).await, copy) {
+        (Err(e), Some(copy)) if !e.is_connect() => ports.again.request(copy).await,
+        (out, _) => out,
     }
 }
 
@@ -678,6 +705,42 @@ mod tests {
                 seen.push_str(&String::from_utf8_lossy(&part[..n]));
             }
         }
+    }
+
+    #[test]
+    fn what_only_reads_is_asked_again_when_a_kept_connection_closed() {
+        let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let ui = l.local_addr().unwrap().port();
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let heard = asked.clone();
+        // Each connection answers once, and closes on the next request.
+        std::thread::spawn(move || {
+            for (n, mut s) in l.incoming().flatten().enumerate() {
+                let heard = heard.clone();
+                std::thread::spawn(move || {
+                    let mut from = BufReader::new(s.try_clone().unwrap());
+                    for answers in [true, false] {
+                        let Some((m, _, _)) = head(&mut from) else {
+                            return;
+                        };
+                        heard.lock().unwrap().push(format!("{m} {n}"));
+                        if answers {
+                            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+                        }
+                    }
+                });
+            }
+        });
+        let g = Gateway::start(ui, ui).unwrap();
+        let ask = |m: &str| http::ask(g.port, m, "/", &[], "").unwrap().body;
+        assert_eq!(ask("GET"), "ok");
+        assert_eq!(ask("GET"), "ok");
+        assert_eq!(*asked.lock().unwrap(), ["GET 0", "GET 0", "GET 1"]);
+        // What may change something is not sent twice.
+        assert_eq!(ask("POST"), "ok");
+        assert!(ask("POST").contains("not up yet"));
+        let all = asked.lock().unwrap().join(", ");
+        assert_eq!(all, "GET 0, GET 0, GET 1, POST 2, POST 2");
     }
 
     #[test]
