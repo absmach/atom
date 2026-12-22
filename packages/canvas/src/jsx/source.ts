@@ -45,6 +45,9 @@ type Out =
 
 const NOWHERE = "the page does not say where it is written";
 const CHANGED = "the element changed since it was picked: pick it again";
+const UNTOLD =
+  "the page does not say which text of its file it shows, so it cannot be changed safely by hand";
+const lost = (m: Mark) => (m.version === undefined ? UNTOLD : CHANGED);
 const ELSEWHERE = "where it was dropped changed meanwhile: drop it again";
 /** How many texts of files are kept, and changes between them. */
 const KEPT = 50;
@@ -97,7 +100,6 @@ export class JsxSource implements Source {
     return now.every(({ at, version }) => {
       const file = fileOf(at);
       return (
-        version === undefined ||
         version === this.#left.get(file) ||
         was.some((m) => fileOf(m.at) === file && m.version === version)
       );
@@ -117,16 +119,12 @@ export class JsxSource implements Source {
    * the person in an editor, may have put something else there since the page
    * was drawn. So a mark is of one text of the file, and is followed from it
    * through what was written here. Past that, only the same source at the same
-   * place is the same element.
+   * place is the same element. Of a mark that does not say its text, nothing
+   * is known.
    */
   #place(lib: Lib, mark: Mark, now: string): Mark | null {
     const version = lib.versionOf(now);
-    // A page that cannot tell which text it shows: this one, if its tag is
-    // there.
-    if (mark.version === undefined) {
-      if (!hasTag(lib.copy(now, mark.at), mark.name)) return null;
-      mark.version = version;
-    }
+    if (mark.version === undefined) return null;
     const follow = (steps: Map<string, Step>) => {
       let { at, version: then = "" } = mark;
       for (let i = 0; then !== version && i < KEPT; i++) {
@@ -180,17 +178,18 @@ export class JsxSource implements Source {
       case "move": {
         const to = intent.to
           .filter((m) => m.whole && fileOf(m.at) === fileOf(at))
-          .map((m) => this.#place(lib, m, source));
+          .map((m) => ({ m: this.#place(lib, m, source), no: m }));
         return first(
           to.map(
-            (m) => () =>
-              m
-                ? lib.shape(source, at, {
-                    kind: "move",
-                    to: m.at,
-                    where: intent.where,
-                  })
-                : { refused: ELSEWHERE },
+            ({ m, no }) =>
+              () =>
+                m
+                  ? lib.shape(source, at, {
+                      kind: "move",
+                      to: m.at,
+                      where: intent.where,
+                    })
+                  : { refused: no.version === undefined ? UNTOLD : ELSEWHERE },
           ),
           "it is written in another file",
         );
@@ -218,7 +217,7 @@ export class JsxSource implements Source {
       const places = this.#places(marks, intent.kind);
       for (const { mark, text, now } of there) {
         if (!places.includes(mark)) continue;
-        if (!now) return CHANGED;
+        if (!now) return lost(mark);
         const out = this.#make(lib, text, now, intent);
         if (!("refused" in out)) return null;
         no ??= out.refused;
@@ -248,7 +247,7 @@ export class JsxSource implements Source {
     for (const m of this.#places(target.marks, "duplicate")) {
       const text = await this.#read(lib, m.at);
       const now = this.#place(lib, m, text);
-      if (!now) return { refused: CHANGED };
+      if (!now) return { refused: lost(m) };
       const out = lib.copy(text, now.at);
       if (!("refused" in out)) return out;
       no ??= out;
@@ -267,7 +266,7 @@ export class JsxSource implements Source {
       for (let tries = 2; ; tries--) {
         const before = await this.#read(lib, mark.at);
         const m = this.#place(lib, mark, before);
-        if (!m) return { refused: CHANGED };
+        if (!m) return { refused: lost(mark) };
         const out = this.#make(lib, before, m, intent);
         if ("refused" in out) {
           no ??= out;
@@ -302,10 +301,9 @@ export class JsxSource implements Source {
           forward: (marks) =>
             marks.flatMap((other) => {
               if (fileOf(other.at) !== fileOf(m.at)) return [other];
-              const told = { ...other, version: other.version ?? was };
-              if (told.version === version) return [told];
+              if (other.version === version) return [other];
               // Others may have written before this change, and not in it.
-              const then = this.#place(lib, told, before);
+              const then = this.#place(lib, other, before);
               return (then && this.#place(lib, then, out.text)) ?? [];
             }),
         };
@@ -321,14 +319,6 @@ function keep<T>(all: Map<string, T>, key: string, value: T) {
   all.set(key, value);
   const [oldest] = all.keys();
   if (all.size > KEPT) all.delete(oldest);
-}
-
-/** Whether a tag of the page is written so: a component may have another name
- * in the file than it has itself. */
-function hasTag(source: ReturnType<Lib["copy"]>, name: string) {
-  if (!("text" in source)) return false;
-  const tag = /^<([a-z][\w-]*)[\s/>]/.exec(source.text)?.[1];
-  return !tag || !/^[a-z]/.test(name) || tag === name;
 }
 
 function excerpt(at: string, text: string): Excerpt {

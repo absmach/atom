@@ -24,7 +24,7 @@ The `Source` checks both ends of a change, what is changed and where it goes,
 and refuses when it cannot tell that they are still the same. For React on
 Vite, whoever serves the page adds the version to each module's
 `_jsxFileName`, as `?v=…` (`versionOf` in `jsx/edit.js`; `e2e/serve.mjs` shows
-how). Without it, only the tag at the place is compared.
+how). Without a version, nothing is changed by hand: it says why.
 
 ## Put it in a product
 

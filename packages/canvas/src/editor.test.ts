@@ -33,8 +33,8 @@ class Page extends EventTarget {
   }
 }
 
-/** One that a page shows; `of` is the file's text that it was drawn from,
- * where the page tells. */
+/** One that a page shows; `of` is the file's text that it was drawn from, if
+ * the page tells. */
 const element = (
   at: string,
   name: string,
@@ -109,7 +109,7 @@ function start(over: Partial<Files & Options> = {}) {
   };
 }
 
-const H1 = () => element("src/a.tsx:3:4", "h1", "One");
+const H1 = () => element("src/a.tsx:3:4", "h1", "One", 1, FILE);
 
 describe("the editor", () => {
   it("writes what was asked for in a row, each on what the last one left", async () => {
@@ -191,23 +191,18 @@ describe("the editor", () => {
   it("puts nothing by what took the place it was dropped at", async () => {
     const other = FILE.replace("<p>Two</p>", "<footer>Pay</footer>");
     const h1 = () => element("src/a.tsx:3:4", "h1", "One", 1, FILE);
-    const drop = (of: string | undefined) => ({
+    const drop = (of: string) => ({
       marks: element("src/a.tsx:4:4", "p", "Two", 2, of).marks,
       where: "after",
     });
-    // Of a page that tells its version, and by its tag of one that does not.
-    for (const of of [FILE, undefined]) {
-      const t = start();
-      await t.pick(h1());
-      t.be(other);
-      t.page.tell("dropped", drop(of));
-      await t.editor.idle();
-      expect(t.now()).toBe(other);
-      expect(t.editor.state.refused?.why).toMatch(/dropped changed/);
-    }
-    // Both are what they were, and something else is not.
     const t = start();
     await t.pick(h1());
+    t.be(other);
+    t.page.tell("dropped", drop(FILE));
+    await t.editor.idle();
+    expect(t.now()).toBe(other);
+    expect(t.editor.state.refused?.why).toMatch(/dropped changed/);
+    // Both are what they were, and something else is not.
     t.be(`${FILE}// By an agent.\n`);
     t.page.tell("dropped", drop(FILE));
     await t.editor.idle();
@@ -225,6 +220,24 @@ describe("the editor", () => {
     await t.editor.idle();
     expect(t.now()).toContain("<p>Zwei</p>");
     expect(t.editor.state.refused).toBeNull();
+  });
+
+  it("changes nothing by hand where the page does not tell its text", async () => {
+    const t = start();
+    const [h1, p] = [
+      element("src/a.tsx:3:4", "h1", "One"),
+      element("src/a.tsx:4:4", "p", "Two", 2),
+    ];
+    // Another of the same tag may be there by now: nobody can tell.
+    await t.pick(h1);
+    expect(t.editor.state.can?.remove).toMatch(/does not say which text/);
+    t.editor.remove();
+    await t.editor.idle();
+    await t.pick(H1());
+    t.page.tell("dropped", { marks: p.marks, where: "after" });
+    await t.editor.idle();
+    expect(t.now()).toBe(FILE);
+    expect(t.editor.state.refused?.why).toMatch(/does not say which text/);
   });
 
   it("keeps what waits for the element it was asked for, whatever takes its place", async () => {
@@ -296,7 +309,7 @@ describe("the editor", () => {
       ask: (_, e, wish, now) => asked.push(`${e.name}: ${wish} (${now})`),
     });
     t.be(FILE.replace("<p>Two</p>", "{[1].map((i) => <p key={i}>Two</p>)}"));
-    await t.pick(element("src/a.tsx:4:20", "p", "Two"));
+    await t.pick(element("src/a.tsx:4:20", "p", "Two", 1, t.now()));
     expect(t.editor.state.can?.remove).toMatch(/row of a list/);
     t.editor.remove();
     await t.editor.idle();
