@@ -14,7 +14,7 @@ use proton_core::sql::Dialect;
 use std::path::{Path, PathBuf};
 
 /// The Atom image to run, when `ATOM_IMAGE` names none.
-pub const ATOM_IMAGE: &str = "ghcr.io/absmach/atom:latest";
+pub const ATOM_IMAGE: &str = crate::run::process::IMAGE;
 /// Where Atom's files are kept in the container: the image's own place.
 const DATA: &str = "/app/data";
 

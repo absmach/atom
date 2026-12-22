@@ -23,7 +23,7 @@
 set -eu
 
 version=2.0.0-rc.1
-atom_image=${ATOM_IMAGE:-ghcr.io/absmach/atom:latest}
+atom_image=${ATOM_IMAGE:-ghcr.io/absmach/atom:$version}
 pg_image=${PROTON_PG_IMAGE:-postgres:18.4-alpine}
 
 say() { printf '%s\n' "$*"; }

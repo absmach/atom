@@ -36,7 +36,7 @@ COMPOSE_ENV = ATOM_IMAGE="$(ATOM_IMAGE)"
 DEV_HTTP_PORT ?= 8090
 DEV_UI_PORT ?= 3000
 
-.PHONY: help migrate-dev-env db dev check build build-dev build-prod latest release release-check atom-build atom-build-prod docker_atom_dev local local-image console up down logs restart docker-build docker-build-prod docker-build-release docker-build-release-prod proto proto-lint proto-check pki-material
+.PHONY: help migrate-dev-env db dev check build build-dev build-prod latest release release-check atom-build atom-build-prod docker_atom_dev local local-image console up down logs restart docker-build docker-build-prod docker-build-release docker-build-release-prod proton-image push-proton-image proto proto-lint proto-check pki-material
 
 help:
 	@echo "First run: create .env in the repo root — see README Quick Start"
@@ -69,6 +69,8 @@ help:
 	@echo "  make docker-build-prod         Build the raw Atom Docker image for BUILD_TARGET (--no-cache)"
 	@echo "  make docker-build-release      Build the raw release Docker image (cached)"
 	@echo "  make docker-build-release-prod Build the raw release Docker image (--no-cache)"
+	@echo "  make proton-image              Build Atom's image for Proton's version ($(PROTON_ATOM_IMAGE)) from committed files"
+	@echo "  make push-proton-image         make proton-image, then push it"
 	@echo "  make pki-material              Generate PKI trust anchor material into ./certs/ (idempotent)"
 	@echo "                                 See ui/tests/visual/README.md for the visual walkthrough."
 	@echo ""
@@ -210,6 +212,28 @@ atom-build:
 
 atom-build-prod:
 	$(MAKE) atom-build DOCKER_NO_CACHE=1
+
+# The image Proton runs and deploys apps on: Atom of this commit, tagged with
+# Proton's version (`ghcr.io/absmach/atom:2.0.0-rc.1`), built from committed
+# files alone and pushed by hand. The image workflow publishes main's :latest
+# and release tags; this target moves neither.
+PROTON_VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' proton/Cargo.toml)
+PROTON_ATOM_IMAGE ?= $(IMAGE_NAME):$(PROTON_VERSION)
+CARGO_BUILD_JOBS ?= 2
+
+proton-image:
+	@test -n "$(PROTON_VERSION)" || { echo "no version in proton/Cargo.toml" >&2; exit 1; }
+	git archive --format=tar HEAD | docker build \
+		$(DOCKER_CACHE_FLAG) \
+		--target release \
+		--build-arg ATOM_VERSION="$(PROTON_VERSION)" \
+		--build-arg ATOM_REVISION="$(ATOM_REVISION)" \
+		--build-arg CARGO_BUILD_JOBS=$(CARGO_BUILD_JOBS) \
+		-t "$(PROTON_ATOM_IMAGE)" \
+		-
+
+push-proton-image: proton-image
+	docker push "$(PROTON_ATOM_IMAGE)"
 
 # The console built on this machine: ui/dist, for ATOM_UI_DIR.
 console:

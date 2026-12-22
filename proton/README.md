@@ -847,8 +847,8 @@ console fills the form in from the link, on this machine only.
 Atom comes from its repository: `cargo build` there makes the server, and
 `pnpm install` and `pnpm build` there make the console, which Atom serves at
 `/console/`. `ATOM_BIN` and `ATOM_UI_DIR` name others. Without either, the run
-starts Atom's image, `ghcr.io/absmach/atom:latest` or the one `ATOM_IMAGE`
-names, once Docker has it (`docker pull`, as the setup of `install.sh` does),
+starts Atom's image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.1`,
+or the one `ATOM_IMAGE` names, once Docker has it (`docker pull`, as the setup of `install.sh` does),
 in a container that sees the project where it is, writes as its owner, has its
 own console and is taken away with the run. An Atom older than Proton apps is
 refused, and the run says to pull a newer one.
@@ -875,9 +875,11 @@ time and kept after, and `.gitignore` keeps it out of git. The UI is on port
 Atom and its database, on port 8080 (`ATOM_PORT`). Behind HTTPS, name the
 domain in the Caddyfile and set `ATOM_AUTH_COOKIE_SECURE=true`.
 
-Atom is the `ghcr.io/absmach/atom:latest` image, or `ATOM_IMAGE`: one built
-from this repository, `docker build --target release -t atom .` at its top
-and `ATOM_IMAGE=atom`, has what the repository has. In production Atom starts only when the app declares what Atom needs of it,
+Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.1`,
+or `ATOM_IMAGE`. `make proton-image` at the repository's top builds that
+image from the committed files, and `make push-proton-image` publishes it;
+`ghcr.io/absmach/atom:latest` is the main branch's Atom, older than Proton
+apps. In production Atom starts only when the app declares what Atom needs of it,
 such as who may make a tenant or manage its members, and leaves out the
 optional parts (files, certificate authorities, endpoints, the check API)
 only by name, in `ATOM_APP_WITHOUT`; `proton run` lets them be left out.
