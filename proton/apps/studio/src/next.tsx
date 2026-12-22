@@ -2,7 +2,7 @@ import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
 import { Link, useNavigation } from "@atom/ui/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useBuilding } from "./building";
+import { useBuilding, useBuilt } from "./building";
 import type { Project } from "./project";
 import { ask } from "./server";
 import { useWork } from "./work";
@@ -61,8 +61,9 @@ export function Dot({ tone }: { tone?: Tone }) {
 
 /** The one line that says what to do now, and the way there. */
 export function NextLine({ project }: { project: Project }) {
-  const { data, error, isFetching } = useNext();
+  const { data, error, isFetching, dataUpdatedAt } = useNext();
   const building = useBuilding();
+  useBuilt(data?.step, dataUpdatedAt);
   const { pathname, search } = useNavigation();
   const skip = useWork(
     (skip: boolean) => ask("/ui/skip", { method: "PUT", body: { skip } }),

@@ -3,7 +3,7 @@
 
 use crate::api::{compiled, on, work, Answer, Shared};
 use crate::App;
-use anyhow::{bail, Context as _, Result};
+use anyhow::{anyhow, bail, Context as _, Result};
 use axum::extract::State;
 use axum::Json;
 use proton_core::schema::Runtime;
@@ -91,6 +91,8 @@ impl Task {
             Self::BuildUi => {
                 let schema = compiled(&open)?.1;
                 let matrix = app.matrix(&open)?;
+                // Asked for, it is no longer skipped.
+                open.skip_ui(false).map_err(|e| anyhow!(e))?;
                 crate::ui::plan(app, &open, &Rules::new(schema, &matrix))?;
                 proton_engine::ui::prepare(&app.dir, schema, &matrix)?;
                 asks::build_ui(!Settings::load(&app.dir)?.dev.trim().is_empty())

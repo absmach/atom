@@ -14,9 +14,7 @@ import {
   appendFileSync,
   cpSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
-  readlinkSync,
   rmSync,
   writeFileSync,
 } from "node:fs";

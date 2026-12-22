@@ -1,7 +1,10 @@
 import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
+import { useNavigation } from "@atom/ui/navigation";
 import { LoaderCircle } from "lucide-react";
+import * as React from "react";
 import { useAgents } from "./agent-context";
+import { useStart } from "./run";
 import { StatusIcon } from "./status";
 import { type NewAppState, useKeep, useNewApp } from "./wizard";
 
@@ -113,4 +116,42 @@ export function useBuilding() {
       </Button>
     </div>
   );
+}
+
+/** How long everything must stand still to count as built: the agent writes
+ * the parts one after another, and may go over them again. */
+const STILL_MS = 8000;
+
+/** Once the agreed plan is built and holds, start the app on it and go on to
+ * how it should look. */
+export function useBuilt(
+  step: { tone: string; go: unknown } | undefined,
+  /** When the project was last looked at, which each change to it causes. */
+  lookedAt: number,
+) {
+  const { data } = useNewApp();
+  const keep = useKeep();
+  const { navigate } = useNavigation();
+  const start = useStart();
+  const built =
+    data?.wizard.stage === "building" &&
+    data.progress.every(([, there]) => there) &&
+    step?.tone === "good" &&
+    !!step.go;
+  const goOn = React.useEffectEvent(async () => {
+    if (!data) return;
+    const { about, questions } = data.wizard;
+    await keep("/new-app", {
+      method: "PUT",
+      body: { stage: "done", about, questions },
+    });
+    start.mutate();
+    navigate("/ui");
+  });
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another change to the project starts the wait anew
+  React.useEffect(() => {
+    if (!built) return;
+    const wait = setTimeout(goOn, STILL_MS);
+    return () => clearTimeout(wait);
+  }, [built, lookedAt]);
 }
