@@ -772,7 +772,9 @@ pub fn fixtures(root: &Path, p: &Project) -> Result<Conn> {
     let mut c = crate::db::memory()?;
     c.batch(&ddl)?;
     if let Some(suite) = &p.suite {
-        c.batch(&crate::seeds::render(schema, suite, Dialect::Sqlite)?)?;
+        for sql in crate::seeds::render(schema, suite, Dialect::Sqlite)? {
+            c.batch(&sql)?;
+        }
     }
     Ok(c)
 }

@@ -1349,8 +1349,8 @@ fn run(cli: Cli) -> Result<bool> {
                 }
                 Some(d) => {
                     let d = Dialect::parse(&d).context("--sql is postgres or sqlite")?;
-                    for (name, text) in seeds::sql(&dir, d)? {
-                        println!("-- {name}\n{text}");
+                    for seed in seeds::sql(&dir, d)? {
+                        println!("-- {}\n{}", seed.name, seed.parts.concat());
                     }
                 }
             }

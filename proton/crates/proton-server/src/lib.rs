@@ -24,15 +24,14 @@ use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use axum::{middleware, Router};
 use proton_core::project::Project;
-use proton_core::sql::Dialect;
 use proton_core::verify::{Finding, Matrix};
 use proton_core::Schema;
 use proton_engine::db::Conn;
+use proton_engine::draft;
 use proton_engine::run::{self, Runner};
+use proton_engine::studio::checks;
 use proton_engine::studio::project::{self, News, Open};
 use proton_engine::studio::run::Heard;
-use proton_engine::studio::{checks, database};
-use proton_engine::{draft, seeds};
 use serde_json::{json, Value};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::net::SocketAddr;
@@ -48,17 +47,6 @@ pub trait Windows: Send + Sync {
     /// Let the person choose a folder with the system's dialog.
     fn choose(&self);
 }
-
-/// What one project's Studio shares: every call takes what it needs.
-/// What the seeds' checksums were made of: the project's version, the
-/// dialect, and the seed files.
-type SeedsOf = (
-    u64,
-    Dialect,
-    Vec<(PathBuf, u64, Option<std::time::SystemTime>)>,
-);
-/// The seeds' names and checksums.
-type SeedSums = Arc<Vec<(String, String)>>;
 
 /// The runtime a server runs on. One person's Studio asks little at a time,
 /// and what takes long runs on the blocking pool: two workers, not one per
@@ -90,7 +78,6 @@ struct App {
     cases: Kept<Option<checks::Run>>,
     drifted: Kept<Option<Vec<proton_engine::drift::Finding>>>,
     /// The seeds' names and checksums, and what they were made of.
-    seeds: Mutex<Option<(SeedsOf, SeedSums)>>,
     /// Where the check of the app's UI is, while one runs.
     checking: Mutex<Option<String>>,
     /// The version of the project that gave no database, and why.
@@ -149,23 +136,6 @@ impl App {
         let (p, s) = api::compiled(open)?;
         let made = || checks::prove(s, &p.props);
         Ok(self.proofs.get(self.rules(open)?, made))
-    }
-
-    /// The seeds' names and checksums in dialect `d`, as the database keeps
-    /// those it loaded: making them reads every seed into SQL.
-    /// Kept while the project and the seed files stay the same: Studio
-    /// itself writes a seed and loads it before the project is read again.
-    fn seed_sums(&self, open: &Open, d: Dialect) -> SeedSums {
-        let of = (open.version, d, seeds::stamp(&self.dir, d));
-        let mut kept = self.seeds.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((was, sums)) = &*kept {
-            if *was == of {
-                return sums.clone();
-            }
-        }
-        let sums = Arc::new(database::seed_sums(&self.dir, d));
-        *kept = Some((of, sums.clone()));
-        sums
     }
 
     /// The cases of `access.tests.toml`, when there are any.
@@ -273,7 +243,6 @@ impl Server {
             proofs: Default::default(),
             cases: Default::default(),
             drifted: Default::default(),
-            seeds: Default::default(),
             checking: Default::default(),
             unmade: Default::default(),
             unrun: Default::default(),

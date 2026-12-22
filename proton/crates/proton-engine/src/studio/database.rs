@@ -44,16 +44,8 @@ fn migrations(dir: &Path, d: Dialect) -> PathBuf {
     dir.join("migrations").join(db::dialect_dir(d))
 }
 
-/// The names and checksums of the seeds of the project in `dir`, as the
-/// database keeps those it loaded. Seeds are made into SQL to have them,
-/// which for a large seed takes long: whoever asks often keeps these.
-pub fn seed_sums(dir: &Path, d: Dialect) -> Vec<(String, String)> {
-    db::checksums(&seeds::sql(dir, d).unwrap_or_default())
-}
-
-/// Compare the database with the files of the project in `dir`, whose seeds
-/// are `seeds` (see [`seed_sums`]).
-pub fn state(c: &mut Conn, dir: &Path, seeds: &[(String, String)]) -> State {
+/// Compare the database with the files of the project in `dir`.
+pub fn state(c: &mut Conn, dir: &Path) -> State {
     let dialect = c.dialect();
     let applied = c.applied().unwrap_or_default();
     let files = db::sql_files(&migrations(dir, dialect))
@@ -69,7 +61,7 @@ pub fn state(c: &mut Conn, dir: &Path, seeds: &[(String, String)]) -> State {
         }
         Err(e) => Some(format!("{e:#}")),
     };
-    // Seeds that are wrong are shown as such with the files.
+    let seeds = seeds::sums(dir, dialect);
     let loaded = c.seeded().unwrap_or_default();
     let old_seeds = loaded.iter().any(|l| !seeds.contains(l));
     let seeds = seeds
@@ -104,9 +96,9 @@ pub fn apply(c: &mut Conn, dir: &Path) -> Result<()> {
 /// Load the seed files that the database does not have.
 pub fn load_new(c: &mut Conn, dir: &Path) -> Result<()> {
     let loaded = c.seeded()?;
-    for (name, text) in seeds::sql(dir, c.dialect())? {
-        if !loaded.iter().any(|l| l.0 == name) {
-            c.seed(&name, &text)?;
+    for seed in seeds::sql(dir, c.dialect())? {
+        if !loaded.iter().any(|l| l.0 == seed.name) {
+            c.seed(&seed)?;
         }
     }
     // They sign in like the people who were there.
@@ -269,12 +261,9 @@ mod tests {
         let file = crate::studio::data::generate(&dir, &schema, Dialect::Sqlite).unwrap();
         assert_eq!(file.as_deref(), Some("migrations/sqlite/0001_init.sql"));
         let mut c = crate::db::memory().unwrap();
-        let state = |c: &mut crate::db::Conn, dir: &std::path::Path| {
-            super::state(c, dir, &super::seed_sums(dir, Dialect::Sqlite))
-        };
-        assert_eq!(state(&mut c, &dir).pending, ["0001_init.sql"]);
+        assert_eq!(super::state(&mut c, &dir).pending, ["0001_init.sql"]);
         apply(&mut c, &dir).unwrap();
-        let after = state(&mut c, &dir);
+        let after = super::state(&mut c, &dir);
         assert!(
             after.pending.is_empty() && after.stuck.is_none(),
             "{after:?}"
@@ -282,7 +271,7 @@ mod tests {
         load_new(&mut c, &dir).unwrap();
         let seed = add_rows(&mut c, &dir, &schema, "tenants", 3).unwrap();
         assert!(dir.join("seeds").join(&seed).is_file());
-        assert!(state(&mut c, &dir).seeds.is_empty());
+        assert!(super::state(&mut c, &dir).seeds.is_empty());
         let all = explore::tables(&mut c).unwrap();
         let read = |c: &mut _, sql: &str, allow| rows(c, sql, &all, None, (0, 10), allow);
         let (page, _) = read(&mut c, "SELECT name FROM tenants", false).unwrap();

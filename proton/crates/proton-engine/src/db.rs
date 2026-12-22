@@ -185,9 +185,9 @@ impl Conn {
             .collect())
     }
 
-    /// The statement that records `text`, a file called `name`, in `table`.
-    fn record(&self, table: &str, name: &str, text: &str) -> String {
-        let sum = checksum(text);
+    /// The statement that records the file called `name`, whose checksum is
+    /// `sum`, in `table`.
+    fn record(&self, table: &str, name: &str, sum: &str) -> String {
         let sum = match self.dialect() {
             Dialect::Postgres => format!("'\\x{sum}'"),
             Dialect::Sqlite => format!("x'{sum}'"),
@@ -196,11 +196,14 @@ impl Conn {
         format!("INSERT INTO {table} (name, checksum) VALUES ('{name}', {sum});")
     }
 
-    /// Load one seed file and record it, together.
-    pub fn seed(&mut self, name: &str, sql: &str) -> Result<()> {
-        let record = self.record("proton_seeds", name, sql);
-        self.batch(&format!("BEGIN;\n{sql}\n;\n{record}\nCOMMIT;"))
-            .with_context(|| format!("loading {name}"))
+    /// Load one seed file and record it, together. Its parts run one by one:
+    /// SQLite copies what is left of a script at each statement of it.
+    pub fn seed(&mut self, seed: &crate::seeds::Script) -> Result<()> {
+        let record = self.record("proton_seeds", &seed.name, &seed.sum);
+        self.batch("BEGIN;")?;
+        (seed.parts.iter().try_for_each(|sql| self.batch(sql)))
+            .and_then(|()| self.batch(&format!("{record}\nCOMMIT;")))
+            .with_context(|| format!("loading {}", seed.name))
             .inspect_err(|_| {
                 let _ = self.batch("ROLLBACK;");
             })
@@ -209,7 +212,7 @@ impl Conn {
     /// Apply one migration and record it, together. One meant to run outside
     /// a transaction builds its indexes the plain way here.
     pub fn apply(&mut self, name: &str, sql: &str) -> Result<()> {
-        let record = self.record("app_migrations", name, sql);
+        let record = self.record("app_migrations", name, &checksum(sql));
         self.change(sql, &record)
             .with_context(|| format!("applying {name}"))
     }
@@ -219,7 +222,7 @@ impl Conn {
         let name = step.name.replace('\'', "''");
         let record = format!(
             "DELETE FROM app_migrations WHERE name = '{name}';\n{}",
-            self.record("app_migrations", &step.name, &step.text)
+            self.record("app_migrations", &step.name, &checksum(&step.text))
         );
         self.change(&step.sql, &record).with_context(|| {
             format!(
@@ -354,14 +357,20 @@ mod tests {
         assert_eq!(c.applied().unwrap(), ran);
         // Nor does a failing seed file.
         assert!(c.seeded().unwrap().is_empty());
-        c.seed("1.toml", "INSERT INTO note VALUES (1, 'hi'), (2, NULL);")
-            .unwrap_err();
+        let seed = |second: &str| crate::seeds::Script {
+            name: "1.toml".into(),
+            sum: checksum("the file"),
+            parts: vec![
+                "INSERT INTO note VALUES (1, 'hi');".into(),
+                format!("INSERT INTO note VALUES (2, {second});"),
+            ],
+        };
+        c.seed(&seed("NULL")).unwrap_err();
         assert!(c.seeded().unwrap().is_empty());
-        let rows = "INSERT INTO note VALUES (1, 'hi'), (2, 'there');";
-        c.seed("1.toml", rows).unwrap();
+        c.seed(&seed("'there'")).unwrap();
         assert_eq!(
             c.seeded().unwrap(),
-            [("1.toml".to_string(), checksum(rows))]
+            [("1.toml".to_string(), checksum("the file"))]
         );
         let shape = c.shape().unwrap();
         assert_eq!(shape.len(), 1, "the ledger is left out");

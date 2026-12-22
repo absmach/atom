@@ -32,5 +32,8 @@ bytes.workspace = true
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 quick-xml = "0.41"
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+libc = "0.2"
+
 [build-dependencies]
 serde_json.workspace = true

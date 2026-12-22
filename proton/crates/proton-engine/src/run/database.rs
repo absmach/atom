@@ -54,10 +54,7 @@ pub fn migrations(dir: &Path, d: Dialect) -> Vec<(String, String)> {
 /// Whether the project's seeds are others than the database was filled with:
 /// only building it anew loads changed ones.
 pub fn seeds_changed(c: &mut Conn, dir: &Path) -> Result<bool> {
-    // Seeds that are wrong count as others: building says what is wrong.
-    let now = crate::seeds::sql(dir, c.dialect()).map(|s| db::checksums(&s));
-    let loaded = c.seeded()?;
-    Ok(now.map_or(true, |now| now != loaded))
+    Ok(crate::seeds::sums(dir, c.dialect()) != c.seeded()?)
 }
 
 /// Atom only runs new migrations after the ones it has, unchanged.
@@ -224,7 +221,9 @@ mod tests {
         let sql = "INSERT INTO a VALUES (1);";
         std::fs::write(dir.join("seeds/sqlite/1.sql"), sql).unwrap();
         let added = seeds_changed(&mut c, &dir).unwrap();
-        c.seed("1.sql", sql).unwrap();
+        for seed in crate::seeds::sql(&dir, Dialect::Sqlite).unwrap() {
+            c.seed(&seed).unwrap();
+        }
         let loaded = seeds_changed(&mut c, &dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!([none, added, loaded], [false, true, false]);

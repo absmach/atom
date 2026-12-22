@@ -96,7 +96,7 @@ impl Filled {
 /// The SQL that makes the database, read and checked before anything else.
 struct Scripts {
     migrations: Vec<(String, String)>,
-    seeds: Vec<(String, String)>,
+    seeds: Vec<crate::seeds::Script>,
 }
 
 impl Scripts {
@@ -123,8 +123,8 @@ impl Scripts {
         for (name, text) in &self.migrations {
             c.apply(name, text)?;
         }
-        for (name, text) in &self.seeds {
-            c.seed(name, text)?;
+        for seed in &self.seeds {
+            c.seed(seed)?;
         }
         let mut rows = Vec::new();
         for t in c.shape()? {
@@ -155,6 +155,8 @@ pub fn reset(dir: &Path, d: Dialect) -> Result<(Conn, Filled)> {
             docker_pg::replace(dir, fill)?.1
         }
     };
+    drop(scripts);
+    crate::seeds::give_back();
     filled.database = describe(d);
     Ok((connect(dir, d)?, filled))
 }

@@ -537,10 +537,7 @@ async fn state(State(app): Shared) -> Answer {
             "dialect": d,
             "about": reset::describe(d),
             "address": reset::address(&app.dir, d).ok().flatten(),
-            "state": of.map(|c| {
-                let seeds = app.seed_sums(&open, c.dialect());
-                database::state(c, &app.dir, &seeds)
-            }),
+            "state": of.map(|c| database::state(c, &app.dir)),
         }))
     })
     .await

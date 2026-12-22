@@ -189,7 +189,10 @@ mod tests {
             (21, 20, 60)
         );
         let last = seeds::sql(&dir, proton_core::sql::Dialect::Sqlite).unwrap();
-        assert!(last[2].1.contains("'paid'") && last[2].1.contains("'open'"));
+        assert!({
+            let sql = last[2].parts.concat();
+            sql.contains("'paid'") && sql.contains("'open'")
+        });
         assert!(add(&dir, &schema, "grants", 5).is_err());
         let m = model(&schema, "order").unwrap();
         let written = text(&schema, m, 9, 20_454);

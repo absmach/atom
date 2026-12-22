@@ -3420,6 +3420,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "notify",
  "postgres",
  "proton-core",

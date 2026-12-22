@@ -67,10 +67,7 @@ impl App {
         if held.is_none() {
             *held = reset::find(&self.dir, open.database()).map_err(|e| format!("{e:#}"))?;
         }
-        Ok(held.as_mut().map(|c| {
-            let seeds = self.seed_sums(open, c.dialect());
-            database::state(c, &self.dir, &seeds)
-        }))
+        Ok(held.as_mut().map(|c| database::state(c, &self.dir)))
     }
 
     /// Why this version of the project gave no database when it was tried.

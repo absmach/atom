@@ -14,7 +14,6 @@ use proton_core::eval::Val;
 use proton_core::schema::{FieldType, Runtime, Schema, GRANT};
 use proton_core::sql::{ident, Dialect};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -30,22 +29,17 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// What the seed files of the project in `dir` are for dialect `d`, by
-/// name, size and time: what [`sql`] reads, to tell when it would read
-/// something else.
-pub fn stamp(dir: &Path, d: Dialect) -> Vec<(PathBuf, u64, Option<std::time::SystemTime>)> {
-    let seeds = dir.join("seeds");
-    let mut out: Vec<_> = [seeds.clone(), seeds.join(db::dialect_dir(d))]
-        .iter()
-        .flat_map(|f| std::fs::read_dir(f).into_iter().flatten())
-        .filter_map(|e| {
-            let e = e.ok()?;
-            let m = e.metadata().ok()?;
-            m.is_file().then(|| (e.path(), m.len(), m.modified().ok()))
-        })
-        .collect();
-    out.sort();
-    out
+/// The names and checksums of the seed files for a `d` database, in the
+/// order they load, as the database keeps those it loaded.
+pub fn sums(dir: &Path, d: Dialect) -> Vec<(String, String)> {
+    let texts = files(dir).into_iter().filter_map(|p| {
+        let name = p.file_name()?.to_string_lossy().into_owned();
+        Some((name, std::fs::read_to_string(&p).ok()?))
+    });
+    let mut all = db::sql_files(&dir.join("seeds").join(db::dialect_dir(d)));
+    all.extend(texts);
+    all.sort();
+    db::checksums(&all)
 }
 
 /// A seed file as the person keeps it.
@@ -192,10 +186,9 @@ fn dangling(
 /// The most rows one statement inserts.
 const ROWS: usize = 1000;
 
-/// The SQL that loads `suite` on `d`.
-pub(crate) fn render(schema: &Schema, suite: &Suite, d: Dialect) -> Result<String> {
+/// The statements that load `suite` on `d`.
+pub(crate) fn render(schema: &Schema, suite: &Suite, d: Dialect) -> Result<Vec<String>> {
     let atom = schema.runtime == Runtime::Atom;
-    let mut out = String::new();
     // Rows of one table, in the order they come, go in one statement.
     let mut groups: Vec<(String, Vec<String>, Vec<String>)> = Vec::new();
     let mut kinds: HashMap<String, HashMap<String, Column>> = HashMap::new();
@@ -231,15 +224,15 @@ pub(crate) fn render(schema: &Schema, suite: &Suite, d: Dialect) -> Result<Strin
             _ => groups.push((table, names, vec![format!("({})", row.join(", "))])),
         }
     }
-    for (table, names, rows) in groups {
-        out.push_str(&format!(
+    let statement = |(table, names, rows): (String, Vec<String>, Vec<String>)| {
+        format!(
             "\nINSERT INTO {} ({}) VALUES\n  {};\n",
             ident(&table),
             names.join(", "),
             rows.join(",\n  ")
-        ));
-    }
-    Ok(out)
+        )
+    };
+    Ok(groups.into_iter().map(statement).collect())
 }
 
 /// What a column holds, where it matters to how a value is written.
@@ -315,7 +308,7 @@ fn literal(v: &V, uuid: bool, array: bool, d: Dialect) -> String {
 }
 
 /// The fixtures of the seeds, looked through.
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Checked {
     /// What is wrong with them.
     pub problems: Vec<String>,
@@ -323,23 +316,47 @@ pub struct Checked {
     pub records: BTreeMap<String, usize>,
 }
 
+/// Where the last answer of [`check`] is kept, with what it was of.
+const CHECKED: &str = ".proton/seeds-checked.json";
+
 /// Check the seeds written as fixtures. Studio asks at each change of the
-/// project, so the last answer is kept.
+/// project and each time it opens, and many records take seconds: the last
+/// answer is kept.
 pub fn check(dir: &Path, schema: &Schema) -> Checked {
-    static LAST: Mutex<Option<(u64, Checked)>> = Mutex::new(None);
-    let mut of = DefaultHasher::new();
-    for path in files(dir) {
-        std::fs::read(&path).unwrap_or_default().hash(&mut of);
-        path.hash(&mut of);
+    // Who else asks meanwhile waits for the answer.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if files(dir).is_empty() {
+        return Checked::default();
     }
-    serde_json::to_string(schema)
-        .unwrap_or_default()
-        .hash(&mut of);
-    let of = of.finish();
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, checked)) = last.as_ref().filter(|l| l.0 == of) {
-        return checked.clone();
+    let of = asked_of(dir, schema);
+    let path = dir.join(CHECKED);
+    let kept = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<(String, Checked)>(&b).ok());
+    if let Some((_, checked)) = kept.filter(|k| k.0 == of) {
+        return checked;
     }
+    let out = look(dir, schema);
+    give_back();
+    // Where it cannot be kept it is worked out again.
+    let _ = serde_json::to_vec(&(of, &out)).map(|b| crate::kept::replace(&path, &b));
+    out
+}
+
+/// What the answer of [`check`] depends on: the files, and the schema but
+/// for who may do what.
+fn asked_of(dir: &Path, schema: &Schema) -> String {
+    let mut s = serde_json::to_value(schema).unwrap_or_default();
+    s["cedar"].take();
+    for m in s["models"].as_object_mut().into_iter().flatten() {
+        m.1["access"].take();
+    }
+    let sums = sums(dir, Dialect::Sqlite);
+    db::checksum(&format!("{} {sums:?} {s}", env!("CARGO_PKG_VERSION")))
+}
+
+fn look(dir: &Path, schema: &Schema) -> Checked {
     let mut out = Checked::default();
     match read(dir, schema) {
         Ok(seeds) => {
@@ -358,8 +375,17 @@ pub fn check(dir: &Path, schema: &Schema) -> Checked {
         }
         Err(errors) => out.problems = errors,
     }
-    *last = Some((of, out.clone()));
     out
+}
+
+/// Have the memory many records took go back to the system: glibc keeps
+/// what is freed, and Studio stays open for days.
+pub(crate) fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: it takes no pointer, and may be called at any time.
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 /// What is wrong with the seeds written as fixtures.
@@ -367,10 +393,23 @@ pub fn problems(dir: &Path, schema: &Schema) -> Vec<String> {
     check(dir, schema).problems
 }
 
+/// A seed file as SQL.
+pub struct Script {
+    pub name: String,
+    /// The checksum of the file, whatever SQL it became.
+    pub sum: String,
+    /// Statements, to run in this order.
+    pub parts: Vec<String>,
+}
+
 /// The SQL that fills a `d` database, by seed file in the order they load:
 /// that of the fixtures, and what is written by hand for it.
-pub fn sql(dir: &Path, d: Dialect) -> Result<Vec<(String, String)>> {
-    let mut out = db::sql_files(&dir.join("seeds").join(db::dialect_dir(d)));
+pub fn sql(dir: &Path, d: Dialect) -> Result<Vec<Script>> {
+    let mut parts: BTreeMap<String, Vec<String>> =
+        db::sql_files(&dir.join("seeds").join(db::dialect_dir(d)))
+            .into_iter()
+            .map(|(name, text)| (name, vec![text]))
+            .collect();
     if !files(dir).is_empty() {
         let p = proton_core::project::load(dir)
             .with_context(|| format!("reading {}", dir.display()))?;
@@ -379,14 +418,17 @@ pub fn sql(dir: &Path, d: Dialect) -> Result<Vec<(String, String)>> {
             .as_ref()
             .context("the seeds wait for the schema: `proton check` says what is wrong")?;
         let seeds = read(dir, schema).map_err(|errors| anyhow::anyhow!(errors.join("\n")))?;
-        for (path, suite) in &seeds {
+        for (path, suite) in seeds {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            let text = render(schema, suite, d).with_context(|| format!("in seeds/{name}"))?;
-            out.push((name.into_owned(), text));
+            let made = render(schema, &suite, d).with_context(|| format!("in seeds/{name}"))?;
+            parts.insert(name.into_owned(), made);
         }
-        out.sort();
     }
-    Ok(out)
+    let script = |(name, sum)| {
+        let parts = parts.remove(&name).unwrap_or_default();
+        Script { name, sum, parts }
+    };
+    Ok(sums(dir, d).into_iter().map(script).collect())
 }
 
 #[cfg(test)]
@@ -407,6 +449,33 @@ mod tests {
         .unwrap();
         let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
         (dir, schema)
+    }
+
+    #[test]
+    fn a_check_is_kept_until_the_seeds_or_the_tables_change() {
+        let (dir, schema) = project("kept");
+        let shop = |n: usize| {
+            let of = |i| format!("{{ id = {i}, name = \"Shop {i}\", alias = \"shop-{i}\" }}");
+            let all: Vec<String> = (1..=n).map(of).collect();
+            let text = format!("[fixtures]\nShop = [{}]", all.join(", "));
+            std::fs::write(dir.join("seeds/0001_shop.toml"), text).unwrap();
+        };
+        shop(1);
+        let kept = || std::fs::read_to_string(dir.join(CHECKED)).unwrap();
+        assert_eq!(check(&dir, &schema).records["Shop"], 1);
+        let first = kept();
+        // Who may do what changes no record.
+        let mut ruled = schema.clone();
+        ruled.cedar.policies.push_str("// Another rule.");
+        ruled.models["Shop"].access = Default::default();
+        assert_eq!(asked_of(&dir, &ruled), asked_of(&dir, &schema));
+        let mut wider = schema.clone();
+        wider.models["Shop"].fields["name"].length = Some((1, 2));
+        assert_ne!(asked_of(&dir, &wider), asked_of(&dir, &schema));
+        shop(2);
+        assert_eq!(check(&dir, &schema).records["Shop"], 2);
+        assert_ne!(kept(), first);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -435,7 +504,7 @@ mod tests {
         let pg = sql(&dir, Dialect::Postgres).unwrap();
         let listed = list(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
-        let names = |of: &[(String, String)]| of.iter().map(|f| f.0.clone()).collect::<Vec<_>>();
+        let names = |of: &[Script]| of.iter().map(|f| f.name.clone()).collect::<Vec<_>>();
         assert_eq!(names(&lite), ["0001_shop.toml", "0002_notes.toml"]);
         assert_eq!(
             names(&pg),
@@ -452,11 +521,11 @@ mod tests {
                 ("seeds/postgres/0001_z.sql", Some(Dialect::Postgres)),
             ]
         );
-        let notes = &lite[1].1;
+        let notes = &lite[1].parts.concat();
         assert!(notes.contains(
             "(x'00000000000040008000000000000002', x'00000000000040008000000000000010', 1, x'00000000000040008000000000000001', 'Ada''s')"
         ), "{notes}");
-        let shop = &pg[0].1;
+        let shop = &pg[0].parts.concat();
         assert!(
             shop.contains("'00000000-0000-4000-8000-000000000010', 'human'"),
             "{shop}"
@@ -554,7 +623,11 @@ mod tests {
                 .map(|(m, n)| (m.to_string(), n))
             )
         );
-        let sql = sql(&dir, Dialect::Postgres).unwrap().remove(0).1;
+        let sql = sql(&dir, Dialect::Postgres)
+            .unwrap()
+            .remove(0)
+            .parts
+            .concat();
         let ddl = proton_core::sql::ddl(&schema, Dialect::Postgres);
         let mut sb = crate::pg::PgSandbox::new(None, &ddl).unwrap();
         sb.batch(&sql).unwrap();
