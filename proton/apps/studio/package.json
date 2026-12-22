@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@atom/access": "workspace:*",
-    "@atom/agent": "workspace:*",
     "@atom/canvas": "workspace:*",
     "@atom/database": "workspace:*",
     "@atom/ui": "workspace:*",
