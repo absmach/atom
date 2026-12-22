@@ -1,25 +1,49 @@
 //! A Postgres server for the project, run by Studio with Docker: one
-//! container for every project (`proton-studio-postgres`), its data in a
-//! volume (`proton-studio-pgdata`) so it outlives restarts, and a database
-//! per project, named after its folder.
+//! container for every project (`proton-studio-postgres-18`), its data in a
+//! volume (`proton-studio-pgdata-18`) so it outlives restarts, and a database
+//! per project, named after its folder. The names carry the server's major
+//! version, since one major cannot read another's data: a container of an
+//! earlier version is left as it is.
 
 use anyhow::{bail, Context as _, Result};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-pub const CONTAINER: &str = "proton-studio-postgres";
-pub const VOLUME: &str = "proton-studio-pgdata";
+/// The image Proton runs Postgres from, unless `PROTON_PG_IMAGE` names another.
+pub const IMAGE: &str = "postgres:18.4-alpine";
 const PASSWORD: &str = "proton";
 
 pub fn image() -> String {
-    std::env::var("PROTON_PG_IMAGE").unwrap_or_else(|_| "postgres:17-alpine".into())
+    std::env::var("PROTON_PG_IMAGE").unwrap_or_else(|_| IMAGE.into())
+}
+
+/// `name` with the major version of `image`'s tag, as `name-18`; `name` alone
+/// for a tag without one.
+pub(crate) fn versioned(name: &str, image: &str) -> String {
+    let tag = image.rsplit_once(':').map_or("", |(_, t)| t);
+    let major: String = tag.chars().take_while(char::is_ascii_digit).collect();
+    if major.is_empty() {
+        name.into()
+    } else {
+        format!("{name}-{major}")
+    }
+}
+
+pub fn container() -> String {
+    versioned("proton-studio-postgres", &image())
+}
+
+pub fn volume() -> String {
+    versioned("proton-studio-pgdata", &image())
 }
 
 /// The `docker run` Studio uses, to show it.
 pub fn run_command() -> String {
     format!(
-        "docker run -d --name {CONTAINER} -e POSTGRES_PASSWORD={PASSWORD} -v {VOLUME}:/var/lib/postgresql/data -p 127.0.0.1::5432 {}",
+        "docker run -d --name {} -e POSTGRES_PASSWORD={PASSWORD} -v {}:/var/lib/postgresql -p 127.0.0.1::5432 {}",
+        container(),
+        volume(),
         image()
     )
 }
@@ -55,7 +79,7 @@ pub fn state() -> State {
         "ps",
         "-a",
         "--filter",
-        &format!("name=^{CONTAINER}$"),
+        &format!("name=^{}$", container()),
         "--format",
         "{{.State}}",
     ]) {
@@ -67,7 +91,7 @@ pub fn state() -> State {
 }
 
 fn port() -> Result<u16> {
-    let out = docker(&["port", CONTAINER, "5432/tcp"])?;
+    let out = docker(&["port", &container(), "5432/tcp"])?;
     out.lines()
         .find_map(|l| l.rsplit(':').next()?.parse().ok())
         .context("the container publishes no port")
@@ -140,11 +164,13 @@ fn serve() -> Result<u16> {
                 "run",
                 "-d",
                 "--name",
-                CONTAINER,
+                &container(),
                 "-e",
                 &format!("POSTGRES_PASSWORD={PASSWORD}"),
+                // From 18 the image keeps its data under a folder named
+                // after the version, below this one; earlier ones in `data`.
                 "-v",
-                &format!("{VOLUME}:/var/lib/postgresql/data"),
+                &format!("{}:/var/lib/postgresql", volume()),
                 "-p",
                 "127.0.0.1::5432",
                 &image(),
@@ -155,7 +181,7 @@ fn serve() -> Result<u16> {
             }
         }
         State::Stopped => {
-            docker(&["start", CONTAINER])?;
+            docker(&["start", &container()])?;
         }
         State::Running { .. } => {}
     }
@@ -219,14 +245,27 @@ pub fn drop_database(db: &str) -> Result<()> {
 
 /// Remove the container and its volume: every project's data in it.
 pub fn remove() -> Result<()> {
-    docker(&["rm", "-f", CONTAINER])?;
-    let _ = docker(&["volume", "rm", VOLUME]);
+    docker(&["rm", "-f", &container()])?;
+    let _ = docker(&["volume", "rm", &volume()]);
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_carry_the_major_version() {
+        let v = |i| versioned("proton-studio-postgres", i);
+        assert_eq!(v("postgres:18.4-alpine"), "proton-studio-postgres-18");
+        assert_eq!(v("postgres:17"), "proton-studio-postgres-17");
+        assert_eq!(
+            v("localhost:5000/postgres:16-bookworm"),
+            "proton-studio-postgres-16"
+        );
+        assert_eq!(v("postgres:latest"), "proton-studio-postgres");
+        assert_eq!(v("postgres"), "proton-studio-postgres");
+    }
 
     #[test]
     fn a_database_is_named_after_the_project_folder() {

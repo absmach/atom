@@ -574,8 +574,10 @@ It has five tabs, and the agent beside them:
 The header names the database the project runs on, Postgres or SQLite; click it
 for the **Database** dialog, which chooses the kind and writes it to
 `proton.toml`. Postgres is a server Studio runs in Docker for you (one
-`proton-studio-postgres` container, its data in the `proton-studio-pgdata`
-volume); the database settings can point at another server too, under Advanced. **Reset
+`proton-studio-postgres-18` container of `postgres:18.4-alpine`, its data in
+the `proton-studio-pgdata-18` volume; the names follow the major version, so a
+container of PostgreSQL 17 from an earlier Proton is left alone, and `docker rm
+-f proton-studio-postgres && docker volume rm proton-studio-pgdata` removes it); the database settings can point at another server too, under Advanced. **Reset
 and reseed** there, or beside the open database, starts it over (see
 [Development database](#development-database)).
 

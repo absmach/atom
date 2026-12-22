@@ -5,6 +5,7 @@
 //! `proton run` does. Nothing is started: the files are written for a person
 //! to read, keep and run.
 
+use crate::docker_pg::IMAGE as PG_IMAGE;
 use crate::migrations;
 use crate::ui::settings::Settings;
 use anyhow::{bail, Context as _, Result};
@@ -181,7 +182,7 @@ fn compose(name: &str, project: &str, deploy: &str, ui: bool) -> String {
          name: {name}\n\
          services:\n\
          \x20 postgres:\n\
-         \x20   image: postgres:18.4-alpine\n\
+         \x20   image: {PG_IMAGE}\n\
          \x20   environment:\n\
          \x20     POSTGRES_USER: atom\n\
          \x20     POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD:?set it in .env}}\n\

@@ -839,8 +839,8 @@ database in use). Opening another folder is still on the `tauri` branch.
 **Postgres sandbox.** `proton test --pg` creates the generated Postgres
 tables in a fresh schema, loads the fixtures and runs every case through the
 generated filter with typed parameters (`$1::bigint`), as an application
-would. The server is `--pg-url`, or a `postgres:17-alpine` container that
-Proton starts with Docker and keeps for the next run (`proton-postgres`).
+would. The server is `--pg-url`, or a `postgres:18.4-alpine` container that
+Proton starts with Docker and keeps for the next run (`proton-postgres-18`).
 SQLite stays embedded (in memory, `--sql`). On Postgres the test also
 applies the row-level security script and runs the cases and a sweep of
 every caller of the cases over every record (read, update, delete) as an

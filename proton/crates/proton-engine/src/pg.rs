@@ -3,9 +3,9 @@
 //! generated Postgres filter with typed parameters, as an application would.
 //!
 //! The server is `--pg-url`, or a local container that Proton starts with
-//! Docker and keeps for the next run (`proton-postgres`, image
-//! `PROTON_PG_IMAGE`, default `postgres:17-alpine`). Remove it with
-//! `docker rm -f proton-postgres`.
+//! Docker and keeps for the next run (`proton-postgres-18`, image
+//! `PROTON_PG_IMAGE`, default [`crate::docker_pg::IMAGE`]; the name carries
+//! the image's major version). Remove it with `docker rm -f proton-postgres-18`.
 
 use crate::sandbox::{inserts, map_params, probes, ListCheck, SqlCase, V};
 use anyhow::{bail, Context, Result};
@@ -17,8 +17,6 @@ use proton_core::sql::{ident, Dialect};
 use proton_core::Schema;
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-const CONTAINER: &str = "proton-postgres";
 
 fn docker(args: &[&str]) -> Result<String> {
     let out = Command::new("docker")
@@ -41,26 +39,28 @@ pub fn local_url() -> Result<String> {
     // the name it took.
     static STARTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _one = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+    let image = crate::docker_pg::image();
+    let container = crate::docker_pg::versioned("proton-postgres", &image);
+    let container = container.as_str();
     let state = docker(&[
         "ps",
         "-a",
         "--filter",
-        &format!("name=^{CONTAINER}$"),
+        &format!("name=^{container}$"),
         "--format",
         "{{.State}}",
     ])?;
     // A stopped one is started again, not taken away: it may be another
     // program's, being started.
     let started =
-        state == "running" || (!state.is_empty() && docker(&["start", CONTAINER]).is_ok());
+        state == "running" || (!state.is_empty() && docker(&["start", container]).is_ok());
     if !started {
-        let image = std::env::var("PROTON_PG_IMAGE").unwrap_or("postgres:17-alpine".into());
-        eprintln!("starting {image} as {CONTAINER} ...");
+        eprintln!("starting {image} as {container} ...");
         let run = docker(&[
             "run",
             "-d",
             "--name",
-            CONTAINER,
+            container,
             "-e",
             "POSTGRES_PASSWORD=proton",
             "-p",
@@ -77,7 +77,7 @@ pub fn local_url() -> Result<String> {
     // One another program has just made may not have its port yet.
     let deadline = Instant::now() + Duration::from_secs(10);
     let port = loop {
-        let port = docker(&["port", CONTAINER, "5432/tcp"])
+        let port = docker(&["port", container, "5432/tcp"])
             .ok()
             .and_then(|out| {
                 out.lines()
@@ -86,7 +86,7 @@ pub fn local_url() -> Result<String> {
         match port {
             Some(p) => break p,
             None if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(200)),
-            None => bail!("no port published for the sandbox container {CONTAINER}"),
+            None => bail!("no port published for the sandbox container {container}"),
         }
     };
     let url = format!("postgres://postgres:proton@127.0.0.1:{port}/postgres");
