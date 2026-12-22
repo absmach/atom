@@ -47,6 +47,28 @@ pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     written.with_context(|| format!("writing {}", path.display()))
 }
 
+/// Write `path`, which the project knows as `name`, whole, while it says
+/// `was`, or is not there when `was` is none: what changed it meanwhile, in
+/// Studio or out of it, is not lost. Otherwise [`Stale`].
+pub fn swap(path: &Path, name: &str, text: &str, was: Option<&str>) -> Result<()> {
+    // One writer at a time, so that what was compared is what is replaced.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let now = match fs::read_to_string(path) {
+        Ok(now) => Some(now),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).with_context(|| format!("reading {name}")),
+    };
+    if now.as_deref() != was {
+        let why = match now {
+            Some(_) => format!("{name} changed meanwhile: read it again"),
+            None => format!("{name} is gone meanwhile"),
+        };
+        return Err(Stale(why).into());
+    }
+    replace(path, text.as_bytes()).with_context(|| format!("writing {name}"))
+}
+
 /// The lock of `path`, held while it is read and written again.
 fn lock(path: &Path) -> Result<fs::File> {
     let mut name = path.as_os_str().to_owned();

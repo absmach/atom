@@ -2,7 +2,7 @@
 //! rewrites one declaration in the project's own files.
 
 use crate::api::{compiled, work, Answer, Shared};
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::{Context as _, Result};
 use axum::extract::{Query, State};
 use axum::Json;
 use proton_core::schema::{Model, Origin};
@@ -110,7 +110,6 @@ impl Change {
             Self::RemoveModel { name } => model::remove_model(open, name),
             Self::SetIndex { model, fields, on } => model::set_index(open, model, fields, *on),
         }
-        .map_err(|e| anyhow!(e))
     }
 }
 

@@ -5,6 +5,7 @@
 
 use crate::studio::project::Open;
 use crate::studio::schema_edit as edit;
+use anyhow::{anyhow, bail};
 use proton_core::schema::{FieldType, Scalar, Schema};
 
 /// Scalar choices: the label, its `@type` and the Cedar type it refines.
@@ -66,14 +67,16 @@ pub fn types(schema: Option<&Schema>) -> Vec<String> {
     types
 }
 
-fn write(ws: &Open, file: &str, text: Result<String, String>) -> Result<(), String> {
-    ws.save(file, &text?).map_err(|e| e.to_string())
+/// Write the change to `file`, while it says `was`, which the change was
+/// worked out from.
+fn write(ws: &Open, file: &str, was: &str, text: Result<String, String>) -> anyhow::Result<()> {
+    ws.save_over(file, was, &text.map_err(anyhow::Error::msg)?)
 }
 
 /// The file that declares `model`, and its text.
-fn source(ws: &Open, model: &str) -> Result<(String, String), String> {
+fn source(ws: &Open, model: &str) -> anyhow::Result<(String, String)> {
     ws.declaring(model)
-        .ok_or_else(|| format!("{model} is not declared in the sources"))
+        .ok_or_else(|| anyhow!("{model} is not declared in the sources"))
 }
 
 /// Give `model` a field of a type of [`types`], in place of the field `old`
@@ -85,15 +88,15 @@ pub fn save_field(
     name: &str,
     ty: &str,
     optional: bool,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        return Err("a field name is letters, digits and _".into());
+        bail!("a field name is letters, digits and _");
     }
     let (type_of, base) = (SCALARS.iter().find(|s| s.0 == ty)).map_or((None, ty), |s| (s.1, s.2));
     if let Some(old) = old {
         let (file, text) = source(ws, model)?;
-        let text = edit::update_attr(&text, model, old, name, optional, base, type_of);
-        return write(ws, &file, text);
+        let edited = edit::update_attr(&text, model, old, name, optional, base, type_of);
+        return write(ws, &file, &text, edited);
     }
     let annotation = type_of
         .map(|t| format!("@type(\"{t}\") "))
@@ -101,34 +104,34 @@ pub fn save_field(
     let mark = if optional { "?" } else { "" };
     let decl = format!("{annotation}{name}{mark}: {base}");
     if let Some((file, text)) = ws.declaring(model) {
-        return write(ws, &file, edit::add_attr(&text, model, &decl));
+        return write(ws, &file, &text, edit::add_attr(&text, model, &decl));
     }
     // A built-in model the project does not declare yet.
     add(ws, &format!("entity {model} {{\n  {decl},\n}};"))
 }
 
 /// Add a declaration to the first schema file.
-fn add(ws: &Open, decl: &str) -> Result<(), String> {
+fn add(ws: &Open, decl: &str) -> anyhow::Result<()> {
     let first = ws.schema_files().next();
-    let (file, text) = first.ok_or("there is no .cedarschema file")?;
-    write(ws, &file, Ok(edit::add_entity(&text, decl)))
+    let (file, text) = first.ok_or_else(|| anyhow!("there is no .cedarschema file"))?;
+    write(ws, &file, &text, Ok(edit::add_entity(&text, decl)))
 }
 
 /// Add an empty model, in the tenant when the app has them.
-pub fn add_model(ws: &Open, name: &str) -> Result<(), String> {
+pub fn add_model(ws: &Open, name: &str) -> anyhow::Result<()> {
     if !name.starts_with(|c: char| c.is_ascii_uppercase())
         || !name.chars().all(|c| c.is_alphanumeric())
     {
-        return Err("a model name is a capitalised word, like Invoice".into());
+        bail!("a model name is a capitalised word, like Invoice");
     }
     let tenant = ws.schema().and_then(|s| s.tenant.as_ref());
     let within = tenant.map(|t| format!(" in [{t}]")).unwrap_or_default();
     add(ws, &format!("entity {name}{within} {{\n}};"))
 }
 
-pub fn remove_model(ws: &Open, model: &str) -> Result<(), String> {
+pub fn remove_model(ws: &Open, model: &str) -> anyhow::Result<()> {
     let (file, text) = source(ws, model)?;
-    write(ws, &file, edit::remove_entity(&text, model))
+    write(ws, &file, &text, edit::remove_entity(&text, model))
 }
 
 /// Change one field in its source with `edit`.
@@ -137,19 +140,19 @@ pub fn change_field(
     model: &str,
     field: &str,
     edit: impl FnOnce(&str, &str, &str) -> Result<String, String>,
-) -> Result<(), String> {
+) -> anyhow::Result<()> {
     let (file, text) = source(ws, model)?;
-    write(ws, &file, edit(&text, model, field))
+    write(ws, &file, &text, edit(&text, model, field))
 }
 
 /// Declare an index of `model`, or no longer.
-pub fn set_index(ws: &Open, model: &str, fields: &[String], on: bool) -> Result<(), String> {
+pub fn set_index(ws: &Open, model: &str, fields: &[String], on: bool) -> anyhow::Result<()> {
     let (file, text) = source(ws, model)?;
     let edited = match on {
         true => edit::add_index(&text, model, fields),
         false => edit::remove_index(&text, model, fields),
     };
-    write(ws, &file, edited)
+    write(ws, &file, &text, edited)
 }
 
 /// `Order (shop, status)` as a model and its fields, when they are there and
@@ -186,7 +189,47 @@ pub fn typed_index(text: &str, s: &Schema) -> Result<(String, Vec<String>), Stri
 
 #[cfg(test)]
 mod tests {
-    use super::typed_index;
+    use super::*;
+
+    #[test]
+    fn a_change_is_not_written_over_one_made_meanwhile() {
+        let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
+        let dir = std::env::temp_dir().join(format!("proton-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        for f in [
+            "access.props.cedar",
+            "access.tests.toml",
+            "schema/access.cedar",
+            "schema/app.cedarschema",
+        ] {
+            std::fs::copy(from.join(f), dir.join(f)).unwrap();
+        }
+        let ws = Open::new(dir.clone());
+        // Out of Studio, after it read the project.
+        let file = ws.dir.join("schema/app.cedarschema");
+        let outside = std::fs::read_to_string(&file).unwrap().replacen(
+            "entity Task",
+            "entity Price {\n};\nentity Task",
+            1,
+        );
+        std::fs::write(&file, &outside).unwrap();
+        let stale = save_field(&ws, "Task", None, "note", "String", true).unwrap_err();
+        assert!(
+            stale.downcast_ref::<crate::kept::Stale>().is_some(),
+            "{stale}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), outside);
+        // Read again, it is written.
+        let ws = Open::new(dir.clone());
+        save_field(&ws, "Task", None, "note", "String", true).unwrap();
+        let now = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            now.contains("entity Price") && now.contains("note?: String"),
+            "{now}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn an_index_is_typed_as_the_list_shows_it() {

@@ -285,6 +285,11 @@ impl Open {
         out
     }
 
+    /// Write `name` while it says `was`: what the change was worked out from.
+    pub fn save_over(&self, name: &str, was: &str, text: &str) -> anyhow::Result<()> {
+        crate::kept::swap(&self.dir.join(name), name, text, Some(was))
+    }
+
     pub fn save(&self, name: &str, text: &str) -> std::io::Result<()> {
         let path = self.dir.join(name);
         if let Some(parent) = path.parent() {
