@@ -76,13 +76,19 @@ jobs:
           set -euo pipefail
           dir=dist/proton-${{ steps.version.outputs.version }}-linux-x86_64
           if ldd "$dir/bin/proton-studio" | grep -q libz3; then echo "Z3 is not bundled" >&2; exit 1; fi
-          test -f "$dir/studio/index.html"
           "$dir/bin/proton" --version
           "$dir/bin/proton" check examples/projects
           "$dir/install.sh" "$RUNNER_TEMP/prefix"
           test -x "$RUNNER_TEMP/prefix/bin/proton-studio"
           test -x "$RUNNER_TEMP/prefix/bin/proton-server"
-          test -f "$RUNNER_TEMP/prefix/share/proton/studio/index.html"
+          # Studio's pages are in the program: served with no folder beside it.
+          "$RUNNER_TEMP/prefix/bin/proton" serve examples/projects > "$RUNNER_TEMP/serve.log" 2>&1 &
+          serve=$!
+          for _ in $(seq 50); do grep -q http "$RUNNER_TEMP/serve.log" && break; sleep 0.2; done
+          url=$(grep -o 'http://[^#]*' "$RUNNER_TEMP/serve.log" | head -1)
+          curl -fsS "$url" | grep -q 'name="proton-version"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' "${url}api/project")" = 401
+          kill "$serve"
           "$dir/install.sh" --uninstall "$RUNNER_TEMP/prefix"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

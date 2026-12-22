@@ -1,11 +1,30 @@
+import { readFileSync } from "node:fs";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+
+/** Proton's version, which the server that serves these pages checks. */
+function version(): Plugin {
+  const cargo = readFileSync(
+    new URL("../../Cargo.toml", import.meta.url),
+    "utf8",
+  );
+  const said = /\[workspace\.package\][^[]*?\nversion = "([^"]+)"/.exec(cargo);
+  if (!said) throw new Error("proton/Cargo.toml names no workspace version");
+  return {
+    name: "proton-version",
+    transformIndexHtml: (html) =>
+      html.replace(
+        "<head>",
+        `<head>\n    <meta name="proton-version" content="${said[1]}" />`,
+      ),
+  };
+}
 
 // `proton serve` and the desktop app serve what this builds. There is no
 // proxy for development: the server answers only pages it served itself, so
 // build with `--watch` and reload.
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), version()],
   build: { chunkSizeWarningLimit: 1200 },
 });

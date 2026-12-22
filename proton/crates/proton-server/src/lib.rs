@@ -12,6 +12,7 @@ mod design;
 mod files;
 mod guard;
 mod kept;
+mod pages;
 mod terminal;
 mod ui;
 
@@ -33,7 +34,6 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::broadcast;
-use tower_http::services::{ServeDir, ServeFile};
 
 /// The program that shows Studio in windows of its own. A page can ask it for
 /// another project, but never names a folder it was not told of.
@@ -161,17 +161,6 @@ pub struct Server {
     _watcher: Option<notify::RecommendedWatcher>,
 }
 
-/// Where Studio's built pages are: `PROTON_STUDIO_DIR`; next to an installed
-/// program, `<prefix>/share/proton/studio`; or this repository's build.
-fn pages() -> PathBuf {
-    proton_engine::shared::folder(
-        "PROTON_STUDIO_DIR",
-        "studio",
-        "apps/studio/dist",
-        "index.html",
-    )
-}
-
 impl Server {
     /// Bind the project in `dir` to 127.0.0.1:`port` (0 takes any free port).
     pub async fn bind(dir: PathBuf, port: u16) -> Result<Self> {
@@ -224,11 +213,9 @@ impl Server {
         });
         let known = middleware::from_fn_with_state(guard.clone(), guard::known);
         let api = api::routes().with_state(app.clone()).route_layer(known);
-        let pages = pages();
-        let index = ServeFile::new(pages.join("index.html"));
         let router = Router::new()
             .nest("/api", api)
-            .fallback_service(ServeDir::new(&pages).fallback(index))
+            .merge(pages::router())
             .layer(middleware::map_response_with_state(policy(addr), protected))
             .layer(middleware::from_fn_with_state(guard.clone(), guard::local));
         Ok(Self {

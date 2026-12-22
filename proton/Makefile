@@ -6,9 +6,9 @@
 #   make build    the proton CLI, its server and Studio, optimized
 #   make install  build, then install into PREFIX: bin/proton,
 #                 bin/proton-server (for `proton serve`), bin/proton-studio,
-#                 share/proton/plugin (the Claude Code plugin),
-#                 share/proton/studio (Studio's pages), and Studio's icon
-#                 and menu entry
+#                 share/proton/plugin (the Claude Code plugin), and
+#                 Studio's icon and menu entry. Studio's pages are built
+#                 into proton-server and proton-studio
 #   make uninstall
 #   make dist     build, then pack a release archive into dist/
 #   make clean    remove build outputs, caches and temporary files
@@ -40,7 +40,7 @@ pages:
 	cd .. && pnpm install --frozen-lockfile && pnpm --fail-if-no-match --filter proton-studio-web build
 
 build: pages
-	cargo build --release -p proton-cli -p proton-server -p proton-desktop $(CARGO_FEATURES)
+	cargo build --release -p proton-cli -p proton-server -p proton-desktop --features proton-server/embed $(CARGO_FEATURES)
 
 install: build
 	./install.sh $(PREFIX)
@@ -57,7 +57,6 @@ dist: build
 	mkdir -p dist/$(DIST)/bin
 	install -m755 target/release/proton target/release/proton-server target/release/proton-studio dist/$(DIST)/bin
 	cp -r plugin install.sh proton.svg proton.png dist/$(DIST)/
-	cp -r apps/studio/dist dist/$(DIST)/studio
 	printf '%s\n' 'Proton $(or $(VERSION),dev)' '' \
 		'./install.sh            installs into ~/.local (or ./install.sh PREFIX)' \
 		'./install.sh --uninstall  removes it again' > dist/$(DIST)/README

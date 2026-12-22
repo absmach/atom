@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install Proton into PREFIX (default ~/.local): bin/proton, bin/proton-server,
-# bin/proton-studio, the Claude Code plugin and Studio's pages in share/proton,
-# and Studio's icon and menu entry.
+# bin/proton-studio, the Claude Code plugin in share/proton, and Studio's icon
+# and menu entry. Studio's pages are built into the programs.
 #
 #   ./install.sh [PREFIX]              install
 #   ./install.sh --download [PREFIX]   fetch and install the Linux release
@@ -66,12 +66,8 @@ done
 rm -rf "$prefix/share/proton/plugin"
 mkdir -p "$prefix/share/proton"
 cp -r "$here/plugin" "$prefix/share/proton/plugin"
-# Studio's pages: studio/ in an archive, the build in the source tree.
-pages=$here/studio
-[ -f "$pages/index.html" ] || pages=$here/apps/studio/dist
-[ -f "$pages/index.html" ] || { echo "error: no Studio pages in $here/studio or $here/apps/studio/dist: run make pages" >&2; exit 1; }
+# Pages that an older Proton installed beside its programs.
 rm -rf "$prefix/share/proton/studio"
-cp -r "$pages" "$prefix/share/proton/studio"
 install -Dm644 "$here/proton.svg" "$icons/scalable/apps/proton-studio.svg"
 install -Dm644 "$here/proton.png" "$icons/512x512/apps/proton-studio.png"
 mkdir -p "$(dirname "$desktop")"

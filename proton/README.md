@@ -36,10 +36,12 @@ proton-studio examples/projects
 
 `make install` builds in release mode and puts `proton` (the CLI),
 `proton-server` (behind `proton serve`) and `proton-studio` (the desktop app)
-in `~/.local/bin`, and the Claude Code plugin and Studio's pages in
-`~/.local/share/proton`, with Studio's icon and an entry in the
-desktop's menu that opens the project you had open last; it says so if
-`~/.local/bin` is not on your PATH. `proton prove examples/projects` runs
+in `~/.local/bin`, with Studio's pages built in, the Claude Code plugin in
+`~/.local/share/proton`, Studio's icon and an entry in the desktop's menu
+that opens the project you had open last; it says so if `~/.local/bin` is
+not on your PATH. A Studio built without `make` reads its pages from
+`apps/studio/dist`, or from the folder `PROTON_STUDIO_DIR` names, and says so
+when they are missing or of another Proton. `proton prove examples/projects` runs
 the same proofs from the command line.
 
 ### Prebuilt, for Linux
