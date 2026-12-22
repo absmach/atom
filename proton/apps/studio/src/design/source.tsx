@@ -47,8 +47,10 @@ export function Source({
   const file = inputs.find((f) => f.name === chosen) ?? inputs[0];
   const draft = file ? drafts[file.name] : undefined;
   const text = draft?.text ?? file?.text ?? "";
+  // Written only while the file says what Studio last read: what changed it
+  // meanwhile is not lost, and shows here before it can be replaced.
   const save = useWork(
-    (of: { name: string; text: string }) =>
+    (of: { name: string; text: string; was: string }) =>
       ask("/files", { method: "PUT", body: of }),
     () => "Saved",
   );
@@ -90,7 +92,7 @@ export function Source({
           className="ml-auto"
           title="Ctrl+S"
           disabled={!draft || save.isPending}
-          onClick={() => save.mutate({ name: file.name, text })}
+          onClick={() => save.mutate({ name: file.name, text, was: file.text })}
         >
           Save
         </Button>
@@ -125,7 +127,8 @@ export function Source({
             })
           }
           onSave={(now) => {
-            if (now !== file.text) save.mutate({ name: file.name, text: now });
+            if (now !== file.text)
+              save.mutate({ name: file.name, text: now, was: file.text });
           }}
         />
       </div>

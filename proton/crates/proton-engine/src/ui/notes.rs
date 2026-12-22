@@ -1,6 +1,7 @@
 //! Notes on the screens of the app's UI, pinned to an element, for an agent
 //! to act on. They are kept with the project, in `.proton/canvas/notes.json`,
-//! and know the turn that took them up.
+//! and know the turn that took them up. Studio and the turns change them at
+//! once, so each change holds the file's lock: see [`crate::kept`].
 
 use anyhow::{ensure, Context as _, Result};
 use proton_harness::event::Outcome;
@@ -8,6 +9,8 @@ use proton_harness::store::{Status, Store};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+use crate::kept;
 
 const FILE: &str = ".proton/canvas/notes.json";
 
@@ -49,20 +52,11 @@ fn file(dir: &Path) -> PathBuf {
 }
 
 pub fn load(dir: &Path) -> Result<Vec<Note>> {
-    match std::fs::read_to_string(file(dir)) {
-        Ok(text) => serde_json::from_str(&text).with_context(|| format!("{FILE} is broken")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(e.into()),
-    }
+    kept::load(&file(dir))
 }
 
-fn save(dir: &Path, notes: &[Note]) -> Result<()> {
-    let path = file(dir);
-    std::fs::create_dir_all(path.parent().context("no folder")?)?;
-    let part = path.with_extension("json.part");
-    std::fs::write(&part, serde_json::to_vec_pretty(notes)?)?;
-    std::fs::rename(part, path)?;
-    Ok(())
+fn update<R>(dir: &Path, change: impl FnOnce(&mut Vec<Note>) -> Result<R>) -> Result<R> {
+    kept::update(&file(dir), change)
 }
 
 /// The notes, with how far each is. A turn that was undone, or did not get
@@ -72,7 +66,10 @@ pub fn seen(dir: &Path) -> Result<Vec<Seen>> {
     let state = |n: &Note| match n.turn.and_then(|t| store.turn(t).ok()) {
         None => State::Open,
         Some(t) => match t.status {
-            Status::Running | Status::Ended(Outcome::Waiting) => State::Taken,
+            Status::Running => State::Taken,
+            // What a person has yet to agree to is not done yet.
+            Status::Ended(_) if !t.held.is_empty() && !t.accepted => State::Taken,
+            Status::Ended(Outcome::Waiting) => State::Taken,
             Status::Ended(Outcome::Done) => State::Done,
             _ => State::Open,
         },
@@ -88,37 +85,40 @@ pub fn seen(dir: &Path) -> Result<Vec<Seen>> {
 
 pub fn add(dir: &Path, mut note: Note) -> Result<Note> {
     ensure!(!note.text.trim().is_empty(), "the note says nothing");
-    let mut notes = load(dir)?;
-    note.id = notes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
-    note.turn = None;
-    notes.push(note.clone());
-    save(dir, &notes)?;
-    Ok(note)
+    update(dir, |notes| {
+        note.id = notes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
+        note.turn = None;
+        notes.push(note.clone());
+        Ok(note)
+    })
 }
 
 pub fn change(dir: &Path, id: u64, text: &str) -> Result<()> {
-    let mut notes = load(dir)?;
-    let note = notes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .context("no such note")?;
-    note.text = text.to_owned();
-    save(dir, &notes)
+    update(dir, |notes| {
+        let note = notes
+            .iter_mut()
+            .find(|n| n.id == id)
+            .context("no such note")?;
+        note.text = text.to_owned();
+        Ok(())
+    })
 }
 
 pub fn remove(dir: &Path, id: u64) -> Result<()> {
-    let mut notes = load(dir)?;
-    notes.retain(|n| n.id != id);
-    save(dir, &notes)
+    update(dir, |notes| {
+        notes.retain(|n| n.id != id);
+        Ok(())
+    })
 }
 
 /// Those a turn takes up.
 pub fn taken(dir: &Path, ids: &[u64], turn: u64) -> Result<()> {
-    let mut notes = load(dir)?;
-    for n in notes.iter_mut().filter(|n| ids.contains(&n.id)) {
-        n.turn = Some(turn);
-    }
-    save(dir, &notes)
+    update(dir, |notes| {
+        for n in notes.iter_mut().filter(|n| ids.contains(&n.id)) {
+            n.turn = Some(turn);
+        }
+        Ok(())
+    })
 }
 
 /// What an agent is asked: each note, on its screen, where the element is.

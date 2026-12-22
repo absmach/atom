@@ -33,8 +33,13 @@ pub struct Error(anyhow::Error);
 
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
-        let why = json!({ "error": format!("{:#}", self.0), "code": "BAD_REQUEST" });
-        (StatusCode::BAD_REQUEST, Json(why)).into_response()
+        // What was asked for was worked out from what a file no longer says.
+        let (status, code) = match self.0.downcast_ref::<proton_engine::kept::Stale>() {
+            Some(_) => (StatusCode::CONFLICT, "CONFLICT"),
+            None => (StatusCode::BAD_REQUEST, "BAD_REQUEST"),
+        };
+        let why = json!({ "error": format!("{:#}", self.0), "code": code });
+        (status, Json(why)).into_response()
     }
 }
 
@@ -210,11 +215,15 @@ async fn read_file(State(app): Shared, Query(f): Query<Named>) -> Answer {
 struct File {
     name: String,
     text: String,
+    /// What the file says as the change was made from; none, a new file.
+    /// Written only while it still says that.
+    #[serde(default)]
+    was: Option<String>,
 }
 
 async fn write_file(State(app): Shared, Json(f): Json<File>) -> Answer {
     work(app, move |app| {
-        files::write(&app.dir, &f.name, &f.text)?;
+        files::write(&app.dir, &f.name, &f.text, f.was.as_deref())?;
         app.reload();
         Ok(json!({ "name": f.name }))
     })

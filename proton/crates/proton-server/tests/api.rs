@@ -152,6 +152,18 @@ async fn only_the_projects_own_files_are_read_and_written() {
         .good("GET /api/files?name=schema%2Fmore.cedar", Value::Null)
         .await;
     assert_eq!(read["text"], "// more");
+
+    // Written only while the file says what was read: else a conflict.
+    let body = json!({ "name": "schema/more.cedar", "text": "// two", "was": "// one" });
+    let (status, answer) = s.ask("PUT /api/files", body).await;
+    assert_eq!(
+        (status, &answer["code"]),
+        (409, &json!("CONFLICT")),
+        "{answer}"
+    );
+    let body = json!({ "name": "schema/more.cedar", "text": "// two", "was": "// more" });
+    s.good("PUT /api/files", body).await;
+
     std::fs::remove_dir_all(&s.dir).unwrap();
     std::fs::remove_dir_all(&outside).unwrap();
 }

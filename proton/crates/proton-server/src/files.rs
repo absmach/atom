@@ -1,7 +1,9 @@
 //! The project's own files, and none but them.
 
 use anyhow::{bail, ensure, Context as _, Result};
+use proton_engine::kept::{self, Stale};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 
 /// The kinds of file a project is made of.
 const KINDS: [&str; 5] = ["cedarschema", "cedar", "toml", "sql", "md"];
@@ -44,10 +46,57 @@ pub fn read(dir: &Path, name: &str) -> Result<String> {
     std::fs::read_to_string(within(dir, name)?).with_context(|| format!("reading {name}"))
 }
 
-pub fn write(dir: &Path, name: &str, text: &str) -> Result<()> {
+/// Write `name` whole, while it says `was`, or is not there when `was` is
+/// none: what changed it meanwhile is not lost.
+pub fn write(dir: &Path, name: &str, text: &str, was: Option<&str>) -> Result<()> {
     let path = within(dir, name)?;
-    if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
+    // One writer at a time, so that what was compared is what is replaced.
+    static WRITING: Mutex<()> = Mutex::new(());
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let now = match std::fs::read_to_string(&path) {
+        Ok(now) => Some(now),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e).with_context(|| format!("reading {name}")),
+    };
+    if now.as_deref() != was {
+        let why = match now {
+            Some(_) => format!("{name} changed meanwhile: read it again"),
+            None => format!("{name} is gone meanwhile"),
+        };
+        return Err(Stale(why).into());
     }
-    std::fs::write(path, text).with_context(|| format!("writing {name}"))
+    kept::replace(&path, text.as_bytes()).with_context(|| format!("writing {name}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_written_only_while_it_says_what_was_read() {
+        let dir = std::env::temp_dir().join(format!("proton-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let stale = |r: Result<()>| r.is_err_and(|e| e.downcast_ref::<Stale>().is_some());
+
+        write(&dir, "schema/a.cedar", "one", None).unwrap();
+        assert!(
+            stale(write(&dir, "schema/a.cedar", "two", None)),
+            "it is there now"
+        );
+        assert!(stale(write(&dir, "schema/a.cedar", "two", Some("zero"))));
+        assert_eq!(read(&dir, "schema/a.cedar").unwrap(), "one");
+        write(&dir, "schema/a.cedar", "two", Some("one")).unwrap();
+        assert_eq!(read(&dir, "schema/a.cedar").unwrap(), "two");
+        assert!(
+            stale(write(&dir, "schema/b.cedar", "x", Some("y"))),
+            "it is not there"
+        );
+        assert!(write(&dir, "../a.cedar", "x", None).is_err());
+        assert!(write(&dir, "a.rs", "x", None).is_err());
+        let left: Vec<_> = std::fs::read_dir(dir.join("schema")).unwrap().collect();
+        assert_eq!(left.len(), 1, "nothing beside it");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
