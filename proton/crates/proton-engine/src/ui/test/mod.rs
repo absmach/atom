@@ -51,7 +51,7 @@ pub struct Report {
 
 /// What tools write into `ui/` beside its source, and may write again at any
 /// time.
-fn made_by_tools(path: &str) -> bool {
+pub(super) fn made_by_tools(path: &str) -> bool {
     path.starts_with("build/")
         || path.starts_with("out/")
         || path.ends_with(".tsbuildinfo")

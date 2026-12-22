@@ -14,6 +14,7 @@ pub mod plan;
 pub mod settings;
 mod tab;
 pub mod test;
+pub mod theme;
 
 use anyhow::{bail, Context as _, Result};
 use proton_core::schema::Schema;
