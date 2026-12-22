@@ -10,10 +10,23 @@ and works offline.
 
 ## Open or create a project
 
-Use the project menu to open a folder containing `proton.toml`. A new
-folder lets you describe the app, choose a coding agent or start from a
-specification. For a manual project, copy `examples/proton-app` and edit
-the copy. The CLI and editor use the same files.
+Use the project menu to open a folder containing `proton.toml`. For a manual
+project, copy `examples/proton-app` and edit the copy. The CLI and editor use
+the same files.
+
+An empty folder starts a new app, in four steps:
+
+1. Say what you want to build in a sentence or two, or add a specification
+   (PDF, Markdown, Word or text).
+2. Pick answers to a few questions that an agent asks about what you said.
+   Each can be skipped.
+3. Read the plan it drafts: what the app keeps, who may do what and what must
+   never happen. Correct any of it. Nothing is built until you choose
+   **Build it**.
+4. The agent writes the models, rules, tests, migrations and demo data. Studio
+   shows which are there, then starts the app and asks how its UI should look.
+
+The tabs of a project:
 
 1. **Design** shows the Cedar sources and a graph. Search for `Booking`
    and follow its `service` reference. Resolve compiler errors before
@@ -22,7 +35,7 @@ the copy. The CLI and editor use the same files.
    database you intend to inspect. Use a disposable database for reset.
 3. **Access** compares roles, proofs and fixture tests. Use **Why?** for
    one caller, action and record.
-4. **UI** plans screens and prepares a contract for a frontend. It is
+4. **UI** asks how the app should look and has an agent make it. It is
    optional for a service or an existing client: choose **Skip the UI** in
    the line under the header to go straight to Run.
 5. **Run** starts the app locally. A failed recompilation can leave the
@@ -30,17 +43,26 @@ the copy. The CLI and editor use the same files.
 
 ## Work with a coding agent
 
-**Agents** opens a pane beside the project. **Conversation** shows what you
-asked and what the agent does: its text, the tools it calls, the files it
-changes, and what Proton's checks found afterwards. What fails now and did not
-before goes back to the agent, up to three times. **Undo** puts back every file
-the turn changed. A turn that widens access, or removes or changes a test or
-property, waits until you **Accept** or undo it. **Stop** ends it.
-**Terminals** has the agents' own programs instead, several at once.
+**Agents** opens a pane beside the project with the agents' own programs in
+terminals, several at once: Claude Code, Codex, OpenCode or Pi. **+** starts
+another, and each can be popped out into a window of its own.
 
-Buttons elsewhere, such as **Build it** in the UI tab or writing sample data in
-Data, ask the agent in the view you chose. The same turns run from the command
-line with `proton agent run`.
+Buttons elsewhere, such as **Make the UI** or writing sample data in Data,
+start an agent there with the request. An agent asks you before it runs a
+command, by its own settings. One that builds a plan you agreed to writes files
+without asking.
+
+`proton agent run` works from the command line instead: Proton checks each
+turn, holds one that widens access until you accept it, and can undo it.
+
+## Make the UI
+
+**UI → Look** asks a few questions about this app, and offers colors, layouts,
+fonts and a feel. Pick what you like and skip the rest. **Make the UI** plans
+the screens from the access rules and hands them to the agent. Each screen is
+opened in a browser as people of each role, and when all of them are in order
+they open on the canvas. **Screens** changes the plan, and **Check** shows what
+is wrong with the UI and has the agent fix it.
 
 ## Look at the UI on a canvas
 
@@ -54,23 +76,20 @@ in any mode, and double-click a screen to fit it.
   agent there, or change its text and classes: they show at once, **Save**
   writes them into the source, and **Undo** puts it back.
 - **Notes** lists the notes of the role; **Send to the agent** asks for all of
-  them in one turn, which marks them done.
+  them, and the agent marks each one done.
 
 ## Start the runtime
 
-The Studio archive ships the tools and solver. Running an app also needs
-the Atom server. Build it with `cargo build --locked -p atom` in the Atom
-checkout. If Studio cannot find it, launch Studio from that checkout with
+The app runs in Docker: PostgreSQL, Atom, and the UI's development server, one
+Docker Compose project per app. **Start** gets the images it needs the first
+time. The UI is live: change a file in `ui/` and the open page follows. **Build**
+builds it as for production and shows that instead, and **Show it live** goes
+back. `proton run` does the same from the command line, with `--built` for the
+built UI. `ATOM_IMAGE` names another image of Atom.
 
-```bash
-ATOM_BIN="$PWD/target/debug/atom" proton-studio examples/proton-app
-```
+To deploy the app, `proton deploy` writes the Compose files for production.
 
-For the administration console run `pnpm install` and `pnpm build` in the
-checkout. An installed Studio needs `ATOM_UI_DIR` pointing at the built files
-in `ui/dist`. To run the
-server without the console, set `ATOM_BIN` and use
-`proton run examples/proton-app --no-console`. The app runs on the
-database the Data tab shows: PostgreSQL in Docker, or SQLite at
+The app runs on the
+database the Data tab shows: PostgreSQL, or SQLite at
 `.proton/atom.sqlite` when `proton.toml` has `database = "sqlite"`. Its sign-in shortcuts and development credentials
 belong only on a local machine.

@@ -51,9 +51,9 @@ the same proofs from the command line.
 The setup of `install.sh` sets a machine up for Proton: it finds the system
 and its package manager (apt, dnf, pacman or zypper), installs what Studio's
 window needs (WebKitGTK 4.1), Docker, which runs PostgreSQL and Atom, and
-Node.js, which builds an app's own UI, asking first; then Studio from the
-release, and pulls the images of PostgreSQL and of Atom (`ATOM_IMAGE` and
-`PROTON_PG_IMAGE` name others). It says what is left to do by hand, such as
+Node.js, which agents check an app's own UI with, asking first; then Studio from the
+release, and pulls the images of PostgreSQL, Atom and Node.js (`ATOM_IMAGE` and
+`PROTON_PG_IMAGE` name others of the first two). It says what is left to do by hand, such as
 signing in again to be in Docker's group:
 
 ```sh
@@ -345,7 +345,8 @@ checks the result in a browser:
    ```toml
    technology = "React, Vite and TypeScript"  # or anything else
    style = "Calm"
-   color = "#0f766e"
+   color = "#0f766e"                          # and accent, background, text
+   layout = "Sidebar"                         # and font
    device = "desktop"                         # or phone: designed for first
    notes = ""
    # Filled in by whoever builds it, run in ui/:
@@ -413,7 +414,7 @@ it away. A paste is refused where the file lacks its components or it reads
 values of its component's code, and an element that code makes, such as one
 of a list, is grouped but not copied or removed beside itself. Notes are kept
 in `.proton/canvas/notes.json`; **Send to the agent**
-asks for all of them in one turn, and the turn marks them done.
+asks for all of them, and the agent marks each done (`ui_note_done`).
 
 The canvas finds elements by marks React's development build gives each one,
 so the app needs no change for it. Its frames come from a second address on
@@ -566,30 +567,34 @@ It has five tabs, and the agent beside them:
   shows every record and action they may touch, and explains any one decision
   (which rules held, what Cedar matched, what each field allows), saving it
   as a test case if you like.
-- **UI** takes the app to [a UI of its own](#build-the-ui) in three steps.
-  **Screens** plans the [screens](#screens). It starts from what the rules
-  call for; choose who uses the app, which screens to keep, and what each
-  shows and offers. Only what a role may do can be turned on, and a later
-  change of the rules marks the screens it breaks. Each change is written to
-  `ui/screens.toml`, without any comments you added there; **Suggest again**
-  starts over from the rules. **Look** has the
-  style, the accent colour, the device it is designed for and the technology.
-  **Build** hands all of it to the agent, opens the result in a browser as
-  each role, shows what is wrong and the pictures, and has the agent fix it.
+- **UI** takes the app to [a UI of its own](#build-the-ui). **Look** asks a few
+  questions about the app and offers palettes, layouts, fonts, a feel and the
+  device it is designed for. **Make the UI** hands them to the agent with the
+  [screens](#screens) the rules call for, says which are made and checked, and
+  opens the canvas when all are. **Screens** has that plan: who uses the app,
+  which screens to keep, and what each shows and offers. Only what a role may
+  do can be turned on, and a later change of the rules marks the screens it
+  breaks. Each change is written to `ui/screens.toml`, without any comments you
+  added there; **Suggest again** starts over from the rules. **Check** opens
+  the UI in a browser as each role, shows what is wrong and the pictures, and
+  has the agent fix it. A rule without which no UI can be made is added with
+  **Add this rule**.
 - **Run** starts the app and lets you sign in to it as anyone in its database
   ([Run the app](#run-the-app)).
 
 The header names the database the project runs on, Postgres or SQLite; click it
 for the **Database** dialog, which chooses the kind and writes it to
-`proton.toml`. Postgres is a server Studio runs in Docker for you (one
-`proton-studio-postgres-18` container of `postgres:18.4-alpine`, its data in
-the `proton-studio-pgdata-18` volume; the names follow the major version, so a
-container of PostgreSQL 17 from an earlier Proton is left alone, and `docker rm
--f proton-studio-postgres && docker volume rm proton-studio-pgdata` removes it); the database settings can point at another server too, under Advanced. **Reset
+`proton.toml`. Postgres is a server Studio runs in Docker for you: `postgres:18.4-alpine`, a
+service of the project's own Docker Compose project
+(`proton-<folder>_<checksum>`), which the run's Atom and UI join. Its volume is
+named after the major version. `docker compose -p <project> down -v` removes
+all of it. Earlier versions of Proton shared one server between projects;
+`docker rm -f proton-studio-postgres-18 && docker volume rm
+proton-studio-pgdata-18` removes that one. Under Advanced, the database settings can point at another server too. **Reset
 and reseed** there, or beside the open database, starts it over (see
 [Development database](#development-database)).
 
-The **Agent** pane runs your own Claude Code or Codex in a terminal in the
+The **Agents** pane runs your own Claude Code, Codex, OpenCode or Pi in a terminal in the
 project folder, with your own settings, skills and plugins, plus Proton's
 MCP tools and skills. Claude Code loads Proton's plugin for that run only;
 Codex has no such option, so Studio links Proton's skills into the
@@ -600,16 +605,15 @@ conversation in the folder, and in the terminal you select and copy
 shows that terminal in a window of its own, which closes with its project's
 window; closing it brings the terminal back to the pane. While an agent runs, the
 source editor is read-only. In a folder with no app yet
-(`proton-studio my-new-app` makes the folder), the pane asks first:
-which agent builds it, what the app is, what it keeps (in words or pasted
-JSON), who may do what and how records relate, what must never happen, and
-which optional parts and lists it needs. The answers are saved in
-`.proton/new-app.md`. The agent reads them, asks about what is still open,
-shows a plan, then writes the app, its tests and migrations, and proves the
-rules. **Or start from a spec** skips the questions: pick PDF, Markdown,
-Word (.docx) or text files, and they are copied into `.proton/spec/`, with
-the text of each PDF (by `pdftotext`, from poppler) and Word file beside it,
-for the agent to read instead. Studio has a dark theme and a light one, both in
+(`proton-studio my-new-app` makes the folder), Studio asks what you want to
+build, in words or as a specification: PDF, Markdown, Word (.docx) or text
+files, copied into `.proton/spec/` with the text of each PDF (by `pdftotext`,
+from poppler) and Word file beside it. An agent asks a few questions with
+answers to pick, then drafts a plan: what the app keeps, who may do what and
+what must never happen. You correct it and choose **Build it**. It is kept in
+`.proton/new-app.md`, and the agent writes the app, its tests, migrations and
+demo data from it, without a question per file. Studio then starts the app and
+asks how its UI should look. Studio has a dark theme and a light one, both in
 the logo's violet and coral. The project's name in the header is a menu:
 **Open a folder…**, and the projects opened lately. Each opens in a window of
 its own, so an agent or app running in this one goes on. Agents reach
@@ -636,7 +640,7 @@ the same arguments as `e2e`, when Studio or the Atom it runs is over the
 budget of `e2e/bench-budget.json`: the server's memory, threads and idle CPU
 at rest and after use, how long Studio takes to open and to change tabs,
 cold and warm, and Atom's start, footprint and answers once the app runs
-(`ATOM_BIN` names the Atom; without one the run is not measured).
+(on the Atom image Docker has; without one the run is not measured).
 `BENCH_OUT=file.json` keeps the numbers.
 
 Studio's own window is driven through WebDriver, on Linux, where
@@ -761,7 +765,8 @@ postgres` prints it. Seeds that fixtures cannot say may be SQL, in
 `seeds/postgres/` or `seeds/sqlite/`, and load into that database alone, in
 the order of their names. `seeds = true` at the top of `access.tests.toml`
 makes the fixtures' records fixtures of the tests too, so cases check the
-demo data against the rules.
+demo data against the rules. It also says what the seeds leave untried: a role
+nobody has, or an action no seeded person is both allowed and refused.
 
 For many records, a seed file generates them, after its fixtures and in the
 order written:
@@ -850,7 +855,7 @@ migrations and seeds when there is none yet.
 ```sh
 proton run                # Ctrl-C stops everything it started
 proton run --fresh        # with the database built anew
-proton run --no-console   # Atom alone
+proton run --built        # the UI as it is built for production, not live
 ```
 
 When the schema, the policies, `proton.toml` or a migration changes,
@@ -870,12 +875,16 @@ in as one of them, **Console** Atom's console with the form filled in. Everyone 
 password, `atom-development`, which is written to the development database only. The
 console fills the form in from the link, on this machine only.
 
-Atom comes from its repository: `cargo build` there makes the server, and
-`pnpm install` and `pnpm build` there make the console, which Atom serves at
-`/console/`. `ATOM_BIN` and `ATOM_UI_DIR` name others. Without either, the run
-starts Atom's image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.1`,
-or the one `ATOM_IMAGE` names, once Docker has it (`docker pull`, as the setup of `install.sh` does),
-in a container that sees the project where it is, writes as its owner, has its
+The run is the project's Docker Compose project: PostgreSQL, unless the app is
+on SQLite, Atom, and the UI's development server on Node.js, which follows the
+files of `ui/`. **Build** in the Run tab, or `--built`, builds the UI with the
+files of a deployment and shows that instead of the live one. One run at a time
+holds a project.
+
+Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.1`, or
+the one `ATOM_IMAGE` names, which is pulled the first time. To run an Atom you
+changed, build its image (`make proton-image` at the repository's top builds the
+committed files). It sees the project where it is, writes as its owner, has its
 own console and is taken away with the run. An Atom older than Proton apps is
 refused, and the run says to pull a newer one.
 
