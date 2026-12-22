@@ -131,8 +131,10 @@ export function useNews() {
           client.invalidateQueries({ queryKey: [key] });
         if (news.what === "project")
           client.invalidateQueries({ predicate: (q) => ruled(q.queryKey) });
+        // A new app is built once it runs.
         if (news.what === "run" && saysState(news.more))
-          client.invalidateQueries({ queryKey: ["next"] });
+          for (const old of ["next", "new-app"])
+            client.invalidateQueries({ queryKey: [old] });
         // The canvas comes with the app's UI, and goes with it.
         if (news.what === "run" && saysUi(news.more))
           client.invalidateQueries({ queryKey: ["ui", "canvas"] });

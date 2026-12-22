@@ -9,6 +9,7 @@ use axum::extract::State;
 use proton_core::schema::Runtime;
 use proton_core::screens::{Level, Rules, Screens};
 use proton_engine::reset;
+use proton_engine::studio::next::Running;
 use proton_engine::studio::project::Open;
 use proton_engine::studio::ready::{self, Checked, Part};
 use proton_engine::studio::wizard::{Stage, Wizard};
@@ -16,6 +17,7 @@ use proton_engine::studio::{checks, database};
 use proton_engine::ui::ideas::Ideas;
 use proton_engine::ui::test::{self, Report};
 use serde_json::Value;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::broadcast::{error::RecvError, Receiver};
@@ -25,19 +27,28 @@ use tokio::time::MissedTickBehavior;
 const LOOK: Duration = Duration::from_secs(1);
 
 impl App {
-    /// The parts of the app, and how each stands.
+    /// The parts of the app, and how each stands: at last, whether it runs.
     pub fn parts(&self) -> Result<Vec<Part>> {
         let open = self.open();
-        let database = match self.unmade(&open) {
+        let mut parts = self.sources(&open)?;
+        if runs(&open) {
+            parts.push(ready::runs(&self.heard().running()));
+        }
+        Ok(parts)
+    }
+
+    /// What the app is made of, and how each part stands.
+    fn sources(&self, open: &Open) -> Result<Vec<Part>> {
+        let database = match self.unmade(open) {
             Some(why) => Err(why),
-            None => self.database(&open),
+            None => self.database(open),
         };
-        if compiled(&open).is_err() {
-            return Ok(ready::app(&open, None, database));
+        if compiled(open).is_err() {
+            return Ok(ready::app(open, None, database));
         }
         let (proofs, tests) = std::thread::scope(|side| {
-            let tests = side.spawn(|| self.cases(&open));
-            let proofs = self.proofs(&open);
+            let tests = side.spawn(|| self.cases(open));
+            let proofs = self.proofs(open);
             let tests = tests.join();
             (
                 proofs,
@@ -47,7 +58,7 @@ impl App {
         let (proofs, tests) = (proofs?, tests?);
         let tests: Option<&checks::Run> = (*tests).as_ref();
         let proofs = &proofs.1;
-        Ok(ready::app(&open, Some(Checked { proofs, tests }), database))
+        Ok(ready::app(open, Some(Checked { proofs, tests }), database))
     }
 
     /// How the project's database stands; `None` when there is none yet, and
@@ -71,12 +82,24 @@ impl App {
             .map(|(_, why)| why.clone())
     }
 
-    /// Have the database there with all its migrations and seeds.
-    fn make_database(&self, open: &Open) -> Result<()> {
+    /// Whether the database was filled with other seeds than there are now.
+    fn old_seeds(&self, open: &Open) -> bool {
+        matches!(self.database(open), Ok(Some(s)) if s.old_seeds)
+    }
+
+    /// Have the database there with all its migrations and seeds: `anew` when
+    /// it has others.
+    fn make_database(&self, open: &Open, anew: bool) -> Result<()> {
         let mut held = self.conn();
         *held = None;
-        let (mut c, filled) = reset::open(&self.dir, open.database())?;
-        if filled.is_none() {
+        let d = open.database();
+        let (mut c, filled) = match anew {
+            true => reset::reset(&self.dir, d).map(|(c, filled)| (c, Some(filled)))?,
+            false => reset::open(&self.dir, d)?,
+        };
+        if filled.is_some() {
+            self.filled.store(true, Ordering::Relaxed);
+        } else {
             database::apply(&mut c, &self.dir)?;
             database::load_new(&mut c, &self.dir)?;
         }
@@ -96,14 +119,18 @@ impl App {
     }
 
     fn go_on_from_app(self: &Arc<Self>) -> Result<()> {
-        let parts = self.parts()?;
         let open = self.open();
+        let parts = self.sources(&open)?;
+        // Rows that someone may have made are theirs to give up.
+        let old = self.old_seeds(&open);
+        let ours = self.filled.load(Ordering::Relaxed);
         // An app that runs brings its database up to date itself.
         if ready::but_the_database(&parts)
             && self.unmade(&open).is_none()
             && self.runner().is_none()
+            && (!old || ours)
         {
-            let made = self.make_database(&open);
+            let made = self.make_database(&open, old);
             let why = made.err().map(|e| (open.version, format!("{e:#}")));
             *self.unmade.lock().unwrap_or_else(|e| e.into_inner()) = why;
             // Heard here too: the parts are looked at again.
@@ -111,7 +138,7 @@ impl App {
             self.tell("made", Value::Null);
             return Ok(());
         }
-        if !ready::all(&parts) {
+        if !ready::all(&parts) || (runs(&open) && !self.runs_now(&open)) {
             return Ok(());
         }
         // The checks took a while: the person may have gone back meanwhile.
@@ -122,7 +149,18 @@ impl App {
         let stage = Stage::Done;
         Wizard { stage, ..now }.save(&self.dir)?;
         self.tell("made", Value::Null);
-        self.run_if_it_can(&open)
+        Ok(())
+    }
+
+    /// Whether the app that was built runs, after starting it when nobody
+    /// did. What keeps it from running is among the parts; it is tried again
+    /// once the project changes, or by the person in the Run tab.
+    fn runs_now(self: &Arc<Self>, open: &Open) -> bool {
+        let mut unrun = self.unrun.lock().unwrap_or_else(|e| e.into_inner());
+        if self.runner().is_none() && *unrun != Some(open.version) {
+            *unrun = self.run(false).is_err().then_some(open.version);
+        }
+        matches!(self.heard().running(), Running::Yes)
     }
 
     fn go_on_from_ui(self: &Arc<Self>) -> Result<()> {
@@ -153,22 +191,23 @@ impl App {
     }
 
     fn run_if_it_can(self: &Arc<Self>, open: &Open) -> Result<()> {
-        match compiled(open)?.0.runtime {
-            Runtime::Atom => self.run(false),
-            _ => Ok(()),
+        match runs(open) {
+            true => self.run(false),
+            false => Ok(()),
         }
     }
 
-    /// The agent is about to be asked for the app.
+    /// An agent was asked for the app.
     pub fn build(&self) -> Result<()> {
         let stage = Stage::Building;
         let now = Wizard::load(&self.dir);
         Wizard { stage, ..now }.save(&self.dir)?;
+        *self.unrun.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.tell("made", Value::Null);
         Ok(())
     }
 
-    /// The agent is about to be asked for the UI.
+    /// An agent was asked for the UI.
     pub fn make_ui(&self) -> Result<()> {
         let now = Ideas::load(&self.dir);
         if !now.making {
@@ -184,6 +223,18 @@ impl App {
         self.tell("screens", Value::Null);
         Ok(())
     }
+}
+
+/// Whether the project is one that Studio can run.
+fn runs(open: &Open) -> bool {
+    compiled(open).is_ok_and(|(p, _)| p.runtime == Runtime::Atom)
+}
+
+/// Whether a run says that it runs now, or does not: not each line of its log.
+fn says_state(more: &Value) -> bool {
+    ["running", "kept", "failed"]
+        .iter()
+        .any(|s| more.get(s).is_some())
 }
 
 /// The planned screens, and how each stands.
@@ -216,7 +267,7 @@ pub async fn follow(app: Weak<App>, mut news: Receiver<Value>) {
                 Ok(news) => due |= matches!(
                     news["what"].as_str(),
                     Some("project" | "screens" | "database" | "terminals")
-                ),
+                ) || news["what"] == "run" && says_state(&news["more"]),
             },
             _ = look.tick(), if open || due => {
                 let Some(app) = app.upgrade() else { return };

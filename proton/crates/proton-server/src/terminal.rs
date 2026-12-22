@@ -236,11 +236,6 @@ pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
         let there =
             r.id.filter(|_| !new_app)
                 .and_then(|id| Some((id, lock(&app.terminals.all).get(&id)?.clone())));
-        match r.task {
-            Task::NewApp => app.build()?,
-            Task::BuildUi => app.make_ui()?,
-            _ => {}
-        }
         let id = match there {
             Some((id, t)) => {
                 lock(&t.printed).work.asked();
@@ -262,9 +257,15 @@ pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
                 },
             )?,
         };
-        if let Task::Notes { ids } = &r.task {
-            notes::mark(&app.dir, ids, notes::State::Taken)?;
-            app.tell("notes", Value::Null);
+        // Only now that an agent has it: one that does not start makes nothing.
+        match &r.task {
+            Task::NewApp => app.build()?,
+            Task::BuildUi => app.make_ui()?,
+            Task::Notes { ids } => {
+                notes::mark(&app.dir, ids, notes::State::Taken)?;
+                app.tell("notes", Value::Null);
+            }
+            _ => {}
         }
         Ok(json!({ "id": id }))
     })

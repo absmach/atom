@@ -37,6 +37,7 @@ use serde_json::{json, Value};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::broadcast;
 
@@ -95,6 +96,11 @@ struct App {
     checking: Mutex<Option<String>>,
     /// The version of the project that gave no database, and why.
     unmade: Mutex<Option<(u64, String)>>,
+    /// The version that could not be started when it was built.
+    unrun: Mutex<Option<u64>>,
+    /// The database has what this Studio filled it with, for an app that did
+    /// not run on it yet: nobody loses anything when it is filled anew.
+    filled: AtomicBool,
 }
 
 impl App {
@@ -197,6 +203,9 @@ impl App {
             *self.conn() = None;
             self.tell("database", Value::Null);
         }
+        if matches!(e, run::Event::Running(_)) {
+            self.filled.store(false, Ordering::Relaxed);
+        }
         let said = json!(e);
         self.heard().hear(e);
         self.tell("run", said);
@@ -268,6 +277,8 @@ impl Server {
             seeds: Default::default(),
             checking: Default::default(),
             unmade: Default::default(),
+            unrun: Default::default(),
+            filled: Default::default(),
             dir: dir.clone(),
         });
         tokio::spawn(made::follow(Arc::downgrade(&app), app.news.subscribe()));

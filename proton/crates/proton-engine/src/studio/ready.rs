@@ -3,6 +3,7 @@
 //! not.
 
 use super::database::State;
+use super::next::Running;
 use super::project::Open;
 use crate::checks::{why_no_cases, Run};
 use crate::ui::test::{Report, SIGN_IN};
@@ -53,6 +54,25 @@ const RECORDS: &str = "Records";
 const RULES: &str = "Access rules";
 const TESTS: &str = "Access tests";
 const DATABASE: &str = "Database";
+const RUNS: &str = "Runs";
+const OLD_SEEDS: &str =
+    "Its demo data is older than the seed files. Reset it in the Data tab to have the new";
+
+/// Whether the app runs, which it has to before it counts as built.
+pub fn runs(now: &Running) -> Part {
+    match now {
+        Running::Yes => Part::found(RUNS, Vec::new()),
+        Running::Failed(why) => {
+            let hint = "The Run tab says more, and starts it again";
+            Part::found(RUNS, vec![why.clone(), hint.into()])
+        }
+        Running::Behind => {
+            let why = "An older version runs: the Run tab says why this one does not";
+            Part::found(RUNS, vec![why.into()])
+        }
+        Running::No | Running::Starting => Part::missing(RUNS),
+    }
+}
 
 /// Whether all of it is there and holds.
 pub fn all(parts: &[Part]) -> bool {
@@ -161,7 +181,8 @@ pub fn app(
             };
             let why = (s.stuck.into_iter())
                 .chain(lacks("migrations", &s.pending))
-                .chain(lacks("seeds", &s.seeds));
+                .chain(lacks("seeds", &s.seeds))
+                .chain((s.old_seeds).then(|| OLD_SEEDS.into()));
             Part::found(DATABASE, why.collect())
         }
     };
@@ -297,9 +318,14 @@ mod tests {
             pending: vec!["0002_more.sql".into()],
             ..State::default()
         };
+        let old = State {
+            old_seeds: true,
+            ..State::default()
+        };
         for (database, is) in [
             (Ok(None), Missing),
             (Ok(Some(lacks)), Invalid),
+            (Ok(Some(old)), Invalid),
             (Err("no Docker".to_string()), Invalid),
         ] {
             let now = all_of(database);
@@ -350,6 +376,20 @@ mod tests {
         assert_eq!(now[1].stands, Invalid, "{now:?}");
         assert!(now[1].why[0].contains("only the owner reads"), "{now:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_app_that_does_not_run_says_why() {
+        let of = |now| {
+            let part = runs(&now);
+            (part.stands, part.why.join("; "))
+        };
+        assert_eq!(of(Running::Yes), (Stands::Valid, String::new()));
+        assert_eq!(of(Running::Starting).0, Stands::Missing);
+        assert_eq!(of(Running::Behind).0, Stands::Invalid);
+        let (is, why) = of(Running::Failed("no Docker".into()));
+        assert_eq!(is, Stands::Invalid);
+        assert!(why.starts_with("no Docker"), "{why}");
     }
 
     #[test]

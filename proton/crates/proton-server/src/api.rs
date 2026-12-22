@@ -668,11 +668,20 @@ impl App {
                 fresh,
                 ..Options::default()
             };
-            *runner = Some(Runner::start(&self.dir, options, move |e| {
+            let started = Runner::start(&self.dir, options, move |e| {
                 if let Some(app) = told.upgrade() {
                     app.hear(e);
                 }
-            })?);
+            });
+            match started {
+                Ok(started) => *runner = Some(started),
+                // Said as any other failure to run, or it would be starting
+                // for ever.
+                Err(e) => {
+                    self.hear(run::Event::Failed(format!("{e:#}")));
+                    return Err(e);
+                }
+            }
         }
         Ok(())
     }

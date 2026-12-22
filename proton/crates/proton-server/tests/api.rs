@@ -11,6 +11,18 @@ struct Studio {
     addr: SocketAddr,
     token: String,
     dir: PathBuf,
+    serves: tokio::task::JoinHandle<()>,
+}
+
+/// Serve the project that is in a folder.
+async fn serve(dir: PathBuf) -> Studio {
+    let server = Server::bind(dir, 0).await.unwrap();
+    Studio {
+        addr: server.addr(),
+        token: server.token().to_string(),
+        dir: server.dir().to_path_buf(),
+        serves: tokio::spawn(async { server.run(std::future::pending()).await.unwrap() }),
+    }
 }
 
 /// Serve a small app in a folder of its own.
@@ -28,14 +40,7 @@ async fn studio(name: &str) -> Studio {
         "schema/app.cedar",
         "@id(\"read\") permit (principal, action == Action::\"read\", resource is Tag) when { resource.owner == principal };",
     );
-    let server = Server::bind(dir.clone(), 0).await.unwrap();
-    let studio = Studio {
-        addr: server.addr(),
-        token: server.token().to_string(),
-        dir: server.dir().to_path_buf(),
-    };
-    tokio::spawn(server.run(std::future::pending()));
-    studio
+    serve(dir).await
 }
 
 impl Studio {
@@ -463,6 +468,15 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
         assert_eq!(s.ask("PUT /api/new-app", said(stage)).await.0, 400);
     }
     s.good("PUT /api/new-app", said("plan")).await;
+    let stage = |v: &Value| v["wizard"]["stage"].as_str().unwrap().to_string();
+    // An agent that does not start builds nothing.
+    let ask = |task: &str| json!({ "task": task, "id": null, "kind": "none", "size": [80, 24] });
+    let (status, _) = s.ask("POST /api/terminals/ask", ask("new_app")).await;
+    assert_eq!(status, 400);
+    assert_eq!(
+        stage(&s.good("GET /api/new-app", Value::Null).await),
+        "plan"
+    );
 
     // Not one of Atom's own, or it would be run here.
     let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects-fixed");
@@ -493,7 +507,6 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
     let half = ["valid", "valid", "invalid", "valid", "invalid", "missing"];
     until(&s, "GET /api/new-app/parts", |p| stands(p) == half).await;
     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-    let stage = |v: &Value| v["wizard"]["stage"].as_str().unwrap().to_string();
     assert_eq!(
         stage(&s.good("GET /api/new-app", Value::Null).await),
         "building"
@@ -510,6 +523,32 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
     let parts = s.good("GET /api/new-app/parts", Value::Null).await;
     assert_eq!(stands(&parts), ["valid"; 6], "{parts}");
 
+    // Other demo data, of a database that Studio itself filled and nobody used
+    // yet: it is filled anew.
+    let building = || write(".proton/new-app.json", &said("building").to_string());
+    let old = |v: &Value| v["state"]["old_seeds"] == true;
+    building();
+    write("seeds/0001_demo.toml", &seed.replace("Acme", "Initech"));
+    until(&s, "GET /api/new-app", |a| stage(a) == "done").await;
+    assert!(!old(&s.good("GET /api/database/state", Value::Null).await));
+
+    // One that was there before may have rows of someone's: it says so, and
+    // goes on once the person has reset it.
+    s.serves.abort();
+    write("seeds/0001_demo.toml", &seed.replace("Acme", "Globex"));
+    building();
+    let s = serve(s.dir.clone()).await;
+    let stale = |p: &Value| p[5]["why"][0].as_str().is_some_and(|w| w.contains("older"));
+    until(&s, "GET /api/new-app/parts", stale).await;
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    assert!(old(&s.good("GET /api/database/state", Value::Null).await));
+    assert_eq!(
+        stage(&s.good("GET /api/new-app", Value::Null).await),
+        "building"
+    );
+    s.good("POST /api/database/reset", Value::Null).await;
+    until(&s, "GET /api/new-app", |a| stage(a) == "done").await;
+
     // The same of its UI: a screen that nobody opened is not made.
     s.good("POST /api/ui/see-tenant", Value::Null).await;
     // Leaving one out keeps the rest, also where nothing was planned yet, and
@@ -525,6 +564,11 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
         let ui = s.good("GET /api/ui", Value::Null).await;
         assert_eq!(ui["plan"].as_array().unwrap().len(), left, "{change}");
     }
+    // It is not being made by an agent that does not start.
+    let (status, _) = s.ask("POST /api/terminals/ask", ask("build_ui")).await;
+    assert_eq!(status, 400);
+    let ui = s.good("GET /api/ui", Value::Null).await;
+    assert_eq!(ui["ideas"]["making"], false);
     write("ui/ui.toml", "dev = \"true\"\n");
     write("ui/src/app.tsx", "one");
     let ui = s.good("GET /api/ui", Value::Null).await;
@@ -565,4 +609,90 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
     let next = s.good("GET /api/next", Value::Null).await;
     assert_eq!(next["tones"]["ui"], "wait", "{next}");
     std::fs::remove_dir_all(&s.dir).unwrap();
+}
+
+/// A server of its own, for a machine whose Docker does not answer.
+struct NoDocker(std::process::Child);
+
+impl Drop for NoDocker {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_app_that_cannot_start_is_not_built_and_says_why() {
+    use proton_core::sql::Dialect;
+    use std::io::BufRead as _;
+    let dir = std::env::temp_dir().join(format!("proton-server-no-run-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+    write(
+        "schema/app.cedarschema",
+        "@tenant entity Shop { admin: Role };\n\
+         entity Note in [Shop] { shop: Shop, owner: Human, title: String };",
+    );
+    write(
+        "schema/app.cedar",
+        "permit (principal, action == Action::\"read\", resource is Note) \
+         when { resource.owner == principal };",
+    );
+    write(
+        "access.tests.toml",
+        "[fixtures]\nShop = [{ id = 1 }]\nHuman = [{ id = 10 }]\n\
+         Membership = [{ id = 1, shop = 1, principal = \"human:10\", roles = [\"admin\"] }]\n\
+         Note = [{ id = 5, shop = 1, owner = 10, title = \"A\" }]\n\
+         [[case]]\ncaller = \"human:10\"\ntenant = 1\nmodel = \"Note\"\nid = 5\n\
+         action = \"read\"\nexpect = true\n",
+    );
+    write(
+        "seeds/0001_demo.toml",
+        "[fixtures]\nShop = [{ id = 1, name = \"Acme\", alias = \"acme\" }]\n",
+    );
+    let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
+    let m = proton_engine::migrations::load(&dir, &schema, Dialect::Sqlite).unwrap();
+    m.write(&dir, &schema, "init").unwrap();
+    let building = json!({ "stage": "building", "about": "Notes", "questions": [] });
+    write(".proton/new-app.json", &building.to_string());
+
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_proton-server"))
+        .arg(&dir)
+        .env("DOCKER_HOST", "tcp://127.0.0.1:1")
+        .env_remove("DOCKER_CONTEXT")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = String::new();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    out.read_line(&mut said).unwrap();
+    let _child = NoDocker(child);
+    let (addr, token) = (said.trim().split_once("http://").unwrap().1)
+        .split_once("/#token=")
+        .unwrap();
+    let s = Studio {
+        addr: addr.parse().unwrap(),
+        token: token.into(),
+        dir: dir.clone(),
+        serves: tokio::spawn(async {}),
+    };
+    let failed = |p: &Value| p[6]["stands"] == "invalid";
+    let parts = until(&s, "GET /api/new-app/parts", failed).await;
+    let all = parts.as_array().unwrap();
+    assert!(all[..6].iter().all(|p| p["stands"] == "valid"), "{parts}");
+    let why = parts[6]["why"][0].as_str().unwrap();
+    assert!(why.contains("Docker"), "{why}");
+    // It is not tried over and over, and stays to be built.
+    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+    let now = s.good("GET /api/new-app", Value::Null).await;
+    assert_eq!(now["wizard"]["stage"], "building");
+    let run = s.good("GET /api/run", Value::Null).await;
+    assert_eq!(run["on"], false, "{run}");
+    assert!(run["heard"]["state"]["failed"].is_string(), "{run}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
