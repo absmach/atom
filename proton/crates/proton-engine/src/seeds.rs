@@ -585,9 +585,9 @@ mod tests {
             // One that comes and goes.
             let third = dir.join("seeds/0003_none.toml");
             match n % 2 {
-                0 => std::fs::write(
+                0 => crate::kept::replace(
                     &third,
-                    "[fixtures]\nHuman = [{ id = 9, name = \"Ada\", alias = \"ada\", tenant = 1 }]",
+                    b"[fixtures]\nHuman = [{ id = 9, name = \"Ada\", alias = \"ada\", tenant = 1 }]",
                 )
                 .unwrap(),
                 _ => drop(std::fs::remove_file(&third)),
@@ -605,7 +605,7 @@ mod tests {
             });
             let looked = std::panic::catch_unwind(|| {
                 for _ in 0..200 {
-                    // The third may be gone, or half there, as it is read.
+                    // The third may be gone as it is read.
                     let Ok(scripts) = sql(&dir, Dialect::Sqlite) else {
                         continue;
                     };
