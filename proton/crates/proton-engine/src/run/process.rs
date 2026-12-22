@@ -22,18 +22,60 @@ fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 
-/// The Atom server: `ATOM_BIN`, else the newest one built in the repository.
-pub fn atom() -> Result<PathBuf> {
+/// The Atom a run starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Atom {
+    /// A program on this machine.
+    Program(PathBuf),
+    /// An image Docker has, run in a container: it has its console.
+    Image(String),
+}
+
+/// The image of Atom a run starts where there is no program, unless
+/// `ATOM_IMAGE` names another.
+pub const IMAGE: &str = "ghcr.io/absmach/atom:latest";
+
+/// The Atom server: `ATOM_BIN`, else the newest one built in the
+/// repository, else the image of `ATOM_IMAGE` (or [`IMAGE`]) once Docker has
+/// it, as Proton's setup pulls it.
+pub fn atom() -> Result<Atom> {
     if let Some(p) = std::env::var_os("ATOM_BIN").map(PathBuf::from) {
         return p
             .canonicalize()
+            .map(Atom::Program)
             .with_context(|| format!("ATOM_BIN is {}", p.display()));
     }
-    ["debug", "release"]
+    let built = ["debug", "release"]
         .iter()
-        .filter_map(|b| repository().join("target").join(b).join("atom").canonicalize().ok())
-        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok())
-        .context("no Atom server found: run `cargo build` in Atom's repository, or set ATOM_BIN to its program")
+        .filter_map(|b| {
+            repository()
+                .join("target")
+                .join(b)
+                .join("atom")
+                .canonicalize()
+                .ok()
+        })
+        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+    if let Some(p) = built {
+        return Ok(Atom::Program(p));
+    }
+    let image = std::env::var("ATOM_IMAGE")
+        .ok()
+        .filter(|i| !i.trim().is_empty())
+        .unwrap_or_else(|| IMAGE.into());
+    let has = Command::new("docker")
+        .args(["image", "inspect", "--format", "{{.Id}}", &image])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if has {
+        return Ok(Atom::Image(image));
+    }
+    bail!(
+        "no Atom server found: `docker pull {image}`, as Proton's setup does, or run `cargo build` \
+         in Atom's repository, or set ATOM_BIN to its program"
+    )
 }
 
 /// Atom's console, built: `ATOM_UI_DIR`, else what the repository's `ui` was

@@ -820,7 +820,12 @@ console fills the form in from the link, on this machine only.
 
 Atom comes from its repository: `cargo build` there makes the server, and
 `pnpm install` and `pnpm build` there make the console, which Atom serves at
-`/console/`. `ATOM_BIN` and `ATOM_UI_DIR` name others.
+`/console/`. `ATOM_BIN` and `ATOM_UI_DIR` name others. Without either, the run
+starts Atom's image, `ghcr.io/absmach/atom:latest` or the one `ATOM_IMAGE`
+names, once Docker has it (`docker pull`, as the setup of `install.sh` does),
+in a container that sees the project where it is, writes as its owner, has its
+own console and is taken away with the run. An Atom older than Proton apps is
+refused, and the run says to pull a newer one.
 
 ## Deploy the app
 

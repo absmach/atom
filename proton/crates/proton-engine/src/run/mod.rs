@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use process::{Log, Process};
+use process::{Atom, Log, Process};
 
 pub use console::sign_in_url;
 pub use web::ADDRESS as UI_ADDRESS;
@@ -216,7 +216,7 @@ fn check(dir: &Path) -> Result<(Dialect, String)> {
 
 struct Run {
     dir: PathBuf,
-    atom: PathBuf,
+    atom: Atom,
     stopping: Arc<AtomicBool>,
     /// HTTP and gRPC, the same for the whole run.
     ports: [u16; 2],
@@ -230,6 +230,26 @@ struct Run {
     /// What the running Atom runs, as [`check`] says it.
     runs: Option<String>,
     tell: Arc<dyn Fn(Event) + Send + Sync>,
+}
+
+/// Stop the container `name` and take it away, if there is one.
+fn remove(name: &str) {
+    let _ = std::process::Command::new("docker")
+        .args(["rm", "-f", name])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+impl Drop for Run {
+    /// A container outlives the program that started it, when that is made
+    /// to stop.
+    fn drop(&mut self) {
+        if let Atom::Image(_) = self.atom {
+            self.server = None;
+            remove(&self.container());
+        }
+    }
 }
 
 impl Run {
@@ -339,60 +359,152 @@ impl Run {
     fn serve(&self, d: Dialect) -> Result<Process> {
         let [http, grpc] = self.ports;
         let local = self.dir.join(".proton");
-        let mut c = process::command(&self.atom);
-        // Only these settings: not this shell's, nor a `.env` further up.
-        c.env_clear()
-            .envs(
-                ["PATH", "HOME"]
-                    .iter()
-                    .filter_map(|k| Some((k, std::env::var_os(k)?))),
-            )
-            .current_dir(std::env::temp_dir())
-            .env("ATOM_APP_DIR", &self.dir)
-            .env("ATOM_APP_STRICT", "false")
-            .env("DATABASE_URL", self.database_url(d)?)
-            .env("LISTEN_ADDR", format!("127.0.0.1:{http}"))
-            .env("GRPC_ADDR", format!("127.0.0.1:{grpc}"))
-            .env("ATOM_PUBLIC_BASE_URL", self.address())
-            .env(
+        let (listen, database) = match &self.atom {
+            // A container on the host's network but on macOS and Windows,
+            // whose Docker reaches the host by name, and publishes the ports.
+            Atom::Image(_) if !cfg!(target_os = "linux") => (
+                "0.0.0.0",
+                self.database_url(d)?
+                    .replace("127.0.0.1", "host.docker.internal"),
+            ),
+            _ => ("127.0.0.1", self.database_url(d)?),
+        };
+        let settings: Vec<(&str, std::ffi::OsString)> = vec![
+            ("ATOM_APP_DIR", self.dir.clone().into()),
+            ("ATOM_APP_STRICT", "false".into()),
+            ("DATABASE_URL", database.into()),
+            ("LISTEN_ADDR", format!("{listen}:{http}").into()),
+            ("GRPC_ADDR", format!("{listen}:{grpc}").into()),
+            ("ATOM_PUBLIC_BASE_URL", self.address().into()),
+            (
                 "ATOM_CORS_ALLOWED_ORIGINS",
-                format!("{},{}", self.address(), self.web.address()),
-            )
-            .env("ADMIN_SECRET", database::PASSWORD)
-            .env("ATOM_RATE_LIMIT_ENABLED", "false")
+                format!("{},{}", self.address(), self.web.address()).into(),
+            ),
+            ("ADMIN_SECRET", database::PASSWORD.into()),
+            ("ATOM_RATE_LIMIT_ENABLED", "false".into()),
             // One person develops on it: two workers, not one per core.
-            .env("TOKIO_WORKER_THREADS", "2")
+            ("TOKIO_WORKER_THREADS", "2".into()),
             // Its database is there to be looked around in.
-            .env("ATOM_SQL_CONSOLE_ENABLED", "true")
+            ("ATOM_SQL_CONSOLE_ENABLED", "true".into()),
             // The UI renews a session that ran out by its cookie.
-            .env("ATOM_REFRESH_TOKENS_ENABLED", "true")
-            .env("ATOM_STORAGE_BACKEND", "local")
-            .env("ATOM_STORAGE_LOCAL_PATH", local.join("files"))
+            ("ATOM_REFRESH_TOKENS_ENABLED", "true".into()),
+            ("ATOM_STORAGE_BACKEND", "local".into()),
+            ("ATOM_STORAGE_LOCAL_PATH", local.join("files").into()),
             // The development keys of Atom's .env.example.
-            .env(
+            (
                 "ATOM_KEY_ENCRYPTION_KEY",
-                "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
-            )
-            .env(
+                "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=".into(),
+            ),
+            (
                 "ATOM_PKI_CA_KEY_ENCRYPTION_KEY",
-                "YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=",
-            );
-        if let Some(dir) = &self.console {
-            c.env("ATOM_UI_DIR", dir);
-        }
+                "YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=".into(),
+            ),
+        ];
+        let keep = |c: &mut std::process::Command, names: &[&str]| {
+            // Only these settings: not this shell's, nor a `.env` further up.
+            c.env_clear()
+                .envs(names.iter().filter_map(|k| Some((k, std::env::var_os(k)?))));
+        };
+        let c = match &self.atom {
+            Atom::Program(program) => {
+                let mut c = process::command(program);
+                keep(&mut c, &["PATH", "HOME"]);
+                c.current_dir(std::env::temp_dir()).envs(settings);
+                if let Some(dir) = &self.console {
+                    c.env("ATOM_UI_DIR", dir);
+                }
+                c
+            }
+            Atom::Image(image) => {
+                let name = self.container();
+                remove(&name);
+                let mut c = std::process::Command::new("docker");
+                keep(
+                    &mut c,
+                    &[
+                        "PATH",
+                        "HOME",
+                        "DOCKER_HOST",
+                        "DOCKER_CONFIG",
+                        "DOCKER_CONTEXT",
+                    ],
+                );
+                c.args(["run", "--rm", "-i", "--name", &name]);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt as _;
+                    let owner = self.dir.metadata()?;
+                    // What it writes in the project is the project's owner's.
+                    c.arg("--user")
+                        .arg(format!("{}:{}", owner.uid(), owner.gid()));
+                }
+                if cfg!(target_os = "linux") {
+                    c.args(["--network", "host"]);
+                } else {
+                    for port in [http, grpc] {
+                        c.arg("-p").arg(format!("127.0.0.1:{port}:{port}"));
+                    }
+                }
+                // The project where it is here, so that its paths hold there.
+                let at = self.dir.display();
+                c.arg("-v").arg(format!("{at}:{at}"));
+                // Named only: the values stay out of the command line.
+                for (k, v) in settings {
+                    c.arg("-e").arg(k).env(k, v);
+                }
+                c.arg(image);
+                c
+            }
+        };
         std::fs::create_dir_all(local.join("files"))?;
-        let mut p = Process::start(c, &self.log())?;
-        p.ready(
+        // An Atom that does not take the project runs an app of its own.
+        let took = Arc::new(AtomicBool::new(false));
+        let log = {
+            let (tell, took) = (self.log(), took.clone());
+            Arc::new(move |line: String| {
+                if line.contains("running the Proton app") {
+                    took.store(true, Ordering::Relaxed);
+                }
+                tell(line)
+            }) as Log
+        };
+        let older = || {
+            format!(
+                "this Atom does not run Proton apps: it is older than they are ({})",
+                match &self.atom {
+                    Atom::Image(i) => format!("pull a newer {i}, or name another in ATOM_IMAGE"),
+                    Atom::Program(p) => format!("build {} again", p.display()),
+                }
+            )
+        };
+        let mut p = Process::start(c, &log)?;
+        let ready = p.ready(
             http,
             "/health/ready",
             Duration::from_secs(60),
             &self.stopping,
-        )?;
-        Ok(p)
+        );
+        match ready {
+            Ok(()) if took.load(Ordering::Relaxed) => Ok(p),
+            Ok(()) => bail!("{}", older()),
+            Err(e) if took.load(Ordering::Relaxed) => Err(e),
+            Err(e) => Err(e.context(older())),
+        }
+    }
+
+    /// The name of the container Atom runs in, when it runs from an image:
+    /// one per run, by its port.
+    fn container(&self) -> String {
+        format!("proton-atom-{}", self.ports[0])
     }
 
     /// Have Atom serve its console, where there is one.
     fn find_console(&mut self) {
+        if let Atom::Image(_) = self.atom {
+            // The image serves its own.
+            self.tell(Event::Console(format!("{}/console", self.address())));
+            return;
+        }
         match process::console() {
             Ok(dir) => {
                 self.console = Some(dir);
