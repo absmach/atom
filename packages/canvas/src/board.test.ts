@@ -1,0 +1,163 @@
+// The board: where it looks, how many pages it keeps live, and what it
+// takes from them.
+
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+
+/** jsdom lays nothing out: each board is told its size as a browser would. */
+const sized = new Set<() => void>();
+beforeAll(async () => {
+  class Sizes {
+    constructor(
+      private tell: (e: { contentRect: DOMRectReadOnly }[]) => void,
+    ) {}
+    observe() {
+      const tell = () =>
+        this.tell([
+          { contentRect: { width: 1600, height: 1000 } as DOMRectReadOnly },
+        ]);
+      sized.add(tell);
+      tell();
+    }
+    disconnect() {}
+  }
+  Object.assign(globalThis, { ResizeObserver: Sizes });
+  // Moving the board is told at once, as for people who asked for less motion.
+  Object.assign(window, {
+    matchMedia: () => ({
+      matches: true,
+      addEventListener() {},
+      removeEventListener() {},
+    }),
+  });
+  await import("./board");
+});
+
+afterEach(() => {
+  document.body.innerHTML = "";
+  sized.clear();
+});
+
+const frames = (n = 3) =>
+  new Promise<void>((done) => {
+    const step = (left: number) =>
+      left ? requestAnimationFrame(() => step(left - 1)) : done();
+    step(n);
+  });
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function board(n: number, src = (i: number) => `http://127.0.0.1:4100/s${i}`) {
+  const b = document.createElement("atom-canvas");
+  b.token = "t0k3n";
+  document.body.append(b);
+  b.tiles = Array.from({ length: n }, (_, i) => ({
+    key: `s${i}`,
+    title: `Screen ${i}`,
+    src: src(i),
+  }));
+  return b;
+}
+
+const live = (b: HTMLElement) => b.shadowRoot?.querySelectorAll("iframe") ?? [];
+
+describe("the board", () => {
+  it("shows every screen at first, and goes back to a view seen before", async () => {
+    const b = board(9);
+    await frames();
+    const fitted = b.view;
+    expect(fitted.zoom).toBeGreaterThan(0.03);
+    expect(fitted.zoom).toBeLessThan(1);
+    b.look({ x: 10, y: -20, zoom: 0.5 });
+    expect(b.view).toEqual({ x: 10, y: -20, zoom: 0.5 });
+    // Nothing that is not a view, and no zoom past what it allows.
+    for (const no of [
+      { x: Number.NaN, y: 0, zoom: 1 },
+      { x: 0, y: 0, zoom: 0 },
+      { x: 0, y: Number.POSITIVE_INFINITY, zoom: 1 },
+    ]) {
+      b.look(no);
+      expect(b.view).toEqual({ x: 10, y: -20, zoom: 0.5 });
+    }
+    b.look({ x: 0, y: 0, zoom: 50 });
+    expect(b.view.zoom).toBe(2);
+    b.zoomTo(0.001);
+    expect(b.zoomLevel).toBe(0.03);
+    // What it gives is a copy.
+    b.view.zoom = 7;
+    expect(b.zoomLevel).toBe(0.03);
+  });
+
+  it("keeps no more pages live, nor loading, than it may", async () => {
+    const b = board(40);
+    b.capacity = 5;
+    b.loading = 2;
+    b.look({ x: 0, y: 0, zoom: 0.5 });
+    await wait(300);
+    await frames();
+    expect(live(b).length).toBe(2);
+    // None that loaded: the next do not begin until one has.
+    await wait(300);
+    await frames();
+    expect(live(b).length).toBe(2);
+  });
+
+  it("keeps the picked screen live, wherever the board is", async () => {
+    const b = board(40);
+    b.capacity = 3;
+    b.selected = "s39";
+    b.look({ x: 0, y: 0, zoom: 0.5 });
+    await wait(300);
+    await frames();
+    const titles = [...live(b)].map((f) => f.title);
+    expect(titles).toContain("Screen 39");
+    expect(titles.length).toBeLessThanOrEqual(3);
+  });
+
+  it("frames pages in a sandbox, and sends them nothing until they are ready", async () => {
+    const b = board(1);
+    await wait(300);
+    await frames();
+    const [f] = live(b);
+    expect(f?.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-same-origin allow-forms allow-popups",
+    );
+    let said = 0;
+    if (f?.contentWindow) f.contentWindow.postMessage = () => void said++;
+    b.say({ type: "pick", on: true }, "s0");
+    expect(said).toBe(0);
+  });
+
+  it("takes nothing from a page that does not know its token, or is not its own", async () => {
+    const b = board(1);
+    await wait(300);
+    await frames();
+    const [f] = live(b);
+    const picks: unknown[] = [];
+    b.addEventListener("pick", (e) => picks.push((e as CustomEvent).detail));
+    const send = (data: unknown, source: unknown) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data,
+          origin: "http://127.0.0.1:4100",
+          source: source as Window,
+        }),
+      );
+    const element = { at: "src/a.tsx:1:0", tag: "h1" };
+    send(
+      { atom: "canvas", v: 1, token: "wrong", type: "picked", element },
+      f?.contentWindow,
+    );
+    send(
+      { atom: "canvas", v: 1, token: "t0k3n", type: "picked", element },
+      window,
+    );
+    await frames();
+    expect(picks).toEqual([]);
+    // Its own page, with the token, is heard.
+    send(
+      { atom: "canvas", v: 1, token: "t0k3n", type: "picked", element },
+      f?.contentWindow,
+    );
+    await frames();
+    expect(picks).toEqual([{ key: "s0", element }]);
+  });
+});
