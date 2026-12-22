@@ -193,8 +193,10 @@ it("has the agent put other fonts in, once they are kept", async () => {
   const change = () =>
     screen.queryByRole("button", { name: "Have the agent put them in" });
   expect(change()).toBeNull();
-  fireEvent.change(screen.getByLabelText("Fonts"), {
-    target: { value: "Swiss" },
+  Element.prototype.scrollIntoView ??= () => {};
+  fireEvent.keyDown(screen.getByLabelText("Fonts"), { key: "Enter" });
+  fireEvent.keyDown(await screen.findByRole("option", { name: /^Swiss/ }), {
+    key: "Enter",
   });
   fireEvent.click(change() as HTMLElement);
   await waitFor(() =>

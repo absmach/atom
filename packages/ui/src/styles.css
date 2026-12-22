@@ -153,6 +153,10 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Else a web view on Linux draws the ring of the system's theme. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+  }
   body {
     @apply bg-background text-foreground;
   }

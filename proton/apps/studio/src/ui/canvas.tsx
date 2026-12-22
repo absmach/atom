@@ -7,6 +7,13 @@ import {
 } from "@atom/canvas/react";
 import { Button } from "@atom/ui/button";
 import { useNavigation } from "@atom/ui/navigation";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@atom/ui/select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Hand,
@@ -220,18 +227,19 @@ export function Canvas({ ui }: { ui: Ui }) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5 text-sm">
-        <label className="flex items-center gap-1.5">
-          <span className="text-muted-foreground">As</span>
-          <select
-            className="rounded-md border bg-background px-2 py-1"
-            value={chosen}
-            onChange={(e) => chooseRole(e.target.value)}
-          >
+        <span className="text-muted-foreground">As</span>
+        <Select value={chosen} onValueChange={chooseRole}>
+          <SelectTrigger size="sm" aria-label="Role">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent position="popper" align="start">
             {roles.map((r) => (
-              <option key={r}>{r}</option>
+              <SelectItem key={r} value={r}>
+                {r}
+              </SelectItem>
             ))}
-          </select>
-        </label>
+          </SelectContent>
+        </Select>
         {data?.person ? (
           <span className="text-muted-foreground">
             signed in as {data.person}

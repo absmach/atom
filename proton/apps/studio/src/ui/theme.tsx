@@ -1,5 +1,12 @@
 import { Button } from "@atom/ui/button";
 import { Link } from "@atom/ui/navigation";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@atom/ui/select";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Redo2, Undo2, X } from "lucide-react";
 import * as React from "react";
@@ -221,6 +228,9 @@ function Group({
   );
 }
 
+/** The choice of no font: an item of a list cannot be empty. */
+const SYSTEM = "system";
+
 /** Fonts come with the app, so an agent puts others in. */
 function Fonts({ ui }: { ui: Ui }) {
   const { request } = useAgents();
@@ -232,20 +242,23 @@ function Fonts({ ui }: { ui: Ui }) {
   return (
     <section className="grid justify-items-start gap-2">
       <h3 className="font-medium">Fonts</h3>
-      <select
-        aria-label="Fonts"
-        className="w-full rounded-md border bg-background px-2 py-1.5"
-        value={picked}
-        onChange={(e) => setPicked(e.target.value)}
+      <Select
+        value={picked || SYSTEM}
+        onValueChange={(v) => setPicked(v === SYSTEM ? "" : v)}
       >
-        <option value="">The system's own</option>
-        {ui.offers.fonts.map((f) => (
-          <option key={f.label} value={f.label}>
-            {f.label}: {f.heading}
-            {f.body === f.heading ? "" : ` and ${f.body}`}
-          </option>
-        ))}
-      </select>
+        <SelectTrigger aria-label="Fonts" className="w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent position="popper">
+          <SelectItem value={SYSTEM}>The system's own</SelectItem>
+          {ui.offers.fonts.map((f) => (
+            <SelectItem key={f.label} value={f.label}>
+              {f.label}: {f.heading}
+              {f.body === f.heading ? "" : ` and ${f.body}`}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
       {picked !== ui.settings.font ? (
         <Button
           size="sm"

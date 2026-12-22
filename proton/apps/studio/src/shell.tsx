@@ -135,7 +135,7 @@ export function Shell() {
               key={t.tab}
               href={PATHS[t.tab]}
               aria-current={t.tab === tab && !guide ? "page" : undefined}
-              className="flex items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground hover:text-foreground aria-[current=page]:border-link aria-[current=page]:text-link"
+              className="flex items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground -outline-offset-2 hover:text-foreground aria-[current=page]:border-link aria-[current=page]:text-link"
             >
               {t.label}
               <Dot tone={project.empty ? undefined : next?.tones[t.tab]} />
