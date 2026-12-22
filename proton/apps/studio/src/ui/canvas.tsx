@@ -29,6 +29,7 @@ import { ask, send } from "../server";
 import { keepView, loadView, view } from "../view";
 import { Checks, wrong } from "./checks";
 import { Panel, Tools, useEditing } from "./editing";
+import { Find } from "./find";
 import type { Ui } from "./ui";
 
 type Screens = {
@@ -235,6 +236,15 @@ export function Canvas({ ui }: { ui: Ui }) {
           </span>
         ) : null}
         <div className="ml-auto flex items-center gap-1">
+          <Find
+            screens={tiles}
+            selected={selected}
+            onFind={(key) => {
+              setSelected(key);
+              board?.fit(key);
+              board?.focus({ preventScroll: true });
+            }}
+          />
           {TOOLS.map(([to, Icon, label, title]) => (
             <Button
               key={to}
