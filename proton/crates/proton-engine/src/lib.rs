@@ -8,6 +8,7 @@ pub mod agent;
 pub mod catalog;
 pub mod checks;
 pub mod db;
+pub mod deploy;
 pub mod docker_pg;
 pub mod draft;
 pub mod drift;

@@ -251,6 +251,7 @@ caller's role (`"member"` for a member with none).
 | `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--draft` writes one that follows the model until `--finish` or `--discard`; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
 | `proton run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |
+| `proton deploy [dir]` | write `deploy/`: Docker Compose with PostgreSQL, Atom on the project and the UI behind Caddy ([Deploy the app](#deploy-the-app)) |
 | `proton ui plan [dir]` | suggest the screens of the app's UI from the models and the access rules, and write them to `ui/screens.toml` for you to change |
 | `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
 | `proton ui prepare [dir]` | write what an agent needs to build the UI: `ui/AGENTS.md` and `ui/app.openapi.json` ([Build the UI](#build-the-ui)) |
@@ -814,6 +815,38 @@ console fills the form in from the link, on this machine only.
 Atom comes from its repository: `cargo build` there makes the server, and
 `pnpm install` and `pnpm build` there make the console, which Atom serves at
 `/console/`. `ATOM_BIN` and `ATOM_UI_DIR` name others.
+
+## Deploy the app
+
+`proton deploy [dir]` writes what runs the app in production with Docker
+Compose to `deploy/`: PostgreSQL, Atom on the project's folder, which applies
+its migrations as it starts, and the app's UI, built in a container with the
+`install` and `build` commands of `ui/ui.toml` and served by Caddy, which
+forwards `/atom/` to Atom without the prefix, as `proton run` does.
+
+```sh
+proton deploy                      # deploy/compose.yml, Caddyfile, web.Dockerfile, .env
+proton deploy --ui-out build       # the UI's build is in ui/build, not ui/dist
+cd deploy && docker compose up -d --build
+```
+
+It writes nothing while the PostgreSQL migrations are missing, behind the
+model or an open draft. `.env` holds the deployment's secrets, made the first
+time and kept after, and `.gitignore` keeps it out of git. The UI is on port
+8000 (`WEB_PORT`); Atom's console and API are on `127.0.0.1:8080`
+(`CONSOLE_PORT`) only. An app without a UI of its own, or that skips it, is
+Atom and its database, on port 8080 (`ATOM_PORT`). Behind HTTPS, name the
+domain in the Caddyfile and set `ATOM_AUTH_COOKIE_SECURE=true`.
+
+Atom is the `ghcr.io/absmach/atom:latest` image, or `ATOM_IMAGE`: one built
+from this repository, `docker build --target release -t atom .` at its top
+and `ATOM_IMAGE=atom`, has what the repository has. In production Atom starts only when the app declares what Atom needs of it,
+such as who may make a tenant or manage its members, and leaves out the
+optional parts (files, certificate authorities, endpoints, the check API)
+only by name, in `ATOM_APP_WITHOUT`; `proton run` lets them be left out.
+`docker compose logs atom` says what is missing. The UI's build is served as
+files, so a UI with a server of its own (Next.js, SvelteKit with a server,
+htmx) is not deployed this way yet.
 
 ## Lists, indexes and the database
 

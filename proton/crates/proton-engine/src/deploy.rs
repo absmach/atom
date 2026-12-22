@@ -1,0 +1,475 @@
+//! `proton deploy`: the files that run the app in production with Docker
+//! Compose. PostgreSQL, Atom on the project's folder, which applies the
+//! migrations as it starts, and the app's UI, built with the commands of
+//! `ui/ui.toml` and served by Caddy, which forwards `/atom/` to Atom as
+//! `proton run` does. Nothing is started: the files are written for a person
+//! to read, keep and run.
+
+use crate::migrations;
+use crate::ui::settings::Settings;
+use anyhow::{bail, Context as _, Result};
+use base64::Engine as _;
+use proton_core::sql::Dialect;
+use std::path::{Path, PathBuf};
+
+/// The Atom image to run, when `ATOM_IMAGE` names none.
+pub const ATOM_IMAGE: &str = "ghcr.io/absmach/atom:latest";
+/// Where Atom's files are kept in the container: the image's own place.
+const DATA: &str = "/app/data";
+
+/// What was written, and what was kept as it was.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Written {
+    pub dir: PathBuf,
+    pub wrote: Vec<String>,
+    /// `.env`, once it is there: its secrets are the deployment's.
+    pub kept: Vec<String>,
+    /// Whether the app's UI is part of it.
+    pub ui: bool,
+}
+
+/// Write the deployment of the project in `dir` to `out`, a folder of the
+/// project (`deploy/`). `ui_out` is where the UI's build puts its files,
+/// relative to `ui/`.
+pub fn write(dir: &Path, out: &Path, ui_out: &str) -> Result<Written> {
+    let p =
+        proton_core::project::load(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let schema = p
+        .schema
+        .as_ref()
+        .context("the sources do not compile: `proton check` says what is wrong")?;
+    let m = migrations::load(dir, schema, Dialect::Postgres)?;
+    if m.files.is_empty() {
+        bail!(
+            "there are no PostgreSQL migrations: `proton migrate --dialect postgres` writes them"
+        );
+    }
+    if !m.up_to_date() {
+        bail!("the PostgreSQL migrations are behind the model: `proton migrate --dialect postgres` writes what is missing");
+    }
+    if let Some(d) = &m.draft {
+        bail!(
+            "{} is a draft that still follows the model: `proton migrate --dialect postgres --finish` keeps it as it is",
+            d.file
+        );
+    }
+    let ui = has_ui(dir);
+    let settings = Settings::load(dir)?;
+    if ui && settings.build.trim().is_empty() {
+        bail!("ui/ui.toml has no `build` command: say how the UI is built, or skip the UI");
+    }
+    if ui_out.is_empty() || ui_out.contains("..") || Path::new(ui_out).is_absolute() {
+        bail!("the UI's build is to be a folder inside ui/, not `{ui_out}`");
+    }
+    let from = relative(out, dir)?;
+    let name = dir
+        .canonicalize()?
+        .file_name()
+        .map(|n| compose_name(&n.to_string_lossy()))
+        .unwrap_or_else(|| "app".into());
+
+    std::fs::create_dir_all(out)?;
+    let mut written = Written {
+        dir: out.to_path_buf(),
+        ui,
+        ..Written::default()
+    };
+    let mut put = |file: &str, text: String| -> Result<()> {
+        std::fs::write(out.join(file), text).with_context(|| format!("writing {file}"))?;
+        written.wrote.push(file.into());
+        Ok(())
+    };
+    let at = relative(dir, out)?;
+    put("compose.yml", compose(&name, &from, &at, ui))?;
+    put(".gitignore", ".env\n".into())?;
+    if ui {
+        put("Caddyfile", CADDYFILE.into())?;
+        put("web.Dockerfile", dockerfile(&settings, &at, ui_out))?;
+        put("web.Dockerfile.dockerignore", ignore(&at, ui_out))?;
+    }
+    let env = out.join(".env");
+    if env.exists() {
+        written.kept.push(".env".into());
+    } else {
+        std::fs::write(&env, secrets()?).context("writing .env")?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&env, std::fs::Permissions::from_mode(0o600))?;
+        }
+        written.wrote.push(".env".into());
+    }
+    Ok(written)
+}
+
+/// Whether the app has a UI of its own to deploy.
+fn has_ui(dir: &Path) -> bool {
+    let ui = dir.join("ui");
+    !dir.join(".proton/ui-skipped").exists() && ui.join("package.json").is_file()
+}
+
+/// A name Compose takes: lower case letters, digits, `-` and `_`.
+fn compose_name(name: &str) -> String {
+    let n: String = name
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let n = n.trim_matches('-').to_string();
+    if n.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        n
+    } else {
+        format!("app-{n}").trim_end_matches('-').into()
+    }
+}
+
+/// `to` as seen from `from`, both folders: `..` for the project from its
+/// `deploy/`.
+fn relative(from: &Path, to: &Path) -> Result<String> {
+    std::fs::create_dir_all(from)?;
+    let (from, to) = (from.canonicalize()?, to.canonicalize()?);
+    let common = from
+        .components()
+        .zip(to.components())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let up = from.components().count() - common;
+    let down: Vec<_> = to.components().skip(common).collect();
+    let mut parts: Vec<String> = vec!["..".into(); up];
+    parts.extend(
+        down.iter()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned()),
+    );
+    Ok(if parts.is_empty() {
+        ".".into()
+    } else {
+        parts.join("/")
+    })
+}
+
+/// `project` is the project seen from the deployment's folder, `deploy` that
+/// folder seen from the project, where the UI's build starts.
+fn compose(name: &str, project: &str, deploy: &str, ui: bool) -> String {
+    let atom_port = if ui {
+        // The console and the API, on this machine only: the UI forwards
+        // what it needs.
+        "\"127.0.0.1:${CONSOLE_PORT:-8080}:8080\""
+    } else {
+        "\"${ATOM_PORT:-8080}:8080\""
+    };
+    let web = if ui {
+        "  web:\n    build:\n      context: PROJECT\n      dockerfile: DEPLOY/web.Dockerfile\n    depends_on:\n      atom:\n        condition: service_healthy\n    ports:\n      - \"${WEB_PORT:-8000}:80\"\n    restart: unless-stopped\n\n"
+    } else {
+        ""
+    };
+    format!(
+        "# The app in production, made by `proton deploy`: PostgreSQL, and Atom on\n\
+         # the project, which applies its migrations as it starts.{about} The\n\
+         # secrets are in .env, kept out of git.\n\
+         #\n\
+         #   docker compose up -d --build\n\
+         #\n\
+         # Atom refuses to start while the app leaves out what it needs, such as who\n\
+         # may make a tenant: `docker compose logs atom` says what. Run `proton deploy`\n\
+         # again after the migrations change; .env stays as it is.\n\
+         name: {name}\n\
+         services:\n\
+         \x20 postgres:\n\
+         \x20   image: postgres:18.4-alpine\n\
+         \x20   environment:\n\
+         \x20     POSTGRES_USER: atom\n\
+         \x20     POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD:?set it in .env}}\n\
+         \x20     POSTGRES_DB: atom\n\
+         \x20   volumes:\n\
+         \x20     - postgres:/var/lib/postgresql\n\
+         \x20   healthcheck:\n\
+         \x20     test: [\"CMD-SHELL\", \"pg_isready -U atom -d atom\"]\n\
+         \x20     interval: 5s\n\
+         \x20     timeout: 5s\n\
+         \x20     retries: 10\n\
+         \x20   restart: unless-stopped\n\
+         \n\
+         \x20 atom:\n\
+         \x20   image: ${{ATOM_IMAGE:-{ATOM_IMAGE}}}\n\
+         \x20   depends_on:\n\
+         \x20     postgres:\n\
+         \x20       condition: service_healthy\n\
+         \x20   environment:\n\
+         \x20     DATABASE_URL: postgres://atom:${{POSTGRES_PASSWORD}}@postgres:5432/atom\n\
+         \x20     LISTEN_ADDR: 0.0.0.0:8080\n\
+         \x20     ATOM_APP_DIR: /app/project\n\
+         \x20     ADMIN_SECRET: ${{ADMIN_SECRET:?set it in .env}}\n\
+         \x20     ATOM_KEY_ENCRYPTION_KEY: ${{ATOM_KEY_ENCRYPTION_KEY:?set it in .env}}\n\
+         \x20     ATOM_PKI_CA_KEY_ENCRYPTION_KEY: ${{ATOM_PKI_CA_KEY_ENCRYPTION_KEY:?set it in .env}}\n\
+         \x20     # The UI renews a session that ran out by its cookie.\n\
+         \x20     ATOM_REFRESH_TOKENS_ENABLED: \"true\"\n\
+         \x20     ATOM_AUTH_COOKIE_SECURE: ${{ATOM_AUTH_COOKIE_SECURE:-false}}\n\
+         \x20     ATOM_STORAGE_BACKEND: local\n\
+         \x20     ATOM_STORAGE_LOCAL_PATH: {DATA}/files\n\
+         \x20   volumes:\n\
+         \x20     - {project}:/app/project:ro\n\
+         \x20     - files:{DATA}\n\
+         \x20   ports:\n\
+         \x20     - {atom_port}\n\
+         \x20   restart: unless-stopped\n\
+         \n\
+         {web}\
+         volumes:\n\
+         \x20 postgres:\n\
+         \x20 files:\n",
+        about = if ui {
+            "\n# The UI is behind Caddy, which forwards /atom/ to Atom."
+        } else {
+            ""
+        },
+        web = web.replace("PROJECT", project).replace("DEPLOY", deploy),
+    )
+}
+
+const CADDYFILE: &str =
+    "# The UI's files, and Atom under /atom/ without the prefix, as `proton run`\n\
+# serves them. For HTTPS, name the site's domain instead of :80, publish\n\
+# 443 too, and set ATOM_AUTH_COOKIE_SECURE=true in .env.\n\
+:80 {\n\
+\tencode zstd gzip\n\
+\thandle_path /atom/* {\n\
+\t\treverse_proxy atom:8080\n\
+\t}\n\
+\thandle {\n\
+\t\troot * /srv\n\
+\t\ttry_files {path} /index.html\n\
+\t\tfile_server\n\
+\t}\n\
+}\n";
+
+fn dockerfile(s: &Settings, deploy: &str, out: &str) -> String {
+    let install = s.install.trim();
+    let install = if install.is_empty() {
+        String::new()
+    } else {
+        format!("RUN {install}\n")
+    };
+    format!(
+        "# The app's UI, built with the commands of ui/ui.toml and served by Caddy.\n\
+         FROM node:24-alpine AS build\n\
+         WORKDIR /ui\n\
+         COPY ui/ ./\n\
+         {install}\
+         RUN {build}\n\
+         \n\
+         FROM caddy:2-alpine\n\
+         COPY {deploy}/Caddyfile /etc/caddy/Caddyfile\n\
+         COPY --from=build /ui/{out} /srv\n",
+        build = s.build.trim(),
+    )
+}
+
+/// What the UI's build is given of the project: `ui/`, without what it
+/// makes or installs, and the Caddyfile.
+fn ignore(deploy: &str, out: &str) -> String {
+    format!("*\n!ui/\nui/node_modules\nui/{out}\n!{deploy}/Caddyfile\n")
+}
+
+/// The deployment's own secrets, made here.
+fn secrets() -> Result<String> {
+    let random = |n: usize| -> Result<Vec<u8>> {
+        let mut b = vec![0u8; n];
+        getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(b)
+    };
+    let hex = |b: Vec<u8>| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let key = |b: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(b);
+    Ok(format!(
+        "# The secrets of this deployment, made by `proton deploy`. Keep this file\n\
+         # out of git, and keep it: Atom's keys encrypt what it keeps.\n\
+         POSTGRES_PASSWORD={}\n\
+         # The admin's password the first time Atom starts.\n\
+         ADMIN_SECRET={}\n\
+         ATOM_KEY_ENCRYPTION_KEY={}\n\
+         ATOM_PKI_CA_KEY_ENCRYPTION_KEY={}\n\
+         # Behind HTTPS, have Atom's cookies sent only over it.\n\
+         ATOM_AUTH_COOKIE_SECURE=false\n\
+         WEB_PORT=8000\n",
+        hex(random(24)?),
+        hex(random(16)?),
+        key(random(32)?),
+        key(random(32)?),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A copy of the example app, which has its migrations, in a folder of
+    /// its own.
+    fn example(name: &str) -> PathBuf {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/proton-app");
+        let dir = std::env::temp_dir().join(format!("proton_deploy_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        copy(&from, &dir);
+        dir
+    }
+
+    fn copy(from: &Path, to: &Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for e in std::fs::read_dir(from).unwrap() {
+            let e = e.unwrap();
+            let name = e.file_name();
+            if name == "node_modules" || name == ".proton" || name == "deploy" {
+                continue;
+            }
+            if e.file_type().unwrap().is_dir() {
+                copy(&e.path(), &to.join(name));
+            } else {
+                std::fs::copy(e.path(), to.join(name)).unwrap();
+            }
+        }
+    }
+
+    fn read(dir: &Path, file: &str) -> String {
+        std::fs::read_to_string(dir.join("deploy").join(file)).unwrap()
+    }
+
+    #[test]
+    fn an_app_without_a_ui_is_atom_and_its_database() {
+        let dir = example("api");
+        let w = write(&dir, &dir.join("deploy"), "dist").unwrap();
+        assert_eq!(w.wrote, ["compose.yml", ".gitignore", ".env"]);
+        assert!(!w.ui);
+        let compose = read(&dir, "compose.yml");
+        assert!(compose.contains("- ..:/app/project:ro"), "{compose}");
+        assert!(compose.contains("\"${ATOM_PORT:-8080}:8080\""), "{compose}");
+        assert!(!compose.contains("web:"), "{compose}");
+        assert_eq!(read(&dir, ".gitignore"), ".env\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_secrets_are_made_once_for_this_deployment_alone() {
+        let (a, b) = (example("a"), example("b"));
+        write(&a, &a.join("deploy"), "dist").unwrap();
+        write(&b, &b.join("deploy"), "dist").unwrap();
+        let env = read(&a, ".env");
+        assert_ne!(env, read(&b, ".env"));
+        for key in ["ATOM_KEY_ENCRYPTION_KEY", "ATOM_PKI_CA_KEY_ENCRYPTION_KEY"] {
+            let value = env
+                .lines()
+                .find_map(|l| l.strip_prefix(&format!("{key}=")))
+                .unwrap();
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(value)
+                .unwrap();
+            assert_eq!(bytes.len(), 32, "{key}");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(a.join("deploy/.env"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        // Written again, the files follow the project and the secrets stay.
+        let again = write(&a, &a.join("deploy"), "dist").unwrap();
+        assert_eq!(again.kept, [".env"]);
+        assert_eq!(read(&a, ".env"), env);
+        std::fs::remove_dir_all(&a).unwrap();
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
+    #[test]
+    fn a_ui_is_built_by_its_own_commands_and_served_beside_atom() {
+        let dir = example("ui");
+        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        std::fs::write(dir.join("ui/package.json"), "{}").unwrap();
+        let no_build = write(&dir, &dir.join("deploy"), "dist").unwrap_err();
+        assert!(
+            no_build.to_string().contains("no `build` command"),
+            "{no_build}"
+        );
+        let ui = Settings {
+            install: "npm ci".into(),
+            build: "npm run build".into(),
+            ..Settings::default()
+        };
+        ui.save(&dir).unwrap();
+        for bad in ["", "../out", "/srv"] {
+            assert!(write(&dir, &dir.join("deploy"), bad).is_err(), "{bad}");
+        }
+        let w = write(&dir, &dir.join("deploy"), "build").unwrap();
+        assert!(w.ui);
+        let compose = read(&dir, "compose.yml");
+        assert!(
+            compose.contains("context: ..\n      dockerfile: deploy/web.Dockerfile"),
+            "{compose}"
+        );
+        assert!(
+            compose.contains("\"127.0.0.1:${CONSOLE_PORT:-8080}:8080\""),
+            "{compose}"
+        );
+        let docker = read(&dir, "web.Dockerfile");
+        assert!(
+            docker.contains("RUN npm ci\nRUN npm run build\n"),
+            "{docker}"
+        );
+        assert!(
+            docker.contains("COPY --from=build /ui/build /srv"),
+            "{docker}"
+        );
+        assert!(docker.contains("COPY deploy/Caddyfile"), "{docker}");
+        let ignored = read(&dir, "web.Dockerfile.dockerignore");
+        assert_eq!(
+            ignored,
+            "*\n!ui/\nui/node_modules\nui/build\n!deploy/Caddyfile\n"
+        );
+        assert!(read(&dir, "Caddyfile").contains("handle_path /atom/*"));
+        // A UI that is skipped is not deployed.
+        std::fs::create_dir_all(dir.join(".proton")).unwrap();
+        std::fs::write(dir.join(".proton/ui-skipped"), "").unwrap();
+        assert!(!write(&dir, &dir.join("deploy"), "dist").unwrap().ui);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn it_deploys_only_migrations_that_follow_the_model() {
+        let dir = example("behind");
+        let schema = dir.join("schema/app.cedarschema");
+        let text = std::fs::read_to_string(&schema).unwrap();
+        // One more model the migrations do not have yet.
+        std::fs::write(&schema, format!("{text}\nentity Note in [Marketplace] {{ marketplace: Marketplace, text: String }};\n")).unwrap();
+        let behind = write(&dir, &dir.join("deploy"), "dist").unwrap_err();
+        assert!(
+            behind.to_string().contains("behind the model"),
+            "{behind:#}"
+        );
+        std::fs::remove_dir_all(dir.join("migrations/postgres")).unwrap();
+        let none = write(&dir, &dir.join("deploy"), "dist").unwrap_err();
+        assert!(
+            none.to_string().contains("no PostgreSQL migrations"),
+            "{none:#}"
+        );
+        assert!(!dir.join("deploy/compose.yml").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn names_and_ways_are_what_compose_takes() {
+        assert_eq!(compose_name("My Shop.v2"), "my-shop-v2");
+        assert_eq!(compose_name("_x"), "app-_x");
+        assert_eq!(compose_name("--"), "app");
+        let base = std::env::temp_dir().join(format!("proton_deploy_ways_{}", std::process::id()));
+        std::fs::create_dir_all(base.join("a/b")).unwrap();
+        assert_eq!(relative(&base.join("a/b"), &base).unwrap(), "../..");
+        assert_eq!(relative(&base, &base.join("a/b")).unwrap(), "a/b");
+        assert_eq!(relative(&base, &base).unwrap(), ".");
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

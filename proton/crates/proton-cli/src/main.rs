@@ -138,6 +138,20 @@ enum Cmd {
         #[arg(long, short)]
         verbose: bool,
     },
+    /// Write what runs the app in production with Docker Compose to deploy/:
+    /// PostgreSQL, Atom on the project, and the UI behind Caddy. It checks
+    /// that the PostgreSQL migrations follow the model, and makes the
+    /// secrets once, in deploy/.env.
+    Deploy {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Where to write the files; a folder of the project.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Where the UI's build puts its files, inside ui/.
+        #[arg(long, default_value = "dist")]
+        ui_out: String,
+    },
     /// Have a coding agent work on the project without a window, check what it
     /// did, and undo it.
     Agent {
@@ -856,6 +870,24 @@ fn run(cli: Cli) -> Result<bool> {
                 ui::test::print(&report);
             }
             Ok(report.ok())
+        }
+        Cmd::Deploy { dir, out, ui_out } => {
+            let out = out.unwrap_or_else(|| dir.join("deploy"));
+            let w = proton_engine::deploy::write(&dir, &out, &ui_out)?;
+            for f in &w.wrote {
+                println!("wrote {}", w.dir.join(f).display());
+            }
+            for f in &w.kept {
+                println!("kept {} as it was", w.dir.join(f).display());
+            }
+            if !w.ui {
+                println!("no UI of its own: Atom answers on port 8080");
+            }
+            println!(
+                "then: cd {} && docker compose up -d --build",
+                w.dir.display()
+            );
+            Ok(true)
         }
         Cmd::Run {
             dir,
