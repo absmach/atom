@@ -17,7 +17,6 @@ pub enum Tab {
 #[serde(rename_all = "snake_case")]
 pub enum UiView {
     Look,
-    Screens,
     /// The canvas, with what a browser found beside it.
     Check,
 }
@@ -212,8 +211,11 @@ impl Facts {
                 let n = count(n, "problem", "problems");
                 return step(
                     Tone::Bad,
-                    format!("The rules do not allow the screens as planned: {n}."),
-                    Some(("Show me", ui(UiView::Screens))),
+                    format!(
+                        "The rules no longer allow the screens as planned: {n}. Making the UI \
+                         brings them in line."
+                    ),
+                    Some(("Go to Look", ui(UiView::Look))),
                 );
             }
             if let Screens::Wrong(n) = self.screens {
@@ -369,7 +371,7 @@ mod tests {
             (Screens::Planned, UiView::Look),
             (Screens::Unchecked, UiView::Check),
             (Screens::Wrong(2), UiView::Check),
-            (Screens::Broken(1), UiView::Screens),
+            (Screens::Broken(1), UiView::Look),
         ] {
             f.screens = screens;
             for running in [Running::No, Running::Yes] {

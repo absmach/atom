@@ -569,15 +569,15 @@ It has five tabs, and the agent beside them:
   as a test case if you like.
 - **UI** takes the app to [a UI of its own](#build-the-ui). **Look** asks a few
   questions about the app and offers palettes, layouts, fonts, a feel and the
-  device it is designed for. **Make the UI** hands them to the agent with the
-  [screens](#screens) the rules call for, says which are made and checked, and
-  opens the canvas when all are. **Screens** has that plan: who uses the app,
-  which screens to keep, and what each shows and offers. Only what a role may
-  do can be turned on, and a later change of the rules marks the screens it
-  breaks. Each change is written to `ui/screens.toml`, without any comments you
-  added there; **Suggest again** starts over from the rules. **Check** opens
-  the UI in a browser as each role, shows what is wrong and the pictures, and
-  has the agent fix it. A rule without which no UI can be made is added with
+  device it is designed for. Its first line opens the
+  list of the [screens](#screens) the rules call for, to leave some out; a
+  change is written to `ui/screens.toml`, without any comments you added
+  there, and what else a screen shows and offers is changed in that file.
+  **Make the UI** hands them to the agent, says of each whether it holds and
+  why not, and opens the canvas when all do. A plan that a later change of the
+  rules breaks is mended as the UI is made again. On the canvas, **Check**
+  opens the same list beside the screens: it has a browser open each as every
+  role, shows what is wrong and the pictures, and has the agent fix it. A rule without which no UI can be made is added with
   **Add this rule**.
 - **Run** starts the app and lets you sign in to it as anyone in its database
   ([Run the app](#run-the-app)).

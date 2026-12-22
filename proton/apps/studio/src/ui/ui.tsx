@@ -2,10 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ask } from "../server";
 import { useView, Views } from "../views";
 import type { Asked, Part } from "../wizard";
-import { useWork } from "../work";
 import { Canvas } from "./canvas";
 import { Look } from "./look";
-import { Screens } from "./screens";
 
 export type Screen = {
   id: string;
@@ -26,14 +24,6 @@ export type Found = {
   message: string;
   /** What its button says, when one change takes it away. */
   fix: string | null;
-};
-
-export type Choices = {
-  roles: string[];
-  fields: [string, string[]][];
-  required: string[];
-  actions: [string, string[]][];
-  parts: string[];
 };
 
 export type Visit = {
@@ -71,7 +61,6 @@ export type Ui = {
   suggested: Screen[];
   people: string[];
   found: Found[];
-  choices: Record<string, Choices>;
   settings: Settings & { dev: string };
   settings_error: string | null;
   offers: {
@@ -101,28 +90,11 @@ export type Ui = {
   skipped: boolean;
 };
 
-export type Change =
-  | { do: "suggest" | "fix_all" }
-  | { do: "add" | "remove"; id: string }
-  | { do: "person"; role: string }
-  | { do: "title"; id: string; title: string }
-  | { do: "role"; id: string; role: string }
-  | { do: "field"; id: string; field: string }
-  | { do: "action"; id: string; action: string; role: string }
-  | { do: "part"; id: string; model: string }
-  | { do: "fix"; id: string; message: string };
-
-/** Changes the planned screens, in their file. */
-export function useScreens() {
-  return useWork((change: Change) => ask("/ui/screens", { body: change }));
-}
-
 export const problems = (ui: Ui) =>
   ui.found.filter((f) => f.level === "problem");
 
 const VIEWS = {
   look: { label: "Look", View: Look },
-  screens: { label: "Screens", View: Screens },
   canvas: { label: "Canvas", View: Canvas },
 };
 

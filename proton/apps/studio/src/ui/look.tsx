@@ -12,6 +12,7 @@ import { ask } from "../server";
 import { useWork } from "../work";
 import { Cards, Palettes } from "./looks";
 import { Making } from "./making";
+import { leftOut, planned, ScreenList } from "./screen-list";
 import { SeeTenant } from "./see-tenant";
 import { inks, sketch } from "./sketches";
 import { problems, type Settings, type Ui } from "./ui";
@@ -59,10 +60,12 @@ export function Look({ ui }: { ui: Ui }) {
     if (was.current && !making && made) show();
     was.current = making;
   }, [making, made]);
-  if (ui.settings_error)
-    return <p className="p-6 text-sm text-destructive">{ui.settings_error}</p>;
+  const [listed, setListed] = React.useState(false);
+  const broken = ui.settings_error ?? ui.error;
+  if (broken) return <p className="p-6 text-sm text-destructive">{broken}</p>;
   if (ideas.making) return <Making ui={ui} />;
   const built = !!ui.settings.dev.trim();
+  const left = leftOut(ui).length;
   // The rest is mended when the UI is made.
   const stuck = problems(ui).filter((f) => !f.fix && !ui.blind.length);
   return (
@@ -73,9 +76,23 @@ export function Look({ ui }: { ui: Ui }) {
         </h1>
         <p className="text-sm text-muted-foreground">
           Pick what you like and skip the rest. The agent makes{" "}
-          {(ui.plan ?? ui.suggested).length} screens that show each role what
-          the rules let it see, and they open on the canvas.
+          <button
+            type="button"
+            aria-expanded={listed}
+            title="Which they are, and which to leave out"
+            className="text-link underline underline-offset-2"
+            onClick={() => setListed(!listed)}
+          >
+            {planned(ui).length} screens
+          </button>
+          {left ? ` (${left} left out)` : ""} that show each role what the rules
+          let it see, and they open on the canvas.
         </p>
+        {listed ? (
+          <div className="mt-2 max-h-96 overflow-y-auto rounded-lg border bg-card p-3">
+            <ScreenList ui={ui} choose />
+          </div>
+        ) : null}
       </header>
       <SeeTenant ui={ui} />
       {thinking ? (

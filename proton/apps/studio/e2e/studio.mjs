@@ -399,6 +399,26 @@ Membership = [{ id = 1, marketplace = 1, principal = "human:10", roles = ["provi
   await page.screenshot({
     path: join(process.env.E2E_SHOTS ?? scratch, "studio-look.png"),
   });
+  // Which screens there will be, and one fewer.
+  await page.getByRole("button", { name: /^\d+ screens$/ }).click();
+  const screens = page.getByRole("list", { name: "Screens" });
+  const count = () => screens.getByRole("listitem").count();
+  await screens.waitFor();
+  const all = await count();
+  const leave = screens.getByRole("button", { name: /^Leave out/ });
+  const gone = (await leave.first().getAttribute("aria-label")).slice(10);
+  await leave.first().click();
+  const add = page.getByRole("button", { name: `Add ${gone}`, exact: true });
+  await add.waitFor();
+  check(
+    "a screen is left out before the UI is made",
+    (await count()) === all - 1,
+    `${await count()} of ${all}`,
+  );
+  await add.click();
+  await add.waitFor({ state: "detached" });
+  check("and taken again", (await count()) === all);
+
   // The offers are the engine's and the pictures are the page's.
   const bare = [];
   for (const [name, offered] of [
@@ -416,6 +436,50 @@ Membership = [{ id = 1, marketplace = 1, principal = "human:10", roles = ["provi
     if (drawn !== offered) bare.push(`${name}: ${drawn} of ${offered}`);
   }
   check("every choice of look is drawn", !bare.length, bare.join(", "));
+  // A UI in which the last check found a problem: the way there is the canvas.
+  const id = (
+    await page.evaluate(
+      (token) =>
+        fetch("/api/ui", {
+          headers: { authorization: `Bearer ${token}` },
+        }).then((r) => r.json()),
+      new URLSearchParams(new URL(server.url).hash.slice(1)).get("token"),
+    )
+  ).plan[0];
+  mkdirSync(join(empty, ".proton/ui"), { recursive: true });
+  writeFileSync(
+    join(empty, ".proton/ui/report.json"),
+    JSON.stringify({
+      visits: [
+        {
+          screen: id.id,
+          role: id.roles[0],
+          person: "Mia",
+          path: "/",
+          problems: ["the title is not shown"],
+          notes: [],
+          picture: null,
+        },
+      ],
+    }),
+  );
+  writeFileSync(join(empty, "ui/ui.toml"), 'dev = "true"\n');
+  await page.reload();
+  await page.getByRole("link", { name: "Show me" }).click();
+  const panel = page.getByRole("complementary", { name: "Check" });
+  const why = panel.getByText("the title is not shown");
+  await why.waitFor({ timeout: 20_000 });
+  check(
+    "what the check found is beside the canvas",
+    /panel=check/.test(page.url()) &&
+      (await panel
+        .getByRole("button", { name: "Have the agent fix it" })
+        .isVisible()),
+    page.url(),
+  );
+  await page.screenshot({
+    path: join(process.env.E2E_SHOTS ?? scratch, "studio-check.png"),
+  });
   check("no page errors", errors.length === 0, errors.join("; "));
 } catch (e) {
   // Where it stopped, for whoever reads why.

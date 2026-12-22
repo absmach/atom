@@ -505,10 +505,19 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
 
     // The same of its UI: a screen that nobody opened is not made.
     s.good("POST /api/ui/see-tenant", Value::Null).await;
-    s.good("POST /api/ui/screens", json!({ "do": "suggest" }))
-        .await;
-    s.good("POST /api/ui/screens", json!({ "do": "fix_all" }))
-        .await;
+    // Leaving one out keeps the rest, also where nothing was planned yet, and
+    // it can be taken again.
+    let ui = s.good("GET /api/ui", Value::Null).await;
+    assert_eq!(ui["plan"], Value::Null);
+    let suggested = ui["suggested"].clone();
+    let first = &suggested[0]["id"];
+    let n = suggested.as_array().unwrap().len();
+    for (change, left) in [("remove", n - 1), ("add", n), ("add", n)] {
+        let body = json!({ "do": change, "id": first });
+        s.good("POST /api/ui/screens", body).await;
+        let ui = s.good("GET /api/ui", Value::Null).await;
+        assert_eq!(ui["plan"].as_array().unwrap().len(), left, "{change}");
+    }
     write("ui/ui.toml", "dev = \"true\"\n");
     write("ui/src/app.tsx", "one");
     let ui = s.good("GET /api/ui", Value::Null).await;

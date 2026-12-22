@@ -8,7 +8,7 @@ mod rules;
 mod suggest;
 
 pub use check::{check, fix_all, Finding, Fix, Level};
-pub use edit::{choices, needs, Choices};
+pub use edit::needs;
 pub use rules::{Access, Rules, MANAGE_ACCESS, MEMBER};
 pub use suggest::{forms, suggest};
 

@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use proton_core::screens::{choices, fix_all, suggest, Level, Rules, Screen, Screens, FILE};
+use proton_core::screens::{fix_all, suggest, Level, Rules, Screens, FILE};
 use proton_engine::run::gateway;
 use proton_engine::studio::next;
 use proton_engine::studio::project::Open;
@@ -20,7 +20,7 @@ use proton_engine::ui::settings::{Settings, DEVICES, STYLES, TECHNOLOGIES};
 use proton_engine::ui::test::{self, Report, SIGN_IN};
 use proton_engine::ui::{edit, notes};
 use serde::Deserialize;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 /// How far the UI is.
 pub fn state(open: &Open, rules: &Rules) -> next::Screens {
@@ -67,10 +67,6 @@ pub async fn ui(State(app): Shared) -> Answer {
                 })
             })
             .collect();
-        let choices: Map<String, Value> = (plan.iter())
-            .flat_map(|p| &p.screens)
-            .map(|s| (s.id.clone(), json!(choices(s, &rules))))
-            .collect();
         // Without a plan, of the screens there would be.
         let blind = match &plan {
             Some(p) => proton_engine::ui::blind(p, schema, &rules),
@@ -89,7 +85,6 @@ pub async fn ui(State(app): Shared) -> Answer {
             "suggested": suggest(&rules).screens,
             "people": rules.people(),
             "found": found,
-            "choices": choices,
             "settings": settings,
             "settings_error": settings_error,
             "offers": {
@@ -115,76 +110,22 @@ pub async fn ui(State(app): Shared) -> Answer {
 #[derive(Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
 pub enum Change {
-    /// Take the screens that the rules call for, in place of any there are.
-    Suggest,
-    /// Take one of them.
-    Add {
-        id: String,
-    },
-    Remove {
-        id: String,
-    },
-    /// Give a role its screens, or none.
-    Person {
-        role: String,
-    },
-    Title {
-        id: String,
-        title: String,
-    },
-    Role {
-        id: String,
-        role: String,
-    },
-    Field {
-        id: String,
-        field: String,
-    },
-    Action {
-        id: String,
-        action: String,
-        role: String,
-    },
-    Part {
-        id: String,
-        model: String,
-    },
-    /// Do what takes one problem away.
-    Fix {
-        id: String,
-        message: String,
-    },
-    FixAll,
+    /// Take one that the rules call for.
+    Add { id: String },
+    /// Leave one out.
+    Remove { id: String },
 }
 
 impl Change {
-    fn make(&self, plan: &mut Screens, open: &Open, rules: &Rules) -> Result<()> {
-        fn screen<'a>(plan: &'a mut Screens, id: &str) -> Result<&'a mut Screen> {
-            (plan.screens.iter_mut().find(|s| s.id == id))
-                .with_context(|| format!("there is no screen `{id}`"))
-        }
+    fn make(&self, plan: &mut Screens, rules: &Rules) -> Result<()> {
         match self {
-            Self::Suggest => *plan = suggest(rules),
+            Self::Add { id } if plan.screens.iter().any(|s| s.id == *id) => {}
             Self::Add { id } => {
-                let all = suggest(rules).screens.into_iter();
-                let s = all.into_iter().find(|s| s.id == *id);
+                let mut all = suggest(rules).screens.into_iter();
+                let s = all.find(|s| s.id == *id);
                 plan.add(s.with_context(|| format!("no screen `{id}` is suggested"))?);
             }
             Self::Remove { id } => plan.remove(id),
-            Self::Person { role } => plan.toggle_person(role, &suggest(rules), rules),
-            Self::Title { id, title } => screen(plan, id)?.title = title.clone(),
-            Self::Role { id, role } => screen(plan, id)?.toggle_role(role, rules),
-            Self::Field { id, field } => screen(plan, id)?.toggle_field(field, rules),
-            Self::Action { id, action, role } => screen(plan, id)?.toggle_action(action, role),
-            Self::Part { id, model } => screen(plan, id)?.toggle_part(model),
-            Self::Fix { id, message } => {
-                let found = proton_engine::ui::found(&open.dir, plan, rules.schema, rules);
-                let mut found = found.into_iter();
-                let f = found.find(|f| f.screen.as_ref() == Some(id) && f.message == *message);
-                let fix = f.and_then(|f| f.fix).context("this problem is gone")?;
-                fix.apply(plan, id);
-            }
-            Self::FixAll => fix_all(plan, rules),
         }
         Ok(())
     }
@@ -197,8 +138,10 @@ pub async fn change(State(app): Shared, Json(change): Json<Change>) -> Answer {
         let matrix = app.matrix(&open)?;
         let rules = Rules::new(schema, &matrix);
         // Broken files are someone's to mend, not ours to replace.
-        let mut plan = open.screens().map_err(|e| anyhow!(e))?.unwrap_or_default();
-        change.make(&mut plan, &open, &rules)?;
+        let plan = open.screens().map_err(|e| anyhow!(e))?;
+        // Until something is chosen, the plan is what the rules call for.
+        let mut plan = plan.unwrap_or_else(|| suggest(&rules));
+        change.make(&mut plan, &rules)?;
         open.save(FILE, &plan.to_toml())?;
         app.tell("screens", Value::Null);
         Ok(Value::Null)
