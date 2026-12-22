@@ -108,27 +108,13 @@ several minutes.
 
 ### With your coding agent
 
-To use Proton from Claude Code or Codex, after `make install`:
-
-```sh
-# Claude Code: the plugin brings the skills and the MCP tools
-claude plugin marketplace add .   # from atom/proton
-claude plugin install proton@proton
-```
-
-The proton-cedar skill teaches the agent the Cedar format and
-annotations and the check, prove, fix loop; ask it, for example, to "add a
-Comment model to this Proton project with access rules, and prove them". The
-proton-new-app skill starts an app: ask for one, and the agent interviews you
-before it writes anything.
-
-```sh
-# Codex: the skills, and the MCP server in ~/.codex/config.toml
-mkdir -p ~/.codex/skills && cp -r plugin/skills/* ~/.codex/skills/
-codex mcp add proton -- proton mcp .
-```
-
-More in [Agents (MCP)](#agents-mcp) and [Claude Code plugin](#claude-code-plugin).
+The repository's README says how to give the skills and the MCP server to
+[Claude Code, Codex, OpenCode and Pi](../README.md#coding-agents). The
+proton-cedar skill teaches the agent the Cedar format and annotations and the
+check, prove, fix loop; ask it, for example, to "add a Comment model to this
+Proton project with access rules, and prove them". The proton-new-app skill
+starts an app: ask for one, and the agent interviews you before it writes
+anything. More in [Agents (MCP)](#agents-mcp).
 
 ### From the clone
 
@@ -479,29 +465,18 @@ Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test`,
 so the agent sees its own edits.
 `prove` returns only what did not prove, each with its counterexample.
 
-```sh
-# Claude Code
-claude mcp add proton -- proton mcp /path/to/project
-```
+[Coding agents](../README.md#coding-agents) has the command that adds it to
+each agent. `proton mcp .` serves the folder the agent runs in.
 
-```toml
-# Codex: ~/.codex/config.toml
-[mcp_servers.proton]
-command = "proton"
-args = ["mcp", "/path/to/project"]
-```
+### The plugin
 
-### Claude Code plugin
-
-`plugin/` is a Claude Code plugin with the **proton-cedar** skill (how to
-write and annotate the Cedar schema, policies, properties and tests, and how
-to fix what the proofs refute), the **proton-new-app** skill (the questions
-that start a new Atom app, and the rules every one needs) and the MCP server
-above. Follow the [local marketplace instructions](#with-your-coding-agent)
-from the `proton/` directory.
-
-The plugin runs `proton` from PATH (`PROTON_BIN` overrides it). For
-Codex, copy the skills: `cp -r plugin/skills/* ~/.codex/skills/`.
+`plugin/` holds the **proton-cedar** skill (how to write and annotate the
+Cedar schema, policies, properties and tests, and how to fix what the proofs
+refute), the **proton-new-app** skill (the questions that start a new Atom
+app, and the rules every one needs) and the MCP server above. Claude Code and
+Codex install it from the marketplace at the root of the repository. In Claude
+Code it runs `proton` from PATH, or what `PROTON_BIN` names; the others are
+given the MCP server by a command of their own.
 
 ## Desktop app
 
@@ -1017,7 +992,7 @@ entity Project in [Workspace] { ... };
 | `crates/proton-harness` | agent turns: running Claude Code, Codex, Pi or OpenCode, snapshots, checks, undo |
 | `apps/studio` | Studio's pages (React, Vite), built on the shared `packages/` |
 | `apps/desktop` | Proton Studio, the desktop app (Tauri): a window on `proton-server`, in process |
-| `plugin` | the Claude Code plugin: its skills and the MCP server |
+| `plugin` | the coding agents' plugin: its skills and the MCP server |
 
 `cargo test` runs the tests of the default crates, `make test` those of the
 app too.

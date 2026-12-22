@@ -105,6 +105,61 @@ See the [Proton README](proton/README.md) for Studio usage and source builds.
 
 </details>
 
+## Coding agents
+
+Atom has a plugin with two skills, **proton-new-app** (interviews you, then
+builds an app) and **proton-cedar** (writes and fixes models and access
+rules), and two MCP servers:
+
+- **proton** works on the project in the current folder: it checks, proves
+  and tests it. It runs the `proton` command, so [install Studio](#proton-studio)
+  first and have `~/.local/bin` on your PATH.
+- **atom** works on a running Atom, as the owner of the token in
+  `ATOM_TOKEN`. [Mint one](docs/content/docs/operations/mcp.mdx#1-mint-a-token-for-the-agent)
+  with only the scopes the agent needs. It is optional.
+
+Start the agent in your project's folder and ask, for example, "start a new
+Atom app for booking rooms".
+
+### Claude Code
+
+```bash
+claude plugin marketplace add absmach/atom@v2
+claude plugin install proton@proton     # the skills and the proton MCP server
+claude mcp add --scope user --transport http atom http://localhost:8080/mcp \
+  --header 'Authorization: Bearer ${ATOM_TOKEN}'
+```
+
+### Codex
+
+```bash
+codex plugin marketplace add absmach/atom@v2
+codex plugin add proton@proton          # the skills
+codex mcp add proton -- proton mcp .
+codex mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKEN
+```
+
+### OpenCode
+
+```bash
+mkdir -p ~/.config/opencode/skills
+ln -sfn ~/.local/share/proton/plugin/skills/* ~/.config/opencode/skills/
+opencode mcp add --global proton -- proton mcp .
+opencode mcp add --global atom --url http://localhost:8080/mcp \
+  --header 'Authorization=Bearer {env:ATOM_TOKEN}'
+```
+
+### Pi
+
+```bash
+pi install ~/.local/share/proton/plugin # the skills
+pi mcp add proton -- proton mcp .
+pi mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKEN
+```
+
+Studio's **Agents** pane needs none of this: it gives each agent the skills
+and the proton server by itself.
+
 ## Explore
 
 - [Product guide](docs/content/docs/index.mdx) and [web documentation](https://www.absmach.eu/docs/atom/)

@@ -5,7 +5,7 @@
   "plugins": [
     {
       "name": "proton",
-      "source": "./plugin",
+      "source": "./proton/plugin",
       "description": "A skill for writing Proton's Cedar schema, policies, properties and tests, and Proton's MCP tools to check and prove them"
     }
   ]
