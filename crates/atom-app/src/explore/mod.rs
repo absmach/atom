@@ -87,6 +87,9 @@ pub async fn run(
     if shared::verb(sql).is_empty() {
         return Err(Refused::Statement("there is no statement to run".into()));
     }
+    if let Some(word) = write.then(|| shared::ends_transaction(sql)).flatten() {
+        return Err(shared::own_transaction(&word).into());
+    }
     let rows = (skip, limit);
     let Some(sights) = sights else {
         return run_past(db, sql, write, rows, names, None).await;

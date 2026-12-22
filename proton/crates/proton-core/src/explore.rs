@@ -396,6 +396,100 @@ pub fn verb(sql: &str) -> String {
     }
 }
 
+/// The first statement of `sql` that would begin or end a transaction of its
+/// own: a batch runs in one, and all of it happens or none, which one that
+/// commits halfway would break. `SAVEPOINT` and `ROLLBACK TO` stay inside.
+/// A trigger's or a function's body, `BEGIN … END` with statements of its
+/// own, does not count, nor do strings, quoted names, comments, and
+/// PostgreSQL's `$tag$` bodies.
+pub fn ends_transaction(sql: &str) -> Option<String> {
+    let mut chars = sql.chars().peekable();
+    // The words of the statement so far, and how deep in BEGIN/CASE … END.
+    let (mut said, mut depth) = (Vec::<String>::new(), 0usize);
+    let ends = |said: &[String]| -> bool {
+        let at = |i: usize| said.get(i).map(String::as_str);
+        match at(0) {
+            Some("begin" | "start" | "commit" | "end" | "abort") => true,
+            Some("rollback") => {
+                !matches!(at(1), Some("to"))
+                    && !(at(1) == Some("transaction") && at(2) == Some("to"))
+            }
+            _ => false,
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '"' | '`' | '[' => {
+                let end = if c == '[' { ']' } else { c };
+                while let Some(c) = chars.next() {
+                    if c == end && chars.next_if_eq(&end).is_none() {
+                        break;
+                    }
+                }
+                said.push(String::new());
+            }
+            '-' if chars.next_if_eq(&'-').is_some() => {
+                chars.by_ref().take_while(|c| *c != '\n').for_each(drop);
+            }
+            '/' if chars.next_if_eq(&'*').is_some() => {
+                while let Some(c) = chars.next() {
+                    if c == '*' && chars.next_if_eq(&'/').is_some() {
+                        break;
+                    }
+                }
+            }
+            '$' => {
+                let mut tag = String::from("$");
+                while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
+                    tag.push(c);
+                }
+                if chars.next_if_eq(&'$').is_none() {
+                    continue;
+                }
+                tag.push('$');
+                let mut seen = String::new();
+                for c in chars.by_ref() {
+                    seen.push(c);
+                    if seen.ends_with(&tag) {
+                        break;
+                    }
+                }
+                said.push(String::new());
+            }
+            ';' if depth == 0 => {
+                if ends(&said) {
+                    return Some(said.join(" ").trim().to_uppercase());
+                }
+                said.clear();
+            }
+            c if c.is_alphanumeric() || c == '_' => {
+                let mut word = c.to_lowercase().to_string();
+                while let Some(c) = chars.next_if(|c| c.is_alphanumeric() || *c == '_') {
+                    word.extend(c.to_lowercase());
+                }
+                match word.as_str() {
+                    // Mid-statement it opens a body: a trigger's, `BEGIN ATOMIC`.
+                    "begin" if !said.is_empty() => depth += 1,
+                    "case" => depth += 1,
+                    "end" if depth > 0 => depth -= 1,
+                    _ => {}
+                }
+                said.push(word);
+            }
+            _ => {}
+        }
+    }
+    ends(&said).then(|| said.join(" ").trim().to_uppercase())
+}
+
+/// What a batch is told that would begin or end a transaction of its own.
+pub fn own_transaction(word: &str) -> Refusal {
+    Refusal::statement(&format!(
+        "{word}: the statements run in one transaction, all of them or none; \
+         leave out BEGIN, COMMIT and ROLLBACK"
+    ))
+}
+
 /// How a statement that is only to read is run.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reading {
@@ -1004,6 +1098,36 @@ SELECT name, sql FROM sqlite_master
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_batch_may_not_end_its_transaction() {
+        for sql in [
+            "INSERT INTO t VALUES (1); COMMIT; SELECT x",
+            "begin; insert into t values (1)",
+            "insert into t values (1);\nrollback",
+            "END",
+            "start transaction; select 1",
+            "abort",
+            "/* c */ Commit Transaction;",
+            "ROLLBACK TRANSACTION",
+        ] {
+            assert!(ends_transaction(sql).is_some(), "{sql}");
+        }
+        for sql in [
+            "INSERT INTO t VALUES (1); SAVEPOINT a; ROLLBACK TO a; RELEASE a",
+            "rollback transaction to savepoint a",
+            "SELECT 'commit; begin'; SELECT \"end\"",
+            "-- commit\nSELECT 1",
+            "CREATE TRIGGER tr AFTER INSERT ON t BEGIN \
+             UPDATE u SET n = CASE WHEN n > 0 THEN n END; DELETE FROM v; END; SELECT 1",
+            "CREATE FUNCTION f() RETURNS int AS $$ BEGIN COMMIT; RETURN 1; END $$ LANGUAGE plpgsql",
+            "CREATE FUNCTION g() RETURNS int BEGIN ATOMIC SELECT 1; SELECT 2; END; SELECT 3",
+            "SELECT CASE WHEN true THEN 1 END; UPDATE t SET begin_at = 1",
+        ] {
+            assert_eq!(ends_transaction(sql), None, "{sql}");
+        }
+    }
+
     use super::*;
 
     #[test]

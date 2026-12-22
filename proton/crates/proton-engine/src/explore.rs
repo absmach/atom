@@ -373,6 +373,9 @@ pub fn ask(c: &mut Conn, schema: Option<&Schema>, q: &Query) -> Result<Page, Ref
     if shared::verb(&q.sql).is_empty() {
         return Err(Refusal::statement("there is no statement to run").into());
     }
+    if let Some(word) = q.write.then(|| shared::ends_transaction(&q.sql)).flatten() {
+        return Err(shared::own_transaction(&word).into());
+    }
     let veil = match &q.seen_as {
         Some(of) => Some(veil(c, schema, of, q)?),
         None => None,
@@ -835,6 +838,10 @@ mod tests {
             .changed,
             Some(2)
         );
+        assert_eq!(left(c), 2);
+        // Committed halfway, the rest could not be undone with it.
+        let halfway = run(c, "DELETE FROM note; COMMIT; SELECT nothing", true, (0, 5));
+        assert!(halfway.unwrap_err().to_string().contains("COMMIT"));
         assert_eq!(left(c), 2);
         assert!(run(c, "DELETE FROM note", false, (0, 5)).is_err());
         assert_eq!(
