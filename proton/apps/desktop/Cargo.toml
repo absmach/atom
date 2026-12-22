@@ -6,9 +6,8 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# Until it does all that the GPUI Studio does, that one is `proton-studio`.
 [[bin]]
-name = "proton-studio-next"
+name = "proton-studio"
 path = "src/main.rs"
 
 [features]

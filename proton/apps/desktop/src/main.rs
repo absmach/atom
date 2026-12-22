@@ -1,4 +1,4 @@
-//! Proton Studio in windows of its own: `proton-studio-next [project]`.
+//! Proton Studio in windows of its own: `proton-studio [project]`.
 //!
 //! Each project has a window, and a server in this process that the window
 //! shows. The pages reach nothing but that server: they are given none of

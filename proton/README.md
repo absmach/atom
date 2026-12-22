@@ -35,9 +35,9 @@ proton-studio examples/projects
 ```
 
 `make install` builds in release mode and puts `proton` (the CLI),
-`proton-studio` (the desktop app) and `proton-studio-next` (the new Studio,
-on Tauri) in `~/.local/bin`, and the Claude Code plugin and the new Studio's
-pages in `~/.local/share/proton`, with Studio's icon and an entry in the
+`proton-server` (behind `proton serve`) and `proton-studio` (the desktop app)
+in `~/.local/bin`, and the Claude Code plugin and Studio's pages in
+`~/.local/share/proton`, with Studio's icon and an entry in the
 desktop's menu that opens the project you had open last; it says so if
 `~/.local/bin` is not on your PATH. `proton prove examples/projects` runs
 the same proofs from the command line.
@@ -453,18 +453,14 @@ Codex, copy the skills: `cp -r plugin/skills/* ~/.codex/skills/`.
 
 ## Desktop app
 
-A new Studio is being built on Tauri and the same React pages that Atom's
-console uses: `proton-studio-next [dir]`, or `proton serve [dir]` to open it in
-a browser on this machine. `proton serve` listens on `127.0.0.1` only, makes a
-new token at each start, and refuses calls without it, from another host or
-origin, or for files outside the project. Until it takes over, the native
-Studio below keeps its name and build commands.
-
-Proton Studio is a native desktop app built with
-[GPUI](https://www.gpui.rs) and [GPUI Kit](https://gpui-kit.com):
-`proton-studio [dir]`, or `make run PROJECT=examples/fleet`. It reads the
-project with Proton's own crates, in process, and reloads whenever a file in
-the folder changes, whoever changed it.
+Proton Studio is a desktop app on [Tauri](https://tauri.app), made of the same
+React pages as Atom's console: `proton-studio [dir]`, or
+`make run PROJECT=examples/fleet`. `proton serve [dir]` opens the same Studio
+in a browser on this machine. Either way the pages talk to `proton-server`,
+which reads the project with Proton's own crates and tells every window
+whenever a file in the folder changes, whoever changed it. It listens on
+`127.0.0.1` only, makes a new token at each start, and refuses calls without
+it, from another host or origin, or for files outside the project.
 
 The line under the header says what to do next, and takes you there: fix the
 source, then the access rules, then write or apply a migration, then plan the
@@ -552,14 +548,11 @@ shows a plan, then writes the app, its tests and migrations, and proves the
 rules. **Or start from a spec** skips the questions: pick PDF, Markdown,
 Word (.docx) or text files, and they are copied into `.proton/spec/`, with
 the text of each PDF (by `pdftotext`, from poppler) and Word file beside it,
-for the agent to read instead. Panels resize and swap from the lines between
-them, the outer ones fold from the window's corners, and the button in a
-panel's bottom corner fills the window with it. Proofs, Tests and Why?
-have a search box. The sun or moon in the header switches between the
-dark theme and a light one, both in the logo's violet and coral. The project's name there is a
-menu: **Open a folder…**, and the projects opened lately. Each opens in a
-window of its own, so an agent or app running in this one goes on. `proton-studio mcp [dir]` is Proton's MCP server, so an agent
-started from the app needs nothing else installed.
+for the agent to read instead. Studio has a dark theme and a light one, both in
+the logo's violet and coral. The project's name in the header is a menu:
+**Open a folder…**, and the projects opened lately. Each opens in a window of
+its own, so an agent or app running in this one goes on. Agents reach
+Proton's MCP server through the `proton` installed beside Studio.
 
 `make install` and `make run` are described in
 [Getting started](#getting-started).
@@ -867,7 +860,9 @@ entity Project in [Workspace] { ... };
 | `crates/proton-cli` | the `proton` binary, the MCP server, the SQLite and Postgres sandboxes |
 | `crates/proton-studio` | what Studio does, without the windows: the project and its changes on disk, the checks, the database, migrations and seeds, starting the agents and what they are asked. It knows of no UI toolkit |
 | `crates/proton-server` | `proton serve`: the same over HTTP, for a Studio in a browser or a web view on this machine |
-| `apps/gpui` | Proton Studio, the native desktop app (GPUI, GPUI Kit): it shows what `proton-studio` finds and calls it on background threads |
+| `crates/proton-harness` | agent turns: running Claude Code, Codex, Pi or OpenCode, snapshots, checks, undo |
+| `apps/studio` | Studio's pages (React, Vite), built on the shared `packages/` |
+| `apps/desktop` | Proton Studio, the desktop app (Tauri): a window on `proton-server`, in process |
 | `plugin` | the Claude Code plugin: its skills and the MCP server |
 
 `cargo test` runs the tests of the default crates, `make test` those of the

@@ -1,16 +1,14 @@
 # Proton: build, run, install and clean.
 #
 #   make run      build (debug), then open Studio on PROJECT
-#   make run-next build (debug), then open the new Studio on PROJECT
 #   make test     run the test suite
-#   make pages    build the new Studio's pages (needs pnpm), into apps/studio/dist
-#   make build    the proton CLI, Studio and the new Studio, optimized
+#   make pages    build Studio's pages (needs pnpm), into apps/studio/dist
+#   make build    the proton CLI, its server and Studio, optimized
 #   make install  build, then install into PREFIX: bin/proton,
 #                 bin/proton-server (for `proton serve`), bin/proton-studio,
-#                 bin/proton-studio-next,
 #                 share/proton/plugin (the Claude Code plugin),
-#                 share/proton/studio (the new Studio's pages), and the
-#                 Studios' icons and menu entries
+#                 share/proton/studio (Studio's pages), and Studio's icon
+#                 and menu entry
 #   make uninstall
 #   make dist     build, then pack a release archive into dist/
 #   make clean    remove build outputs, caches and temporary files
@@ -25,14 +23,13 @@
 PROJECT  ?= examples/projects
 PREFIX   ?= $(HOME)/.local
 FEATURES ?=
-CARGO_FEATURES := $(if $(FEATURES),--features proton-gpui/$(FEATURES) --features proton-desktop/$(FEATURES))
+CARGO_FEATURES := $(if $(FEATURES),--features proton-desktop/$(FEATURES))
 
-.PHONY: run run-next test pages build install uninstall dist clean
+.PHONY: run test pages build install uninstall dist clean
 
-run:
-	cargo run -p proton-gpui $(CARGO_FEATURES) -- $(PROJECT)
-
-run-next: pages
+# Agents started from Studio reach Proton through the `proton` beside it.
+run: pages
+	cargo build -p proton-cli
 	cargo run -p proton-desktop $(CARGO_FEATURES) -- $(PROJECT)
 
 test:
@@ -43,7 +40,7 @@ pages:
 	cd .. && pnpm install --frozen-lockfile && pnpm --filter proton-studio build
 
 build: pages
-	cargo build --release -p proton-cli -p proton-server -p proton-gpui -p proton-desktop $(CARGO_FEATURES)
+	cargo build --release -p proton-cli -p proton-server -p proton-desktop $(CARGO_FEATURES)
 
 install: build
 	./install.sh $(PREFIX)
@@ -58,7 +55,7 @@ DIST    := proton-$(or $(VERSION),dev)-$(shell uname -s | tr A-Z a-z)-$(shell un
 dist: build
 	rm -rf dist/$(DIST) dist/$(DIST).tar.gz
 	mkdir -p dist/$(DIST)/bin
-	install -m755 target/release/proton target/release/proton-server target/release/proton-studio target/release/proton-studio-next dist/$(DIST)/bin
+	install -m755 target/release/proton target/release/proton-server target/release/proton-studio dist/$(DIST)/bin
 	cp -r plugin install.sh proton.svg proton.png dist/$(DIST)/
 	cp -r apps/studio/dist dist/$(DIST)/studio
 	printf '%s\n' 'Proton $(or $(VERSION),dev)' '' \

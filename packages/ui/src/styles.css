@@ -57,7 +57,7 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* The palette of Proton Studio (proton/apps/gpui/src/proton-theme.json): the
+/* The palette of Proton Studio, from the violet and coral of its logo: the
    page is a tinted canvas, what holds work is a card on it. `link` is the
    primary colour where it is text, `tint` where it marks what is chosen. */
 :root {

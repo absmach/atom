@@ -5,8 +5,9 @@ Always use `pnpm` for all package management tasks in this project — installin
 ## Atom v2 console
 
 Follow the root [AGENTS.md](../AGENTS.md) for app and authorization contracts.
-This console operates on the running Atom app. Proton Studio in
-`proton/apps/gpui` is the separate authoring and SQL exploration tool.
+This console operates on the running Atom app. Proton Studio
+(`proton/apps/studio`) is the separate authoring and SQL exploration tool; it
+shares `packages/` with this console.
 
 - It is a static app: `main.tsx`, `routes.tsx`, a file per page in `pages/`,
   components in `components/`, requests in `lib/`. Pages load their data in

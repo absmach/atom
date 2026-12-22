@@ -25,18 +25,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       # mold and clang: the repository's .cargo/config.toml links with them.
-      # The rest is what GPUI builds against.
+      # The rest is what Studio's window (Tauri, WebKitGTK) builds against.
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y clang mold pkg-config \
-            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libx11-xcb-dev \
-            libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libssl-dev \
-            libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+            libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
             libjavascriptcoregtk-4.1-dev librsvg2-dev \
             cmake g++
 
-      # The new Studio's pages are built with the web workspace at the root.
+      # Studio's pages are built with the web workspace at the root.
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
           package_json_file: package.json
@@ -77,15 +75,12 @@ jobs:
         run: |
           set -euo pipefail
           dir=dist/proton-${{ steps.version.outputs.version }}-linux-x86_64
-          for b in proton-studio proton-studio-next; do
-            if ldd "$dir/bin/$b" | grep -q libz3; then echo "Z3 is not bundled in $b" >&2; exit 1; fi
-          done
+          if ldd "$dir/bin/proton-studio" | grep -q libz3; then echo "Z3 is not bundled" >&2; exit 1; fi
           test -f "$dir/studio/index.html"
           "$dir/bin/proton" --version
           "$dir/bin/proton" check examples/projects
           "$dir/install.sh" "$RUNNER_TEMP/prefix"
           test -x "$RUNNER_TEMP/prefix/bin/proton-studio"
-          test -x "$RUNNER_TEMP/prefix/bin/proton-studio-next"
           test -x "$RUNNER_TEMP/prefix/bin/proton-server"
           test -f "$RUNNER_TEMP/prefix/share/proton/studio/index.html"
           "$dir/install.sh" --uninstall "$RUNNER_TEMP/prefix"

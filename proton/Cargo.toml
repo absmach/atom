@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/proton-core", "crates/proton-harness", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server", "apps/gpui", "apps/desktop"]
+members = ["crates/proton-core", "crates/proton-harness", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server", "apps/desktop"]
 default-members = ["crates/proton-core", "crates/proton-harness", "crates/proton-z3", "crates/proton-cli", "crates/proton-studio", "crates/proton-server"]
 
 [workspace.package]

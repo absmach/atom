@@ -65,7 +65,8 @@ cross-tenant operation. Exercise MCP with each agent's own credentials.
 ### Neutron Studio and Atom project creation
 
 Provide an AI-assisted Atom project helper in Studio. The current in-repo
-editor is called Proton Studio (`proton/apps/gpui`). Keep authoring separate
+editor is called Proton Studio (`proton/apps/studio`, in a window from
+`proton/apps/desktop`). Keep authoring separate
 from the running Atom console and reuse the compiler and test tooling.
 
 1. Start from a new project and a natural-language description of the app,
@@ -169,7 +170,7 @@ crates/
      contract_tests.rs  cross-crate contract tests (wire formats, schemas, enums)
      tests/it/         all integration tests, one binary (`cargo test --test it`)
 migrations/          — Atom kernel migrations for PostgreSQL and migrations/sqlite/
-proton/              — crates/proton-core, crates/proton-cli, crates/proton-z3, crates/proton-studio (what Studio does, no UI code), apps/gpui (its windows)
+proton/              — crates/proton-core, crates/proton-cli, crates/proton-z3, crates/proton-studio (what Studio does, no UI code), crates/proton-server (its local HTTP API), crates/proton-harness (agent turns), apps/studio (its pages, React), apps/desktop (its window, Tauri)
 ui/                  — Atom web console, a static app Atom serves at /console/ (also read ui/AGENTS.md)
 packages/            — React components the console and Proton Studio share; one pnpm workspace with ui/
 ```

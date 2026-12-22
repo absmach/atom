@@ -417,7 +417,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | U6 | **Matrix** and **explain playground** (principal, roles, agent cap, action, record; decision as a tree of sub-expression values) | P0 |
 | U7 | **Sandbox** panel: SQLite or Postgres, apply, seed, run as, parity status | P0 / P1 |
 | U8 | Live update when files change on disk, whether a person or an agent edited them | P0 |
-| U9 | A desktop app (done: `apps/gpui`, native, GPUI); the browser build was dropped, since agents run beside it on the same machine | P0 |
+| U9 | A desktop app (done: `apps/desktop`, Tauri, on `proton-server`; `proton serve` opens the same pages in a browser on this machine) | P0 |
 | U10 | Browser-only playground: compiler, solver and both databases running client-side | P2 |
 
 ### 3.8 Interfaces for agents and tools
@@ -581,7 +581,7 @@ so the query itself stays quantifier-free.
                             │ Engine API (typed commands; JSON)
      ┌──────────┬───────────┴──────┬────────────────┬──────────────┐
      ▼          ▼                  ▼                ▼              ▼
-    CLI     HTTP + WebSocket    Desktop (GPUI)     WASM          MCP
+    CLI     HTTP + WebSocket    Desktop (Tauri)     WASM          MCP
             server on 127.0.0.1, runs the server  (playground)
             file watch           in process
      │          │                  │
@@ -621,7 +621,7 @@ is the module split; the prototype already follows it inside `proton-core`.
 | `proton-host` | Files, watching, HTTP + WebSocket server, serves Studio | engine, solver, sandbox |
 | `proton-cli` | The `proton` binary | engine, host |
 | `proton-wasm` | Browser build of the engine (P2) | engine |
-| `apps/gpui` | Proton Studio, a native app (GPUI), calling the engine in process | engine, solver, sandbox |
+| `apps/desktop`, `apps/studio` | Proton Studio: React pages on `proton-server`, in a Tauri window | engine, solver, sandbox |
 
 ### 6.3 Core data structures
 
@@ -713,15 +713,15 @@ Types are defined once in Rust and exported to TypeScript.
 Z3 and cvc5 are external binaries for development and CI. Studio's desktop
 build can bundle them; the browser playground can use Z3's WASM build.
 
-### 7.2 Studio: a native app
+### 7.2 Studio: a desktop app
 
 | Need | Choice |
 |---|---|
-| App framework | **GPUI** (Zed's UI framework) with **GPUI Kit** components; the engine runs in process, no server |
+| App framework | **Tauri** around React pages (Vite) that share `packages/` with Atom's console; `proton-server` runs in process and serves them |
 | Desktop | Linux (Wayland and X11), macOS, Windows; one binary, `proton-studio` |
 | Data model diagram | a canvas drawn by the app: a layered layout (longest-path ranks, barycenter ordering), boxes that can be dragged, edges per reference |
-| Editors | GPUI Kit's code editor: Cedar sources, migrations, queries |
-| Agent terminal | `alacritty_terminal` on a pseudo-terminal, drawn by the app |
+| Editors | CodeMirror: Cedar sources, migrations, queries |
+| Agent terminal | a pseudo-terminal in `proton-server`, drawn by xterm.js over a WebSocket |
 | Databases | SQLite (`rusqlite`) and Postgres (`postgres`) in process |
 | Browser playground (P2) | `proton-wasm`, Z3 WASM, **sqlite-wasm** and **PGlite** (Postgres in WASM) |
 
@@ -736,7 +736,8 @@ proton/
     syntax/ diag/ schema/ policy/ sql/ verify/ check/ engine/
     solver/ sandbox/ host/ cli/ wasm/
   apps/
-    gpui/                  Proton Studio (GPUI)
+    studio/                Proton Studio's pages (React)
+    desktop/               Proton Studio's window (Tauri)
   prelude/                 User, Device, Product, Membership
   examples/
     projects/              Workspace / Project from the brief
@@ -778,7 +779,7 @@ counterexamples out, visible in Studio. Later milestones split and harden it.
 | `proton-core` | diagnostics, Cedar front end (schema and policy files), resolver, prelude, Cedar generation, validation and translation, Policy IR, evaluator, Cedar authorizer, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
 | `proton-z3` | `Solver` implemented with the `z3` crate, linked to the system libz3; the `bundled` feature compiles Z3 in for a binary that needs no install |
 | `proton-cli` | `proton` binary: `check`, `sql`, `list`, `advise`, `rls`, `materialize`, `migrate`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the SQLite and Postgres sandboxes |
-| `apps/gpui` | Proton Studio, native (GPUI and GPUI Kit): the views, the model graph, the agent terminal (`alacritty_terminal`), the database panel |
+| `apps/studio`, `apps/desktop` | Proton Studio (React pages in a Tauri window): the views, the model graph, the agent terminal, the database panel |
 
 **Encoding choices.** Every entity is an integer id; every field read along a
 path becomes its own constant (`r.owner`, `r.owner.kind`), and congruence is
@@ -817,8 +818,8 @@ internal table (the former TOML shape): `cedar_src` reads the Cedar schema's
 JSON form, annotations included, into it, and the built-in models are kept
 in that form.
 
-**Desktop app.** Studio is a native app, `apps/gpui`, built with GPUI and
-GPUI Kit; it reads the project with Proton's crates in process and reloads
+**Desktop app.** Studio is React pages, `apps/studio`, in a Tauri window,
+`apps/desktop`; `proton-server` reads the project with Proton's crates in process and reloads
 when any file in the folder changes. `make install` puts `proton` and
 `proton-studio` in `~/.local/bin` and the Claude Code plugin in
 `~/.local/share/proton/plugin`. Panels (Source, the model graph, the

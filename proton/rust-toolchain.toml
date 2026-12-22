@@ -1,4 +1,3 @@
 [toolchain]
-# GPUI (apps/gpui) needs a recent stable Rust.
 channel = "1.100.1"
 components = ["clippy", "rustfmt"]
