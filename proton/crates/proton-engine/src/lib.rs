@@ -30,5 +30,6 @@ pub mod run;
 pub mod sandbox;
 pub mod seeds;
 pub mod shared;
+pub mod stack;
 pub mod studio;
 pub mod ui;

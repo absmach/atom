@@ -81,7 +81,7 @@ impl Task {
             Self::Indexes => {
                 let s = compiled(&open)?.1;
                 let plans = on(app, |c| database::explain(c, s))??;
-                asks::indexes(&reset::describe(&app.dir, d), &plans)
+                asks::indexes(&reset::describe(d), &plans)
             }
             Self::FixCheck { id } => {
                 let proofs = app.proofs(&open)?;
@@ -104,7 +104,7 @@ impl Task {
                 asks::fix_ui(&wrong)
             }
         };
-        let on = reset::describe(&app.dir, d);
+        let on = reset::describe(d);
         let project = open.project.as_ref();
         Ok(brief::request(
             &brief::brief(&app.dir, project, Some(&on)),

@@ -2,7 +2,7 @@
 //! migration applied and every seed file loaded. It is built beside the old
 //! one and takes its place only once that worked, so a broken migration or
 //! seed file costs nothing. A project has one database, of the kind
-//! `proton.toml` names: its own in Studio's Postgres container, or a SQLite
+//! `proton.toml` names: the Postgres of its stack, or a SQLite
 //! file in its folder. The app runs on it, and Studio shows it.
 
 use crate::db::{self, Conn};
@@ -17,9 +17,9 @@ use std::path::{Component, Path, PathBuf};
 pub const SQLITE: &str = ".proton/atom.sqlite";
 
 /// The project's database in a few words, open or not.
-pub fn describe(dir: &Path, d: Dialect) -> String {
+pub fn describe(d: Dialect) -> String {
     match d {
-        Dialect::Postgres => format!("Postgres in Docker, {}", docker_pg::database(dir)),
+        Dialect::Postgres => "Postgres in Docker".into(),
         Dialect::Sqlite => format!("SQLite, {SQLITE}"),
     }
 }
@@ -28,7 +28,7 @@ pub fn describe(dir: &Path, d: Dialect) -> String {
 /// connection URL, or a file.
 pub fn address(dir: &Path, d: Dialect) -> Result<Option<String>> {
     match d {
-        Dialect::Postgres => docker_pg::find(&docker_pg::database(dir)),
+        Dialect::Postgres => docker_pg::find(dir),
         Dialect::Sqlite => {
             let file = dir.join(SQLITE);
             Ok(file.exists().then(|| file.display().to_string()))
@@ -40,7 +40,7 @@ pub fn address(dir: &Path, d: Dialect) -> Result<Option<String>> {
 /// Starts the Postgres container when needed.
 pub fn connect(dir: &Path, d: Dialect) -> Result<Conn> {
     match d {
-        Dialect::Postgres => db::connect_pg(&docker_pg::start(&docker_pg::database(dir))?),
+        Dialect::Postgres => db::connect_pg(&docker_pg::start(dir)?),
         Dialect::Sqlite => db::open_sqlite(&dir.join(SQLITE)),
     }
 }
@@ -49,7 +49,7 @@ pub fn connect(dir: &Path, d: Dialect) -> Result<Conn> {
 /// makes nothing.
 pub fn find(dir: &Path, d: Dialect) -> Result<Option<Conn>> {
     match d {
-        Dialect::Postgres => docker_pg::find(&docker_pg::database(dir))?
+        Dialect::Postgres => docker_pg::find(dir)?
             .map(|url| db::connect_pg(&url))
             .transpose(),
         Dialect::Sqlite if dir.join(SQLITE).exists() => connect(dir, d).map(Some),
@@ -152,10 +152,10 @@ pub fn reset(dir: &Path, d: Dialect) -> Result<(Conn, Filled)> {
         Dialect::Sqlite => replace_sqlite(&project_file(dir, Path::new(SQLITE))?, &scripts)?,
         Dialect::Postgres => {
             let fill = |url: &str| scripts.fill(&mut db::connect_pg(url)?);
-            docker_pg::replace(&docker_pg::database(dir), fill)?.1
+            docker_pg::replace(dir, fill)?.1
         }
     };
-    filled.database = describe(dir, d);
+    filled.database = describe(d);
     Ok((connect(dir, d)?, filled))
 }
 
@@ -461,7 +461,7 @@ mod tests {
     }
 
     /// Needs Docker: `cargo test -p proton-cli -- --ignored docker`. Leaves
-    /// the container as it was, without the test's database.
+    /// nothing in Docker.
     #[test]
     #[ignore]
     fn docker_database_is_replaced_only_by_one_that_works() {
@@ -478,6 +478,6 @@ mod tests {
         assert_eq!(notes(&mut new), "2");
         assert!(c.query("SELECT 1").is_err(), "the old one is gone");
         drop(new);
-        docker_pg::drop_database(&docker_pg::database(&p.0)).unwrap();
+        crate::stack::remove(&p.0).unwrap();
     }
 }

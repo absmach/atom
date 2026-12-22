@@ -300,7 +300,7 @@ impl Run {
     fn try_launch(&mut self, fresh: bool) -> Result<Option<(Vec<Person>, Vec<String>)>> {
         let (d, runs) = check(&self.dir)?;
         self.runs = None;
-        self.tell(Event::Database(reset::describe(&self.dir, d)));
+        self.tell(Event::Database(reset::describe(d)));
         // Atom holds the database: stop it before touching that.
         self.server = None;
         let (mut c, filled) = match fresh {
@@ -344,8 +344,8 @@ impl Run {
             Dialect::Sqlite => format!("sqlite://{}", self.dir.join(reset::SQLITE).display()),
             Dialect::Postgres => format!(
                 "{}?application_name={}",
-                docker_pg::start(&docker_pg::database(&self.dir))?,
-                docker_pg::ATOM
+                docker_pg::start(&self.dir)?,
+                "atom"
             ),
         })
     }

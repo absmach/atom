@@ -532,7 +532,7 @@ async fn state(State(app): Shared) -> Answer {
         let of = held.as_mut();
         Ok(json!({
             "dialect": d,
-            "about": reset::describe(&app.dir, d),
+            "about": reset::describe(d),
             "address": reset::address(&app.dir, d).ok().flatten(),
             "state": of.map(|c| {
                 let seeds = app.seed_sums(&open, c.dialect());
