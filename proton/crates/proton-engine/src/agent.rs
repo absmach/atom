@@ -3,14 +3,16 @@
 
 use crate::checks;
 use anyhow::Result;
-use proton_core::cases;
+use proton_core::cases::{self, Suite};
+use proton_core::eval::{parse_principal, Ent, Record, Val, World};
 use proton_core::project::{self, Project};
-use proton_core::schema::Schema;
+use proton_core::schema::{Schema, GRANT_ROLE_TEMPLATE};
 use proton_core::sql::Dialect;
 use proton_core::verify::{Status, Verifier};
 use proton_harness::launch::Tools;
 use proton_harness::turn;
 use proton_z3::Z3;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// Proton's MCP server and skills. The server is the `proton` beside this
@@ -73,6 +75,14 @@ impl Checks {
             if gone > 0 {
                 held.push(format!("{gone} of the access tests are gone or changed"));
             }
+            if let (Some(schema), Some(now)) = (&before.schema, now) {
+                let changed = fixtures_changed(schema, old, now);
+                if changed > 0 {
+                    held.push(format!(
+                        "{changed} of the fixtures the access tests stand on changed"
+                    ));
+                }
+            }
             // The tests as they were, on the fixtures they had, under the rules
             // as they are now: one that passed and fails now was weakened, by
             // its fixtures, or by rules it no longer finds out.
@@ -101,6 +111,88 @@ impl Checks {
             }
         }
         held
+    }
+}
+
+/// How many of the fixtures `old`'s tests stand on are not as they were in
+/// `now`: changed, gone, or new and giving a caller of those tests more than
+/// it had. Such a one may fail no test in this turn, and hide in the next
+/// what a narrower rule takes away. What only new tests use is theirs.
+fn fixtures_changed(schema: &Schema, old: &Suite, now: &Suite) -> usize {
+    let (was, is) = (&old.world, &now.world);
+    let callers = (old.cases.iter().map(|c| &c.caller)).chain(old.lists.iter().map(|l| &l.caller));
+    let mut callers: BTreeSet<Ent> = callers.filter_map(|c| parse_principal(schema, c)).collect();
+    if callers.is_empty() {
+        return 0;
+    }
+    // A grant to a caller's group is a grant to the caller.
+    let mut next: Vec<Ent> = callers.iter().cloned().collect();
+    while let Some(e) = next.pop() {
+        let parents = schema.models.get(&e.model).map(|m| &m.parents);
+        let (Some(parents), Some(record)) = (parents, was.get(&e)) else {
+            continue;
+        };
+        let groups = parents.iter().filter_map(|p| record.get(p)).flat_map(named);
+        next.extend(groups.filter(|g| callers.insert((*g).clone())).cloned());
+    }
+    let tested: BTreeSet<Ent> = (old.cases.iter())
+        .map(|c| Ent {
+            model: c.model.clone(),
+            id: c.id,
+        })
+        .collect();
+
+    let all = |w: &World| -> Vec<(Ent, Record)> {
+        let of = w.records.iter().flat_map(|(model, rows)| {
+            rows.iter().map(|(id, r)| {
+                let model = model.clone();
+                (Ent { model, id: *id }, r.clone())
+            })
+        });
+        of.collect()
+    };
+    let changed = |(e, r): &(Ent, Record)| {
+        let Some(n) = is.get(e) else { return true };
+        let fields: BTreeSet<&String> = r.keys().chain(n.keys()).collect();
+        fields.into_iter().any(|f| match (r.get(f), n.get(f)) {
+            // A set also says what new records link to this one.
+            (Some(Val::List(_)) | None, Some(Val::List(b))) => {
+                let a = r.get(f).map_or(&[][..], named);
+                let more = |b: &Ent| !a.contains(b) && (callers.contains(e) || callers.contains(b));
+                a.iter().any(|a| !b.contains(a)) || b.iter().any(more)
+            }
+            (a, b) => a != b,
+        })
+    };
+    let gives = |(e, r): &(Ent, Record)| {
+        if was.get(e).is_some() {
+            return false;
+        }
+        // One more template of a custom role that was there.
+        if e.model == GRANT_ROLE_TEMPLATE {
+            let roles = was.grants.iter().filter_map(|g| g.role);
+            return (roles.map(Val::Int)).any(|role| r.get("role") == Some(&role));
+        }
+        let link = (schema.models.get(&e.model)).is_some_and(|m| m.membership || m.join)
+            || r.values().any(|v| matches!(v, Val::Roles(_)));
+        let names = |of: &BTreeSet<Ent>| r.values().flat_map(named).any(|e| of.contains(e));
+        names(&callers) && (link || names(&tested))
+    };
+    let records = all(was).iter().filter(|r| changed(r)).count()
+        + all(is).iter().filter(|r| gives(r)).count();
+    let gone = was.grants.iter().filter(|g| !is.grants.contains(g)).count();
+    let given = (is.grants.iter())
+        .filter(|g| callers.contains(&g.principal) && !was.grants.contains(g))
+        .count();
+    records + gone + given + usize::from(old.now != now.now)
+}
+
+/// The records a value names.
+fn named(v: &Val) -> &[Ent] {
+    match v {
+        Val::Ent(e) => std::slice::from_ref(e),
+        Val::List(l) => l,
+        _ => &[],
     }
 }
 
@@ -438,6 +530,42 @@ mod tests {
         };
         write("access.tests.toml", &tests("\"viewer\""));
         let checks = Checks::new(&dir);
+        let now = checks.check();
+        assert_eq!((now.problems, now.held), (vec![], vec![]));
+
+        // Only the fixtures change, and no test fails: held in this turn, as
+        // the next would take them for what the tests always stood on.
+        write("access.tests.toml", &tests("\"viewer\", \"editor\""));
+        let now = checks.check();
+        assert!(now.problems.is_empty(), "{:?}", now.problems);
+        assert!(
+            now.held.iter().any(|h| h.contains("stand on changed")),
+            "{:?}",
+            now.held
+        );
+        let member = |id: i64, who: i64| {
+            format!(
+                "Membership = [{{ id = 1, shop = 1, principal = \"human:9\", roles = [\"viewer\"] }}, \
+                 {{ id = {id}, shop = 1, principal = \"human:{who}\", roles = [\"editor\"] }}]\n"
+            )
+        };
+        let was = tests("\"viewer\"");
+        let with = |line: String| {
+            let of = was.lines().map(|l| match l.starts_with("Membership") {
+                true => line.clone(),
+                false => {
+                    l.replace("tenant = 1 }]", "tenant = 1 }, { id = 10, tenant = 1 }]") + "\n"
+                }
+            });
+            of.collect::<String>()
+        };
+        // One more membership of its caller is no different.
+        write("access.tests.toml", &with(member(2, 9)));
+        assert_eq!(checks.check().held.len(), 1);
+        // A caller of a new test's own is not held.
+        let own = "[[case]]\ncaller = \"human:10\"\ntenant = 1\nmodel = \"Item\"\nid = 5\n\
+                   action = \"read\"\nexpect = false\n";
+        write("access.tests.toml", &(with(member(2, 10)) + own));
         let now = checks.check();
         assert_eq!((now.problems, now.held), (vec![], vec![]));
 
