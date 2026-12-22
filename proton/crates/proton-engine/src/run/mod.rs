@@ -1,5 +1,6 @@
 //! Run the app: Atom on the project's folder and its database, with its
-//! console, and the app's own UI when it has one. When the schema, policies or
+//! console, and the app's own UI when it has one, each a container of the
+//! project's stack ([`crate::stack`]). When the schema, policies or
 //! migrations change, Atom starts again on them, but only once they would
 //! work: until then the last version that did keeps running.
 
@@ -12,17 +13,19 @@ pub mod process;
 mod web;
 
 use crate::db;
+use crate::stack::{self, Service};
 use crate::{docker_pg, draft, migrations, reset};
-use anyhow::{bail, ensure, Result};
+use anyhow::{bail, ensure, Context as _, Result};
 use database::Person;
 use proton_core::project;
 use proton_core::sql::Dialect;
+use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use process::{Atom, Log, Process};
+use process::{Log, Process};
 
 pub use console::sign_in_url;
 pub use web::ADDRESS as UI_ADDRESS;
@@ -47,8 +50,6 @@ pub enum Event {
     Seen(look::Seen),
     /// The console is ready at this address.
     Console(String),
-    /// There is no console, why.
-    NoConsole(String),
     /// The app's own UI is being installed or started.
     UiStarting,
     /// The app's own UI is ready at this address, with Atom under `/atom`.
@@ -69,8 +70,6 @@ pub enum Event {
 pub struct Options {
     /// Build the database anew first.
     pub fresh: bool,
-    /// Atom alone, without its console.
-    pub no_console: bool,
 }
 
 enum Order {
@@ -95,24 +94,24 @@ impl Runner {
     ) -> Result<Self> {
         let dir = dir.canonicalize()?;
         let stopping = Arc::new(AtomicBool::new(false));
+        let lock = only(&dir)?;
+        stack::docker(&["version", "--format", "{{.Server.Version}}"])
+            .context("the app runs in Docker, which does not answer")?;
         let ports = [process::free_port()?, process::free_port()?];
         let mut run = Run {
             stopping: stopping.clone(),
-            atom: process::atom()?,
+            atom: Service::new(&dir, "atom"),
             web: web::Web::start(&dir, ports[0])?,
             ports,
-            console: None,
             dir,
             server: None,
             ran: None,
             runs: None,
             tell: Arc::new(tell),
+            _lock: lock,
         };
         let (orders, inbox) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            if !options.no_console {
-                run.find_console();
-            }
             let mut seen = inputs(&run.dir);
             run.launch(options.fresh);
             loop {
@@ -159,6 +158,18 @@ impl Drop for Runner {
             let _ = t.join();
         }
     }
+}
+
+/// The project's to run, until the file is dropped: its stack is one.
+fn only(dir: &Path) -> Result<std::fs::File> {
+    let folder = dir.join(".proton/stack");
+    std::fs::create_dir_all(&folder)?;
+    let file = std::fs::File::create(folder.join("lock"))?;
+    ensure!(
+        file.try_lock().is_ok(),
+        "this app runs already, from another Studio or `proton run`: stop it there first"
+    );
+    Ok(file)
 }
 
 /// The files a run depends on. Tests, properties and seeds are not.
@@ -215,12 +226,10 @@ fn check(dir: &Path) -> Result<(Dialect, String)> {
 
 struct Run {
     dir: PathBuf,
-    atom: Atom,
+    atom: Service,
     stopping: Arc<AtomicBool>,
     /// HTTP and gRPC, the same for the whole run.
     ports: [u16; 2],
-    /// The console Atom serves.
-    console: Option<PathBuf>,
     web: web::Web,
     server: Option<Process>,
     /// The kind of database it ran on last, and the migrations that has,
@@ -229,25 +238,13 @@ struct Run {
     /// What the running Atom runs, as [`check`] says it.
     runs: Option<String>,
     tell: Arc<dyn Fn(Event) + Send + Sync>,
-}
-
-/// Stop the container `name` and take it away, if there is one.
-fn remove(name: &str) {
-    let _ = std::process::Command::new("docker")
-        .args(["rm", "-f", name])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
+    _lock: std::fs::File,
 }
 
 impl Drop for Run {
-    /// A container outlives the program that started it, when that is made
-    /// to stop.
     fn drop(&mut self) {
-        if let Atom::Image(_) = self.atom {
-            self.server = None;
-            remove(&self.container());
-        }
+        self.server = None;
+        self.atom.remove();
     }
 }
 
@@ -283,6 +280,7 @@ impl Run {
         self.tell(Event::Starting);
         match self.try_launch(fresh) {
             Ok(new) => {
+                self.tell(Event::Console(format!("{}/console", self.address())));
                 self.tell(Event::Running(self.address()));
                 if let Some((people, models)) = new {
                     let seen = look::look(self.ports[0], &people, &models);
@@ -338,18 +336,6 @@ impl Run {
         Ok(models.filter(|m| !m.is_empty()).map(|m| (people, m)))
     }
 
-    /// Where Atom finds the database.
-    fn database_url(&self, d: Dialect) -> Result<String> {
-        Ok(match d {
-            Dialect::Sqlite => format!("sqlite://{}", self.dir.join(reset::SQLITE).display()),
-            Dialect::Postgres => format!(
-                "{}?application_name={}",
-                docker_pg::start(&self.dir)?,
-                "atom"
-            ),
-        })
-    }
-
     fn address(&self) -> String {
         format!("http://127.0.0.1:{}", self.ports[0])
     }
@@ -358,104 +344,50 @@ impl Run {
     fn serve(&self, d: Dialect) -> Result<Process> {
         let [http, grpc] = self.ports;
         let local = self.dir.join(".proton");
-        let (listen, database) = match &self.atom {
-            // A container on the host's network but on macOS and Windows,
-            // whose Docker reaches the host by name, and publishes the ports.
-            Atom::Image(_) if !cfg!(target_os = "linux") => (
-                "0.0.0.0",
-                self.database_url(d)?
-                    .replace("127.0.0.1", "host.docker.internal"),
-            ),
-            _ => ("127.0.0.1", self.database_url(d)?),
-        };
-        let settings: Vec<(&str, std::ffi::OsString)> = vec![
-            ("ATOM_APP_DIR", self.dir.clone().into()),
-            ("ATOM_APP_STRICT", "false".into()),
-            ("DATABASE_URL", database.into()),
-            ("LISTEN_ADDR", format!("{listen}:{http}").into()),
-            ("GRPC_ADDR", format!("{listen}:{grpc}").into()),
-            ("ATOM_PUBLIC_BASE_URL", self.address().into()),
-            (
-                "ATOM_CORS_ALLOWED_ORIGINS",
-                format!("{},{}", self.address(), self.web.address()).into(),
-            ),
-            ("ADMIN_SECRET", database::PASSWORD.into()),
-            ("ATOM_RATE_LIMIT_ENABLED", "false".into()),
-            // One person develops on it: two workers, not one per core.
-            ("TOKIO_WORKER_THREADS", "2".into()),
-            // Its database is there to be looked around in.
-            ("ATOM_SQL_CONSOLE_ENABLED", "true".into()),
-            // The UI renews a session that ran out by its cookie.
-            ("ATOM_REFRESH_TOKENS_ENABLED", "true".into()),
-            ("ATOM_STORAGE_BACKEND", "local".into()),
-            ("ATOM_STORAGE_LOCAL_PATH", local.join("files").into()),
-            // The development keys of Atom's .env.example.
-            (
-                "ATOM_KEY_ENCRYPTION_KEY",
-                "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=".into(),
-            ),
-            (
-                "ATOM_PKI_CA_KEY_ENCRYPTION_KEY",
-                "YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=".into(),
-            ),
-        ];
-        let keep = |c: &mut std::process::Command, names: &[&str]| {
-            // Only these settings: not this shell's, nor a `.env` further up.
-            c.env_clear()
-                .envs(names.iter().filter_map(|k| Some((k, std::env::var_os(k)?))));
-        };
-        let c = match &self.atom {
-            Atom::Program(program) => {
-                let mut c = process::command(program);
-                keep(&mut c, &["PATH", "HOME"]);
-                c.current_dir(std::env::temp_dir()).envs(settings);
-                if let Some(dir) = &self.console {
-                    c.env("ATOM_UI_DIR", dir);
-                }
-                c
-            }
-            Atom::Image(image) => {
-                let name = self.container();
-                remove(&name);
-                let mut c = std::process::Command::new("docker");
-                keep(
-                    &mut c,
-                    &[
-                        "PATH",
-                        "HOME",
-                        "DOCKER_HOST",
-                        "DOCKER_CONFIG",
-                        "DOCKER_CONTEXT",
-                    ],
-                );
-                c.args(["run", "--rm", "-i", "--name", &name]);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt as _;
-                    let owner = self.dir.metadata()?;
-                    // What it writes in the project is the project's owner's.
-                    c.arg("--user")
-                        .arg(format!("{}:{}", owner.uid(), owner.gid()));
-                }
-                if cfg!(target_os = "linux") {
-                    c.args(["--network", "host"]);
-                } else {
-                    for port in [http, grpc] {
-                        c.arg("-p").arg(format!("127.0.0.1:{port}:{port}"));
-                    }
-                }
-                // The project where it is here, so that its paths hold there.
-                let at = self.dir.display();
-                c.arg("-v").arg(format!("{at}:{at}"));
-                // Named only: the values stay out of the command line.
-                for (k, v) in settings {
-                    c.arg("-e").arg(k).env(k, v);
-                }
-                c.arg(image);
-                c
-            }
-        };
         std::fs::create_dir_all(local.join("files"))?;
+        let image = process::image();
+        stack::pull(&image, |say| self.tell(Event::Log(say)))?;
+        let service = json!({
+            "image": image,
+            // What it writes in the project is the project's owner's.
+            "user": stack::owner(&self.dir)?,
+            "stop_grace_period": "3s",
+            "ports": [
+                format!("127.0.0.1:{http}:8080"),
+                format!("127.0.0.1:{grpc}:8081"),
+            ],
+            // The project where it is here, so that its paths hold there.
+            "volumes": [stack::folder(&self.dir, &self.dir)],
+            "environment": {
+                "ATOM_APP_DIR": self.dir,
+                "ATOM_APP_STRICT": "false",
+                "DATABASE_URL": match d {
+                    Dialect::Sqlite => {
+                        format!("sqlite://{}", self.dir.join(reset::SQLITE).display())
+                    }
+                    Dialect::Postgres => docker_pg::inside(),
+                },
+                "LISTEN_ADDR": "0.0.0.0:8080",
+                "GRPC_ADDR": "0.0.0.0:8081",
+                "ATOM_PUBLIC_BASE_URL": self.address(),
+                "ATOM_CORS_ALLOWED_ORIGINS":
+                    format!("{},{}", self.address(), self.web.address()),
+                "ADMIN_SECRET": database::PASSWORD,
+                "ATOM_RATE_LIMIT_ENABLED": "false",
+                // One person develops on it: two workers, not one per core.
+                "TOKIO_WORKER_THREADS": "2",
+                // Its database is there to be looked around in.
+                "ATOM_SQL_CONSOLE_ENABLED": "true",
+                // The UI renews a session that ran out by its cookie.
+                "ATOM_REFRESH_TOKENS_ENABLED": "true",
+                "ATOM_STORAGE_BACKEND": "local",
+                "ATOM_STORAGE_LOCAL_PATH": local.join("files"),
+                // The development keys of Atom's .env.example.
+                "ATOM_KEY_ENCRYPTION_KEY": "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+                "ATOM_PKI_CA_KEY_ENCRYPTION_KEY": "YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=",
+            },
+        });
+        self.atom.write(service, json!({}))?;
         // An Atom that does not take the project runs an app of its own.
         let took = Arc::new(AtomicBool::new(false));
         let log = {
@@ -469,14 +401,11 @@ impl Run {
         };
         let older = || {
             format!(
-                "this Atom does not run Proton apps: it is older than they are ({})",
-                match &self.atom {
-                    Atom::Image(i) => format!("pull a newer {i}, or name another in ATOM_IMAGE"),
-                    Atom::Program(p) => format!("build {} again", p.display()),
-                }
+                "this Atom does not run Proton apps: it is older than they are (pull a newer \
+                 {image}, or name another in ATOM_IMAGE)"
             )
         };
-        let mut p = Process::start(c, &log)?;
+        let mut p = Process::start(self.atom.up(), &log)?;
         let ready = p.ready(
             http,
             "/health/ready",
@@ -488,28 +417,6 @@ impl Run {
             Ok(()) => bail!("{}", older()),
             Err(e) if took.load(Ordering::Relaxed) => Err(e),
             Err(e) => Err(e.context(older())),
-        }
-    }
-
-    /// The name of the container Atom runs in, when it runs from an image:
-    /// one per run, by its port.
-    fn container(&self) -> String {
-        format!("proton-atom-{}", self.ports[0])
-    }
-
-    /// Have Atom serve its console, where there is one.
-    fn find_console(&mut self) {
-        if let Atom::Image(_) = self.atom {
-            // The image serves its own.
-            self.tell(Event::Console(format!("{}/console", self.address())));
-            return;
-        }
-        match process::console() {
-            Ok(dir) => {
-                self.console = Some(dir);
-                self.tell(Event::Console(format!("{}/console", self.address())));
-            }
-            Err(e) => self.tell(Event::NoConsole(format!("{e:#}"))),
         }
     }
 }

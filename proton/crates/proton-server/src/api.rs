@@ -656,10 +656,7 @@ async fn start(State(app): Shared, Json(how): Json<Start>) -> Answer {
         if runner.is_none() {
             app.heard().start();
             let told = Arc::downgrade(app);
-            let options = Options {
-                fresh: how.fresh,
-                no_console: false,
-            };
+            let options = Options { fresh: how.fresh };
             *runner = Some(Runner::start(&app.dir, options, move |e| {
                 if let Some(app) = told.upgrade() {
                     app.hear(e);

@@ -86,35 +86,33 @@ async function atRest(pid, ms = 5000) {
   };
 }
 
-/** The processes below `pid`, by program. */
-function children(pid) {
-  if (!linux) return [];
-  const all = readdirSync("/proc").filter((p) => /^\d+$/.test(p));
-  const parent = (p) => {
-    try {
-      const s = readFileSync(`/proc/${p}/stat`, "utf8");
-      return Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[1]);
-    } catch {
-      return 0;
-    }
-  };
-  const below = new Set([pid]);
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const p of all.map(Number))
-      if (!below.has(p) && below.has(parent(p))) {
-        below.add(p);
-        grew = true;
-      }
+const docker = (...args) =>
+  execFileSync("docker", args, { encoding: "utf8", stdio: "pipe" }).trim();
+
+function hasAtom() {
+  const version = /^version = "(.*)"/m.exec(
+    readFileSync(join(here, "../../../Cargo.toml"), "utf8"),
+  )[1];
+  const image = process.env.ATOM_IMAGE || `ghcr.io/absmach/atom:${version}`;
+  try {
+    docker("image", "inspect", image);
+    return true;
+  } catch {
+    return false;
   }
-  below.delete(pid);
-  return [...below].map((p) => {
-    let exe = "";
-    try {
-      exe = readlinkSync(`/proc/${p}/exe`);
-    } catch {}
-    return { pid: p, exe };
-  });
+}
+
+/** The process of the Atom that the run started, as this machine sees it. */
+function inDocker() {
+  const id = docker(
+    "ps",
+    "-q",
+    "--filter",
+    "label=com.docker.compose.service=atom",
+    "--filter",
+    `volume=${dir}`,
+  );
+  return id && Number(docker("inspect", "--format", "{{.State.Pid}}", id));
 }
 
 function serve() {
@@ -229,14 +227,13 @@ try {
   };
   out.studio.used = await atRest(server.p.pid);
 
-  // The app run, as Run's button starts it, where there is an Atom.
+  // The app run, as Run's button starts it, where Docker has an Atom.
   const t = Date.now();
-  const started = await api("/run", { method: "POST", body: "{}" });
-  const said = started.ok ? "" : await started.text();
-  if (/no Atom server|ATOM_BIN is/.test(said)) {
+  if (!hasAtom()) {
     console.log("-- no Atom here: the run is not measured");
     out.atom = null;
-  } else if (!started.ok) throw new Error(`the app did not start: ${said}`);
+  } else if (!(await api("/run", { method: "POST", body: "{}" })).ok)
+    throw new Error("the app did not start");
   else await measureAtom(t);
   await page.close();
   async function measureAtom(t) {
@@ -251,8 +248,8 @@ try {
     if (!running) throw new Error("the app did not run in a minute");
     out.atom.startMs = Date.now() - t;
     await sleep(2000);
-    const atom = children(server.p.pid).find((c) => /\/atom$/.test(c.exe));
-    if (atom) out.atom.rest = await atRest(atom.pid);
+    const atom = linux && inDocker();
+    if (atom) out.atom.rest = await atRest(atom);
     const answers = [];
     for (let i = 0; i < 50; i++) {
       const t = performance.now();

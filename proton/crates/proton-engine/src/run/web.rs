@@ -1,11 +1,14 @@
 //! The app's own UI beside a run: its development server, as `ui/ui.toml`
-//! says to start it, and one address for it and Atom.
+//! says to start it, in a container with Node that follows the files of `ui/`,
+//! and one address for it and Atom.
 
 use super::gateway::Gateway;
 use super::process::{self, Beside, Log, Process};
 use super::Event;
+use crate::stack::{self, Service};
 use crate::ui::settings::Settings;
 use anyhow::{Context as _, Result};
+use serde_json::json;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -18,14 +21,30 @@ type Tell = Arc<dyn Fn(Event) + Send + Sync>;
 pub const ADDRESS: &str = ".proton/ui-address";
 /// What was installed last, to install again only when it changed.
 const INSTALLED: &str = ".proton/ui-installed";
+/// The port the UI's server is told, in its container, and the one others
+/// reach it at.
+const PORTS: [u16; 2] = [5173, 5174];
+/// Most development servers answer only their own machine, which in a
+/// container is no one else: this passes on what comes from outside.
+const FORWARD: &str = "const n = require('net');
+n.createServer((a) => {
+  const b = n.connect({ port: +process.env.PORT, host: 'localhost', autoSelectFamily: true });
+  const end = () => { a.destroy(); b.destroy(); };
+  a.on('error', end).on('close', end).pipe(b).on('error', end).on('close', end).pipe(a);
+}).listen(+process.env.OUTSIDE, '0.0.0.0');";
+/// Runs a command of `ui/ui.toml` with the package managers Node knows.
+const SHELL: &str = "mkdir -p /tmp/bin && corepack enable --install-directory /tmp/bin
+PATH=/tmp/bin:$PATH
+[ -z \"$OUTSIDE\" ] || node -e \"$FORWARD\" &
+exec sh -c \"$1\"";
 
 pub struct Web {
     gateway: Gateway,
     canvas: Gateway,
-    atom: u16,
     port: u16,
-    /// The commands it runs with, and the server they started.
-    commands: [String; 2],
+    /// The commands it runs with and what they install, and the server they
+    /// started.
+    runs: [String; 3],
     server: Option<Beside>,
     address: PathBuf,
 }
@@ -36,9 +55,8 @@ impl Web {
         Ok(Self {
             gateway: Gateway::start(atom, port)?,
             canvas: Gateway::canvas(atom, port, &dir.join("ui"))?,
-            atom,
             port,
-            commands: Default::default(),
+            runs: Default::default(),
             server: None,
             address: dir.join(ADDRESS),
         })
@@ -48,18 +66,20 @@ impl Web {
         self.gateway.address()
     }
 
-    /// Start the UI once its commands are there, and again when they change.
+    /// Start the UI once its commands are there, and again when they or the
+    /// packages it wants change.
     pub fn follow(&mut self, dir: &Path, tell: &Tell) {
         // Half-written settings are read on the next turn.
         let Ok(s) = Settings::load(dir) else { return };
-        let commands = [s.install.trim().to_string(), s.dev.trim().to_string()];
-        if commands == self.commands {
+        let package = fs::read_to_string(dir.join("ui/package.json")).unwrap_or_default();
+        let runs = [s.install.trim().into(), s.dev.trim().into(), package];
+        if runs == self.runs {
             return;
         }
         self.server = None;
-        self.commands = commands.clone();
+        self.runs = runs.clone();
         forget(&self.address, &self.address());
-        if commands[1].is_empty() {
+        if runs[1].is_empty() {
             return tell(Event::NoUi("ui/ui.toml has no `dev` command yet".into()));
         }
         tell(Event::UiStarting);
@@ -68,12 +88,13 @@ impl Web {
             url: self.canvas.address(),
             token: self.canvas.token.clone().unwrap_or_default(),
         };
-        let (atom, port, address) = (self.atom, self.port, self.address.clone());
+        let (port, address) = (self.port, self.address.clone());
         self.server = Some(Beside::start(move |stopping| {
             let heard = tell.clone();
             let log: Log = Arc::new(move |line| heard(Event::Log(line)));
             let no = |e: anyhow::Error| tell(Event::NoUi(format!("{e:#}")));
-            match serve(&dir, &commands, [atom, port], &log, stopping) {
+            let service = Service::new(&dir, "web");
+            match serve(&dir, &service, &runs, port, &log, stopping) {
                 Ok(mut p) => {
                     let _ = fs::write(&address, &url);
                     tell(Event::Ui(url.clone()));
@@ -85,6 +106,7 @@ impl Web {
                 }
                 Err(e) => no(e),
             }
+            service.remove();
         }));
     }
 }
@@ -104,41 +126,71 @@ fn forget(file: &Path, url: &str) {
     }
 }
 
-/// A command of `ui/ui.toml`, in `ui/`.
-fn shell(dir: &Path, command: &str) -> std::process::Command {
-    let mut c = process::command(Path::new("/bin/sh"));
-    c.args(["-c", command]).current_dir(dir.join("ui"));
-    c
+/// Say what the UI runs in, on `port` here.
+fn describe(dir: &Path, service: &Service, dev: &str, port: u16) -> Result<()> {
+    // Where it is here, as the canvas's marks name the files.
+    let ui = dir.join("ui");
+    let mut volumes = vec![stack::folder(&ui, &ui)];
+    if !cfg!(target_os = "linux") {
+        // Packages with programs of another system than the container's.
+        let (own, there) = (dir.join(".proton/ui-modules"), ui.join("node_modules"));
+        fs::create_dir_all(&own)?;
+        fs::create_dir_all(&there)?;
+        volumes.push(stack::folder(&own, &there));
+    }
+    service.write(
+        json!({
+            "image": stack::NODE,
+            "user": stack::owner(dir)?,
+            "init": true,
+            "stop_grace_period": "2s",
+            "working_dir": ui,
+            "volumes": volumes,
+            "ports": [format!("127.0.0.1:{port}:{}", PORTS[1])],
+            "environment": {
+                "HOME": "/tmp",
+                "PORT": PORTS[0].to_string(),
+                "OUTSIDE": PORTS[1].to_string(),
+                "FORWARD": FORWARD,
+                "ATOM_URL": "http://atom:8080",
+                "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0",
+            },
+            "entrypoint": ["sh", "-c", SHELL, "sh"],
+            "command": [dev],
+        }),
+        json!({}),
+    )
 }
 
 fn serve(
     dir: &Path,
-    [install, dev]: &[String; 2],
-    [atom, port]: [u16; 2],
+    service: &Service,
+    [install, dev, package]: &[String; 3],
+    port: u16,
     log: &Log,
     stopping: &AtomicBool,
 ) -> Result<Process> {
+    stack::pull(stack::NODE, |say| log(say))?;
+    describe(dir, service, dev, port)?;
     if !install.is_empty() {
-        let package = dir.join("ui/package.json");
-        let wants = format!(
-            "{install}\n{}",
-            fs::read_to_string(&package).unwrap_or_default()
-        );
+        let wants = format!("{install}\n{package}");
         let done = dir.join(INSTALLED);
-        let there = !package.exists() || dir.join("ui/node_modules").exists();
+        let there = package.is_empty() || dir.join("ui/node_modules").exists();
         if !there || fs::read_to_string(&done).unwrap_or_default() != wants {
             log(format!("Installing the UI: {install}"));
-            Process::start(shell(dir, install), log)?
+            let run = ["run", "--rm", "-T", "-e", "OUTSIDE=", service.service];
+            let mut c = service.attached(&run);
+            c.arg(install);
+            Process::start(c, log)?
                 .finish(stopping)
                 .with_context(|| format!("`{install}`"))?;
-            fs::write(&done, wants)?;
+            // Not what it was: installing may write the file anew.
+            let package = fs::read_to_string(dir.join("ui/package.json")).unwrap_or_default();
+            fs::write(&done, format!("{install}\n{package}"))?;
         }
     }
-    let mut c = shell(dir, dev);
-    c.env("PORT", port.to_string())
-        .env("ATOM_URL", format!("http://127.0.0.1:{atom}"));
-    let mut p = Process::start(c, log)?;
+    let mut p = Process::start(service.up(), log)?;
     p.ready(port, "/", Duration::from_secs(120), stopping)
-        .with_context(|| format!("`{dev}` should serve the UI on $PORT ({port})"))?;
+        .with_context(|| format!("`{dev}` should serve the UI on $PORT"))?;
     Ok(p)
 }

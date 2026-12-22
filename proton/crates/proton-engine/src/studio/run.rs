@@ -15,7 +15,6 @@ pub enum Console {
     #[default]
     Starting,
     Ready(String),
-    Missing(String),
 }
 
 /// The app's own UI.
@@ -77,7 +76,6 @@ impl Heard {
             Event::Database(d) => self.database = d,
             Event::OldSeeds => self.old_seeds = true,
             Event::Console(url) => self.console = Console::Ready(url),
-            Event::NoConsole(why) => self.console = Console::Missing(why),
             Event::Canvas { url, token } => self.canvas = Some((url, token)),
             Event::UiStarting => {
                 self.web = Web::Starting;

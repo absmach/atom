@@ -1,13 +1,11 @@
-//! The programs a run starts: where they are, how they start, and how they
-//! are stopped together with whatever they started themselves.
+//! The programs a run starts, and stops together with whatever they started
+//! themselves.
 
-use anyhow::{bail, Context as _, Result};
-pub use proton_harness::process::command;
+use anyhow::{bail, Result};
 use proton_harness::process::Group;
 use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader, Read};
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -17,82 +15,16 @@ use std::time::{Duration, Instant};
 /// Told each line a program prints.
 pub type Log = Arc<dyn Fn(String) + Send + Sync>;
 
-/// Atom's own folder, when this was built from it.
-fn repository() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
-}
-
-/// The Atom a run starts.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Atom {
-    /// A program on this machine.
-    Program(PathBuf),
-    /// An image Docker has, run in a container: it has its console.
-    Image(String),
-}
-
-/// The image of Atom a run starts where there is no program, unless
-/// `ATOM_IMAGE` names another: the one tagged with Proton's version, made by
-/// `make push-proton-image` at the repository's top. `:latest` is main's,
-/// older than Proton apps.
+/// The image of Atom a run starts, unless `ATOM_IMAGE` names another: the one
+/// tagged with Proton's version, made by `make push-proton-image` at the
+/// repository's top. `:latest` is main's, older than Proton apps.
 pub const IMAGE: &str = concat!("ghcr.io/absmach/atom:", env!("CARGO_PKG_VERSION"));
 
-/// The Atom server: `ATOM_BIN`, else the newest one built in the
-/// repository, else the image of `ATOM_IMAGE` (or [`IMAGE`]) once Docker has
-/// it, as Proton's setup pulls it.
-pub fn atom() -> Result<Atom> {
-    if let Some(p) = std::env::var_os("ATOM_BIN").map(PathBuf::from) {
-        return p
-            .canonicalize()
-            .map(Atom::Program)
-            .with_context(|| format!("ATOM_BIN is {}", p.display()));
-    }
-    let built = ["debug", "release"]
-        .iter()
-        .filter_map(|b| {
-            repository()
-                .join("target")
-                .join(b)
-                .join("atom")
-                .canonicalize()
-                .ok()
-        })
-        .max_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
-    if let Some(p) = built {
-        return Ok(Atom::Program(p));
-    }
-    let image = std::env::var("ATOM_IMAGE")
+pub fn image() -> String {
+    std::env::var("ATOM_IMAGE")
         .ok()
         .filter(|i| !i.trim().is_empty())
-        .unwrap_or_else(|| IMAGE.into());
-    let has = Command::new("docker")
-        .args(["image", "inspect", "--format", "{{.Id}}", &image])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if has {
-        return Ok(Atom::Image(image));
-    }
-    bail!(
-        "no Atom server found: `docker pull {image}`, as Proton's setup does, or run `cargo build` \
-         in Atom's repository, or set ATOM_BIN to its program"
-    )
-}
-
-/// Atom's console, built: `ATOM_UI_DIR`, else what the repository's `ui` was
-/// built to.
-pub fn console() -> Result<PathBuf> {
-    let dir =
-        std::env::var_os("ATOM_UI_DIR").map_or_else(|| repository().join("ui/dist"), PathBuf::from);
-    if !dir.join("index.html").exists() {
-        bail!(
-            "no console at {}: run `pnpm install` and `pnpm build` in Atom's repository, or set \
-             ATOM_UI_DIR to a built console",
-            dir.display()
-        );
-    }
-    Ok(dir.canonicalize()?)
+        .unwrap_or_else(|| IMAGE.into())
 }
 
 /// A port nobody listens on now.
@@ -148,7 +80,10 @@ impl Process {
                 let codes = regex::Regex::new("\x1b\\[[0-9;?]*[A-Za-z]").expect("a valid pattern");
                 for line in BufReader::new(pipe).lines().map_while(Result::ok) {
                     let line = codes.replace_all(&line, "").into_owned();
-                    if line.trim().is_empty() {
+                    // The end of a container, which it has said the reason of.
+                    let end = line.starts_with("Aborting on container exit")
+                        || line.contains(" exited with code ");
+                    if end || line.trim().is_empty() {
                         continue;
                     }
                     if let Ok(mut l) = last.lock() {
@@ -242,6 +177,8 @@ fn answers(port: u16, path: &str) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use proton_harness::process::command;
+    use std::path::Path;
     use std::process::Stdio;
 
     fn sh(script: &str) -> Process {

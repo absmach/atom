@@ -25,6 +25,7 @@ set -eu
 version=2.0.0-rc.1
 atom_image=${ATOM_IMAGE:-ghcr.io/absmach/atom:$version}
 pg_image=${PROTON_PG_IMAGE:-postgres:18.4-alpine}
+node_image=node:24-bookworm-slim
 
 say() { printf '%s\n' "$*"; }
 fail() {
@@ -237,12 +238,12 @@ setup() {
 	if ! has docker; then
 		:
 	elif docker_as version >/dev/null 2>&1; then
-		for image in "$pg_image" "$atom_image"; do
+		for image in "$pg_image" "$atom_image" "$node_image"; do
 			say "pulling $image"
 			docker_as pull -q "$image" >/dev/null || later="$later\n  docker pull $image: it failed here"
 		done
 	else
-		later="$later\n  start Docker, then: docker pull $pg_image && docker pull $atom_image"
+		later="$later\n  start Docker, then: docker pull $pg_image && docker pull $atom_image && docker pull $node_image"
 	fi
 
 	if [ -n "$later" ]; then

@@ -194,7 +194,6 @@ const FEW = 8;
 function People({ run }: { run: Run }) {
   const { console, people } = run.heard;
   const at = said(console, "ready");
-  const missing = said(console, "missing");
   const [find, setFind] = React.useState("");
   const [all, setAll] = React.useState(false);
   const want = find.trim().toLowerCase();
@@ -227,11 +226,9 @@ function People({ run }: { run: Run }) {
         ) : null}
       </div>
       <p className="text-sm text-muted-foreground">
-        {missing
-          ? `The console is not running: ${missing}`
-          : at
-            ? `Opens in your browser. Everyone's password here is ${run.password}.`
-            : "The console is starting."}
+        {at
+          ? `Opens in your browser. Everyone's password here is ${run.password}.`
+          : "The console is starting."}
       </p>
       <ul className="divide-y rounded-lg border bg-card text-sm">
         {shown.map(({ p, links }) => (

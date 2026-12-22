@@ -131,9 +131,6 @@ enum Cmd {
         /// Build the database anew first.
         #[arg(long)]
         fresh: bool,
-        /// Atom alone, without its console.
-        #[arg(long)]
-        no_console: bool,
         /// Print what Atom and the console print.
         #[arg(long, short)]
         verbose: bool,
@@ -679,7 +676,6 @@ fn print_run(e: app::Event, verbose: bool) {
         }
         Event::Failed(why) => println!("\x1b[31mnot running\x1b[0m: {why}"),
         Event::Console(url) => println!("console at {url}"),
-        Event::NoConsole(why) => println!("no console: {why}"),
         Event::UiStarting => println!("starting the app's UI…"),
         Event::Canvas { .. } => {}
         Event::Ui(url) => println!("\x1b[32mthe app's UI\x1b[0m at {url}"),
@@ -934,10 +930,9 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Run {
             dir,
             fresh,
-            no_console,
             verbose,
         } => {
-            let options = app::Options { fresh, no_console };
+            let options = app::Options { fresh };
             let runner = app::Runner::start(&dir, options, move |e| print_run(e, verbose))?;
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
