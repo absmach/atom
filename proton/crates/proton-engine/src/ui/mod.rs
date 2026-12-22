@@ -7,6 +7,8 @@ pub mod canvas;
 pub mod contract;
 pub mod edit;
 pub mod guide;
+pub mod ideas;
+pub mod looks;
 pub mod notes;
 pub mod plan;
 pub mod settings;

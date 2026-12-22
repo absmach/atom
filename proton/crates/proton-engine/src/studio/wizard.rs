@@ -50,6 +50,15 @@ pub struct Asked {
     pub said: String,
 }
 
+impl Asked {
+    /// What was picked and said, if anything was.
+    pub fn answer(&self) -> Option<String> {
+        let said = Some(self.said.trim()).filter(|s| !s.is_empty());
+        let all: Vec<&str> = self.picked.iter().map(String::as_str).chain(said).collect();
+        (!all.is_empty()).then(|| all.join("; "))
+    }
+}
+
 impl Wizard {
     pub fn load(dir: &Path) -> Self {
         std::fs::read(dir.join(FILE))
@@ -110,14 +119,7 @@ impl Wizard {
         );
         s.push_str("<answers>\n");
         for q in &self.questions {
-            let mut said = q.picked.clone();
-            if !q.said.trim().is_empty() {
-                said.push(q.said.trim().into());
-            }
-            let said = match said.is_empty() {
-                true => "(you decide)".into(),
-                false => said.join("; "),
-            };
+            let said = q.answer().unwrap_or_else(|| "(you decide)".into());
             let _ = writeln!(s, "- {} {said}", q.question);
         }
         s.push_str("</answers>\n");
@@ -192,7 +194,7 @@ pub fn stock() -> Vec<Asked> {
 }
 
 /// The JSON in what an agent said: some wrap it in a fence, or in words.
-fn json_in(reply: &str) -> Result<Value> {
+pub(crate) fn json_in(reply: &str) -> Result<Value> {
     let from = reply.find('{').context("the agent gave no JSON")?;
     let to = reply.rfind('}').context("the agent gave no JSON")?;
     let json = reply.get(from..=to).context("the agent gave no JSON")?;
