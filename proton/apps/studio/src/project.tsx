@@ -70,6 +70,20 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   // Its events are taken in one by one.
   agent: [],
 };
+/**
+ * The database's answers that the access rules shape, which project news
+ * makes old though the tables stay: what a caller may do, and rows seen as
+ * one.
+ */
+export function ruled(key: readonly unknown[]) {
+  if (key[0] !== "database-query") return false;
+  const seen = key[3];
+  return (
+    key[2] === "access" ||
+    (typeof seen === "object" && seen !== null && "as" in seen)
+  );
+}
+
 /** The steps of a run that change what is next; its log does not. */
 const STATE = ["starting", "running", "kept", "failed"];
 
@@ -113,6 +127,8 @@ export function useNews() {
         }
         for (const key of OLD[news.what])
           client.invalidateQueries({ queryKey: [key] });
+        if (news.what === "project")
+          client.invalidateQueries({ predicate: (q) => ruled(q.queryKey) });
         if (news.what === "run" && saysState(news.more))
           client.invalidateQueries({ queryKey: ["next"] });
         // The canvas comes with the app's UI, and goes with it.
