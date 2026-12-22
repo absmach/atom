@@ -7,6 +7,16 @@ import {
   type Tile,
   type ToPage,
 } from "@atom/canvas/react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@atom/ui/alert-dialog";
 import { Button } from "@atom/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -15,6 +25,8 @@ import {
   Maximize,
   MessageSquare,
   MousePointer2,
+  Play,
+  RotateCw,
   X,
   ZoomIn,
   ZoomOut,
@@ -22,7 +34,9 @@ import {
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "../agent-context";
+import { said, useRun, useStart } from "../run";
 import { ask, ServerError, send } from "../server";
+import { choose, chosen, GROUPS } from "./styles";
 import type { Ui } from "./ui";
 
 type Screens = {
@@ -73,17 +87,37 @@ export function Canvas({ ui }: { ui: Ui }) {
     tile: string;
     element: Element;
   } | null>(null);
-  const { data, error, isFetching } = useQuery({
+  const run = useRun();
+  const start = useStart();
+  const { data, error, isFetching, refetch } = useQuery({
     queryKey: ["ui", "canvas", chosen],
     queryFn: ({ signal }) =>
       ask<Screens>(`/ui/canvas?${new URLSearchParams({ role: chosen })}`, {
         signal,
       }),
     enabled: !!chosen && !!ui.settings.dev.trim(),
-    // Until the UI has started.
-    retry: 30,
-    retryDelay: 2000,
+    // The news of the run says when the UI answers; this, should it not.
+    retry: false,
+    refetchInterval: (q) => (q.state.error && run.data?.on ? 3000 : false),
   });
+  // A change typed and not saved is not dropped without asking.
+  const dirty = React.useRef(false);
+  const markDirty = React.useCallback((d: boolean) => {
+    dirty.current = d;
+  }, []);
+  const [leaving, setLeaving] = React.useState<(() => void) | null>(null);
+  const leave = React.useCallback((then: () => void) => {
+    if (dirty.current) setLeaving(() => then);
+    else then();
+  }, []);
+  const chooseRole = (to: string) =>
+    leave(() => {
+      setRole(to);
+      localStorage.setItem(ROLE, to);
+      setSelected(null);
+      // What was tried goes with the element it was tried on.
+      setPicked(null);
+    });
   const pictures = usePictures(ui, chosen);
   const all = useNotes().data;
   const notes = React.useMemo(
@@ -115,8 +149,68 @@ export function Canvas({ ui }: { ui: Ui }) {
       })),
     [data, pictures],
   );
+  // A screen that went takes what was picked on it along.
+  if (picked && data && !tiles.some((t) => t.key === picked.tile)) {
+    dirty.current = false;
+    setPicked(null);
+  }
+
+  // The tools by their keys, as in drawing programs; not while typing.
+  const keys = React.useRef({ mode, selected, picked, listing });
+  keys.current = { mode, selected, picked, listing };
+  React.useEffect(() => {
+    let held: Mode | null = null;
+    const typing = (t: EventTarget | null) =>
+      t instanceof HTMLElement &&
+      !!t.closest("input, textarea, select, [contenteditable], [role=dialog]");
+    const down = (ev: KeyboardEvent) => {
+      if (ev.defaultPrevented || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+      if (typing(ev.target)) return;
+      const now = keys.current;
+      const to: Record<string, () => void> = {
+        h: () => setMode("move"),
+        v: () => setMode("use"),
+        p: () => now.selected && setMode("point"),
+        c: () =>
+          leave(() => {
+            setListing(!now.listing);
+            setPicked(null);
+          }),
+        escape: () => {
+          if (now.picked) leave(() => setPicked(null));
+          else if (now.listing) setListing(false);
+          else if (now.mode !== "move") setMode("move");
+          else setSelected(null);
+        },
+        " ": () => {
+          if (ev.repeat || held || now.mode === "move") return;
+          held = now.mode;
+          setMode("move");
+        },
+      };
+      const act = to[ev.key.toLowerCase()];
+      if (!act) return;
+      ev.preventDefault();
+      act();
+    };
+    const up = (ev: KeyboardEvent) => {
+      if (ev.key !== " " || !held) return;
+      setMode(held);
+      held = null;
+    };
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+    };
+  }, [leave]);
+
   if (!ui.settings.dev.trim())
     return <Say>Build the UI first: the canvas shows it running.</Say>;
+  const failed = said(run.data?.heard.state ?? null, "failed");
+  const missing = said(run.data?.heard.web ?? null, "missing");
+  const denied = !!data?.screens.length && data.screens.every((s) => !s.src);
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5 text-sm">
@@ -125,11 +219,7 @@ export function Canvas({ ui }: { ui: Ui }) {
           <select
             className="rounded-md border bg-background px-2 py-1"
             value={chosen}
-            onChange={(e) => {
-              setRole(e.target.value);
-              localStorage.setItem(ROLE, e.target.value);
-              setSelected(null);
-            }}
+            onChange={(e) => chooseRole(e.target.value)}
           >
             {roles.map((r) => (
               <option key={r}>{r}</option>
@@ -146,7 +236,7 @@ export function Canvas({ ui }: { ui: Ui }) {
             size="sm"
             variant={mode === "move" ? "secondary" : "ghost"}
             aria-pressed={mode === "move"}
-            title="Move the board; click a screen to choose it"
+            title="Move the board; click a screen to choose it (H, or hold Space)"
             onClick={() => setMode("move")}
           >
             <Hand /> Move
@@ -155,7 +245,7 @@ export function Canvas({ ui }: { ui: Ui }) {
             size="sm"
             variant={mode === "use" ? "secondary" : "ghost"}
             aria-pressed={mode === "use"}
-            title="Use the chosen screen as its person would"
+            title="Use the chosen screen as its person would (V)"
             onClick={() => setMode("use")}
           >
             <MousePointer2 /> Use
@@ -164,7 +254,7 @@ export function Canvas({ ui }: { ui: Ui }) {
             size="sm"
             variant={mode === "point" ? "secondary" : "ghost"}
             aria-pressed={mode === "point"}
-            title="Point at an element of the chosen screen"
+            title="Point at an element of the chosen screen (P)"
             disabled={!selected}
             onClick={() => setMode("point")}
           >
@@ -174,10 +264,13 @@ export function Canvas({ ui }: { ui: Ui }) {
             size="sm"
             variant={listing ? "secondary" : "ghost"}
             aria-pressed={listing}
-            onClick={() => {
-              setListing(!listing);
-              setPicked(null);
-            }}
+            title="The notes for the agent (C)"
+            onClick={() =>
+              leave(() => {
+                setListing(!listing);
+                setPicked(null);
+              })
+            }
           >
             <MessageSquare /> Notes
             {notes.some((n) => n.state !== "done")
@@ -188,6 +281,7 @@ export function Canvas({ ui }: { ui: Ui }) {
             size="icon"
             variant="ghost"
             aria-label="Zoom out"
+            disabled={!data}
             onClick={() => board.current?.zoom(0.8)}
           >
             <ZoomOut />
@@ -196,6 +290,7 @@ export function Canvas({ ui }: { ui: Ui }) {
             size="icon"
             variant="ghost"
             aria-label="Zoom in"
+            disabled={!data}
             onClick={() => board.current?.zoom(1.25)}
           >
             <ZoomIn />
@@ -205,24 +300,75 @@ export function Canvas({ ui }: { ui: Ui }) {
             variant="ghost"
             className="w-14 tabular-nums"
             title="The screens at their own size"
+            disabled={!data}
             onClick={() => board.current?.zoomTo(1)}
           >
-            {Math.round(zoom * 100)}%
+            {data ? `${Math.round(zoom * 100)}%` : "–"}
           </Button>
           <Button
             size="icon"
             variant="ghost"
             aria-label="Show every screen"
+            disabled={!data}
             onClick={() => board.current?.fit()}
           >
             <Maximize />
           </Button>
         </div>
       </div>
-      {error ? (
-        <Say alert>{error.message}</Say>
+      {error && run.data && !run.data.on ? (
+        <Say
+          action={
+            <Button
+              size="sm"
+              disabled={start.isPending}
+              onClick={() => start.mutate()}
+            >
+              <Play /> Start the app
+            </Button>
+          }
+        >
+          The app is not running. Its screens show here, live, once it runs.
+        </Say>
+      ) : error && (failed || missing) ? (
+        <Say
+          alert
+          action={
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={start.isPending}
+              onClick={() => start.mutate()}
+            >
+              <RotateCw /> Try again
+            </Button>
+          }
+        >
+          {failed
+            ? `The app does not run: ${failed}`
+            : `The app's UI does not run: ${missing}`}
+        </Say>
+      ) : error && run.data?.on ? (
+        <Say>The app is starting. Its screens show when its UI answers.</Say>
+      ) : error ? (
+        <Say
+          alert
+          action={
+            <Button size="sm" variant="outline" onClick={() => refetch()}>
+              <RotateCw /> Try again
+            </Button>
+          }
+        >
+          {error.message}
+        </Say>
       ) : !data ? (
         <Say>{isFetching ? "Finding what each screen shows…" : ""}</Say>
+      ) : data.screens.length === 0 ? (
+        <Say>
+          {data.person
+            ? `Nobody with the role ${chosen} opens a screen of this UI.`
+            : `Nobody with the role ${chosen} is in the seeds, so nobody shows its screens. Choose another role above, or seed a person with it.`}
+        </Say>
       ) : (
         <div className="relative flex min-h-0 grow">
           {outdated ? (
@@ -232,6 +378,10 @@ export function Canvas({ ui }: { ui: Ui }) {
             >
               The app's screens run the canvas of another Proton. Stop the app
               and run it again from this Studio.
+            </p>
+          ) : denied ? (
+            <p className="absolute inset-x-0 top-0 z-10 bg-muted px-4 py-2 text-sm text-muted-foreground">
+              {chosen} may open none of these screens: each says why.
             </p>
           ) : null}
           <Board
@@ -250,14 +400,18 @@ export function Canvas({ ui }: { ui: Ui }) {
             }}
             onZoom={setZoom}
             onOutdated={() => setOutdated(true)}
-            onPick={(tile, element) => {
-              setPicked({ tile, element });
-              setListing(false);
-            }}
-            onPin={() => {
-              setPicked(null);
-              setListing(true);
-            }}
+            onPick={(tile, element) =>
+              leave(() => {
+                setPicked({ tile, element });
+                setListing(false);
+              })
+            }
+            onPin={() =>
+              leave(() => {
+                setPicked(null);
+                setListing(true);
+              })
+            }
           />
           {listing && !picked ? (
             <Notes
@@ -272,15 +426,45 @@ export function Canvas({ ui }: { ui: Ui }) {
           ) : null}
           {picked ? (
             <Picked
+              // Each element its own: nothing typed for one shows on another.
+              key={`${chosen}|${picked.tile}|${picked.element.at ?? ""}|${picked.element.selector}`}
               {...picked}
               say={(m) => board.current?.say(m)}
               role={chosen}
               title={tiles.find((t) => t.key === picked.tile)?.title ?? ""}
-              onClose={() => setPicked(null)}
+              onDirty={markDirty}
+              onClose={() => leave(() => setPicked(null))}
             />
           ) : null}
         </div>
       )}
+      <AlertDialog
+        open={!!leaving}
+        onOpenChange={(open) => !open && setLeaving(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Drop the change?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The change to this element is not saved. Dropping it puts the
+              element back as its source says.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => {
+                dirty.current = false;
+                leaving?.();
+                setLeaving(null);
+              }}
+            >
+              Drop it
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }
@@ -288,17 +472,23 @@ export function Canvas({ ui }: { ui: Ui }) {
 function Say({
   children,
   alert,
+  action,
 }: {
   children: React.ReactNode;
   alert?: boolean;
+  /** What to do about it. */
+  action?: React.ReactNode;
 }) {
   return (
-    <p
-      role={alert ? "alert" : undefined}
-      className={`p-6 text-sm ${alert ? "text-destructive" : "text-muted-foreground"}`}
-    >
-      {children}
-    </p>
+    <div className="grid justify-items-start gap-3 p-6 text-sm">
+      <p
+        role={alert ? "alert" : undefined}
+        className={alert ? "text-destructive" : "text-muted-foreground"}
+      >
+        {children}
+      </p>
+      {action}
+    </div>
   );
 }
 
@@ -341,6 +531,7 @@ function Picked({
   title,
   element: e,
   say,
+  onDirty,
   onClose,
 }: {
   tile: string;
@@ -348,6 +539,8 @@ function Picked({
   title: string;
   element: Element;
   say: (m: ToPage) => void;
+  /** Whether a change is typed and not saved. */
+  onDirty: (dirty: boolean) => void;
   onClose: () => void;
 }) {
   const [text, setText] = React.useState("");
@@ -431,7 +624,9 @@ function Picked({
           <code className="break-all font-mono text-xs">{e.selector}</code>.
         </p>
       )}
-      {e.at && e.exact ? <Change element={e} say={say} /> : null}
+      {e.at && e.exact ? (
+        <Change element={e} say={say} onDirty={onDirty} />
+      ) : null}
       <form
         className="grid gap-2"
         onSubmit={(ev) => {
@@ -566,16 +761,48 @@ function Notes({
 function Change({
   element: e,
   say,
+  onDirty,
 }: {
   element: Element;
   say: (m: ToPage) => void;
+  onDirty: (dirty: boolean) => void;
 }) {
   // What the source says now: the element's, until a change is saved.
   const [base, setBase] = React.useState({ text: e.text, classes: e.classes });
   const [text, setText] = React.useState(e.text);
   const [classes, setClasses] = React.useState(e.classes);
   const [undoable, setUndoable] = React.useState(0);
+  // What of it the source lets be changed, and why not, before anything is
+  // typed: the editor is asked as it will be on Save.
+  const can = useQuery({
+    queryKey: ["ui", "editable", e.at, base.text],
+    queryFn: async ({ signal }) => {
+      const at = e.at ?? "";
+      const [{ change }, { text: source }] = await Promise.all([
+        import("@atom/canvas/source"),
+        ask<{ text: string }>(`/ui/source?${new URLSearchParams({ at })}`, {
+          signal,
+        }),
+      ]);
+      const why = (c: Parameters<typeof change>[2]) => {
+        const out = change(source, at, c);
+        return "refused" in out ? out.refused : null;
+      };
+      return {
+        text: why({ text: "x", was: base.text }),
+        classes: why({ classes: "x" }),
+      };
+    },
+    enabled: !!e.at,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  const look = (to: string) => {
+    setClasses(to);
+    say({ type: "try", ...where, classes: to });
+  };
   const changed = (e.leaf && text !== base.text) || classes !== base.classes;
+  React.useEffect(() => onDirty(changed), [changed, onDirty]);
+  React.useEffect(() => () => onDirty(false), [onDirty]);
   const where = { key: "change", at: e.at, selector: e.selector };
   // Put back what was tried when the panel goes.
   React.useEffect(() => () => say({ type: "untry" }), [say]);
@@ -645,26 +872,39 @@ function Change({
         <label className="grid gap-1">
           <span className="text-muted-foreground">Text</span>
           <input
-            className="rounded-md border bg-background px-2 py-1"
+            className="rounded-md border bg-background px-2 py-1 disabled:opacity-60"
             value={text}
+            disabled={!!can.data?.text}
             onChange={(ev) => {
               setText(ev.target.value);
               say({ type: "try", ...where, text: ev.target.value });
             }}
           />
+          {can.data?.text ? (
+            <span className="text-xs text-muted-foreground">
+              Not here: {can.data.text}. A note can ask the agent.
+            </span>
+          ) : null}
         </label>
       ) : null}
-      <label className="grid gap-1">
-        <span className="text-muted-foreground">Classes</span>
-        <input
-          className="rounded-md border bg-background px-2 py-1 font-mono text-xs"
-          value={classes}
-          onChange={(ev) => {
-            setClasses(ev.target.value);
-            say({ type: "try", ...where, classes: ev.target.value });
-          }}
-        />
-      </label>
+      {can.data?.classes ? (
+        <p className="text-xs text-muted-foreground">
+          Its look is not changed here: {can.data.classes}. A note can ask the
+          agent.
+        </p>
+      ) : (
+        <>
+          <Looks classes={classes} onChange={look} />
+          <label className="grid gap-1">
+            <span className="text-muted-foreground">Classes</span>
+            <input
+              className="rounded-md border bg-background px-2 py-1 font-mono text-xs"
+              value={classes}
+              onChange={(ev) => look(ev.target.value)}
+            />
+          </label>
+        </>
+      )}
       {write.error ? (
         <p className="text-destructive">{write.error.message}</p>
       ) : null}
@@ -702,5 +942,70 @@ function Change({
         ) : null}
       </div>
     </form>
+  );
+}
+
+/** The look by its parts, each a choice of the theme's classes. */
+function Looks({
+  classes,
+  onChange,
+}: {
+  classes: string;
+  onChange: (classes: string) => void;
+}) {
+  return (
+    <div className="grid gap-1.5">
+      {GROUPS.map((g) => {
+        const now = chosen(classes, g);
+        return (
+          <div key={g.key} className="flex items-center gap-2">
+            <span className="w-16 shrink-0 text-xs text-muted-foreground">
+              {g.label}
+            </span>
+            {/* biome-ignore lint/a11y/useSemanticElements: buttons that toggle, as a group */}
+            <div
+              role="group"
+              aria-label={g.label}
+              className="flex flex-wrap gap-1"
+            >
+              {g.choices.map((c) => {
+                const on = now === c.value;
+                return (
+                  <button
+                    key={c.value}
+                    type="button"
+                    title={c.value}
+                    aria-pressed={on}
+                    onClick={() =>
+                      onChange(choose(classes, g, on ? null : c.value))
+                    }
+                    className={`grid h-6 min-w-6 place-items-center rounded border px-1 text-[11px] ${
+                      on
+                        ? "border-primary ring-2 ring-primary/30"
+                        : "hover:bg-muted"
+                    }`}
+                  >
+                    {g.swatch ? (
+                      <span
+                        aria-hidden
+                        className="size-3.5 rounded-sm border"
+                        style={{
+                          background: `var(--${c.value.replace(/^(bg|text)-/, "")})`,
+                        }}
+                      />
+                    ) : (
+                      c.label
+                    )}
+                    {g.swatch ? (
+                      <span className="sr-only">{c.label}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }

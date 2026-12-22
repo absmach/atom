@@ -78,6 +78,15 @@ function saysState(more: unknown) {
   return STATE.includes(name);
 }
 
+/** The steps of a run that change whether its screens can show. */
+const UI = ["ui_starting", "ui", "canvas", "no_ui", "failed"];
+
+function saysUi(more: unknown) {
+  if (more === null) return true;
+  const name = typeof more === "string" ? more : Object.keys(more as object)[0];
+  return UI.includes(name);
+}
+
 /** Keep the page in step with the project, wherever it is changed. */
 export function useNews() {
   const client = useQueryClient();
@@ -104,6 +113,9 @@ export function useNews() {
           client.invalidateQueries({ queryKey: [key] });
         if (news.what === "run" && saysState(news.more))
           client.invalidateQueries({ queryKey: ["next"] });
+        // The canvas comes with the app's UI, and goes with it.
+        if (news.what === "run" && saysUi(news.more))
+          client.invalidateQueries({ queryKey: ["ui", "canvas"] });
       },
       setConnected,
       stop.signal,

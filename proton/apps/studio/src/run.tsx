@@ -17,7 +17,7 @@ type Person = {
 /** `"starting"`, or one of these with an address or a reason. */
 type Said = string | { [state: string]: string } | null;
 
-type Run = {
+export type Run = {
   on: boolean;
   /** Some version of the app answers. */
   up: boolean;
@@ -41,18 +41,27 @@ type Run = {
   };
 };
 
-const said = (what: Said, state: string) =>
+export const said = (what: Said, state: string) =>
   what && typeof what === "object" ? what[state] : undefined;
 
-export function RunTab({ project }: { project: Project }) {
-  const { data, error } = useQuery({
+/** Whether the app runs, and what it said. */
+export function useRun() {
+  return useQuery({
     queryKey: ["run"],
     queryFn: ({ signal }) => ask<Run>("/run", { signal }),
   });
-  const start = useWork(
+}
+
+export function useStart() {
+  return useWork(
     () => ask("/run", { body: {} }),
     () => "The app is starting",
   );
+}
+
+export function RunTab({ project }: { project: Project }) {
+  const { data, error } = useRun();
+  const start = useStart();
   const stop = useWork(
     () => ask("/run", { method: "DELETE" }),
     () => "The app has stopped",
