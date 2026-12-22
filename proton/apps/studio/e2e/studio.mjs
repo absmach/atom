@@ -365,6 +365,23 @@ try {
   await page.screenshot({
     path: join(process.env.E2E_SHOTS ?? scratch, "studio-look.png"),
   });
+  // The offers are the engine's and the pictures are the page's.
+  const bare = [];
+  for (const [name, offered] of [
+    ["Layout", 9],
+    ["Feel", 3],
+    ["Type", 40],
+    ["Mostly used on", 2],
+  ]) {
+    const cards = page.getByRole("group", { name, exact: true });
+    const more = cards.getByRole("button", { name: / more$/ });
+    if (await more.count()) await more.click();
+    const drawn = await cards
+      .locator("button:has(> [aria-hidden=true]:first-child)")
+      .count();
+    if (drawn !== offered) bare.push(`${name}: ${drawn} of ${offered}`);
+  }
+  check("every choice of look is drawn", !bare.length, bare.join(", "));
   check("no page errors", errors.length === 0, errors.join("; "));
 } catch (e) {
   // Where it stopped, for whoever reads why.

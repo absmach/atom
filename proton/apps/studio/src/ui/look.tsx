@@ -12,6 +12,7 @@ import { useWork } from "../work";
 import { Cards, Palettes } from "./looks";
 import { Making } from "./making";
 import { SeeTenant } from "./see-tenant";
+import { inks, sketch } from "./sketches";
 import { problems, type Settings, type Ui } from "./ui";
 
 /** A few choices about how the app looks, and then an agent makes it. */
@@ -55,7 +56,7 @@ export function Look({ ui }: { ui: Ui }) {
   // The rest is mended when the UI is made.
   const stuck = problems(ui).filter((f) => !f.fix && !ui.blind.length);
   return (
-    <div className="mx-auto grid max-w-3xl gap-8 p-6 pb-0">
+    <div className="mx-auto grid max-w-3xl gap-8 p-6 pb-0" style={inks(s)}>
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">
           How should it look?
@@ -108,6 +109,7 @@ export function Look({ ui }: { ui: Ui }) {
           of={offers.layouts}
           few={6}
           value={s.layout}
+          picture={sketch.layout}
           onPick={(layout) => save({ layout })}
         />
       </Part>
@@ -116,6 +118,7 @@ export function Look({ ui }: { ui: Ui }) {
           label="Feel"
           of={offers.styles}
           value={s.style}
+          picture={sketch.feel}
           onPick={(style) => save({ style })}
         />
       </Part>
@@ -125,9 +128,9 @@ export function Look({ ui }: { ui: Ui }) {
           of={offers.fonts.map((f) => [f.label, fontsOf(f)])}
           few={6}
           value={s.font}
-          sample={(label) => ({
-            fontFamily: offers.fonts.find((f) => f.label === label)?.stack,
-          })}
+          picture={(label) =>
+            sketch.type(offers.fonts.find((f) => f.label === label))
+          }
           onPick={(font) => save({ font })}
         />
       </Part>
@@ -136,6 +139,7 @@ export function Look({ ui }: { ui: Ui }) {
           label="Mostly used on"
           of={offers.devices.map((d) => [d, "It has to work on both"])}
           value={s.device || offers.devices[0]}
+          picture={sketch.device}
           onPick={(device) => device && save({ device })}
         />
       </Part>

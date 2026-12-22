@@ -26,4 +26,8 @@ function version(): Plugin {
 // build with `--watch` and reload.
 export default defineConfig({
   plugins: [react(), tailwindcss(), version()],
+  build: {
+    // A font is fetched when it is shown, not carried in the styles.
+    assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
+  },
 });

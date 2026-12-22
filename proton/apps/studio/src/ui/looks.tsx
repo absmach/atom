@@ -1,5 +1,6 @@
 import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
+import { CircleCheck } from "lucide-react";
 import * as React from "react";
 import type { Palette } from "./ui";
 
@@ -25,7 +26,7 @@ function useFew<T>(all: T[], few: number, chosen: (of: T) => boolean) {
 }
 
 const CARD =
-  "rounded-lg border bg-card text-left text-sm hover:border-link aria-pressed:border-link aria-pressed:ring-1 aria-pressed:ring-link";
+  "rounded-lg border bg-card text-left text-sm hover:border-foreground/30 aria-pressed:border-link aria-pressed:ring-1 aria-pressed:ring-link";
 
 /** Palettes as a small page in each: those made for this app come first. */
 export function Palettes({
@@ -90,21 +91,21 @@ export function Palettes({
   );
 }
 
-/** Choices with a line about each. */
+/** Choices with a line about each, and a picture. */
 export function Cards({
   label,
   of,
   few = of.length,
   value,
-  sample,
+  picture,
   onPick,
 }: {
   label: string;
   of: [string, string][];
   few?: number;
   value: string;
-  /** How each is written, where that is the choice. */
-  sample?: (of: string) => React.CSSProperties;
+  /** Each drawn, where it can be. */
+  picture?: (of: string) => React.ReactNode;
   onPick: (value: string) => void;
 }) {
   const { shown, more } = useFew(of, few, ([v]) => v === value);
@@ -116,16 +117,33 @@ export function Cards({
             key={v}
             type="button"
             aria-pressed={v === value}
-            className={cn(CARD, "grid content-start gap-0.5 p-3")}
+            className={cn(
+              CARD,
+              "grid content-start gap-0.5",
+              picture ? "p-2" : "p-3",
+            )}
             onClick={() => onPick(v === value ? "" : v)}
           >
+            {picture?.(v)}
             <span
-              className="font-medium first-letter:uppercase"
-              style={sample?.(v)}
+              className={cn(
+                "flex items-center justify-between font-medium",
+                picture && "mt-1.5 px-1",
+              )}
             >
-              {v}
+              <span className="first-letter:uppercase">{v}</span>
+              {v === value ? (
+                <CircleCheck aria-hidden className="size-4 text-link" />
+              ) : null}
             </span>
-            <span className="text-muted-foreground">{about}</span>
+            <span
+              className={cn(
+                "text-muted-foreground",
+                picture && "px-1 pb-1 text-xs",
+              )}
+            >
+              {about}
+            </span>
           </button>
         ))}
       </div>

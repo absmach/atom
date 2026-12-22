@@ -1,0 +1,253 @@
+/* Made by get.mjs. */
+@font-face {
+  font-family: "heading Inter";
+  src: url("./heading-inter.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Space Grotesk";
+  src: url("./heading-space-grotesk.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Playfair Display";
+  src: url("./heading-playfair-display.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Nunito";
+  src: url("./heading-nunito.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading JetBrains Mono";
+  src: url("./heading-jetbrains-mono.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Manrope";
+  src: url("./heading-manrope.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Plus Jakarta Sans";
+  src: url("./heading-plus-jakarta-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Work Sans";
+  src: url("./heading-work-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Sora";
+  src: url("./heading-sora.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading DM Sans";
+  src: url("./heading-dm-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Outfit";
+  src: url("./heading-outfit.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Urbanist";
+  src: url("./heading-urbanist.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading IBM Plex Sans";
+  src: url("./heading-ibm-plex-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Source Sans 3";
+  src: url("./heading-source-sans-3.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Archivo Black";
+  src: url("./heading-archivo-black.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Bebas Neue";
+  src: url("./heading-bebas-neue.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading DM Serif Display";
+  src: url("./heading-dm-serif-display.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Libre Baskerville";
+  src: url("./heading-libre-baskerville.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Lora";
+  src: url("./heading-lora.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading EB Garamond";
+  src: url("./heading-eb-garamond.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Merriweather";
+  src: url("./heading-merriweather.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Cormorant Garamond";
+  src: url("./heading-cormorant-garamond.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Bodoni Moda";
+  src: url("./heading-bodoni-moda.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Fraunces";
+  src: url("./heading-fraunces.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Newsreader";
+  src: url("./heading-newsreader.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Crimson Pro";
+  src: url("./heading-crimson-pro.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Cinzel";
+  src: url("./heading-cinzel.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Fredoka";
+  src: url("./heading-fredoka.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Quicksand";
+  src: url("./heading-quicksand.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Baloo 2";
+  src: url("./heading-baloo-2.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Comfortaa";
+  src: url("./heading-comfortaa.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading M PLUS Rounded 1c";
+  src: url("./heading-m-plus-rounded-1c.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Caveat";
+  src: url("./heading-caveat.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Righteous";
+  src: url("./heading-righteous.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Familjen Grotesk";
+  src: url("./heading-familjen-grotesk.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading IBM Plex Mono";
+  src: url("./heading-ibm-plex-mono.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Space Mono";
+  src: url("./heading-space-mono.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Fira Code";
+  src: url("./heading-fira-code.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading Roboto Mono";
+  src: url("./heading-roboto-mono.woff2") format("woff2");
+}
+@font-face {
+  font-family: "heading DM Mono";
+  src: url("./heading-dm-mono.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Inter";
+  src: url("./body-inter.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Source Sans 3";
+  src: url("./body-source-sans-3.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Nunito";
+  src: url("./body-nunito.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body IBM Plex Sans";
+  src: url("./body-ibm-plex-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Manrope";
+  src: url("./body-manrope.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Plus Jakarta Sans";
+  src: url("./body-plus-jakarta-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Work Sans";
+  src: url("./body-work-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body DM Sans";
+  src: url("./body-dm-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Outfit";
+  src: url("./body-outfit.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Urbanist";
+  src: url("./body-urbanist.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Archivo";
+  src: url("./body-archivo.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Lora";
+  src: url("./body-lora.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body EB Garamond";
+  src: url("./body-eb-garamond.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Open Sans";
+  src: url("./body-open-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Montserrat";
+  src: url("./body-montserrat.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Jost";
+  src: url("./body-jost.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Newsreader";
+  src: url("./body-newsreader.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Raleway";
+  src: url("./body-raleway.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Quicksand";
+  src: url("./body-quicksand.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Poppins";
+  src: url("./body-poppins.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Space Grotesk";
+  src: url("./body-space-grotesk.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Fira Sans";
+  src: url("./body-fira-sans.woff2") format("woff2");
+}
+@font-face {
+  font-family: "body Roboto";
+  src: url("./body-roboto.woff2") format("woff2");
+}
