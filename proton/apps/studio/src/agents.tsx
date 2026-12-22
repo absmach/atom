@@ -1,6 +1,6 @@
 import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
-import { Pane } from "@atom/ui/pane";
+import { MovePane, Pane } from "@atom/ui/pane";
 import {
   Select,
   SelectContent,
@@ -128,11 +128,15 @@ function Terminals() {
           >
             <Plus />
           </Button>
+          <MovePane className="ml-auto" />
         </div>
       ) : null}
       {choosing ? (
         <div className="grid gap-3 p-4">
-          <h2 className="font-semibold">Start an agent</h2>
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Start an agent</h2>
+            {open.length === 0 ? <MovePane /> : null}
+          </div>
           <p className="text-sm text-muted-foreground">
             It works in the project's folder, with Proton's tools for this run
             only. Its own settings stay as they are.

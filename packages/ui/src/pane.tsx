@@ -1,10 +1,14 @@
 "use client";
 
+import { PanelLeft, PanelRight } from "lucide-react";
 import * as React from "react";
+import { Button } from "./button";
 import { cn } from "./cn";
 
 /** How someone left a pane. */
-export type PaneView = { width?: number };
+export type PaneView = { width?: number; side?: Side };
+
+type Side = "left" | "right";
 
 /** Where panes are kept as they were left. */
 export type PaneKeeper = {
@@ -32,11 +36,35 @@ export const PaneKeeperContext = React.createContext(BROWSER);
 const REST = 480;
 const STEP = 20;
 
+const Moving = React.createContext<{
+  side: Side;
+  move: (to: Side) => void;
+} | null>(null);
+
+/** Puts the pane it is in at the other side of what is beside it. */
+export function MovePane({ className }: { className?: string }) {
+  const pane = React.useContext(Moving);
+  if (!pane) return null;
+  const to = pane.side === "left" ? "right" : "left";
+  return (
+    <Button
+      size="icon-sm"
+      variant="ghost"
+      className={className}
+      aria-label={`Move to the ${to}`}
+      title={`Move to the ${to}`}
+      onClick={() => pane.move(to)}
+    >
+      {to === "left" ? <PanelLeft /> : <PanelRight />}
+    </Button>
+  );
+}
+
 /** A pane beside the rest of a page, as wide as it was last dragged. */
 export function Pane({
   name,
   label,
-  side,
+  side: starts,
   width: first,
   least,
   most = Number.POSITIVE_INFINITY,
@@ -46,7 +74,8 @@ export function Pane({
   /** What it is kept under. */
   name: string;
   label: string;
-  side: "left" | "right";
+  /** Where it is until it is moved. */
+  side: Side;
   width: number;
   least: number;
   most?: number;
@@ -57,16 +86,17 @@ export function Pane({
   const pane = React.useRef<HTMLElement>(null);
   const [view, setView] = React.useState(() => keeper.load(name));
   const width = view.width ?? first;
+  const side = view.side ?? starts;
   const left = side === "left";
 
-  function resize(to: number) {
-    const room = Math.min(most, Math.max(least, innerWidth - REST));
-    const next = {
-      ...view,
-      width: Math.round(Math.min(Math.max(to, least), room)),
-    };
+  function change(to: PaneView) {
+    const next = { ...view, ...to };
     setView(next);
     keeper.keep(name, next);
+  }
+  function resize(to: number) {
+    const room = Math.min(most, Math.max(least, innerWidth - REST));
+    change({ width: Math.round(Math.min(Math.max(to, least), room)) });
   }
   return (
     <aside
@@ -76,7 +106,8 @@ export function Pane({
       style={{ width: `min(${width}px, max(${least}px, 100vw - ${REST}px))` }}
       className={cn(
         "relative flex min-w-0 shrink-0 flex-col bg-card",
-        left ? "border-r" : "border-l",
+        // By order alone: what is in it, such as a terminal, stays as it is.
+        left ? "-order-1 border-r" : "order-1 border-l",
         className,
       )}
     >
@@ -104,7 +135,9 @@ export function Pane({
         }}
       />
       <div className="flex min-h-0 min-w-0 grow flex-col overflow-hidden">
-        {children}
+        <Moving value={{ side, move: (to) => change({ side: to }) }}>
+          {children}
+        </Moving>
       </div>
     </aside>
   );
