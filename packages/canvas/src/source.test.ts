@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { change } from "./source.js";
+import type { Shape } from "./source";
+import { change, copy, shape } from "./source.js";
 
 const file = `export function A() {
   return (
@@ -183,4 +184,155 @@ test("a file that does not parse is refused, and so is a mark between elements",
   );
   const spread = `const a = <p {...props} className="a">x</p>;`;
   expect(at(spread, 1, 10, { classes: "b" })).toMatch(/elsewhere/);
+});
+
+const page = `import { Card } from "./card";
+
+export function B({ items }) {
+  return (
+    <main>
+      <h1>Shop</h1>
+      <Card title="x">
+        <p>One</p>
+      </Card>
+      {items.map((i) => <li key={i}>{i}</li>)}
+      <span>a</span> <b>b</b>
+    </main>
+  );
+}
+`;
+
+const out = (r: { text: string } | { refused: string }) => {
+  if ("refused" in r) throw new Error(r.refused);
+  return r.text;
+};
+
+test("a copy goes right after the element, indented as it is", () => {
+  expect(out(shape(page, "a.tsx:7:6", { kind: "duplicate" }))).toContain(
+    `      <Card title="x">
+        <p>One</p>
+      </Card>
+      <Card title="x">
+        <p>One</p>
+      </Card>
+`,
+  );
+  // One that shares its line gets its copy on the same line.
+  expect(out(shape(page, "a.tsx:11:21", { kind: "duplicate" }))).toContain(
+    "<span>a</span> <b>b</b> <b>b</b>",
+  );
+});
+
+test("removing takes the element's lines, or only it where it shares one", () => {
+  const gone = out(shape(page, "a.tsx:7:6", { kind: "remove" }));
+  expect(gone).not.toContain("Card title");
+  expect(gone).toContain("      <h1>Shop</h1>\n      {items.map");
+  expect(out(shape(page, "a.tsx:11:6", { kind: "remove" }))).toContain(
+    "      <b>b</b>",
+  );
+});
+
+test("grouping puts it in a box of its own, one level in", () => {
+  expect(out(shape(page, "a.tsx:7:6", { kind: "group" }))).toContain(
+    `      <div>
+        <Card title="x">
+          <p>One</p>
+        </Card>
+      </div>
+`,
+  );
+  // What code returns can be grouped too: it stays one element.
+  expect(out(shape(page, "a.tsx:5:4", { kind: "group" }))).toContain(
+    "    <div>\n      <main>",
+  );
+  expect(out(shape(page, "a.tsx:11:21", { kind: "group" }))).toContain(
+    "<div><b>b</b></div>",
+  );
+});
+
+test("a new piece goes after the element or inside it, last", () => {
+  expect(
+    out(
+      shape(page, "a.tsx:6:6", {
+        kind: "insert",
+        where: "after",
+        piece: "button",
+      }),
+    ),
+  ).toContain(`      <h1>Shop</h1>\n      <button type="button"`);
+  expect(
+    out(
+      shape(page, "a.tsx:7:6", {
+        kind: "insert",
+        where: "inside",
+        piece: "text",
+      }),
+    ),
+  ).toContain(
+    `        <p>One</p>
+        <p>New text</p>
+      </Card>`,
+  );
+  expect(
+    out(
+      shape(page, "a.tsx:8:8", {
+        kind: "insert",
+        where: "inside",
+        piece: "text",
+      }),
+    ),
+  ).toContain("<p>One<p>New text</p></p>");
+});
+
+test("what would break the code is refused, and says why", () => {
+  const refused = (at: string, op: Shape) => {
+    const r = shape(page, at, op);
+    return "refused" in r ? r.refused : null;
+  };
+  // The root and an element made in a callback are code's values.
+  expect(refused("a.tsx:5:4", { kind: "duplicate" })).toMatch(/value of/);
+  expect(refused("a.tsx:5:4", { kind: "remove" })).toMatch(/value of/);
+  expect(refused("a.tsx:10:24", { kind: "remove" })).toMatch(/value of/);
+  expect(
+    refused("a.tsx:6:6", {
+      kind: "insert",
+      where: "inside",
+      piece: "nope" as "text",
+    }),
+  ).toMatch(/no piece/);
+  expect(
+    refused("a.tsx:10:24", { kind: "insert", where: "after", piece: "text" }),
+  ).toMatch(/value of/);
+  expect(refused("a.tsx:3:0", { kind: "group" })).toMatch(/changed since/);
+});
+
+test("a copied element is pasted only where its parts are", () => {
+  const card = out(copy(page, "a.tsx:7:6"));
+  expect(card).toBe(`<Card title="x">\n  <p>One</p>\n</Card>`);
+  // Here, where Card is imported, indented to its place.
+  expect(
+    out(
+      shape(page, "a.tsx:6:6", { kind: "insert", where: "after", jsx: card }),
+    ),
+  ).toContain(
+    `      <h1>Shop</h1>
+      <Card title="x">
+        <p>One</p>
+      </Card>`,
+  );
+  const other = `export const C = () => (\n  <div>\n    <p>x</p>\n  </div>\n);\n`;
+  const paste = (jsx: string) => {
+    const r = shape(other, "c.tsx:3:4", {
+      kind: "insert",
+      where: "after",
+      jsx,
+    });
+    return "refused" in r ? r.refused : r.text;
+  };
+  expect(paste(card)).toMatch(/uses Card, which this file does not have/);
+  expect(paste(out(copy(page, "a.tsx:10:24")))).toMatch(/reads values/);
+  expect(paste("<p>a</p><p>b</p>")).toMatch(/not one element/);
+  expect(paste(`<p className={"x"}>Plain</p>`)).toContain(
+    `    <p>x</p>\n    <p className={"x"}>Plain</p>`,
+  );
 });

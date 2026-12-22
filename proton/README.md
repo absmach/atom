@@ -404,7 +404,15 @@ its person would.
 around it. From there, leave a note for the agent, or change the element's text
 and classes in place: they show at once, and **Save** writes them into the
 source, with **Undo** after. Text and classes that code works out are refused,
-with why. Notes are kept in `.proton/canvas/notes.json`; **Send to the agent**
+with why. **Structure** changes what the element is made of, written at once
+and undone the same way: **Duplicate** (Ctrl+D) puts a copy right after it,
+**Group** (Ctrl+G) puts it in a box of its own, **Insert** adds text, a
+heading, a button or a box after it or inside it, **Copy** and **Paste**
+(Ctrl+C, Ctrl+V) put it after another element, and **Remove** (Delete) takes
+it away. A paste is refused where the file lacks its components or it reads
+values of its component's code, and an element that code makes, such as one
+of a list, is grouped but not copied or removed beside itself. Notes are kept
+in `.proton/canvas/notes.json`; **Send to the agent**
 asks for all of them in one turn, and the turn marks them done.
 
 The canvas finds elements by marks React's development build gives each one,

@@ -35,8 +35,9 @@ import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "../agent-context";
 import { said, useRun, useStart } from "../run";
-import { ask, ServerError, send } from "../server";
+import { ask, send } from "../server";
 import { keepView, loadView, view } from "../view";
+import { Structure, writeAt } from "./structure";
 import { choose, chosen, GROUPS } from "./styles";
 import type { Ui } from "./ui";
 
@@ -644,7 +645,7 @@ function Picked({
         </p>
       )}
       {e.at && e.exact ? (
-        <Change element={e} say={say} onDirty={onDirty} />
+        <Change element={e} say={say} onDirty={onDirty} onGone={onClose} />
       ) : null}
       <form
         className="grid gap-2"
@@ -781,10 +782,13 @@ function Change({
   element: e,
   say,
   onDirty,
+  onGone,
 }: {
   element: Element;
   say: (m: ToPage) => void;
   onDirty: (dirty: boolean) => void;
+  /** The element is no longer where it was picked. */
+  onGone: () => void;
 }) {
   // What the source says now: the element's, until a change is saved.
   const [base, setBase] = React.useState({ text: e.text, classes: e.classes });
@@ -838,22 +842,7 @@ function Change({
         ...(e.leaf && text !== base.text ? { text, was: base.text } : {}),
         ...(classes !== base.classes ? { classes } : {}),
       };
-      // Once more when the file changed between reading and writing it.
-      for (let tries = 2; ; tries--) {
-        const { text: before } = await ask<{ text: string }>(
-          `/ui/source?at=${encodeURIComponent(at)}`,
-        );
-        const out = change(before, at, asked);
-        if ("refused" in out) throw new Error(`Not written: ${out.refused}`);
-        try {
-          return await ask<{ file: string; undoable: number }>("/ui/edit", {
-            body: { at, before, after: out.text },
-          });
-        } catch (err) {
-          if (tries <= 1 || !(err instanceof ServerError && err.status === 409))
-            throw err;
-        }
-      }
+      return writeAt(at, (before) => change(before, at, asked));
     },
     onSuccess: (r) => {
       say({ type: "forget" });
@@ -924,6 +913,14 @@ function Change({
           </label>
         </>
       )}
+      {e.at ? (
+        <Structure
+          at={e.at}
+          disabled={changed}
+          onWritten={setUndoable}
+          onGone={onGone}
+        />
+      ) : null}
       {write.error ? (
         <p className="text-destructive">{write.error.message}</p>
       ) : null}
