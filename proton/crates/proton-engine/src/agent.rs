@@ -44,28 +44,17 @@ impl Checks {
     /// Access that is wider than before, and examples and properties that
     /// are gone or changed: the checks themselves are not an agent's to
     /// loosen.
-    fn held(&self, now: &Project, schema: &Schema) -> Vec<String> {
+    fn held(&self, now: &Project) -> Vec<String> {
         let Some(before) = &self.before else {
             return Vec::new();
         };
         let mut held = Vec::new();
-        if let Some(old) = &before.schema {
-            let z3 = Z3::default();
-            for f in Verifier::new(schema, &z3).diff(old) {
-                if f.property != "gained" {
-                    continue;
-                }
-                match f.status {
-                    Status::Refuted => {
-                        held.push(format!("access to {} widened: {}", f.model, f.message));
-                    }
-                    Status::Unknown => held.push(format!(
-                        "whether access to {} widened is not known: {}",
-                        f.model, f.title
-                    )),
-                    _ => {}
-                }
+        match (&before.schema, &now.schema) {
+            (Some(_), None) => {
+                held.push("whether access widened is not known: the rules no longer compile".into())
             }
+            (Some(old), Some(schema)) => held.extend(widened(schema, old)),
+            (None, _) => {}
         }
         if let Some(old) = &before.suite {
             let now = now.suite.as_ref();
@@ -92,6 +81,23 @@ impl Checks {
         }
         held
     }
+}
+
+/// What `schema` lets someone do that `old` did not.
+fn widened(schema: &Schema, old: &Schema) -> Vec<String> {
+    let z3 = Z3::default();
+    let gained = Verifier::new(schema, &z3).diff(old);
+    let gained = gained.into_iter().filter(|f| f.property == "gained");
+    gained
+        .filter_map(|f| match f.status {
+            Status::Refuted => Some(format!("access to {} widened: {}", f.model, f.message)),
+            Status::Unknown => Some(format!(
+                "whether access to {} widened is not known: {}",
+                f.model, f.title
+            )),
+            _ => None,
+        })
+        .collect()
 }
 
 fn same(a: &impl serde::Serialize, b: &impl serde::Serialize) -> bool {
@@ -123,6 +129,7 @@ impl turn::Checks for Checks {
                 help.unwrap_or_default()
             )
         }));
+        out.held = self.held(&now);
         let Some(schema) = &now.schema else {
             return out;
         };
@@ -134,6 +141,10 @@ impl turn::Checks for Checks {
         }
         if let Some(suite) = now.suite.clone() {
             let run = checks::cases(&self.dir, schema, suite);
+            if let Some(e) = &run.sql_error {
+                out.problems
+                    .push(format!("the access tests cannot run in SQL: {e}"));
+            }
             for (i, r) in run.results.iter().enumerate().filter(|(i, _)| !run.ok(*i)) {
                 let c = &r.case;
                 out.problems.push(format!(
@@ -164,15 +175,20 @@ impl turn::Checks for Checks {
             }
         }
         for d in [Dialect::Sqlite, Dialect::Postgres] {
-            // Where PostgreSQL does not run its files cannot be tried.
-            let Ok(Some(report)) = crate::drift::check(&self.dir, schema, d) else {
-                continue;
+            let report = match crate::drift::check(&self.dir, schema, d) {
+                Ok(Some(report)) => report,
+                Ok(None) => continue,
+                // Where PostgreSQL does not run its files cannot be tried.
+                Err(e) if e.downcast_ref::<crate::drift::Unavailable>().is_some() => continue,
+                Err(e) => {
+                    out.problems.push(format!("migrations: {e:#}"));
+                    continue;
+                }
             };
             let wrong = report.findings.iter().filter(|f| f.error);
             out.problems
                 .extend(wrong.map(|f| format!("migrations: {} {}", f.code, f.message)));
         }
-        out.held = self.held(&now, schema);
         out
     }
 }
@@ -304,5 +320,71 @@ mod tests {
                 .any(|h| h.contains("read .note") && h.contains("a new field")),
             "{field:?}"
         );
+
+        // Without rules of its own it shows as the record does.
+        let inherited = widened(|write: &dyn Fn(&str, &str)| {
+            write(
+                "schema/app.cedarschema",
+                "entity Shop {};\nentity Item in [Shop] { shop: Shop, listed: Bool, note: String };\n\
+                 action \"publish\" appliesTo { principal: [Human], resource: [Item] };\n",
+            );
+        });
+        assert!(
+            inherited
+                .iter()
+                .any(|h| h.contains("read .note") && h.contains("a new field")),
+            "{inherited:?}"
+        );
+    }
+
+    #[test]
+    fn what_cannot_be_checked_is_not_passed_over() {
+        let dir = std::env::temp_dir().join(format!("proton-unchecked-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("schema")).unwrap();
+        fs::create_dir_all(dir.join("migrations/sqlite")).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+        write(
+            "schema/app.cedarschema",
+            "entity Shop {};\nentity Item in [Shop] { shop: Shop };\n",
+        );
+        let rule = "permit (principal, action == Action::\"read\", resource is Item);\n";
+        write("schema/access.cedar", rule);
+        let tests = "[fixtures]\nShop = [{ id = 1 }]\nItem = [{ id = 5, shop = 1 }]\nHuman = [{ id = 9 }]\n";
+        let case = "[[case]]\ncaller = \"human:9\"\ntenant = 1\nmodel = \"Item\"\nid = 5\naction = \"read\"\nexpect = true\n";
+        write("access.tests.toml", &format!("{tests}{case}"));
+        let checks = Checks::new(&dir);
+
+        write(
+            "migrations/sqlite/0001_init.sql",
+            "CREATE TABLE item (id INTEGER PRIMARY KEY,",
+        );
+        let broken = checks.check().problems;
+        assert!(
+            broken.iter().any(|p| p.contains("migrations")),
+            "{broken:?}"
+        );
+        assert!(
+            broken.iter().any(|p| p.contains("cannot run in SQL")),
+            "{broken:?}"
+        );
+        fs::remove_dir_all(dir.join("migrations")).unwrap();
+
+        // Rules that do not compile, and a test gone with them.
+        write("schema/access.cedar", "permit (principal, action == ;\n");
+        write("access.tests.toml", tests);
+        let now = checks.check();
+        assert!(
+            now.held.iter().any(|h| h.contains("tests are gone")),
+            "{:?}",
+            now.held
+        );
+        assert!(
+            now.held.iter().any(|h| h.contains("not known")),
+            "{:?}",
+            now.held
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

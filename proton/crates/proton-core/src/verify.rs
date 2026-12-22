@@ -640,12 +640,12 @@ impl<'a> Verifier<'a> {
                 }
                 continue;
             };
-            for (f, rules) in &m.access.fields {
-                if !om.fields.contains_key(f) {
-                    for fa in rules.keys() {
-                        let t = Target::Field(f.clone(), *fa);
-                        out.push(self.new_access(m, t, "a new field"));
-                    }
+            // A new field shows to whoever its rules let, its own or, without
+            // them, the record's.
+            for f in m.fields.keys().filter(|f| !om.fields.contains_key(*f)) {
+                for fa in [FieldAction::Read, FieldAction::Update] {
+                    let t = Target::Field(f.clone(), fa);
+                    out.push(self.new_access(m, t, "a new field"));
                 }
             }
             if m.access.is_empty() && om.access.is_empty() {

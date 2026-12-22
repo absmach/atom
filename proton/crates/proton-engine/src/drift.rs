@@ -318,6 +318,17 @@ impl Drop for Scratch {
 
 /// Check the migrations of dialect `d` against the schema; none when the
 /// project has no migrations for it.
+/// No database of the dialect to try the migrations on: for PostgreSQL, none
+/// running here. Not a fault of the migrations.
+#[derive(Debug)]
+pub struct Unavailable(Dialect);
+
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "no {:?} database to try the migrations on", self.0)
+    }
+}
+
 pub fn check(root: &Path, schema: &Schema, d: Dialect) -> Result<Option<Report>> {
     let dir = root.join("migrations").join(match d {
         Dialect::Sqlite => "sqlite",
@@ -339,7 +350,7 @@ pub fn check(root: &Path, schema: &Schema, d: Dialect) -> Result<Option<Report>>
         return Ok(None);
     }
     files.sort();
-    let mut gen = Scratch::new(d)?;
+    let mut gen = Scratch::new(d).context(Unavailable(d))?;
     gen.batch(&sql::ddl(schema, d))
         .context("creating the generated tables")?;
     let expected = gen.shape(d)?;
