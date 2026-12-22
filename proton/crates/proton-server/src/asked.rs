@@ -90,7 +90,9 @@ impl Task {
             }
             Self::BuildUi => {
                 let schema = compiled(&open)?.1;
-                proton_engine::ui::prepare(&app.dir, schema, &*app.matrix(&open)?)?;
+                let matrix = app.matrix(&open)?;
+                crate::ui::plan(app, &open, &Rules::new(schema, &matrix))?;
+                proton_engine::ui::prepare(&app.dir, schema, &matrix)?;
                 asks::build_ui(!Settings::load(&app.dir)?.dev.trim().is_empty())
             }
             Self::Notes { ids } => proton_engine::ui::notes::ask(&app.dir, ids)?,

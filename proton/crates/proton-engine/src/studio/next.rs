@@ -16,9 +16,9 @@ pub enum Tab {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UiView {
-    Screens,
     Look,
-    Build,
+    Screens,
+    Check,
 }
 
 /// The parts of Access.
@@ -216,7 +216,7 @@ impl Facts {
                 return step(
                     Tone::Wait,
                     format!("The last check of the app's UI found {n}."),
-                    Some(("Show me", ui(UiView::Build))),
+                    Some(("Show me", ui(UiView::Check))),
                 );
             }
         }
@@ -249,16 +249,12 @@ impl Facts {
             Running::No | Running::Yes => {}
         }
         match self.screens {
-            Screens::None if !self.skip_ui => step(
+            Screens::None | Screens::Planned if !self.skip_ui => step(
                 Tone::Good,
-                "The rules hold and the tables match. Plan the app's own screens, or skip them."
+                "The rules hold and the tables match. Say how the app should look, and it gets \
+                 its screens."
                     .into(),
-                Some(("Plan the UI", ui(UiView::Screens))),
-            ),
-            Screens::Planned if !self.skip_ui => step(
-                Tone::Good,
-                "The screens are planned. Choose the look, and have the agent build them.".into(),
-                Some(("Choose the look", ui(UiView::Look))),
+                Some(("Make the UI", ui(UiView::Look))),
             ),
             _ if self.running == Running::Yes => step(
                 Tone::Good,
@@ -355,9 +351,9 @@ mod tests {
     fn the_screens_come_before_the_run() {
         let mut f = fine();
         for (screens, view) in [
-            (Screens::None, UiView::Screens),
+            (Screens::None, UiView::Look),
             (Screens::Planned, UiView::Look),
-            (Screens::Wrong(2), UiView::Build),
+            (Screens::Wrong(2), UiView::Check),
             (Screens::Broken(1), UiView::Screens),
         ] {
             f.screens = screens;

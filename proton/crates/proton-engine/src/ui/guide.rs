@@ -1,6 +1,7 @@
 //! `ui/AGENTS.md`: what to build, with what, and how it is checked. Written
 //! for any coding agent and any web technology.
 
+use super::looks::{FONTS, LAYOUTS};
 use super::settings::{Settings, COMPACT, STYLES};
 use proton_core::schema::{Field, FieldType};
 use proton_core::screens::{forms, needs, Access, Kind, Rules, Screen, Screens, FILE, MEMBER};
@@ -62,8 +63,34 @@ pub fn text(plan: &Screens, settings: &Settings, rules: &Rules, answers: &str) -
             None => writeln!(s, "- Style: {}", settings.style),
         };
     }
-    if !settings.color.is_empty() {
-        let _ = writeln!(s, "- Accent colour: {}", settings.color);
+    if !settings.layout.is_empty() {
+        let known = LAYOUTS.iter().find(|l| l.label == settings.layout);
+        let _ = match known {
+            Some(l) => writeln!(s, "- Layout: {}: {}.", l.label, l.says),
+            None => writeln!(s, "- Layout: {}", settings.layout),
+        };
+    }
+    for (what, color) in [
+        ("Main color, for what people act on", &settings.color),
+        ("Accent color, sparingly", &settings.accent),
+        ("Background", &settings.background),
+        ("Text", &settings.text),
+    ] {
+        if !color.is_empty() {
+            let _ = writeln!(s, "- {what}: `{color}`");
+        }
+    }
+    if !settings.font.is_empty() {
+        let known = FONTS.iter().find(|f| f.label == settings.font);
+        let _ = match known {
+            Some(f) => writeln!(
+                s,
+                "- Fonts: {} for headings, {} for the rest, bundled with the UI and not loaded \
+                 from another site; `{}` where they are missing",
+                f.heading, f.body, f.stack
+            ),
+            None => writeln!(s, "- Font: {}", settings.font),
+        };
     }
     let first = match settings.device.as_str() {
         "phone" => "a phone; it must also work on a desktop",

@@ -2,6 +2,7 @@
 //! found of it. All of it is in files of the project, which others change too.
 
 use crate::api::{compiled, work, Answer, Error, Shared};
+use crate::App;
 use anyhow::{anyhow, ensure, Context as _, Result};
 use axum::extract::{Path, Query, State};
 use axum::http::header;
@@ -11,7 +12,10 @@ use proton_core::screens::{choices, fix_all, suggest, Level, Rules, Screen, Scre
 use proton_engine::run::gateway;
 use proton_engine::studio::next;
 use proton_engine::studio::project::Open;
-use proton_engine::ui::settings::{Settings, COLORS, DEVICES, STYLES, TECHNOLOGIES};
+use proton_engine::studio::wizard::Asked;
+use proton_engine::ui::ideas::{self, Ideas};
+use proton_engine::ui::looks::{FONTS, LAYOUTS, PALETTES};
+use proton_engine::ui::settings::{Settings, DEVICES, STYLES, TECHNOLOGIES};
 use proton_engine::ui::test::{self, Report, SIGN_IN};
 use proton_engine::ui::{edit, notes};
 use serde::Deserialize;
@@ -65,6 +69,12 @@ pub async fn ui(State(app): Shared) -> Answer {
             .flat_map(|p| &p.screens)
             .map(|s| (s.id.clone(), json!(choices(s, &rules))))
             .collect();
+        // Without a plan, of the screens there would be.
+        let blind = match &plan {
+            Some(p) => proton_engine::ui::blind(p, schema, &rules),
+            None => proton_engine::ui::blind(&suggest(&rules), schema, &rules),
+        };
+        let layouts: Vec<_> = LAYOUTS.iter().map(|l| (l.label, l.hint)).collect();
         let (settings, settings_error) = match Settings::load(&open.dir) {
             Ok(s) => (s, None),
             Err(e) => (Settings::default(), Some(format!("{e:#}"))),
@@ -81,9 +91,13 @@ pub async fn ui(State(app): Shared) -> Answer {
             "offers": {
                 "styles": STYLES,
                 "technologies": TECHNOLOGIES,
-                "colors": COLORS,
                 "devices": DEVICES,
+                "palettes": *PALETTES,
+                "fonts": *FONTS,
+                "layouts": layouts,
             },
+            "ideas": Ideas::load(&open.dir),
+            "blind": blind,
             "report": Report::load(&open.dir).visits,
             "sign_in": SIGN_IN,
             "checking": *app.checking(),
@@ -193,6 +207,11 @@ pub struct Look {
     technology: Option<String>,
     style: Option<String>,
     color: Option<String>,
+    accent: Option<String>,
+    background: Option<String>,
+    text: Option<String>,
+    font: Option<String>,
+    layout: Option<String>,
     device: Option<String>,
     notes: Option<String>,
 }
@@ -204,6 +223,11 @@ pub async fn look(State(app): Shared, Json(look): Json<Look>) -> Answer {
             (&mut s.technology, look.technology),
             (&mut s.style, look.style),
             (&mut s.color, look.color),
+            (&mut s.accent, look.accent),
+            (&mut s.background, look.background),
+            (&mut s.text, look.text),
+            (&mut s.font, look.font),
+            (&mut s.layout, look.layout),
             (&mut s.device, look.device),
             (&mut s.notes, look.notes),
         ] {
@@ -212,6 +236,84 @@ pub async fn look(State(app): Shared, Json(look): Json<Look>) -> Answer {
             }
         }
         s.save(&app.dir)?;
+        app.tell("screens", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+/// Have a plan of screens that the rules allow: the one there is, mended, or
+/// the one they call for.
+pub fn plan(app: &App, open: &Open, rules: &Rules) -> Result<()> {
+    let was = open.screens().map_err(|e| anyhow!(e))?;
+    let mut plan = was.clone().unwrap_or_else(|| suggest(rules));
+    fix_all(&mut plan, rules);
+    if was.as_ref() != Some(&plan) {
+        open.save(FILE, &plan.to_toml())?;
+        app.tell("screens", Value::Null);
+    }
+    Ok(())
+}
+
+/// Let everyone in a tenant see it, which the UI needs.
+pub async fn see_tenant(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let file = proton_engine::ui::add_see_tenant(&app.dir, compiled(&app.open())?.1)?;
+        app.reload();
+        Ok(json!({ "file": file }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Agent {
+    agent: String,
+}
+
+/// Ask an agent for questions and palettes that suit this app. Without them
+/// there is still all that suits any.
+pub async fn ideas(State(app): Shared, Json(by): Json<Agent>) -> Answer {
+    work(app, move |app| {
+        let open = app.open();
+        let schema = compiled(&open)?.1;
+        let matrix = app.matrix(&open)?;
+        let screens = match open.screens() {
+            Ok(Some(plan)) => plan,
+            _ => suggest(&Rules::new(schema, &matrix)),
+        };
+        let said = std::fs::read_to_string(app.dir.join(proton_engine::ui::ASKED));
+        let prompt = ideas::ask(&said.unwrap_or_default(), &screens);
+        let found = crate::new_app::ask(&by.agent, &prompt, true).and_then(|r| ideas::read(&r));
+        let now = Ideas::load(&app.dir);
+        Ideas {
+            asked: true,
+            making: now.making,
+            ..found.unwrap_or_default()
+        }
+        .save(&app.dir)?;
+        app.tell("screens", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Picked {
+    questions: Option<Vec<Asked>>,
+    making: Option<bool>,
+}
+
+/// Keep what was picked, and whether the UI is being made.
+pub async fn picked(State(app): Shared, Json(p): Json<Picked>) -> Answer {
+    work(app, move |app| {
+        let mut ideas = Ideas::load(&app.dir);
+        ideas.questions = p.questions.unwrap_or(ideas.questions);
+        if p.making == Some(true) && !ideas.making {
+            // What a browser found before says nothing of what is made now.
+            Report::forget(&app.dir)?;
+        }
+        ideas.making = p.making.unwrap_or(ideas.making);
+        ideas.save(&app.dir)?;
         app.tell("screens", Value::Null);
         Ok(Value::Null)
     })

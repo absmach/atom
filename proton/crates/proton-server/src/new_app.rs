@@ -53,7 +53,8 @@ pub async fn put(State(app): Shared, Json(said): Json<Said>) -> Answer {
     .await
 }
 
-fn ask(agent: &str, prompt: &str, fast: bool) -> Result<String> {
+/// What an agent answers to a question of Proton's.
+pub fn ask(agent: &str, prompt: &str, fast: bool) -> Result<String> {
     let known = AGENTS.iter().any(|(_, kind)| *kind == agent);
     anyhow::ensure!(known && installed(agent), "`{agent}` is not installed");
     question::ask(agent, prompt, fast, Duration::from_secs(240))

@@ -51,6 +51,16 @@ impl Report {
             .unwrap_or_default()
     }
 
+    /// Take the last check away: the UI is made anew.
+    pub fn forget(dir: &Path) -> Result<()> {
+        match fs::remove_file(dir.join(REPORT)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(e).with_context(|| format!("removing {REPORT}"))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// How many problems a screen has; none when it was never opened.
     pub fn problems(&self, screen: &str) -> Option<usize> {
         // A visit that opened no page (no one with the role) checked nothing.

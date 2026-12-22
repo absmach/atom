@@ -14,8 +14,15 @@ pub struct Settings {
     pub technology: String,
     /// One of [`STYLES`], or words of the person's own.
     pub style: String,
-    /// `#2563eb`.
+    /// The main color, `#2563eb`, and those beside it.
     pub color: String,
+    pub accent: String,
+    pub background: String,
+    pub text: String,
+    /// The label of one of [`super::looks::FONTS`], or a font by name.
+    pub font: String,
+    /// The label of one of [`super::looks::LAYOUTS`], or words.
+    pub layout: String,
     /// `desktop` or `phone`: what it is designed for first.
     pub device: String,
     pub notes: String,
@@ -61,10 +68,6 @@ pub const STYLES: [(&str, &str); 3] = [
         "Friendly",
         "Rounded, larger text and clear pictures; for customers and the public",
     ),
-];
-
-pub const COLORS: [&str; 6] = [
-    "#2563eb", "#0f766e", "#15803d", "#b45309", "#be123c", "#7c3aed",
 ];
 
 pub const DEVICES: [&str; 2] = ["desktop", "phone"];
