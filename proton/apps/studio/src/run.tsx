@@ -1,11 +1,13 @@
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
+import { Input } from "@atom/ui/input";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Play, Square } from "lucide-react";
 import * as React from "react";
 import { Reset } from "./data";
 import type { Project } from "./project";
+import { Log } from "./run-log";
 import { ask } from "./server";
 import { DATABASES, useWork } from "./work";
 
@@ -141,8 +143,11 @@ export function RunTab({ project }: { project: Project }) {
         </Alert>
       ) : null}
       {up ? <WebApp heard={heard} /> : null}
+      {on || heard.log.length > 0 ? (
+        // Open by itself while it starts or after it failed.
+        <Log lines={heard.log} open={!!failed || !!kept || (on && !at)} />
+      ) : null}
       {up ? <People run={data} /> : null}
-      {on || heard.log.length > 0 ? <Log lines={heard.log} /> : null}
     </div>
   );
 }
@@ -183,13 +188,44 @@ function WebApp({ heard: { web, seen } }: { heard: Run["heard"] }) {
   );
 }
 
+/** How many people are listed before a search is offered and the rest wait. */
+const FEW = 8;
+
 function People({ run }: { run: Run }) {
   const { console, people } = run.heard;
   const at = said(console, "ready");
   const missing = said(console, "missing");
+  const [find, setFind] = React.useState("");
+  const [all, setAll] = React.useState(false);
+  const want = find.trim().toLowerCase();
+  const found = people
+    .map((p, i) => ({ p, links: run.links[i] }))
+    .filter(({ p }) =>
+      [p.name, p.identifier, ...p.tenants.flatMap((t) => [t.name, ...t.roles])]
+        .join(" ")
+        .toLowerCase()
+        .includes(want),
+    );
+  const shown = all || want ? found : found.slice(0, FEW);
   return (
     <section className="grid gap-2">
-      <h2 className="text-sm font-semibold">Sign in as</h2>
+      <div className="flex items-center gap-3">
+        <h2 className="grow text-sm font-semibold">
+          Sign in as{" "}
+          <span className="font-normal text-muted-foreground">
+            {people.length}
+          </span>
+        </h2>
+        {people.length > FEW ? (
+          <Input
+            aria-label="Find someone"
+            placeholder="Find by name, tenant or role"
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+            className="h-8 w-64"
+          />
+        ) : null}
+      </div>
       <p className="text-sm text-muted-foreground">
         {missing
           ? `The console is not running: ${missing}`
@@ -198,7 +234,7 @@ function People({ run }: { run: Run }) {
             : "The console is starting."}
       </p>
       <ul className="divide-y rounded-lg border bg-card text-sm">
-        {people.map((p, i) => (
+        {shown.map(({ p, links }) => (
           <li key={p.identifier} className="flex items-center gap-3 px-4 py-2">
             <div className="min-w-0 grow">
               <span className="font-medium">{p.name}</span>{" "}
@@ -213,11 +249,26 @@ function People({ run }: { run: Run }) {
                 ))}
               </div>
             </div>
-            <Open href={run.links[i]?.app}>App</Open>
-            <Open href={run.links[i]?.console}>Console</Open>
+            <Open href={links?.app}>App</Open>
+            <Open href={links?.console}>Console</Open>
           </li>
         ))}
+        {shown.length === 0 ? (
+          <li className="px-4 py-3 text-muted-foreground">
+            Nobody here is like that.
+          </li>
+        ) : null}
       </ul>
+      {shown.length < found.length ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="justify-self-start"
+          onClick={() => setAll(true)}
+        >
+          Show all {found.length}
+        </Button>
+      ) : null}
     </section>
   );
 }
@@ -236,24 +287,5 @@ function Open({
         {children} <ExternalLink />
       </a>
     </Button>
-  );
-}
-
-function Log({ lines }: { lines: string[] }) {
-  const end = React.useRef<HTMLPreElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each new line
-  React.useEffect(() => {
-    end.current?.scrollTo(0, end.current.scrollHeight);
-  }, [lines]);
-  return (
-    <details className="grid gap-2">
-      <summary className="cursor-pointer text-sm font-semibold">Log</summary>
-      <pre
-        ref={end}
-        className="mt-2 max-h-80 overflow-auto rounded-lg border bg-card p-3 font-mono text-xs"
-      >
-        {lines.join("\n")}
-      </pre>
-    </details>
   );
 }
