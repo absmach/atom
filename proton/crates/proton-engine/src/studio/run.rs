@@ -34,6 +34,8 @@ pub struct Heard {
     pub state: Option<Event>,
     pub console: Console,
     pub web: Web,
+    /// The UI is shown as it is built, not live.
+    pub built: bool,
     /// Where the canvas shows the UI, and the token its pages answer to.
     pub canvas: Option<(String, String)>,
     pub people: Vec<Person>,
@@ -77,7 +79,8 @@ impl Heard {
             Event::OldSeeds => self.old_seeds = true,
             Event::Console(url) => self.console = Console::Ready(url),
             Event::Canvas { url, token } => self.canvas = Some((url, token)),
-            Event::UiStarting => {
+            Event::UiStarting(built) => {
+                self.built = built;
                 self.web = Web::Starting;
                 self.canvas = None;
             }

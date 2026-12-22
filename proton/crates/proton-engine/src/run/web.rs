@@ -5,7 +5,8 @@
 use super::gateway::Gateway;
 use super::process::{self, Beside, Log, Process};
 use super::Event;
-use crate::stack::{self, Service};
+use crate::deploy;
+use crate::stack::{self, Service, STACK};
 use crate::ui::settings::Settings;
 use anyhow::{Context as _, Result};
 use serde_json::json;
@@ -45,18 +46,21 @@ pub struct Web {
     /// The commands it runs with and what they install, and the server they
     /// started.
     runs: [String; 3],
+    /// Shown as it is built for production, not live.
+    built: bool,
     server: Option<Beside>,
     address: PathBuf,
 }
 
 impl Web {
-    pub fn start(dir: &Path, atom: u16) -> Result<Self> {
+    pub fn start(dir: &Path, atom: u16, built: bool) -> Result<Self> {
         let port = process::free_port()?;
         Ok(Self {
             gateway: Gateway::start(atom, port)?,
             canvas: Gateway::canvas(atom, port, &dir.join("ui"))?,
             port,
             runs: Default::default(),
+            built,
             server: None,
             address: dir.join(ADDRESS),
         })
@@ -66,13 +70,30 @@ impl Web {
         self.gateway.address()
     }
 
+    /// Show it built or live, from the start.
+    pub fn show(&mut self, built: bool) {
+        self.stop();
+        self.built = built;
+        self.runs = Default::default();
+    }
+
+    pub fn stop(&mut self) {
+        self.server = None;
+        forget(&self.address, &self.address());
+    }
+
     /// Start the UI once its commands are there, and again when they or the
     /// packages it wants change.
     pub fn follow(&mut self, dir: &Path, tell: &Tell) {
         // Half-written settings are read on the next turn.
         let Ok(s) = Settings::load(dir) else { return };
         let package = fs::read_to_string(dir.join("ui/package.json")).unwrap_or_default();
-        let runs = [s.install.trim().into(), s.dev.trim().into(), package];
+        let built = self.built;
+        let runs = match built {
+            // It is built when asked for, not at each change.
+            true => [String::new(), s.build.trim().into(), "built".into()],
+            false => [s.install.trim().into(), s.dev.trim().into(), package],
+        };
         if runs == self.runs {
             return;
         }
@@ -80,9 +101,12 @@ impl Web {
         self.runs = runs.clone();
         forget(&self.address, &self.address());
         if runs[1].is_empty() {
-            return tell(Event::NoUi("ui/ui.toml has no `dev` command yet".into()));
+            let command = if built { "build" } else { "dev" };
+            return tell(Event::NoUi(format!(
+                "ui/ui.toml has no `{command}` command yet"
+            )));
         }
-        tell(Event::UiStarting);
+        tell(Event::UiStarting(built));
         let (dir, tell, url) = (dir.to_path_buf(), tell.clone(), self.address());
         let canvas = Event::Canvas {
             url: self.canvas.address(),
@@ -94,11 +118,18 @@ impl Web {
             let log: Log = Arc::new(move |line| heard(Event::Log(line)));
             let no = |e: anyhow::Error| tell(Event::NoUi(format!("{e:#}")));
             let service = Service::new(&dir, "web");
-            match serve(&dir, &service, &runs, port, &log, stopping) {
+            let up = match built {
+                true => build(&dir, &service, port, &log, stopping),
+                false => serve(&dir, &service, &runs, port, &log, stopping),
+            };
+            match up {
                 Ok(mut p) => {
                     let _ = fs::write(&address, &url);
                     tell(Event::Ui(url.clone()));
-                    tell(canvas.clone());
+                    // What is built has no marks for the canvas.
+                    if !built {
+                        tell(canvas.clone());
+                    }
                     if let Some(why) = p.stay(stopping) {
                         forget(&address, &url);
                         tell(Event::NoUi(why));
@@ -113,8 +144,7 @@ impl Web {
 
 impl Drop for Web {
     fn drop(&mut self) {
-        self.server = None;
-        forget(&self.address, &self.address());
+        self.stop();
     }
 }
 
@@ -160,6 +190,32 @@ fn describe(dir: &Path, service: &Service, dev: &str, port: u16) -> Result<()> {
         }),
         json!({}),
     )
+}
+
+/// Build the UI with the files of a deployment, and serve it on `port`.
+fn build(
+    dir: &Path,
+    service: &Service,
+    port: u16,
+    log: &Log,
+    stopping: &AtomicBool,
+) -> Result<Process> {
+    let file = deploy::write_web(dir, STACK)?;
+    service.write(
+        json!({
+            "build": { "context": dir, "dockerfile": file },
+            "stop_grace_period": "2s",
+            "ports": [format!("127.0.0.1:{port}:80")],
+        }),
+        json!({}),
+    )?;
+    log("Building the UI".into());
+    Process::start(service.attached(&["build", service.service]), log)?
+        .finish(stopping)
+        .context("the UI's build failed")?;
+    let mut p = Process::start(service.up(), log)?;
+    p.ready(port, "/", Duration::from_secs(30), stopping)?;
+    Ok(p)
 }
 
 fn serve(

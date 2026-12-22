@@ -157,7 +157,7 @@ fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
     );
     say("starting the app".into());
     let (tx, rx) = mpsc::channel();
-    let options = run::Options { fresh: false };
+    let options = run::Options::default();
     let runner = Runner::start(dir, options, move |e| {
         let _ = tx.send(e);
     })?;

@@ -110,6 +110,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/database/plans", get(plans))
         .route("/run", get(running).post(start).delete(stop))
         .route("/run/reset", post(rerun))
+        .route("/run/ui", post(show))
         .route("/terminals", get(terminal::list).post(terminal::start))
         .route("/terminals/ask", post(terminal::ask))
         .route("/terminals/{id}", delete(terminal::stop))
@@ -656,7 +657,10 @@ async fn start(State(app): Shared, Json(how): Json<Start>) -> Answer {
         if runner.is_none() {
             app.heard().start();
             let told = Arc::downgrade(app);
-            let options = Options { fresh: how.fresh };
+            let options = Options {
+                fresh: how.fresh,
+                ..Options::default()
+            };
             *runner = Some(Runner::start(&app.dir, options, move |e| {
                 if let Some(app) = told.upgrade() {
                     app.hear(e);
@@ -675,6 +679,21 @@ async fn stop(State(app): Shared) -> Answer {
         drop(runner);
         app.heard().state = None;
         app.tell("run", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Show {
+    built: bool,
+}
+
+/// Show the app's UI built, or live.
+async fn show(State(app): Shared, Json(how): Json<Show>) -> Answer {
+    work(app, move |app| {
+        let runner = app.runner();
+        (runner.as_ref().context("the app does not run")?).show(how.built);
         Ok(Value::Null)
     })
     .await

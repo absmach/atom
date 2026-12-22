@@ -12,6 +12,9 @@ use std::process::Command;
 /// The UI's development server and build run in it.
 pub const NODE: &str = "node:24-bookworm-slim";
 
+/// Where the files of the stack are, in the project.
+pub const STACK: &str = ".proton/stack";
+
 /// The project's name in Docker: its folder's, in lower case, and a checksum
 /// of where that is, since another project's folder may be called the same.
 pub fn name(dir: &Path) -> String {
@@ -73,9 +76,7 @@ impl Service {
     }
 
     fn file(&self) -> PathBuf {
-        self.dir
-            .join(".proton/stack")
-            .join(format!("{}.json", self.service))
+        self.dir.join(STACK).join(format!("{}.json", self.service))
     }
 
     /// Say what it is: a service of a Compose file, and the volumes it names.
@@ -189,6 +190,12 @@ pub fn owner(dir: &Path) -> Result<Option<String>> {
     }
     #[cfg(not(unix))]
     Ok(None)
+}
+
+/// Take the network of the containers away, unless one is still on it: Docker
+/// has room for a few dozen.
+pub fn tidy(dir: &Path) {
+    let _ = docker(&["network", "rm", &format!("proton-{}_default", name(dir))]);
 }
 
 /// Remove the project's containers and what its database keeps.

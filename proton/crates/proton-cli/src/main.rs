@@ -131,6 +131,9 @@ enum Cmd {
         /// Build the database anew first.
         #[arg(long)]
         fresh: bool,
+        /// Show the app's UI as it is built for production, not live.
+        #[arg(long)]
+        built: bool,
         /// Print what Atom and the console print.
         #[arg(long, short)]
         verbose: bool,
@@ -676,7 +679,8 @@ fn print_run(e: app::Event, verbose: bool) {
         }
         Event::Failed(why) => println!("\x1b[31mnot running\x1b[0m: {why}"),
         Event::Console(url) => println!("console at {url}"),
-        Event::UiStarting => println!("starting the app's UI…"),
+        Event::UiStarting(false) => println!("starting the app's UI…"),
+        Event::UiStarting(true) => println!("building the app's UI…"),
         Event::Canvas { .. } => {}
         Event::Ui(url) => println!("\x1b[32mthe app's UI\x1b[0m at {url}"),
         Event::NoUi(why) => println!("no UI of the app's own: {why}"),
@@ -930,9 +934,10 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Run {
             dir,
             fresh,
+            built,
             verbose,
         } => {
-            let options = app::Options { fresh };
+            let options = app::Options { fresh, built };
             let runner = app::Runner::start(&dir, options, move |e| print_run(e, verbose))?;
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()

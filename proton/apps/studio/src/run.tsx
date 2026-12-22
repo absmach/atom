@@ -32,6 +32,8 @@ export type Run = {
     state: Said;
     console: Said;
     web: Said;
+    /** The UI is shown as it is built for production, not live. */
+    built: boolean;
     people: Person[];
     seen: {
       people: [string, [string, number][]][];
@@ -152,7 +154,8 @@ export function RunTab({ project }: { project: Project }) {
   );
 }
 
-function WebApp({ heard: { web, seen } }: { heard: Run["heard"] }) {
+function WebApp({ heard: { web, built, seen } }: { heard: Run["heard"] }) {
+  const show = useWork((built: boolean) => ask("/run/ui", { body: { built } }));
   const url = said(web, "ready");
   const missing = said(web, "missing");
   return (
@@ -165,10 +168,36 @@ function WebApp({ heard: { web, seen } }: { heard: Run["heard"] }) {
               {url ??
                 (missing
                   ? `Not running: ${missing}`
-                  : "Starting… The first time, its packages are installed too.")}
+                  : built
+                    ? "Building…"
+                    : "Starting… The first time, its packages are installed too.")}
+            </p>
+            <p className="text-muted-foreground">
+              {built
+                ? "As it is built for production. It does not follow your changes."
+                : "Live: it follows each change to the files of ui/."}
             </p>
           </div>
-          <Open href={url}>Open the app</Open>
+          <div className="flex shrink-0 gap-2">
+            {built ? (
+              <Button
+                variant="ghost"
+                disabled={show.isPending}
+                onClick={() => show.mutate(false)}
+              >
+                Show it live
+              </Button>
+            ) : null}
+            <Button
+              variant="outline"
+              disabled={show.isPending || web === "starting"}
+              title="Build the UI as for production, and show that"
+              onClick={() => show.mutate(true)}
+            >
+              {built ? "Build again" : "Build"}
+            </Button>
+            <Open href={url}>Open the app</Open>
+          </div>
         </section>
       ) : null}
       {seen && (seen.errors.length > 0 || seen.unseen.length > 0) ? (

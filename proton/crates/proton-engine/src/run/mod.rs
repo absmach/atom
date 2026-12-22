@@ -50,8 +50,8 @@ pub enum Event {
     Seen(look::Seen),
     /// The console is ready at this address.
     Console(String),
-    /// The app's own UI is being installed or started.
-    UiStarting,
+    /// The app's own UI is being installed or started, or built when true.
+    UiStarting(bool),
     /// The app's own UI is ready at this address, with Atom under `/atom`.
     Ui(String),
     /// The canvas shows the UI at this address, to a page that knows the
@@ -70,10 +70,14 @@ pub enum Event {
 pub struct Options {
     /// Build the database anew first.
     pub fresh: bool,
+    /// The app's UI as it is built for production, in place of the live one.
+    pub built: bool,
 }
 
 enum Order {
     Reset,
+    /// Show the UI built, or live.
+    Built(bool),
     Stop,
 }
 
@@ -101,7 +105,7 @@ impl Runner {
         let mut run = Run {
             stopping: stopping.clone(),
             atom: Service::new(&dir, "atom"),
-            web: web::Web::start(&dir, ports[0])?,
+            web: web::Web::start(&dir, ports[0], options.built)?,
             ports,
             dir,
             server: None,
@@ -121,6 +125,7 @@ impl Runner {
                         seen = inputs(&run.dir);
                         run.launch(true);
                     }
+                    Ok(Order::Built(built)) => run.web.show(built),
                     Ok(Order::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         let now = inputs(&run.dir);
@@ -148,6 +153,12 @@ impl Runner {
     pub fn reset(&self) {
         let _ = self.orders.send(Order::Reset);
     }
+
+    /// Build the UI as for production and show that, anew each time it is
+    /// asked for; or show the live one again.
+    pub fn show(&self, built: bool) {
+        let _ = self.orders.send(Order::Built(built));
+    }
 }
 
 impl Drop for Runner {
@@ -162,7 +173,7 @@ impl Drop for Runner {
 
 /// The project's to run, until the file is dropped: its stack is one.
 fn only(dir: &Path) -> Result<std::fs::File> {
-    let folder = dir.join(".proton/stack");
+    let folder = dir.join(stack::STACK);
     std::fs::create_dir_all(&folder)?;
     let file = std::fs::File::create(folder.join("lock"))?;
     ensure!(
@@ -245,6 +256,8 @@ impl Drop for Run {
     fn drop(&mut self) {
         self.server = None;
         self.atom.remove();
+        self.web.stop();
+        stack::tidy(&self.dir);
     }
 }
 

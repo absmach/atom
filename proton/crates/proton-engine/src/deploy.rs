@@ -7,6 +7,7 @@
 
 use crate::docker_pg::IMAGE as PG_IMAGE;
 use crate::migrations;
+use crate::stack::NODE;
 use crate::ui::settings::Settings;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
@@ -18,6 +19,9 @@ use std::path::{Path, PathBuf};
 pub const ATOM_IMAGE: &str = crate::run::process::IMAGE;
 /// Where Atom's files are kept in the container: the image's own place.
 const DATA: &str = "/app/data";
+
+/// Where the UI's build puts its files, unless said otherwise.
+pub const UI_OUT: &str = "dist";
 
 /// What was written, and what was kept as it was.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -107,6 +111,18 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         written.wrote.push(".env".into());
     }
     Ok(written)
+}
+
+/// Write what builds and serves the UI alone to `at`, a folder of the project:
+/// the Dockerfile, as seen from the project.
+pub fn write_web(dir: &Path, at: &str) -> Result<String> {
+    let settings = Settings::load(dir)?;
+    let file = format!("{at}/web.Dockerfile");
+    std::fs::create_dir_all(dir.join(at))?;
+    std::fs::write(dir.join(at).join("Caddyfile"), CADDYFILE)?;
+    std::fs::write(dir.join(&file), dockerfile(&settings, at, UI_OUT))?;
+    std::fs::write(dir.join(format!("{file}.dockerignore")), ignore(at, UI_OUT))?;
+    Ok(file)
 }
 
 /// Atom in production starts only an app that declares what Atom's own
@@ -301,7 +317,8 @@ fn dockerfile(s: &Settings, deploy: &str, out: &str) -> String {
     };
     format!(
         "# The app's UI, built with the commands of ui/ui.toml and served by Caddy.\n\
-         FROM node:24-alpine AS build\n\
+         FROM {NODE} AS build\n\
+         RUN corepack enable\n\
          WORKDIR /ui\n\
          COPY ui/ ./\n\
          {install}\
