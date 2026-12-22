@@ -11,6 +11,8 @@
 #                 into proton-server and proton-studio
 #   make uninstall
 #   make dist     build, then pack a release archive into dist/
+#   make packages build, then a .deb and an AppImage of Studio, with proton
+#                 and proton-server inside, into dist/
 #   make clean    remove build outputs, caches and temporary files
 #
 # Variables: PROJECT (default examples/projects), PREFIX (default ~/.local),
@@ -25,7 +27,7 @@ PREFIX   ?= $(HOME)/.local
 FEATURES ?=
 CARGO_FEATURES := $(if $(FEATURES),--features proton-desktop/$(FEATURES))
 
-.PHONY: run test pages build install uninstall dist clean
+.PHONY: run test pages build install uninstall dist packages clean
 
 # Agents started from Studio reach Proton through the `proton` beside it.
 run: pages
@@ -63,6 +65,16 @@ dist: build
 	tar -C dist -czf dist/$(DIST).tar.gz $(DIST)
 	cd dist && sha256sum $(DIST).tar.gz > $(DIST).tar.gz.sha256
 	@echo "wrote dist/$(DIST).tar.gz"
+
+# Tauri's bundler: `cargo tauri` here, the npm package in CI.
+TAURI ?= cargo tauri
+comma := ,
+packages: build
+	rm -rf target/release/bundle
+	cd apps/desktop && $(TAURI) build --features embed$(if $(FEATURES),$(comma)$(FEATURES))
+	mkdir -p dist
+	cp target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage dist/
+	@ls dist/*.deb dist/*.AppImage
 
 clean:
 	cargo clean

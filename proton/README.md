@@ -39,7 +39,9 @@ proton-studio examples/projects
 in `~/.local/bin`, with Studio's pages built in, the Claude Code plugin in
 `~/.local/share/proton`, Studio's icon and an entry in the desktop's menu
 that opens the project you had open last; it says so if `~/.local/bin` is
-not on your PATH. A Studio built without `make` reads its pages from
+not on your PATH. `make packages` makes a `.deb` and an AppImage of Studio,
+with `proton` and `proton-server` inside, as the releases have them. A
+Studio built without `make` reads its pages from
 `apps/studio/dist`, or from the folder `PROTON_STUDIO_DIR` names, and says so
 when they are missing or of another Proton. `proton prove examples/projects` runs
 the same proofs from the command line.

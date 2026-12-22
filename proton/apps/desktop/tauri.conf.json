@@ -1,8 +1,44 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Proton Studio",
+  "mainBinaryName": "proton-studio",
   "identifier": "com.absmach.proton.studio",
-  "build": { "frontendDist": "http://127.0.0.1" },
-  "app": { "windows": [], "security": { "capabilities": [] } },
-  "bundle": { "active": false, "icon": ["../../proton.png"] }
+  "build": {
+    "frontendDist": "http://127.0.0.1"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "capabilities": []
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "appimage"
+    ],
+    "icon": [
+      "../../proton.png"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "Design an app's data and access rules, and prove them",
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/bin/proton": "../../target/release/proton",
+          "/usr/bin/proton-server": "../../target/release/proton-server",
+          "/usr/share/proton/plugin": "../../plugin"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/bin/proton": "../../target/release/proton",
+          "/usr/bin/proton-server": "../../target/release/proton-server",
+          "/usr/share/proton/plugin": "../../plugin"
+        }
+      }
+    },
+    "longDescription": "Proton Studio designs an app's data model and access rules with you and your coding agent, proves the rules, and runs the app on Atom. The package also installs the proton command and proton-server."
+  }
 }

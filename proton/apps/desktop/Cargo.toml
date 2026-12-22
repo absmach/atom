@@ -12,15 +12,17 @@ path = "src/main.rs"
 
 [features]
 bundled = ["proton-engine/bundled"]
+# Studio's pages in the program, as packages have them.
+embed = ["proton-server/embed"]
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
 proton-engine.workspace = true
 proton-server.workspace = true
 anyhow.workspace = true
 open = "5"
-tauri = "2"
+tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tokio.workspace = true

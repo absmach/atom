@@ -31,7 +31,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang mold pkg-config \
             libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev librsvg2-dev \
+            libjavascriptcoregtk-4.1-dev librsvg2-dev patchelf file \
             cmake g++
 
       # Studio's pages are built with the web workspace at the root.
@@ -91,12 +91,37 @@ jobs:
           kill "$serve"
           "$dir/install.sh" --uninstall "$RUNNER_TEMP/prefix"
 
+      # Tauri's bundler, from npm: a .deb and an AppImage of Studio, with
+      # proton and proton-server inside.
+      - name: Build the packages
+        working-directory: proton
+        run: |
+          make packages FEATURES=bundled VERSION=${{ steps.version.outputs.version }} \
+            TAURI="pnpm dlx @tauri-apps/cli@2.10.1"
+
+      - name: Check the packages
+        working-directory: proton
+        run: |
+          set -euo pipefail
+          deb=$(ls dist/*.deb)
+          dpkg-deb -f "$deb" Depends | grep -q libwebkit2gtk-4.1
+          dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
+          for b in proton proton-server proton-studio; do test -x "$RUNNER_TEMP/deb/usr/bin/$b"; done
+          test -f "$RUNNER_TEMP/deb/usr/share/proton/plugin/.mcp.json"
+          "$RUNNER_TEMP/deb/usr/bin/proton" check examples/projects
+          image=$(ls dist/*.AppImage)
+          chmod +x "$image"
+          (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/proton/$image" --appimage-extract >/dev/null)
+          for b in proton proton-server proton-studio; do test -x "$RUNNER_TEMP/squashfs-root/usr/bin/$b"; done
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: proton-linux-x86_64
           path: |
             proton/dist/*.tar.gz
             proton/dist/*.sha256
+            proton/dist/*.deb
+            proton/dist/*.AppImage
           if-no-files-found: error
 
   release:
@@ -119,4 +144,4 @@ jobs:
         run: |
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "Proton ${TAG#proton-v}" \
-            --notes "Proton for Linux x86_64: the \`proton\` CLI and Proton Studio. Unpack it and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`). It needs glibc 2.39 or newer and X11 or Wayland with Vulkan."
+            --notes "Proton for Linux x86_64: the \`proton\` CLI and Proton Studio. Install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`). It needs glibc 2.39 or newer and WebKitGTK 4.1."
