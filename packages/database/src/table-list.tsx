@@ -3,6 +3,7 @@
 import { cn } from "@atom/ui/cn";
 import { Input } from "@atom/ui/input";
 import { Link } from "@atom/ui/navigation";
+import { Pane } from "@atom/ui/pane";
 import { ChevronRight, Search, Table2 } from "lucide-react";
 import * as React from "react";
 import { tableHref, useDatabase } from "./client";
@@ -33,47 +34,57 @@ export function TableList({
   const unfolded = open || wanted !== "";
 
   return (
-    <aside className="hidden w-60 shrink-0 flex-col gap-3 overflow-y-auto border-r p-3 md:flex">
-      <div className="relative">
-        <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-        <Input
-          aria-label="Find a table"
-          placeholder="Find a table"
-          className="pl-8"
-          value={find}
-          onChange={(e) => setFind(e.target.value)}
-        />
-      </div>
-      <nav aria-label="Tables" className="grid gap-3">
-        <div>
-          <Heading>Tables · {own.length}</Heading>
-          <Links tables={own} current={current} />
+    <Pane
+      name="tables"
+      label="Tables and pages"
+      side="left"
+      width={240}
+      least={180}
+      most={600}
+      className="hidden md:flex"
+    >
+      <div className="flex min-h-0 grow flex-col gap-3 overflow-y-auto p-3">
+        <div className="relative">
+          <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+          <Input
+            aria-label="Find a table"
+            placeholder="Find a table"
+            className="pl-8"
+            value={find}
+            onChange={(e) => setFind(e.target.value)}
+          />
         </div>
-        {other.length > 0 ? (
-          <div className="border-t pt-3">
-            <button
-              type="button"
-              aria-expanded={unfolded}
-              onClick={() => setOpen(!unfolded)}
-              className="flex w-full items-center gap-1 text-left"
-            >
-              <ChevronRight
-                className={cn(
-                  "size-3 text-muted-foreground transition-transform",
-                  unfolded && "rotate-90",
-                )}
-              />
-              <Heading>Other · {other.length}</Heading>
-            </button>
-            {unfolded ? <Links tables={other} current={current} /> : null}
+        <nav aria-label="Tables" className="grid gap-3">
+          <div>
+            <Heading>Tables · {own.length}</Heading>
+            <Links tables={own} current={current} />
           </div>
-        ) : null}
-        {found.length === 0 ? (
-          <p className="px-2 text-sm text-muted-foreground">No such table.</p>
-        ) : null}
-      </nav>
-      {children}
-    </aside>
+          {other.length > 0 ? (
+            <div className="border-t pt-3">
+              <button
+                type="button"
+                aria-expanded={unfolded}
+                onClick={() => setOpen(!unfolded)}
+                className="flex w-full items-center gap-1 text-left"
+              >
+                <ChevronRight
+                  className={cn(
+                    "size-3 text-muted-foreground transition-transform",
+                    unfolded && "rotate-90",
+                  )}
+                />
+                <Heading>Other · {other.length}</Heading>
+              </button>
+              {unfolded ? <Links tables={other} current={current} /> : null}
+            </div>
+          ) : null}
+          {found.length === 0 ? (
+            <p className="px-2 text-sm text-muted-foreground">No such table.</p>
+          ) : null}
+        </nav>
+        {children}
+      </div>
+    </Pane>
   );
 }
 

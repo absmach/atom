@@ -1,3 +1,4 @@
+import { PaneKeeperContext } from "@atom/ui/pane";
 import { Toaster } from "@atom/ui/sonner";
 import { TooltipProvider } from "@atom/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,6 +11,7 @@ import { Gate } from "./no-token";
 import { poppedTerminal } from "./popped";
 import { token } from "./server";
 import { opening, Shell } from "./shell";
+import { PANES } from "./view";
 import "./globals.css";
 
 const root = document.getElementById("root");
@@ -57,7 +59,9 @@ const show = () =>
               ) : (
                 <StudioNavigation>
                   <AgentsProvider>
-                    <Shell />
+                    <PaneKeeperContext value={PANES}>
+                      <Shell />
+                    </PaneKeeperContext>
                   </AgentsProvider>
                 </StudioNavigation>
               )}

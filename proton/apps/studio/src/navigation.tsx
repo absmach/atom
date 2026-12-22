@@ -48,12 +48,13 @@ function StudioLink({
   );
 }
 
-/** A window opened at the start goes back where the last one was left: done
- * before Studio is first shown, so that it opens there. */
+/** Knows how Studio was left before it is first shown, so that it opens like
+ * that. A window opened at the start goes back where the last one was. */
 export async function goBack() {
   // Without a token Studio asks nothing, and says how to get one.
-  if (!token || location.pathname !== "/" || location.search) return;
+  if (!token) return;
   const v = await loadView();
+  if (location.pathname !== "/" || location.search) return;
   const own = v.path?.startsWith("/") && !v.path.startsWith("//");
   if (own && v.path !== "/") history.replaceState(null, "", v.path);
 }

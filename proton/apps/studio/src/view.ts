@@ -1,6 +1,7 @@
 // How Studio was left on this project, kept by the server with the project:
 // each run of Studio is at another address, whose page keeps nothing.
 
+import type { PaneKeeper, PaneView } from "@atom/ui/pane";
 import { ask } from "./server";
 
 export type View = {
@@ -12,6 +13,8 @@ export type View = {
   role?: string;
   /** Where the canvas's board was, by role. */
   boards?: Record<string, { x: number; y: number; zoom: number }>;
+  /** How the panes were left, by name. */
+  panes?: Record<string, PaneView>;
 };
 
 let now: View = {};
@@ -40,3 +43,9 @@ export function keepView(change: Partial<View>) {
     ask("/studio/view", { method: "PUT", body: now }).catch(() => {});
   }, 600);
 }
+
+/** Keeps the panes with the rest of the view. */
+export const PANES: PaneKeeper = {
+  load: (name) => now.panes?.[name] ?? {},
+  keep: (name, pane) => keepView({ panes: { ...now.panes, [name]: pane } }),
+};

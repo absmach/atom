@@ -1,8 +1,8 @@
 import { Button } from "@atom/ui/button";
+import { Pane } from "@atom/ui/pane";
 import { useQuery } from "@tanstack/react-query";
 import { FileCode } from "lucide-react";
 import * as React from "react";
-import { Dock } from "../dock";
 import type { Project } from "../project";
 import { ask } from "../server";
 import { useView, Views } from "../views";
@@ -60,9 +60,9 @@ export function DesignTab({ project }: { project: Project }) {
         </div>
       </div>
       {open ? (
-        <Dock name="source" label="Source" width={520}>
+        <Pane name="source" label="Source" side="right" width={520} least={320}>
           <Source project={project} goal={goal} />
-        </Dock>
+        </Pane>
       ) : null}
     </div>
   );

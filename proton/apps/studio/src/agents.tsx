@@ -1,5 +1,6 @@
 import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
+import { Pane } from "@atom/ui/pane";
 import {
   Select,
   SelectContent,
@@ -12,7 +13,6 @@ import { ExternalLink, History, Play, Plus, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
-import { Dock } from "./dock";
 import { poppedPath } from "./popped";
 import { ask } from "./server";
 import { atWork, bareTitle, TerminalView } from "./terminal";
@@ -20,9 +20,9 @@ import { atWork, bareTitle, TerminalView } from "./terminal";
 /** The agents at work on the project, each in a terminal of its own. */
 export function AgentPane() {
   return (
-    <Dock name="agents" label="Agents" width={560}>
+    <Pane name="agents" label="Agents" side="right" width={560} least={320}>
       <Terminals />
-    </Dock>
+    </Pane>
   );
 }
 
