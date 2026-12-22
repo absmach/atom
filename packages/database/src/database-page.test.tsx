@@ -115,6 +115,20 @@ describe("DatabasePage", () => {
     expect(await screen.findByText("Rows 1–1")).toBeTruthy();
   });
 
+  it("runs on Ctrl + Enter from the find box too, and only once", async () => {
+    show();
+    await screen.findByText("Acme");
+    const editor = screen.getByLabelText("SQL");
+    await userEvent.clear(editor);
+    await userEvent.type(editor, "SELECT 2");
+    const before = asked.length;
+    await userEvent.click(screen.getByLabelText("Find in shop"));
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() =>
+      expect(asked.slice(before).map((q) => q.sql)).toEqual(["SELECT 2"]),
+    );
+  });
+
   it("asks before it changes anything", async () => {
     show();
     await screen.findByText("Acme");

@@ -219,7 +219,18 @@ export function TableView({
       </TabsContent>
       <TabsContent value="rows" className="relative flex min-h-0">
         <div className="flex min-w-0 grow flex-col">
-          <div className="grid gap-2 border-b p-3">
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: the editor's
+          key, from the controls around it too */}
+          <div
+            className="grid gap-2 border-b p-3"
+            onKeyDown={(e) => {
+              // What had the key already, such as the editor, prevents it.
+              if (e.key !== "Enter" || !(e.ctrlKey || e.metaKey)) return;
+              if (e.defaultPrevented) return;
+              e.preventDefault();
+              run(draft);
+            }}
+          >
             <SqlEditor
               value={draft}
               onChange={setDraft}
