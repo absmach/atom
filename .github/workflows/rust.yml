@@ -329,7 +329,7 @@ jobs:
       - name: Studio's window
         working-directory: .
         run: |
-          sudo apt-get install -y webkit2gtk-driver xvfb
+          sudo apt-get install -y webkitgtk-webdriver xvfb
           cargo install tauri-driver --locked --version 2.2.0
           (cd proton && cargo build --locked -p proton-desktop)
           xvfb-run -a node proton/apps/studio/e2e/desktop.mjs \

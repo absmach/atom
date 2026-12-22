@@ -645,7 +645,7 @@ cold and warm, and Atom's start, footprint and answers once the app runs
 
 Studio's own window is driven through WebDriver, on Linux, where
 `tauri-driver` (`cargo install tauri-driver --locked`) and WebKitWebDriver
-(Debian and Ubuntu's `webkit2gtk-driver`) are on PATH; Arch's WebKitGTK has
+(Ubuntu's `webkitgtk-webdriver`, `webkit2gtk-driver` before 26.04) are on PATH; Arch's WebKitGTK has
 no WebKitWebDriver. It opens on a copy of the project, shows each tab, pops a
 stand-in agent's terminal out and back, and checks that closing the window
 leaves nothing running; `--bench` also keeps what the window costs, its web
