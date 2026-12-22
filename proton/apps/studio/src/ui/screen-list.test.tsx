@@ -54,10 +54,11 @@ const ui = {
 it("says of each screen how it stands, and all that is wrong once opened", () => {
   render(<ScreenList ui={ui} />);
   const rows = within(screen.getByRole("list", { name: "Screens" }));
+  // What is wrong comes first.
   expect(rows.getAllByRole("listitem").map((r) => r.textContent)).toEqual([
+    "OrderAs admin: no title, and 1 more",
     "Sign in",
     "Orders",
-    "OrderAs admin: no title, and 1 more",
     "New order",
   ]);
   expect(screen.getAllByLabelText("Holds")).toHaveLength(2);
@@ -69,6 +70,9 @@ it("says of each screen how it stands, and all that is wrong once opened", () =>
 
 it("leaves screens out and takes them again, but not from an agent's hands", () => {
   const { rerender } = render(<ScreenList ui={ui} choose />);
+  // To choose from, each stays in its place.
+  const rows = within(screen.getByRole("list", { name: "Screens" }));
+  expect(rows.getAllByRole("listitem")[0].textContent).toBe("Sign in");
   fireEvent.click(screen.getByRole("button", { name: "Leave out Order" }));
   fireEvent.click(screen.getByRole("button", { name: "Add Tags" }));
   expect(said.change.mock.calls.map((c) => c[0])).toEqual([

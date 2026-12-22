@@ -61,9 +61,9 @@ pub enum Screens {
     Planned,
     /// The rules do not allow the plan, in this many ways.
     Broken(usize),
-    /// There is a UI, and not every screen of it was opened as it is now.
+    /// There is a UI, and not every screen of it was ever opened.
     Unchecked,
-    /// Every screen opened as it should.
+    /// Every screen opened as it should, now or before the last change.
     Built,
     /// The last check in a browser found this many problems.
     Wrong(usize),
@@ -263,7 +263,7 @@ impl Facts {
             ),
             Screens::Unchecked if !self.skip_ui => step(
                 Tone::Wait,
-                "The app's UI is not checked as it is now. Open each screen in a browser, as \
+                "Not every screen of the app's UI was opened yet. Have a browser open each, as \
                  people of each role."
                     .into(),
                 Some(("Show me", ui(UiView::Check))),

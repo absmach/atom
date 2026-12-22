@@ -28,7 +28,8 @@ export type NewAppState = {
 /** A part of what an agent makes, and how it stands: `studio/ready.rs`. */
 export type Part = {
   name: string;
-  stands: "missing" | "invalid" | "valid";
+  /** Stale: it held, and what it is made of changed since. */
+  stands: "missing" | "invalid" | "stale" | "valid";
   /** What is wrong with it. */
   why: string[];
 };

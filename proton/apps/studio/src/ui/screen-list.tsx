@@ -45,17 +45,24 @@ export function ScreenList({
   );
   const parts = new Map(ui.made.map((p) => [p.name, p]));
   const left = leftOut(ui);
+  const listed = [
+    ...(parts.has(ui.sign_in) ? [{ id: ui.sign_in, title: "Sign in" }] : []),
+    ...planned(ui),
+  ];
+  // To look through, those with something to do come first; to choose from,
+  // each stays where it is.
+  if (!choose)
+    listed.sort(
+      (a, b) =>
+        Number(parts.get(b.id)?.stands === "invalid") -
+        Number(parts.get(a.id)?.stands === "invalid"),
+    );
   // Not under the hands of an agent that makes them.
   const free = choose && agents !== "working";
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3 text-sm">
       <ul aria-label="Screens" className="grid grid-cols-[minmax(0,1fr)]">
-        {[
-          ...(parts.has(ui.sign_in)
-            ? [{ id: ui.sign_in, title: "Sign in" }]
-            : []),
-          ...planned(ui),
-        ].map(({ id, title }) => (
+        {listed.map(({ id, title }) => (
           <Row
             key={id}
             title={title}
@@ -145,10 +152,12 @@ function Row({
       ? (["good", "Holds"] as const)
       : stands === "missing"
         ? (["quiet", "Not checked yet"] as const)
-        : // An agent at work may be about to mend it.
-          wrong && !working
-          ? (["bad", "Has problems"] as const)
-          : (["wait", "Does not hold yet"] as const);
+        : stands === "stale"
+          ? (["none", "Held before the last change"] as const)
+          : // An agent at work may be about to mend it.
+            wrong && !working
+            ? (["bad", "Has problems"] as const)
+            : (["wait", "Does not hold yet"] as const);
   return (
     <li className="grid grid-cols-[minmax(0,1fr)] gap-1">
       <div className="flex items-center gap-2">

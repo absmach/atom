@@ -18,6 +18,8 @@ pub enum Stands {
     Missing,
     /// It is there, and does not hold.
     Invalid,
+    /// It held, and what it is made of changed since.
+    Stale,
     Valid,
 }
 
@@ -77,6 +79,12 @@ pub fn runs(now: &Running) -> Part {
 /// Whether all of it is there and holds.
 pub fn all(parts: &[Part]) -> bool {
     !parts.is_empty() && parts.iter().all(|p| p.stands == Stands::Valid)
+}
+
+/// Whether all of it is there and nothing is known to be wrong with it.
+pub fn stood(parts: &[Part]) -> bool {
+    let stood = |p: &Part| matches!(p.stands, Stands::Valid | Stands::Stale);
+    !parts.is_empty() && parts.iter().all(stood)
 }
 
 /// Whether only the database is left, which is made from the rest.
@@ -206,7 +214,8 @@ fn failing(run: &Run) -> Vec<String> {
 }
 
 /// The planned screens, each valid once a browser opened it as every role it
-/// is for and found nothing wrong, on the UI's source as it is `now`.
+/// is for and found nothing wrong, on the UI's source as it is `now`. One
+/// that was fine on an earlier source is stale.
 pub fn screens(plan: &Screens, report: &Report, now: Option<&str>) -> Vec<Part> {
     let part = |id: &str, roles: &[String]| {
         let visits: Vec<_> = report.visits.iter().filter(|v| v.screen == id).collect();
@@ -228,6 +237,13 @@ pub fn screens(plan: &Screens, report: &Report, now: Option<&str>) -> Vec<Part> 
             });
         }
         if now.is_none() || report.sources.get(id).map(String::as_str) != now {
+            if why.is_empty() {
+                let stands = Stands::Stale;
+                return Part {
+                    stands,
+                    ..Part::found(id, why)
+                };
+            }
             why.push("The UI changed since it was opened".into());
         }
         Part::found(id, why)
@@ -444,14 +460,23 @@ mod tests {
         let both = report(vec![visit("admin"), visit("clerk")]);
         assert_eq!(stands(&both, Some("one")).0, Stands::Valid);
         // The UI changed since, or cannot be read.
-        assert_eq!(stands(&both, Some("two")).0, Stands::Invalid);
-        assert_eq!(stands(&both, None).0, Stands::Invalid);
+        let stale = (Stands::Stale, String::new());
+        assert_eq!(stands(&both, Some("two")), stale);
+        assert_eq!(stands(&both, None), stale);
+        let of = |r: &Report, now| {
+            let parts = screens(&plan, r, Some(now));
+            (all(&parts), stood(&parts))
+        };
+        assert_eq!(of(&both, "one"), (true, true));
+        assert_eq!(of(&both, "two"), (false, true));
         // Never opened at all.
         let none = Report::default();
         assert_eq!(stands(&none, Some("one")).0, Stands::Missing);
+        assert_eq!(of(&none, "one"), (false, false));
         // One role never came, or nobody has it.
         let one = report(vec![visit("admin")]);
         assert_eq!(stands(&one, Some("one")).1, "Not opened as clerk");
+        assert_eq!(of(&one, "two"), (false, false));
         let unopened = Visit {
             path: String::new(),
             notes: vec!["no one has the role".into()],
@@ -468,6 +493,10 @@ mod tests {
         };
         let wrong = report(vec![visit("admin"), visit("clerk"), leaks]);
         assert_eq!(stands(&wrong, Some("one")).1, "As guest: opens");
+        // It stays wrong until it is opened again.
+        let (is, why) = stands(&wrong, Some("two"));
+        assert_eq!(is, Stands::Invalid);
+        assert_eq!(why, "As guest: opens; The UI changed since it was opened");
         assert!(!all(&screens(&Screens::default(), &both, Some("one"))));
     }
 }

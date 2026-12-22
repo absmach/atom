@@ -40,7 +40,7 @@ pub fn state(open: &Open, rules: &Rules) -> next::Screens {
     }
     let report = Report::load(&open.dir);
     match report.visits.iter().map(|v| v.problems.len()).sum() {
-        0 if ready::all(&made::screens(open, &plan, &report)) => next::Screens::Built,
+        0 if ready::stood(&made::screens(open, &plan, &report)) => next::Screens::Built,
         0 => next::Screens::Unchecked,
         n => next::Screens::Wrong(n),
     }

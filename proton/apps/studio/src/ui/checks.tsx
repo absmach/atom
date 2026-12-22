@@ -2,6 +2,7 @@ import { Button } from "@atom/ui/button";
 import { ScanEye, X } from "lucide-react";
 import { AskAgent } from "../ask-agent";
 import { ask } from "../server";
+import type { Part } from "../wizard";
 import { useWork } from "../work";
 import { ScreenList } from "./screen-list";
 import { problems, type Ui } from "./ui";
@@ -9,6 +10,8 @@ import { problems, type Ui } from "./ui";
 /** The screens with something wrong, as a browser saw them last. */
 export const wrong = (ui: Ui) =>
   new Set(ui.report.filter((v) => v.problems.length).map((v) => v.screen));
+
+const screens = (n: number) => `${n} ${n === 1 ? "screen" : "screens"}`;
 
 /** Beside the canvas: what a browser found of the UI, opened as people of
  * each role. */
@@ -27,7 +30,15 @@ export function Checks({
     ({ problems }) =>
       problems === 0 ? "No problem was found" : "The browser found problems",
   );
-  const good = ui.made.filter((p) => p.stands === "valid").length;
+  const bad = wrong(ui).size;
+  const count = (stands: Part["stands"]) =>
+    ui.made.filter((p) => p.stands === stands).length;
+  // Opened by nobody yet, or not as each of its roles.
+  const unopened =
+    count("missing") +
+    ui.made.filter((p) => p.stands === "invalid" && !wrong(ui).has(p.name))
+      .length;
+  const stale = count("stale");
   return (
     <aside
       aria-label="Check"
@@ -35,7 +46,11 @@ export function Checks({
     >
       <header className="flex items-center gap-2">
         <h2 className="grow font-semibold">
-          {good} of {ui.made.length} screens hold
+          {bad
+            ? `${screens(bad)} ${bad === 1 ? "has" : "have"} a problem`
+            : unopened
+              ? `${screens(unopened)} not checked yet`
+              : "No problem found"}
         </h2>
         <Button
           size="icon"
@@ -61,11 +76,17 @@ export function Checks({
         >
           <ScanEye /> Check every screen
         </Button>
-        {wrong(ui).size && !ui.checking ? (
+        {bad && !ui.checking ? (
           <AskAgent task={{ task: "fix_ui" }}>Have the agent fix it</AskAgent>
         ) : null}
         {ui.checking ? <output>Checking: {ui.checking}…</output> : null}
       </div>
+      {stale && !ui.checking ? (
+        <p className="text-muted-foreground">
+          The UI changed since {screens(stale)} {stale === 1 ? "was" : "were"}{" "}
+          checked.
+        </p>
+      ) : null}
       <ScreenList ui={ui} onShow={onShow} />
     </aside>
   );
