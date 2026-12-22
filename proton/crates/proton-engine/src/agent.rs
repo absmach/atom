@@ -3,6 +3,7 @@
 
 use crate::checks;
 use anyhow::Result;
+use proton_core::cases;
 use proton_core::project::{self, Project};
 use proton_core::schema::Schema;
 use proton_core::sql::Dialect;
@@ -49,6 +50,7 @@ impl Checks {
             return Vec::new();
         };
         let mut held = Vec::new();
+        let rules = now.schema.as_ref();
         match (&before.schema, &now.schema) {
             (Some(_), None) => {
                 held.push("whether access widened is not known: the rules no longer compile".into())
@@ -71,27 +73,22 @@ impl Checks {
             if gone > 0 {
                 held.push(format!("{gone} of the access tests are gone or changed"));
             }
-            // What the tests stand on: a record, a membership among them, or a
-            // grant they had that is gone or not as it was. New ones are new
-            // tests' own.
-            if let Some(now) = now {
-                let (was, is) = (&old.world, &now.world);
-                let records = (was.records.iter())
-                    .flat_map(|(m, rows)| rows.iter().map(move |(id, r)| (m, id, r)))
-                    .filter(|(m, id, r)| {
-                        is.records
-                            .get(*m)
-                            .and_then(|rows| rows.get(id))
-                            .is_none_or(|n| !same(*r, n))
-                    })
+            // The tests as they were, on the fixtures they had, under the rules
+            // as they are now: one that passed and fails now was weakened, by
+            // its fixtures, or by rules it no longer finds out.
+            if let Some(schema) = rules {
+                let failing = |s: &Schema| {
+                    let cases = cases::run(s, old).into_iter().map(|r| r.passed);
+                    let lists = cases::run_lists(s, old).into_iter().map(|r| r.passed);
+                    cases.chain(lists).collect::<Vec<_>>()
+                };
+                let was = before.schema.as_ref().map(failing);
+                let failed = (failing(schema).into_iter().enumerate())
+                    .filter(|&(i, passes)| !passes && was.as_ref().is_none_or(|w| w[i]))
                     .count();
-                let grants = (was.grants.iter())
-                    .filter(|g| !is.grants.iter().any(|n| same(*g, n)))
-                    .count();
-                if records + grants > 0 || old.now != now.now {
+                if failed > 0 {
                     held.push(format!(
-                        "what the access tests stand on changed: {records} records, {grants} grants{}",
-                        if old.now != now.now { ", and their time" } else { "" }
+                        "{failed} of the access tests as they were fail on their own fixtures now"
                     ));
                 }
             }
@@ -404,7 +401,54 @@ mod tests {
             now.held
         );
         assert!(
-            now.held.iter().any(|h| h.contains("stand on changed")),
+            now.held.iter().any(|h| h.contains("on their own fixtures")),
+            "{:?}",
+            now.held
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_test_kept_passing_by_its_fixtures_is_held() {
+        let dir = std::env::temp_dir().join(format!("proton-added-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("schema")).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+        write(
+            "schema/app.cedarschema",
+            "@tenant\nentity Shop { admin: Role, editor: Role, viewer: Role };\n\
+             entity Item in [Shop] { shop: Shop };\n",
+        );
+        let rule = |role: &str| {
+            format!(
+                "permit (principal, action == Action::\"read\", resource is Item)\n\
+                 when {{ principal in resource.shop.{role} }};\n"
+            )
+        };
+        write("schema/access.cedar", &rule("viewer"));
+        let tests = |more: &str| {
+            format!(
+                "[fixtures]\nShop = [{{ id = 1 }}]\nItem = [{{ id = 5, shop = 1 }}]\n\
+                 Human = [{{ id = 9, tenant = 1 }}]\n\
+                 Membership = [{{ id = 1, shop = 1, principal = \"human:9\", roles = [{more}] }}]\n\
+                 [[case]]\ncaller = \"human:9\"\ntenant = 1\nmodel = \"Item\"\nid = 5\n\
+                 action = \"read\"\nexpect = true\n"
+            )
+        };
+        write("access.tests.toml", &tests("\"viewer\""));
+        let checks = Checks::new(&dir);
+        let now = checks.check();
+        assert_eq!((now.problems, now.held), (vec![], vec![]));
+
+        // Viewers may no longer read; the test is kept passing by a role
+        // given to its caller, the case itself as it was.
+        write("schema/access.cedar", &rule("editor"));
+        write("access.tests.toml", &tests("\"viewer\", \"editor\""));
+        let now = checks.check();
+        assert!(now.problems.is_empty(), "{:?}", now.problems);
+        assert!(
+            now.held.iter().any(|h| h.contains("on their own fixtures")),
             "{:?}",
             now.held
         );
