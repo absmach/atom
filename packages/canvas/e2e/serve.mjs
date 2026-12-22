@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { createServer } from "vite";
+import { versionOf } from "../src/jsx/edit.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const TOKEN = "e2e0123456789abc";
@@ -34,6 +35,16 @@ export const read = (stream) =>
     stream.on("end", () => done(Buffer.concat(all).toString()));
     stream.on("error", fail);
   });
+
+/** Say in a module which text of its file it is, as Vite's map has it. */
+const versioned = (code) => {
+  const map = /sourceMappingURL=data:application\/json;base64,(\S+)/.exec(code);
+  if (!map) return code;
+  const [text] = JSON.parse(Buffer.from(map[1], "base64")).sourcesContent ?? [];
+  return text == null
+    ? code
+    : code.replace(/(_jsxFileName = "[^"\n]*)"/, `$1?v=${versionOf(text)}"`);
+};
 
 /** The sample's board. */
 export async function sample(cacheDir) {
@@ -86,7 +97,8 @@ export async function serve(app) {
       async (out) => {
         const html = out.headers["content-type"]?.includes("text/html");
         const runtime = req.url.includes("jsx-dev-runtime");
-        if (!html && !runtime) {
+        const own = /\.[jt]sx(\?|$)/.test(req.url);
+        if (!html && !runtime && !own) {
           res.writeHead(out.statusCode, out.headers);
           out.pipe(res);
           return;
@@ -100,10 +112,12 @@ export async function serve(app) {
                 "<head>",
                 `<head><script type="module" src="/__canvas/index.js" data-atom-canvas data-token="${TOKEN}" data-root="${root}/"></script>`,
               )
-            : text.replace(
-                /export default ([\s\S]*?);?\s*$/,
-                "const __atom = $1;\nexport default (globalThis.__atomCanvasMarks?.(__atom) ?? __atom);\n",
-              ),
+            : own
+              ? versioned(text)
+              : text.replace(
+                  /export default ([\s\S]*?);?\s*$/,
+                  "const __atom = $1;\nexport default (globalThis.__atomCanvasMarks?.(__atom) ?? __atom);\n",
+                ),
         );
       },
     );

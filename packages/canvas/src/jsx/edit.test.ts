@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Where } from "../protocol";
 import type { Shape } from "./edit";
-import { change, copy, remap, shape } from "./edit.js";
+import { change, copy, remap, shape, versionOf } from "./edit.js";
 
 const file = `export function A() {
   return (
@@ -479,4 +479,10 @@ test("what is made is picked next, and marks follow a change", () => {
   const gone = shape(kit, mark("<ul"), { kind: "remove" });
   if ("refused" in gone) throw new Error(gone.refused);
   expect([gone.at, remap(kit, gone.edits, mark("<b>"))]).toEqual([null, null]);
+});
+
+// As the gateway's `version` in Proton's `run/gateway.rs`, in the same words.
+test("a text has a version of its own", () => {
+  expect(versionOf("café\n")).toBe("6-ff2f5979");
+  expect(versionOf("")).toBe("0-811c9dc5");
 });

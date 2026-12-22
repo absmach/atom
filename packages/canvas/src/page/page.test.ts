@@ -218,6 +218,13 @@ describe("the canvas's half in a page", () => {
     expect(made("p", { "data-at": "x" }, null, false, source).props).toEqual({
       "data-at": "x",
     });
+    // Which text of the file it is, is no part of where it is.
+    expect(
+      made("i", {}, null, false, {
+        ...source,
+        fileName: `${source.fileName}?v=9-ab`,
+      }).props,
+    ).toEqual({ "data-at": "src/app.tsx:4:6" });
     // Marked once, however often it is given the runtime.
     expect(marks(runtime).jsxDEV).toBe(made);
   });
@@ -236,7 +243,7 @@ describe("the canvas's half in a page", () => {
     });
     function Head() {}
     const { props } = jsxDEV(Head, { title: "Hi" }, null, false, {
-      fileName: "/app/ui/src/app.tsx",
+      fileName: "/app/ui/src/app.tsx?v=9-ab",
       lineNumber: 8,
       columnNumber: 5,
     });
@@ -248,7 +255,13 @@ describe("the canvas's half in a page", () => {
     f.tell({ type: "edit", on: true, zoom: 1 });
     f.tell({ type: "find", at: "src/kit.tsx:3:4" });
     return (await f.next("selected"))?.element as {
-      marks: { at: string; name: string; whole: boolean; passes?: boolean }[];
+      marks: {
+        at: string;
+        version?: string;
+        name: string;
+        whole: boolean;
+        passes?: boolean;
+      }[];
       words: string;
     };
   };
@@ -260,6 +273,7 @@ describe("the canvas's half in a page", () => {
     });
     const { marks, words } = await pick(f);
     expect(words).toBe("Hi");
+    expect(marks.map((m) => m.version)).toEqual([undefined, "9-ab"]);
     expect(marks.map((m) => [m.name, m.at])).toEqual([
       ["h1", "src/kit.tsx:3:4"],
       ["Head", "src/app.tsx:8:4"],

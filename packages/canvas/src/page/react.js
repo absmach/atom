@@ -9,11 +9,15 @@ const MARK = "data-at";
  * own props stay as they are. `n` tells a newer one from an older. */
 const written = new WeakMap();
 let count = 0;
+/** Which text of each file is on the page, for what React made anew. */
+const versions = new Map();
 const nameOf = (type) => {
   // What `memo` and `forwardRef` hold.
   const held = type.render ?? type.type;
   return type.displayName || type.name || (held ? nameOf(held) : "component");
 };
+
+const fileOf = (at) => at.replace(/:\d+:\d+$/, "");
 
 /** Whether a component hands on what it does not know, a `style` among it, to
  * what it draws: `({ to, ...rest }) => <a {...rest}>`. Only the development
@@ -39,9 +43,10 @@ const marking = (root) => (runtime) => {
     function (type, props, key, isStatic, source, self) {
       if (!source?.fileName || !props)
         return make.call(this, type, props, key, isStatic, source, self);
-      const file = source.fileName.startsWith(root)
-        ? source.fileName.slice(root.length)
-        : source.fileName;
+      // Whoever serves the page adds which text of the file it is.
+      const [name, version] = source.fileName.split("?v=");
+      const file = name.startsWith(root) ? name.slice(root.length) : name;
+      if (version) versions.set(file, version);
       const at = `${file}:${source.lineNumber}:${source.columnNumber - 1}`;
       if (typeof type === "string" && !(MARK in props))
         props = { ...props, [MARK]: at };
@@ -50,8 +55,13 @@ const marking = (root) => (runtime) => {
       // object that has neither of these.
       const component =
         typeof type === "function" || (type && (type.render || type.type));
-      if (component && made?.props)
-        written.set(made.props, { at, name: nameOf(type), n: ++count });
+      if ((component || typeof type === "string") && made?.props)
+        written.set(made.props, {
+          at,
+          version,
+          name: component ? nameOf(type) : type,
+          n: ++count,
+        });
       return made;
     };
   if (runtime?.jsxDEV && !runtime.jsxDEV.__atom) {
@@ -104,9 +114,12 @@ export function react({ root = "" } = {}) {
     // Whose JSX it is written in.
     const by = (f) =>
       f?._debugOwner?.type ? { by: nameOf(f._debugOwner.type) } : {};
+    const own = fiber && placeOf(fiber);
     if (at)
       out.push({
         at,
+        // A copy of an element has props of its own.
+        version: own?.at === at ? own.version : versions.get(fileOf(at)),
         name: el.tagName.toLowerCase(),
         whole: true,
         ...by(fiber),
@@ -118,6 +131,7 @@ export function react({ root = "" } = {}) {
       if (place)
         out.push({
           at: place.at,
+          version: place.version,
           name: place.name,
           whole: whole.has(f),
           passes: passesOn(f.type),
@@ -128,7 +142,6 @@ export function react({ root = "" } = {}) {
   };
   const own = (at) =>
     document.querySelectorAll(`[${MARK}="${CSS.escape(at)}"]`);
-  const fileOf = (at) => at.replace(/:\d+:\d+$/, "");
   return {
     marked: () => !!document.querySelector(`[${MARK}]`),
     marksOf,

@@ -55,6 +55,16 @@ function apply(source, edits) {
   return out;
 }
 
+/** A name for what a file says: another once a character of it changes. Who
+ * serves the page tells it with each place, so it is worked out there too
+ * (`run/gateway.rs`): its length in bytes, and their FNV-1a hash. */
+export function versionOf(text) {
+  const bytes = new TextEncoder().encode(text);
+  let hash = 0x811c9dc5;
+  for (const b of bytes) hash = Math.imul(hash ^ b, 0x01000193);
+  return `${bytes.length}-${(hash >>> 0).toString(16)}`;
+}
+
 /** Where a mark is in `source`, as an offset; null when it is not. */
 function offsetOf(source, at) {
   const place = /:(\d+):(\d+)$/.exec(at);

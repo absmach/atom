@@ -10,12 +10,13 @@
 //!
 //! Both are HTTP/1.1 on one thread of their own: connections are kept, a
 //! connection to each server is kept for the next request, and answers go on
-//! as they come, but for the canvas's pages and React's runtime, which it
-//! changes and so reads whole, up to [`WHOLE`].
+//! as they come, but for the canvas's pages, the UI's own modules and React's
+//! runtime, which it changes and so reads whole, up to [`WHOLE`].
 
 use super::database::PASSWORD;
 use super::http;
 use anyhow::{bail, Context as _, Result};
+use base64::Engine as _;
 use bytes::Bytes;
 use http_body_util::{combinators::BoxBody, BodyExt, Full, Limited};
 use hyper::body::Incoming;
@@ -316,14 +317,43 @@ fn rename(headers: &mut HeaderMap) {
     }
 }
 
-/// An answer to the canvas: pages get its half, and React's runtime marks
-/// what it makes. Anything else goes on as it comes.
+/// Which text of a file it is: as `versionOf` in the canvas's `jsx/edit.js`,
+/// which compares it with what the file says as it is changed.
+fn version(text: &str) -> String {
+    let hash = (text.bytes()).fold(0x811c_9dc5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    format!("{}-{hash:x}", text.len())
+}
+
+/// A module of the UI, whose elements say which text of its file they are of.
+/// The text is the one Vite made it from, which it keeps in the module's map:
+/// the file itself may have changed since. `None` when it says neither.
+fn versioned(module: &str) -> Option<String> {
+    const FILE: &str = "_jsxFileName = \"";
+    const MAP: &str = "sourceMappingURL=data:application/json;base64,";
+    let from = module.find(FILE)? + FILE.len();
+    let end = from + module[from..].find('"')?;
+    let map = &module[module.rfind(MAP)? + MAP.len()..];
+    let map = map.split_whitespace().next()?;
+    let map = base64::engine::general_purpose::STANDARD.decode(map).ok()?;
+    let map: serde_json::Value = serde_json::from_slice(&map).ok()?;
+    let text = map["sourcesContent"][0].as_str()?;
+    let (start, rest) = module.split_at(end);
+    Some(format!("{start}?v={}{rest}", version(text)))
+}
+
+/// An answer to the canvas: pages get its half, React's runtime marks what it
+/// makes, and the UI's modules say what they were made from. Anything else
+/// goes on as it comes.
 async fn changed(out: Response<Incoming>, path: &str, c: &Canvas) -> Response<Body> {
     let headers = out.headers();
     let html = text(headers, header::CONTENT_TYPE).is_some_and(|t| t.contains("text/html"));
     let runtime = path.contains("jsx-dev-runtime");
+    let file = path.split('?').next().unwrap_or_default();
+    let own = file.ends_with(".tsx") || file.ends_with(".jsx");
     let packed = headers.contains_key(header::CONTENT_ENCODING);
-    if !(html || runtime) || packed {
+    if !(html || runtime || own) || packed {
         return out.map(BodyExt::boxed);
     }
     let (mut parts, body) = out.into_parts();
@@ -342,6 +372,8 @@ async fn changed(out: Response<Incoming>, path: &str, c: &Canvas) -> Response<Bo
         );
         let at = text.find("<head>").map_or(0, |i| i + "<head>".len());
         format!("{}{script}{}", &text[..at], &text[at..])
+    } else if own {
+        versioned(&text).unwrap_or(text)
     } else if let Some(i) = text.rfind("export default ") {
         // Vite gives the runtime as `export default <the CommonJS module>`.
         let (start, rest) = text.split_at(i);
@@ -749,6 +781,29 @@ mod tests {
         );
         let none = http::ask(g.port, "GET", "/atom/me", &[("Cookie", "theme=x")], "").unwrap();
         assert_eq!(none.body, "atom GET /me");
+    }
+
+    #[test]
+    fn a_module_says_which_text_of_its_file_it_was_made_from() {
+        // As `versionOf` in the canvas's `jsx/edit.test.ts`.
+        assert_eq!(version("caf\u{e9}\n"), "6-ff2f5979");
+        let map = json!({ "sources": ["app.tsx"], "sourcesContent": ["caf\u{e9}\n"] });
+        let map = base64::engine::general_purpose::STANDARD.encode(map.to_string());
+        let made = |file: &str, map: &str| {
+            format!(
+                "import x from \"y\";\nvar _jsxFileName = \"{file}\";\n_jsxDEV(\"p\");\n\
+                 //# sourceMappingURL=data:application/json;base64,{map}\n"
+            )
+        };
+        let file = "/app/ui/src/app.tsx";
+        assert_eq!(
+            versioned(&made(file, &map)),
+            Some(made(&format!("{file}?v=6-ff2f5979"), &map))
+        );
+        // One that draws nothing, or whose map does not say, is as it was.
+        assert_eq!(versioned("export const a = 1;\n"), None);
+        assert_eq!(versioned(&made(file, "e30=")), None);
+        assert_eq!(versioned(&made(file, "?")), None);
     }
 
     /// How long 400 small answers take through the canvas's gateway, one

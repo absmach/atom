@@ -7,6 +7,9 @@ export type Rect = { x: number; y: number; width: number; height: number };
 export type Mark = {
   /** `src/pages/items.tsx:12:4`. */
   at: string;
+  /** Which text of the file it is a place in, when the page knows: the file
+   * may say something else there by now. */
+  version?: string;
   /** The tag or the component written there. */
   name: string;
   /** Whether the element is all that is drawn for it, so that what is done to
