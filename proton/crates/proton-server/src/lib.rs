@@ -56,6 +56,17 @@ type SeedsOf = (
 /// The seeds' names and checksums.
 type SeedSums = Arc<Vec<(String, String)>>;
 
+/// The runtime a server runs on. One person's Studio asks little at a time,
+/// and what takes long runs on the blocking pool: two workers, not one per
+/// core, which only kept memory and threads.
+pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("proton-server")
+        .enable_all()
+        .build()
+}
+
 struct App {
     dir: PathBuf,
     /// The project as it was read last; whoever works on it keeps that one.

@@ -9,7 +9,7 @@ fn main() -> Result<()> {
         .next()
         .map_or_else(|| PathBuf::from("."), PathBuf::from);
     let port = args.next().and_then(|p| p.to_str()?.parse().ok());
-    let runtime = tokio::runtime::Runtime::new()?;
+    let runtime = proton_server::runtime()?;
     runtime.block_on(async {
         let server = proton_server::Server::bind(dir, port.unwrap_or(0)).await?;
         println!("Proton Studio at {}", server.url());

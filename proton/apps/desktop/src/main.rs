@@ -204,6 +204,15 @@ async fn ended(app: AppHandle) {
 }
 
 fn main() {
+    // The servers of the windows run on this, not on a worker per core.
+    let runtime = match proton_server::runtime() {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            std::process::exit(1);
+        }
+    };
+    tauri::async_runtime::set(runtime.handle().clone());
     let first = std::env::args_os().nth(1).map(PathBuf::from);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
