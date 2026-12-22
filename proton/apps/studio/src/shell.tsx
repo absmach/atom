@@ -27,9 +27,25 @@ import { Dot, NextLine, PATHS, type Tab, useNext } from "./next";
 import { type Project, useNews, useProject } from "./project";
 import { ask } from "./server";
 
-// Each tab, the guide and the agents' pane load when first shown.
-function lazily<P>(load: () => Promise<React.ComponentType<P>>) {
-  return React.lazy(async () => ({ default: await load() }));
+/** A part of Studio that loads when first shown, or when `preload` asks.
+ * Once loaded it renders at once. React.lazy suspends on its first render
+ * even then, and React shows what suspended at most every 300 ms, which on
+ * opening Studio cost two such waits. */
+function lazily<P extends object>(load: () => Promise<React.ComponentType<P>>) {
+  let loaded: React.ComponentType<P> | null = null;
+  let loading: Promise<React.ComponentType<P>> | null = null;
+  const preload = () => {
+    loading ??= load().then((c) => {
+      loaded = c;
+      return c;
+    });
+    return loading;
+  };
+  function Lazy(props: P) {
+    const Shown = loaded ?? React.use(preload());
+    return <Shown {...props} />;
+  }
+  return Object.assign(Lazy, { preload });
 }
 const AccessTab = lazily(() => import("./access").then((m) => m.AccessTab));
 const DataTab = lazily(() => import("./data").then((m) => m.DataTab));
@@ -45,7 +61,9 @@ const AgentPane = lazily(() => import("./agents").then((m) => m.AgentPane));
 const TABS: {
   tab: Tab;
   label: string;
-  Page: React.ComponentType<{ project: Project }>;
+  Page: React.ComponentType<{ project: Project }> & {
+    preload: () => Promise<unknown>;
+  };
 }[] = [
   { tab: "design", label: "Design", Page: DesignTab },
   { tab: "data", label: "Data", Page: DataTab },
@@ -53,6 +71,13 @@ const TABS: {
   { tab: "ui", label: "UI", Page: UiTab },
   { tab: "run", label: "Run", Page: RunTab },
 ];
+
+/** The tab Studio opens on, loaded: Studio is shown once it is, so that the
+ * tab is never first shown empty and then revealed only by React's throttle. */
+export const opening = () =>
+  (
+    TABS.find((t) => PATHS[t.tab] === location.pathname) ?? TABS[0]
+  ).Page.preload();
 const GUIDE = "/guide";
 
 export function Shell() {

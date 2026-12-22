@@ -4,6 +4,7 @@ import {
   NavigationProvider,
 } from "@atom/ui/navigation";
 import * as React from "react";
+import { token } from "./server";
 import { keepView, loadView } from "./view";
 
 /** The page's address is its place in Studio, so that going back works. */
@@ -47,20 +48,21 @@ function StudioLink({
   );
 }
 
+/** A window opened at the start goes back where the last one was left: done
+ * before Studio is first shown, so that it opens there. */
+export async function goBack() {
+  // Without a token Studio asks nothing, and says how to get one.
+  if (!token || location.pathname !== "/" || location.search) return;
+  const v = await loadView();
+  const own = v.path?.startsWith("/") && !v.path.startsWith("//");
+  if (own && v.path !== "/") history.replaceState(null, "", v.path);
+}
+
 export function StudioNavigation({ children }: { children: React.ReactNode }) {
   const at = React.useSyncExternalStore(
     subscribe,
     () => location.pathname + location.search,
   );
-  // A window opened at the start goes back where the last one was left.
-  React.useEffect(() => {
-    if (location.pathname !== "/" || location.search) return;
-    loadView().then((v) => {
-      const own = v.path?.startsWith("/") && !v.path.startsWith("//");
-      if (own && v.path !== "/" && location.pathname === "/")
-        go(v.path ?? "/", true);
-    });
-  }, []);
   React.useEffect(() => {
     const back = () => keepView({ path: location.pathname + location.search });
     addEventListener("popstate", back);

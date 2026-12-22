@@ -5,9 +5,10 @@ import { ThemeProvider } from "next-themes";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentsProvider } from "./agent-context";
-import { StudioNavigation } from "./navigation";
+import { goBack, StudioNavigation } from "./navigation";
 import { Gate } from "./no-token";
-import { Shell } from "./shell";
+import { token } from "./server";
+import { opening, Shell } from "./shell";
 import "./globals.css";
 
 const root = document.getElementById("root");
@@ -26,26 +27,32 @@ const queries = new QueryClient({
   },
 });
 
-createRoot(root).render(
-  <StrictMode>
-    <ThemeProvider
-      attribute="class"
-      defaultTheme="system"
-      enableSystem
-      scriptProps={{ type: "text/plain" }}
-    >
-      <TooltipProvider delayDuration={150}>
-        <QueryClientProvider client={queries}>
-          <Gate>
-            <StudioNavigation>
-              <AgentsProvider>
-                <Shell />
-              </AgentsProvider>
-            </StudioNavigation>
-          </Gate>
-        </QueryClientProvider>
-        <Toaster richColors />
-      </TooltipProvider>
-    </ThemeProvider>
-  </StrictMode>,
-);
+const show = () =>
+  createRoot(root).render(
+    <StrictMode>
+      <ThemeProvider
+        attribute="class"
+        defaultTheme="system"
+        enableSystem
+        scriptProps={{ type: "text/plain" }}
+      >
+        <TooltipProvider delayDuration={150}>
+          <QueryClientProvider client={queries}>
+            <Gate>
+              <StudioNavigation>
+                <AgentsProvider>
+                  <Shell />
+                </AgentsProvider>
+              </StudioNavigation>
+            </Gate>
+          </QueryClientProvider>
+          <Toaster richColors />
+        </TooltipProvider>
+      </ThemeProvider>
+    </StrictMode>,
+  );
+// Where it was left, and that tab loaded; should the tab fail to load, it
+// says so where it would be. Without a token there is only the page that
+// says how to get one.
+if (token) goBack().then(opening).then(show, show);
+else show();
