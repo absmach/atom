@@ -125,3 +125,24 @@ export function TerminalView({
 
   return <div ref={at} className="h-full overflow-hidden p-2 pr-0" />;
 }
+
+/** The path of a terminal in a window of its own. */
+export const poppedPath = (id: number) => `/terminal/${id}`;
+
+/** The terminal a window of its own shows, by its path; null for Studio. */
+export function poppedTerminal(path: string): number | null {
+  const m = /^\/terminal\/(\d+)$/.exec(path);
+  return m ? Number(m[1]) : null;
+}
+
+/** A terminal in a window of its own, named as its program names it. */
+export function TerminalWindow({ id }: { id: number }) {
+  const onTitle = React.useCallback((title: string) => {
+    document.title = `${bareTitle(title) || "Terminal"} · Proton Studio`;
+  }, []);
+  return (
+    <main className="h-dvh bg-background">
+      <TerminalView id={id} shown onTitle={onTitle} />
+    </main>
+  );
+}

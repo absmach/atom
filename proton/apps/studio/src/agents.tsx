@@ -8,14 +8,14 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { History, Play, Plus, X } from "lucide-react";
+import { ExternalLink, History, Play, Plus, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
 import { Chat } from "./chat";
 import { Dock } from "./dock";
 import { ask } from "./server";
-import { atWork, bareTitle, TerminalView } from "./terminal";
+import { atWork, bareTitle, poppedPath, TerminalView } from "./terminal";
 
 /** The agents at work on the project. */
 export function AgentPane() {
@@ -83,6 +83,7 @@ function Terminals() {
     mutationFn: (id: number) => ask(`/terminals/${id}`, { method: "DELETE" }),
     onError: (e) => toast.error(e.message),
   });
+  const popped = usePopped(open.map((t) => t.id));
 
   if (!data) return null;
   const choosing = starting || !current;
@@ -120,6 +121,15 @@ function Terminals() {
                   ) : null}
                   <span className="truncate">{bareTitle(title) || label}</span>
                 </button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={`Pop out ${label}`}
+                  title="In a window of its own"
+                  onClick={() => popped.open(t.id)}
+                >
+                  <ExternalLink />
+                </Button>
                 <Button
                   size="icon-xs"
                   variant="ghost"
@@ -194,13 +204,91 @@ function Terminals() {
             (choosing || t !== current) && "hidden",
           )}
         >
-          <TerminalView
-            id={t.id}
-            shown={!choosing && t === current}
-            onTitle={(title) => setTitles((all) => ({ ...all, [t.id]: title }))}
-          />
+          {popped.is(t.id) ? (
+            <div className="grid h-full place-content-center justify-items-center gap-3 p-4 text-sm">
+              <p className="text-muted-foreground">
+                It is in a window of its own.
+              </p>
+              <div className="flex gap-2">
+                <Button size="sm" onClick={() => popped.focus(t.id)}>
+                  Show the window
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => popped.close(t.id)}
+                >
+                  Show it here
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <TerminalView
+              id={t.id}
+              shown={!choosing && t === current}
+              onTitle={(title) =>
+                setTitles((all) => ({ ...all, [t.id]: title }))
+              }
+            />
+          )}
         </div>
       ))}
     </>
   );
+}
+
+/**
+ * The terminals in windows of their own, by id. A window closed by the
+ * person brings its terminal back here; one whose terminal stopped closes.
+ */
+export function usePopped(open: number[]) {
+  const [windows, setWindows] = React.useState<Record<number, Window>>({});
+  const count = Object.keys(windows).length;
+  const live = open.join(",");
+  React.useEffect(() => {
+    if (count === 0) return;
+    const running = live.split(",");
+    const check = () =>
+      setWindows((all) => {
+        const kept = Object.entries(all).filter(([id, w]) => {
+          const gone = w.closed || !running.includes(id);
+          if (gone && !w.closed) w.close();
+          return !gone;
+        });
+        return kept.length === Object.keys(all).length
+          ? all
+          : Object.fromEntries(kept);
+      });
+    check();
+    const every = setInterval(check, 500);
+    return () => clearInterval(every);
+  }, [count, live]);
+  // Studio's own windows go with it.
+  React.useEffect(() => {
+    const away = () => {
+      for (const w of Object.values(windows)) w.close();
+    };
+    window.addEventListener("pagehide", away);
+    return () => window.removeEventListener("pagehide", away);
+  }, [windows]);
+  return {
+    is: (id: number) => !!windows[id] && !windows[id].closed,
+    open(id: number) {
+      const w = window.open(
+        poppedPath(id),
+        `proton-terminal-${id}`,
+        "popup,width=900,height=600",
+      );
+      if (!w) {
+        toast.error("The browser did not open a window: allow pop-ups here");
+        return;
+      }
+      setWindows((all) => ({ ...all, [id]: w }));
+    },
+    focus: (id: number) => windows[id]?.focus(),
+    close(id: number) {
+      windows[id]?.close();
+      setWindows(({ [id]: _, ...rest }) => rest);
+    },
+  };
 }

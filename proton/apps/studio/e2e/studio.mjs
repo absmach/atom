@@ -9,7 +9,15 @@
 // Playwright installed is used.
 
 import { spawn } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,9 +32,19 @@ const pages = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 const scratch = mkdtempSync(join(tmpdir(), "studio-e2e-"));
 const dir = join(scratch, "project");
 cpSync(example, dir, { recursive: true });
+// Stand-ins for the agents Studio starts in terminals: each says it is
+// there, then gives back what it is sent.
+const agents = join(scratch, "bin");
+mkdirSync(agents);
+for (const name of ["claude", "codex", "opencode", "pi"]) {
+  const file = join(agents, name);
+  writeFileSync(file, "#!/bin/sh\necho 'stand-in agent ready'\nexec cat\n");
+  chmodSync(file, 0o755);
+}
 const env = {
   ...process.env,
   HOME: join(scratch, "home"),
+  PATH: `${agents}:${process.env.PATH}`,
   PROTON_STUDIO_DIR: pages,
 };
 
@@ -150,6 +168,45 @@ try {
   const said = page.getByText(/\d+ (pass|fail)/).first();
   await said.waitFor({ timeout: 60_000 });
   check("the access tests say how they did", await said.isVisible());
+
+  // An agent's terminal in a window of its own, and back in the pane.
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
+  await page.getByRole("button", { name: "Terminals" }).click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
+  const pane = page.getByRole("complementary", { name: "Agents" });
+  await pane.getByText("stand-in agent ready").waitFor({ timeout: 20_000 });
+  const [popped] = await Promise.all([
+    page.context().waitForEvent("page"),
+    pane.getByRole("button", { name: /^Pop out/ }).click(),
+  ]);
+  await popped.waitForLoadState();
+  const there = await popped
+    .getByText("stand-in agent ready")
+    .waitFor({ timeout: 20_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check(
+    "a terminal pops out into a window of its own",
+    there && new URL(popped.url()).pathname.startsWith("/terminal/"),
+    popped.url(),
+  );
+  check(
+    "the pane says where it went",
+    await pane.getByText("It is in a window of its own.").isVisible(),
+  );
+  await popped.close();
+  const home = await pane
+    .getByText("stand-in agent ready")
+    .waitFor({ timeout: 10_000 })
+    .then(
+      () => true,
+      () => false,
+    );
+  check("closing its window brings it back to the pane", home);
+  await pane.getByRole("button", { name: /^Stop/ }).click();
+  await page.getByRole("button", { name: "Agents", exact: true }).click();
 
   // Left on the canvas, Studio is found there when opened again.
   await tab("UI").click();

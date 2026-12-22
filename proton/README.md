@@ -596,7 +596,9 @@ Codex has no such option, so Studio links Proton's skills into the
 project's `.agents/skills` (with a `.gitignore` that keeps the links out of
 git). **New** opens another agent in a tab, **Continue** resumes the last
 conversation in the folder, and in the terminal you select and copy
-(Ctrl+Shift+C), Ctrl+click links and drop files. While an agent runs, the
+(Ctrl+Shift+C), Ctrl+click links and drop files. **Pop out** beside a tab
+shows that terminal in a window of its own, which closes with its project's
+window; closing it brings the terminal back to the pane. While an agent runs, the
 source editor is read-only. In a folder with no app yet
 (`proton-studio my-new-app` makes the folder), the pane asks first:
 which agent builds it, what the app is, what it keeps (in words or pasted

@@ -28,6 +28,9 @@ struct Shown {
 #[derive(Default)]
 struct Projects {
     shown: Mutex<HashMap<String, Shown>>,
+    /// The windows a project's window opened, such as a terminal of its own,
+    /// by the label of that window: they close with it.
+    popped: Mutex<HashMap<String, Vec<String>>>,
     /// Those whose window is closed, until what they ran has ended.
     ending: Mutex<Vec<JoinHandle<()>>>,
     opened: std::sync::atomic::AtomicUsize,
@@ -120,6 +123,7 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
     lock(&projects.shown).insert(label.clone(), shown);
     let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
     let (width, height, maximized) = size();
+    let (of, parent, mine) = (app.clone(), label.clone(), own.clone());
     let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.parse()?))
         .title(format!("{name} · Proton Studio"))
         .inner_size(width, height)
@@ -134,9 +138,20 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
             }
             ours
         })
-        .on_new_window(|to, _| {
-            browse(to.as_str());
-            NewWindowResponse::Deny
+        // A page of its own server, such as a terminal popped out, in a
+        // window of its own; any other address in the person's browser.
+        .on_new_window(move |to, features| {
+            if !to.as_str().starts_with(&mine) {
+                browse(to.as_str());
+                return NewWindowResponse::Deny;
+            }
+            match pop(&of, &parent, to, features, &mine) {
+                Ok(window) => NewWindowResponse::Create { window },
+                Err(e) => {
+                    say(&of, Err(e));
+                    NewWindowResponse::Deny
+                }
+            }
         })
         .build();
     if let Err(e) = built {
@@ -147,15 +162,57 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A window a project's window opened on its own server, which closes with it.
+fn pop(
+    app: &AppHandle,
+    parent: &str,
+    to: tauri::Url,
+    features: tauri::webview::NewWindowFeatures,
+    own: &str,
+) -> Result<tauri::WebviewWindow> {
+    let projects = app.state::<Projects>();
+    let n = projects
+        .opened
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let label = format!("{parent}-pop-{n}");
+    let own = own.to_string();
+    let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(to))
+        // Its size, and on Linux the web context it shares with its opener.
+        .window_features(features)
+        .title("Proton Studio")
+        .on_navigation(move |to| {
+            let ours = to.as_str().starts_with(&own);
+            if !ours {
+                browse(to.as_str());
+            }
+            ours
+        })
+        .on_new_window(|to, _| {
+            browse(to.as_str());
+            NewWindowResponse::Deny
+        })
+        .build()?;
+    lock(&projects.popped)
+        .entry(parent.to_string())
+        .or_default()
+        .push(label);
+    Ok(window)
+}
+
 fn browse(url: &str) {
     if url.starts_with("http://") || url.starts_with("https://") {
         let _ = open::that_detached(url);
     }
 }
 
-/// End the server of a window, and what it ran.
+/// End the server of a window, and what it ran, and close the windows it
+/// opened.
 fn close(app: &AppHandle, label: &str) {
     let projects = app.state::<Projects>();
+    let popped = lock(&projects.popped).remove(label).unwrap_or_default();
+    for window in popped.iter().filter_map(|l| app.get_webview_window(l)) {
+        let _ = window.close();
+    }
     let shown = lock(&projects.shown).remove(label);
     if let Some(shown) = shown {
         let _ = shown.stop.send(());
@@ -218,7 +275,8 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(Projects::default())
         .on_window_event(|window, event| match event {
-            WindowEvent::CloseRequested { .. } => {
+            // The size of a project's window, not of one it opened.
+            WindowEvent::CloseRequested { .. } if !window.label().contains("-pop-") => {
                 keep_size(window);
             }
             WindowEvent::Destroyed => close(window.app_handle(), window.label()),

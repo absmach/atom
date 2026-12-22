@@ -9,6 +9,7 @@ import { goBack, StudioNavigation } from "./navigation";
 import { Gate } from "./no-token";
 import { token } from "./server";
 import { opening, Shell } from "./shell";
+import { poppedTerminal, TerminalWindow } from "./terminal";
 import "./globals.css";
 
 const root = document.getElementById("root");
@@ -27,6 +28,9 @@ const queries = new QueryClient({
   },
 });
 
+// A terminal popped out of Studio's agents' pane is all its window shows.
+const popped = poppedTerminal(location.pathname);
+
 const show = () =>
   createRoot(root).render(
     <StrictMode>
@@ -39,11 +43,15 @@ const show = () =>
         <TooltipProvider delayDuration={150}>
           <QueryClientProvider client={queries}>
             <Gate>
-              <StudioNavigation>
-                <AgentsProvider>
-                  <Shell />
-                </AgentsProvider>
-              </StudioNavigation>
+              {popped != null ? (
+                <TerminalWindow id={popped} />
+              ) : (
+                <StudioNavigation>
+                  <AgentsProvider>
+                    <Shell />
+                  </AgentsProvider>
+                </StudioNavigation>
+              )}
             </Gate>
           </QueryClientProvider>
           <Toaster richColors />
@@ -54,5 +62,5 @@ const show = () =>
 // Where it was left, and that tab loaded; should the tab fail to load, it
 // says so where it would be. Without a token there is only the page that
 // says how to get one.
-if (token) goBack().then(opening).then(show, show);
+if (token && popped == null) goBack().then(opening).then(show, show);
 else show();
