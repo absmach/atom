@@ -1,7 +1,7 @@
 //! Concrete test cases (`access.tests.toml`): fixtures and expected
 //! decisions.
 
-use crate::cedar::{CedarDecision, Engine};
+use crate::cedar::{asked_by, CedarDecision, Engine};
 use crate::diag::Diagnostic;
 use crate::eval::{parse_principal, Decision, Ent, Evaluator, Grant, Record, Request, Val, World};
 use crate::policy::{Action, FieldAction, Target};
@@ -826,17 +826,25 @@ pub fn decide(schema: &Schema, suite: &Suite, c: &Case) -> Decision {
 pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
     let engine = Engine::new(schema);
     let mut cedar = engine.as_ref().map(|e| e.on(schema, &suite.world));
-    suite
-        .cases
-        .iter()
-        .map(|c| {
-            let decision = decide(schema, suite, c);
+    // One caller after another, as Cedar keeps the records for one.
+    let mut cases: Vec<(usize, &Case, Request)> = (suite.cases.iter().enumerate())
+        .map(|(i, c)| (i, c, case_request(schema, suite, c)))
+        .collect();
+    cases.sort_by_cached_key(|(_, _, req)| asked_by(req));
+    let mut out: Vec<(usize, CaseResult)> = cases
+        .into_iter()
+        .map(|(i, c, req)| {
+            let decision = Evaluator::new(schema, &suite.world, &req).decide_target(
+                &c.model,
+                &target(c),
+                c.id,
+            );
             let ent = Ent {
                 model: c.model.clone(),
                 id: c.id,
             };
             let cedar = match &mut cedar {
-                Ok(on) => on.decide(&case_request(schema, suite, c), &ent, &target(c)),
+                Ok(on) => on.decide(&req, &ent, &target(c)),
                 Err(err) => CedarDecision {
                     allowed: false,
                     reasons: vec![],
@@ -844,14 +852,17 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
                     reached_cedar: false,
                 },
             };
-            CaseResult {
+            let result = CaseResult {
                 passed: decision.allowed == c.expect && cedar.allowed == c.expect,
                 case: c.clone(),
                 decision,
                 cedar,
-            }
+            };
+            (i, result)
         })
-        .collect()
+        .collect();
+    out.sort_by_key(|(i, _)| *i);
+    out.into_iter().map(|(_, result)| result).collect()
 }
 
 #[cfg(test)]
@@ -955,7 +966,17 @@ mod tests {
         ]);
         let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
         let suite = parse(&s, "access.tests.toml", tests).unwrap_or_else(|d| panic!("{d:?}"));
-        for r in run(&s, &suite) {
+        // The callers take turns, and each case keeps its place.
+        let mut suite = suite;
+        suite.cases.swap(1, 4);
+        let ran = run(&s, &suite);
+        let ids = |c: &Case| (c.caller.clone(), c.id, c.action);
+        let (asked, answered): (Vec<_>, Vec<_>) = (
+            suite.cases.iter().map(ids).collect(),
+            ran.iter().map(|r| ids(&r.case)).collect(),
+        );
+        assert_eq!(asked, answered);
+        for r in ran {
             assert!(
                 r.passed,
                 "{} {} #{}: expected {}, evaluator {}, Cedar {} {:?}",

@@ -1184,8 +1184,8 @@ impl Engine {
             engine: self,
             schema,
             world,
-            entities: BTreeMap::new(),
-            linked: BTreeMap::new(),
+            entities: None,
+            linked: None,
         }
     }
 
@@ -1203,17 +1203,28 @@ impl Engine {
 }
 
 /// What of a request the records are made for, as [`entities_json`] reads it.
-type AskedBy = (Ent, bool, Option<i64>, BTreeSet<String>);
+pub(crate) type AskedBy = (Ent, bool, Option<i64>, BTreeSet<String>);
+
+pub(crate) fn asked_by(req: &Request) -> AskedBy {
+    (
+        req.caller.clone(),
+        req.member,
+        req.tenant,
+        req.roles.clone(),
+    )
+}
 
 /// An [`Engine`] on the records of a world. Reading those into Cedar takes far
-/// longer than a decision, so they are kept from one to the next.
+/// longer than a decision, so they are kept for the next one. They take
+/// megabytes for each caller, so only the last one's are: ask for one caller
+/// after another.
 pub struct Decider<'a> {
     engine: &'a Engine,
     schema: &'a Schema,
     world: &'a World,
-    entities: BTreeMap<AskedBy, Result<cp::Entities, String>>,
+    entities: Option<(AskedBy, Result<cp::Entities, String>)>,
     /// The policies with the grants live at a time.
-    linked: BTreeMap<i64, Result<std::borrow::Cow<'a, cp::PolicySet>, String>>,
+    linked: Option<(i64, Result<std::borrow::Cow<'a, cp::PolicySet>, String>)>,
 }
 
 impl Decider<'_> {
@@ -1281,15 +1292,12 @@ impl Decider<'_> {
             Target::Custom(n) => n.clone(),
         };
         let result = (|| -> Result<CedarDecision, String> {
-            let by = (
-                req.caller.clone(),
-                req.member,
-                req.tenant,
-                req.roles.clone(),
-            );
-            let entities = self.entities.entry(by).or_insert_with(|| {
-                cp::Entities::from_json_value(entities_json(schema, world, req), None)
-                    .map_err(|e| e.to_string())
+            let by = asked_by(req);
+            // Those of another caller go before these are read.
+            self.entities.take_if(|(of, _)| *of != by);
+            let (_, entities) = self.entities.get_or_insert_with(|| {
+                let read = cp::Entities::from_json_value(entities_json(schema, world, req), None);
+                (by, read.map_err(|e| e.to_string()))
             });
             let entities = entities.as_ref().map_err(String::clone)?;
             let request = cp::Request::new(
@@ -1307,8 +1315,9 @@ impl Decider<'_> {
             // Grants live in a tenant: a request with none holds none.
             let policies = match req.tenant {
                 Some(_) => {
-                    let made = || engine.linked(world, req.now);
-                    let linked = self.linked.entry(req.now).or_insert_with(made);
+                    self.linked.take_if(|(at, _)| *at != req.now);
+                    let made = || (req.now, engine.linked(world, req.now));
+                    let (_, linked) = self.linked.get_or_insert_with(made);
                     linked.as_ref().map_err(String::clone)?.as_ref()
                 }
                 None => &engine.policies,
