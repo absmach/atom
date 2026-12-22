@@ -62,8 +62,11 @@ describe("AppDataPage", () => {
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       if (url === "/app/models")
         return Response.json({ tenant_model: "Workspace", items: models });
-      queries.push(JSON.parse(String(init.body)));
-      return Response.json({ items: records, total });
+      const asked = JSON.parse(String(init.body));
+      queries.push(asked);
+      // As Atom answers: as many as asked for, and a count only if asked.
+      const items = records.slice(0, asked.limit ?? records.length);
+      return Response.json(asked.total ? { items, total } : { items });
     });
   });
   afterEach(() => {
@@ -123,14 +126,42 @@ describe("AppDataPage", () => {
     });
   });
 
-  it("starts the next page after the last record", async () => {
-    records = [{ id: "c1", name: "telemetry" }];
+  it("starts the next page after the last record shown", async () => {
+    records = Array.from({ length: 21 }, (_, i) => ({
+      id: `c${i + 1}`,
+      name: `telemetry ${String(i + 1).padStart(2, "0")}`,
+    }));
     total = 21;
     show();
-    await screen.findByText("telemetry");
+    await screen.findByText("telemetry 20");
+    expect(screen.queryByText("telemetry 21")).toBeNull();
+    expect(await screen.findByText("1–20 of 21")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    const pages = () => queries.filter((q) => q.total === false);
     await waitFor(() =>
-      expect(queries.at(-1)?.after).toEqual({ sort: "telemetry", id: "c1" }),
+      expect(pages().at(-1)?.after).toEqual({
+        sort: "telemetry 20",
+        id: "c20",
+      }),
     );
+  });
+
+  it("has no next page when no record comes after the page, whatever the count", async () => {
+    records = Array.from({ length: 20 }, (_, i) => ({
+      id: `c${i + 1}`,
+      name: `telemetry ${String(i + 1).padStart(2, "0")}`,
+    }));
+    // A count from before others removed records.
+    total = 25;
+    show();
+    await screen.findByText("telemetry 20");
+    expect(
+      screen
+        .getByRole("button", { name: "Next page" })
+        .hasAttribute("disabled"),
+    ).toBe(true);
+    // The page is asked without a count; the count once, apart.
+    expect(queries.filter((q) => q.total === true)).toHaveLength(1);
+    expect(queries.find((q) => q.total === false)?.limit).toBe(21);
   });
 });

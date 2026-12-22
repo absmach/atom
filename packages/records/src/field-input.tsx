@@ -186,7 +186,7 @@ function RecordInput({
     });
     const last = page.items.at(-1);
     const next = at.offset + size;
-    const more = last && next < page.total;
+    const more = last && next < (page.total ?? 0);
     if (more) starts.current.set(`${search}:${next}`, cursorAfter(last, sort));
     const items = page.items
       .map(nameOf)

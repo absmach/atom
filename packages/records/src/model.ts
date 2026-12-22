@@ -29,7 +29,8 @@ export type AppRecord = Record<string, unknown> & { id: string };
 
 export type AppModels = { tenant_model: string | null; items: AppModel[] };
 
-export type AppRecords = { items: AppRecord[]; total: number };
+/** A page of records, and how many there are in all, when that was asked. */
+export type AppRecords = { items: AppRecord[]; total?: number };
 
 export type Cursor = { sort: string | number | boolean | null; id: string };
 

@@ -57,6 +57,8 @@ import { tenantQueryValue } from "@/lib/tenant/context";
 
 const PAGE_SIZE = 20;
 const REFRESH_MS = 5_000;
+/** Counting every record is the costly part of a list: it is done less often. */
+const COUNT_MS = 30_000;
 const ANY = "__any__";
 
 export function AppDataPage({ caller }: { caller?: Caller }) {
@@ -148,16 +150,19 @@ function ModelRecords({
   const [inspected, setInspected] = React.useState<AppRecord | null>(null);
 
   const sort = defaultSort(model);
+  const where = Object.entries(filters).map(([field, value]) => ({
+    field,
+    op: "eq",
+    value,
+  }));
   const records = listQuery(client, model.name, {
     joins: namedReferences(model, models),
-    filters: Object.entries(filters).map(([field, value]) => ({
-      field,
-      op: "eq",
-      value,
-    })),
+    filters: where,
     sort,
-    limit: PAGE_SIZE,
+    // One more than is shown, to know whether there is a next page.
+    limit: PAGE_SIZE + 1,
     after: cursors.at(-1),
+    total: false,
   });
   const { data, error, isPlaceholderData } = useQuery({
     ...records,
@@ -165,13 +170,19 @@ function ModelRecords({
     // Others write records too: show their changes without a reload.
     refetchInterval: REFRESH_MS,
   });
+  const count = useQuery({
+    ...listQuery(client, model.name, { filters: where, limit: 1 }),
+    placeholderData: keepPreviousData,
+    refetchInterval: COUNT_MS,
+  });
 
   if (error)
     return <Problem title="The records are unavailable" error={error} />;
 
   const fields = tableFields(model);
-  const items = data?.items ?? [];
-  const total = data?.total ?? 0;
+  const items = (data?.items ?? []).slice(0, PAGE_SIZE);
+  const more = (data?.items.length ?? 0) > PAGE_SIZE;
+  const total = count.data?.total;
   const before = cursors.length * PAGE_SIZE;
   const last = items.at(-1);
 
@@ -262,7 +273,7 @@ function ModelRecords({
       <div className="flex items-center justify-between text-sm text-muted-foreground">
         <span>
           {items.length > 0
-            ? `${before + 1}–${before + items.length} of ${total}`
+            ? `${before + 1}–${before + items.length} of ${total ?? "…"}`
             : null}
         </span>
         <div className="flex gap-1">
@@ -279,9 +290,7 @@ function ModelRecords({
             size="icon"
             variant="outline"
             aria-label="Next page"
-            disabled={
-              !last || before + items.length >= total || isPlaceholderData
-            }
+            disabled={!last || !more || isPlaceholderData}
             onClick={() =>
               last && setCursors([...cursors, cursorAfter(last, sort)])
             }

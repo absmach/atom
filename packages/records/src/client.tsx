@@ -63,6 +63,8 @@ type ListOptions = {
   sort?: ReturnType<typeof defaultSort>;
   limit?: number;
   after?: Cursor;
+  /** Whether to count every record the list could give; on by default. */
+  total?: boolean;
 };
 
 /** One page of the records of a model. The key and request always agree. */
@@ -75,7 +77,7 @@ export function listQuery(
     ...options,
     model,
     tenant_id: client.tenant ?? undefined,
-    total: true,
+    total: options.total ?? true,
   };
   return {
     queryKey: ["app-records", client.id, body] as const,
