@@ -5,9 +5,10 @@
 //     [--test <a part of its name>] [--show <folder for pictures>]
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { versionOf } from "../src/jsx/edit.js";
 import { serve } from "./serve.mjs";
 
 const args = process.argv.slice(2);
@@ -50,6 +51,7 @@ async function on(app, tests) {
     const t = {
       page,
       home,
+      root: s.root,
       src,
       first,
       at,
@@ -399,6 +401,48 @@ await on("plain", [
       await t.page.keyboard.press("Control+Shift+z");
       await t.idle();
       assert(!t.src("App.tsx").includes("First words"));
+    },
+  ],
+  [
+    "what someone else put in its place is left alone, and it is found again",
+    async (t) => {
+      const file = join(t.root, "src/App.tsx");
+      try {
+        await t.pick("#first");
+        const { element } = await t.state();
+        assert.deepEqual(
+          element.marks.map((m) => m.version),
+          [t.first.app, t.src("main.tsx")].map(versionOf),
+        );
+        // Written and deleted before the page can show it.
+        const other = t.first.app.replace("First words", "Not to lose");
+        assert.notEqual(other, t.first.app);
+        writeFileSync(file, other);
+        await t.page.evaluate(() => globalThis.editor.remove());
+        await t.idle();
+        assert.equal(t.src("App.tsx"), other);
+
+        // Moved down by a line, once the page shows it: still the one.
+        await t.home.getByText("Not to lose").waitFor();
+        await t.pick("#second");
+        const more = `// By someone else.\n${other}`;
+        writeFileSync(file, more);
+        await t.page.waitForFunction(
+          (v) => globalThis.editor.state.element?.marks[0]?.version === v,
+          versionOf(more),
+        );
+        await t.page.keyboard.press("Delete");
+        await t.idle();
+        assert.equal((await t.state()).refused, null);
+        assert(!t.src("App.tsx").includes("Second words"));
+        assert(t.src("App.tsx").includes("Not to lose"));
+        await t.page.evaluate(() => globalThis.editor.undo());
+        await t.idle();
+        assert.equal(t.src("App.tsx"), more);
+      } finally {
+        writeFileSync(file, t.first.app);
+        await t.home.getByText("First words").waitFor();
+      }
     },
   ],
   [

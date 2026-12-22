@@ -99,6 +99,18 @@ export function remap(source, edits, at) {
   return markOf(apply(source, [...edits]), to, at);
 }
 
+/** The edits that take `edits` of `source` back, in what they gave. */
+export function inverse(source, edits) {
+  let by = 0;
+  return [...edits]
+    .sort((a, b) => a[0] - b[0])
+    .map(([start, end, put]) => {
+      const from = start + by;
+      by += put.length - (end - start);
+      return [from, from + put.length, source.slice(start, end)];
+    });
+}
+
 function read(source) {
   return parse(source, {
     sourceType: "module",

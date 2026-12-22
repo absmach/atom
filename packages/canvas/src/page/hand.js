@@ -608,6 +608,7 @@ export function hands(page) {
   let settling = null;
   let target = null;
   let listening = false;
+  let other = 0;
   /** Whether the places told are those before what was just written. */
   const behind = () => writing && updated <= wrote;
   /** What was asked while the page drew: places are neither old nor new then. */
@@ -620,7 +621,14 @@ export function hands(page) {
     page
       .updates?.(() => {
         updated = performance.now();
-        settling?.();
+        if (settling) return settling();
+        // Someone else wrote it: what is picked may be elsewhere in it now.
+        clearTimeout(other);
+        other = setTimeout(() => {
+          if (!selected || settling || writing || gesture || typing) return;
+          if (!selected.isConnected) refind();
+          tell();
+        }, 100);
       })
       .then((can) => {
         told = can;

@@ -45,6 +45,8 @@ export function shape(
 /** Where a mark is once `edits` are made in the text it was of. */
 export function versionOf(text: string): string;
 
+export function inverse(source: string, edits: Edits): Edits;
+
 export function remap(source: string, edits: Edits, at: string): string | null;
 
 export function copy(source: string, at: string): { text: string } | Refused;

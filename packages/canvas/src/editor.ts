@@ -115,6 +115,8 @@ export class Editor extends EventTarget {
   /** Where each change left the element, and where it was before. */
   #past: { from: string | null; to: string | null }[] = [];
   #future: { from: string | null; to: string | null }[] = [];
+  /** What was changed, until the page shows it. */
+  #done: Picked | null = null;
   /** Whether what was tried stays, of what is being written. */
   #keeps = false;
   #copied: string | null = null;
@@ -191,9 +193,16 @@ export class Editor extends EventTarget {
       marks: behind ? this.#forward(element.marks) : element.marks,
     };
     const same = was?.tile === tile && was.element.ref === element.ref;
-    if (same) {
-      // The same element told again: what is waiting is for it as it is now.
+    // The page shows what was just done to it, as with a copy that is picked
+    // in its place: what is waiting is for that. Else it stays for the element
+    // it was asked for, whatever others put in its place.
+    if (
+      same &&
+      was === this.#done &&
+      this.#source.left(was.marks, picked.marks)
+    ) {
       for (const job of this.#jobs) if (job.picked === was) job.picked = picked;
+      this.#done = picked;
     }
     this.#picked = picked;
     this.#set({
@@ -385,7 +394,12 @@ export class Editor extends EventTarget {
     keep: boolean,
   ) {
     const now = this.#picked;
-    const mine = now === picked;
+    // The one that was picked, told again since, is still that one.
+    const mine =
+      now === picked ||
+      (!!now &&
+        now.tile === picked?.tile &&
+        now.element.ref === picked.element.ref);
     const pick = mine ? at : now?.tile === tile ? now.marks[0]?.at : undefined;
     const by = new Promise<boolean>((done) => {
       const late = setTimeout(() => done(true), 5000);
@@ -395,9 +409,11 @@ export class Editor extends EventTarget {
       };
     });
     this.#keeps = keep;
+    this.#done = mine ? now : picked;
     this.#board.say({ type: "written", at: pick, keep }, tile);
     const shown = await by;
     this.#settled = null;
+    this.#done = null;
     this.#ahead = (marks) => marks;
     // Loaded again, it has forgotten what was picked.
     if (!shown && pick) this.#board.say({ type: "find", at: pick }, tile);
@@ -433,9 +449,7 @@ export class Editor extends EventTarget {
         });
         const at = (way === "undo" ? step?.from : step?.to) ?? null;
         if (tile) {
-          // The one that was picked, told again since, is still that one.
-          const same = this.#picked?.element.ref === picked?.element.ref;
-          await this.#shown(tile, same ? this.#picked : picked, at, false);
+          await this.#shown(tile, picked, at, false);
         }
       } catch (e) {
         if (tile) this.#board.say({ type: "unwritten" }, tile);

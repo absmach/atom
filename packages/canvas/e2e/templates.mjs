@@ -133,6 +133,7 @@ try {
         // Its names stay: no place moves when another changes.
         return out.refused ? out : { ...out, tried: true, forward: (m) => m };
       },
+      left: () => true,
       copy: async () => ({ refused: "not here" }),
       undo: () => ask("/undo"),
       redo: () => ask("/redo"),

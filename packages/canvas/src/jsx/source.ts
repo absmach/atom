@@ -31,6 +31,11 @@ export interface Files {
   redo(): Promise<Kept>;
 }
 
+/** A change of a file that said `before`, and the version it gave. */
+type Step = { before: string; edits: Edit.Edits; version: string };
+
+type Change = { file: string; versions: [string, string] };
+
 export type Styling = "classes" | "style";
 
 type Lib = typeof Edit;
@@ -39,6 +44,10 @@ type Out =
   | Edit.Refused;
 
 const NOWHERE = "the page does not say where it is written";
+const CHANGED = "the element changed since it was picked: pick it again";
+const ELSEWHERE = "where it was dropped changed meanwhile: drop it again";
+/** How many texts of files are kept, and changes between them. */
+const KEPT = 50;
 const fileOf = (at: string) => at.replace(/:\d+:\d+$/, "");
 /** The parser comes with the first element that is picked. */
 const library = (): Promise<Lib> => import("./edit.js");
@@ -46,37 +55,100 @@ const library = (): Promise<Lib> => import("./edit.js");
 export class JsxSource implements Source {
   #files: Files;
   #styling: Styling;
-  /** What each file said when an element was picked. */
-  #known = new WeakMap<Target, Map<string, Promise<string>>>();
-  /** What this wrote: from the text it was to the text it is. */
-  #wrote = new Map<string, string>();
+  /** What files said, by version, to tell whether a place still has what it
+   * had. */
+  #texts = new Map<string, string>();
+  /** What this wrote, by the version it was made in; and the same taken back,
+   * by the version it gave. */
+  #wrote = new Map<string, Step>();
+  #back = new Map<string, Step>();
+  /** The version that each file was last left in here, and those before and
+   * after each change, to undo and to do again. */
+  #left = new Map<string, string>();
+  #past: Change[] = [];
+  #future: Change[] = [];
 
   constructor(files: Files, styling: Styling) {
     this.#files = files;
     this.#styling = styling;
   }
 
-  undo() {
-    return this.#files.undo();
+  async undo() {
+    const kept = await this.#files.undo();
+    this.#step(this.#past, this.#future, 0);
+    return kept;
   }
 
-  redo() {
-    return this.#files.redo();
+  async redo() {
+    const kept = await this.#files.redo();
+    this.#step(this.#future, this.#past, 1);
+    return kept;
   }
 
-  /** The file a place is in, as it was when the element was picked. */
-  #read(target: Target, at: string) {
-    const files = this.#known.get(target) ?? new Map();
-    this.#known.set(target, files);
-    const file = fileOf(at);
-    let text: Promise<string> | undefined = files.get(file);
-    if (!text) {
-      text = this.#files.read(at).then((s) => s.text);
-      // Refused later, by whoever needs it.
-      text.catch(() => {});
-      files.set(file, text);
-    }
+  #step(from: Change[], to: Change[], which: 0 | 1) {
+    const change = from.pop();
+    // One made before this page was loaded: it may be of any file.
+    if (!change) return this.#left.clear();
+    to.push(change);
+    this.#left.set(change.file, change.versions[which]);
+  }
+
+  left(was: Mark[], now: Mark[]) {
+    return now.every(({ at, version }) => {
+      const file = fileOf(at);
+      return (
+        version === undefined ||
+        version === this.#left.get(file) ||
+        was.some((m) => fileOf(m.at) === file && m.version === version)
+      );
+    });
+  }
+
+  /** What the file of a place says now. */
+  async #read(lib: Lib, at: string) {
+    const { text } = await this.#files.read(at);
+    keep(this.#texts, lib.versionOf(text), text);
     return text;
+  }
+
+  /**
+   * The mark as it is in `now`, what its file says now; null when what is
+   * there may be another element. A place alone does not tell: an agent, or
+   * the person in an editor, may have put something else there since the page
+   * was drawn. So a mark is of one text of the file, and is followed from it
+   * through what was written here. Past that, only the same source at the same
+   * place is the same element.
+   */
+  #place(lib: Lib, mark: Mark, now: string): Mark | null {
+    const version = lib.versionOf(now);
+    // A page that cannot tell which text it shows: this one, if its tag is
+    // there.
+    if (mark.version === undefined) {
+      if (!hasTag(lib.copy(now, mark.at), mark.name)) return null;
+      mark.version = version;
+    }
+    const follow = (steps: Map<string, Step>) => {
+      let { at, version: then = "" } = mark;
+      for (let i = 0; then !== version && i < KEPT; i++) {
+        const step = steps.get(then);
+        if (!step) break;
+        const to = lib.remap(step.before, step.edits, at);
+        if (!to) return null;
+        [at, then] = [to, step.version];
+      }
+      return { at, then };
+    };
+    const undone = follow(this.#back);
+    const found = undone?.then === version ? undone : follow(this.#wrote);
+    if (!found) return null;
+    const { at, then } = found;
+    if (then !== version) {
+      const text = this.#texts.get(then);
+      if (text === undefined) return null;
+      const [a, b] = [lib.copy(now, at), lib.copy(text, at)];
+      if (!("text" in a && "text" in b && a.text === b.text)) return null;
+    }
+    return { ...mark, at, version };
   }
 
   /** The places to try, from its own out: those that only give it its words
@@ -106,19 +178,21 @@ export class JsxSource implements Source {
           jsx: intent.copied,
         });
       case "move": {
-        const refused = "it is written in another file";
+        const to = intent.to
+          .filter((m) => m.whole && fileOf(m.at) === fileOf(at))
+          .map((m) => this.#place(lib, m, source));
         return first(
-          intent.to
-            .filter((m) => m.whole && fileOf(m.at) === fileOf(at))
-            .map(
-              (m) => () =>
-                lib.shape(source, at, {
-                  kind: "move",
-                  to: m.at,
-                  where: intent.where,
-                }),
-            ),
-          refused,
+          to.map(
+            (m) => () =>
+              m
+                ? lib.shape(source, at, {
+                    kind: "move",
+                    to: m.at,
+                    where: intent.where,
+                  })
+                : { refused: ELSEWHERE },
+          ),
+          "it is written in another file",
         );
       }
       default:
@@ -128,11 +202,24 @@ export class JsxSource implements Source {
 
   async learn(target: Target, words: string | null) {
     const lib = await library();
+    const { marks } = target;
+    const files = new Map<string, Promise<string>>();
+    for (const { at } of marks)
+      if (!files.has(fileOf(at))) files.set(fileOf(at), this.#read(lib, at));
+    const there = await Promise.all(
+      marks.map(async (mark) => {
+        const text = (await files.get(fileOf(mark.at))) as string;
+        return { mark, text, now: this.#place(lib, mark, text) };
+      }),
+    );
     /** Asked as it will be when it is done. */
-    const why = async (intent: Intent) => {
+    const why = (intent: Intent) => {
       let no: string | null = null;
-      for (const m of this.#places(target.marks, intent.kind)) {
-        const out = this.#make(lib, await this.#read(target, m.at), m, intent);
+      const places = this.#places(marks, intent.kind);
+      for (const { mark, text, now } of there) {
+        if (!places.includes(mark)) continue;
+        if (!now) return CHANGED;
+        const out = this.#make(lib, text, now, intent);
         if (!("refused" in out)) return null;
         no ??= out.refused;
       }
@@ -142,34 +229,27 @@ export class JsxSource implements Source {
       words:
         words == null
           ? "it has no words of its own"
-          : await why({ kind: "words", text: `${words}.`, was: words }),
-      look: await why({ kind: "look", look: { padding: "1px" } }),
-      classes: await why({ kind: "classes", classes: "a" }),
-      duplicate: await why({ kind: "duplicate" }),
-      remove: await why({ kind: "remove" }),
-      group: await why({ kind: "group" }),
-      after: await why({ kind: "insert", where: "after", piece: "text" }),
-      inside: await why({ kind: "insert", where: "inside", piece: "text" }),
+          : why({ kind: "words", text: `${words}.`, was: words }),
+      look: why({ kind: "look", look: { padding: "1px" } }),
+      classes: why({ kind: "classes", classes: "a" }),
+      duplicate: why({ kind: "duplicate" }),
+      remove: why({ kind: "remove" }),
+      group: why({ kind: "group" }),
+      after: why({ kind: "insert", where: "after", piece: "text" }),
+      inside: why({ kind: "insert", where: "inside", piece: "text" }),
     };
-    return { can, excerpt: await this.#excerpt(target) };
-  }
-
-  async #excerpt(target: Target): Promise<Excerpt | null> {
-    const m = target.marks.find((m) => m.whole);
-    if (!m) return null;
-    const line = Number(/:(\d+):\d+$/.exec(m.at)?.[1]);
-    const lines = (await this.#read(target, m.at)).split("\n");
-    return {
-      title: `${fileOf(m.at)}:${line}`,
-      lines: lines.slice(Math.max(0, line - 2), line + 3),
-    };
+    const own = there.find((t) => t.mark.whole);
+    return { can, excerpt: own?.now ? excerpt(own.now.at, own.text) : null };
   }
 
   async copy(target: Target) {
     const lib = await library();
     let no: Refused | null = null;
     for (const m of this.#places(target.marks, "duplicate")) {
-      const out = lib.copy(await this.#read(target, m.at), m.at);
+      const text = await this.#read(lib, m.at);
+      const now = this.#place(lib, m, text);
+      if (!now) return { refused: CHANGED };
+      const out = lib.copy(text, now.at);
       if (!("refused" in out)) return out;
       no ??= out;
     }
@@ -183,13 +263,11 @@ export class JsxSource implements Source {
   ): Promise<Written | Refused | null> {
     const lib = await library();
     let no: Refused | null = null;
-    for (const m of this.#places(target.marks, intent.kind)) {
+    for (const mark of this.#places(target.marks, intent.kind)) {
       for (let tries = 2; ; tries--) {
-        const { text: before } = await this.#files.read(m.at);
-        if (!(await this.#same(lib, target, m.at, before)))
-          return {
-            refused: "the element changed since it was picked: pick it again",
-          };
+        const before = await this.#read(lib, mark.at);
+        const m = this.#place(lib, mark, before);
+        if (!m) return { refused: CHANGED };
         const out = this.#make(lib, before, m, intent);
         if ("refused" in out) {
           no ??= out;
@@ -203,7 +281,19 @@ export class JsxSource implements Source {
           if (e instanceof Stale && tries > 1) continue;
           throw e;
         }
-        this.#remember(before, out.text);
+        const [was, version] = [before, out.text].map(lib.versionOf);
+        keep(this.#wrote, was, { before, edits: out.edits, version });
+        const file = fileOf(m.at);
+        this.#left.set(file, version);
+        this.#past.push({ file, versions: [was, version] });
+        this.#future = [];
+        const back = lib.inverse(before, out.edits);
+        keep(this.#back, version, {
+          before: out.text,
+          edits: back,
+          version: was,
+        });
+        keep(this.#texts, version, out.text);
         return {
           ...kept,
           at: out.at === undefined ? m.at : out.at,
@@ -212,36 +302,41 @@ export class JsxSource implements Source {
           forward: (marks) =>
             marks.flatMap((other) => {
               if (fileOf(other.at) !== fileOf(m.at)) return [other];
-              const at = lib.remap(before, out.edits, other.at);
-              return at ? [{ ...other, at }] : [];
+              const told = { ...other, version: other.version ?? was };
+              if (told.version === version) return [told];
+              // Others may have written before this change, and not in it.
+              const then = this.#place(lib, told, before);
+              return (then && this.#place(lib, then, out.text)) ?? [];
             }),
         };
       }
     }
     return no ?? { refused: NOWHERE };
   }
+}
 
-  /** Whether the place still has what it had when the element was picked, but
-   * for what was written here since. The rest of the file may have changed, as
-   * by an agent. */
-  async #same(lib: Lib, target: Target, at: string, now: string) {
-    let then = await this.#read(target, at);
-    for (let i = 0; then !== now && i < this.#wrote.size; i++) {
-      const next = this.#wrote.get(then);
-      if (next === undefined) break;
-      then = next;
-    }
-    if (then === now) return true;
-    const [a, b] = [lib.copy(now, at), lib.copy(then, at)];
-    return "text" in a && "text" in b && a.text === b.text;
-  }
+/** Keep the newest of them. */
+function keep<T>(all: Map<string, T>, key: string, value: T) {
+  all.delete(key);
+  all.set(key, value);
+  const [oldest] = all.keys();
+  if (all.size > KEPT) all.delete(oldest);
+}
 
-  #remember(before: string, after: string) {
-    this.#wrote.delete(before);
-    this.#wrote.set(before, after);
-    const [oldest] = this.#wrote.keys();
-    if (this.#wrote.size > 50) this.#wrote.delete(oldest);
-  }
+/** Whether a tag of the page is written so: a component may have another name
+ * in the file than it has itself. */
+function hasTag(source: ReturnType<Lib["copy"]>, name: string) {
+  if (!("text" in source)) return false;
+  const tag = /^<([a-z][\w-]*)[\s/>]/.exec(source.text)?.[1];
+  return !tag || !/^[a-z]/.test(name) || tag === name;
+}
+
+function excerpt(at: string, text: string): Excerpt {
+  const line = Number(/:(\d+):\d+$/.exec(at)?.[1]);
+  return {
+    title: `${fileOf(at)}:${line}`,
+    lines: text.split("\n").slice(Math.max(0, line - 2), line + 3),
+  };
 }
 
 /** The first that is not refused, or why the first was. */

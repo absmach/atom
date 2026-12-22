@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { AtomCanvas, Element } from "./board";
 import { Editor, type Options } from "./editor";
+import { versionOf } from "./jsx/edit.js";
 import { type Files, JsxSource, Stale } from "./jsx/source";
 
 const FILE = `export const A = () => (
@@ -32,11 +33,21 @@ class Page extends EventTarget {
   }
 }
 
-const element = (at: string, name: string, words: string, ref = 1) =>
+/** One that a page shows; `of` is the file's text that it was drawn from,
+ * where the page tells. */
+const element = (
+  at: string,
+  name: string,
+  words: string,
+  ref = 1,
+  of?: string,
+) =>
   ({
     ref,
     at,
-    marks: [{ at, name, whole: true }],
+    marks: [
+      { at, name, whole: true, version: of === undefined ? of : versionOf(of) },
+    ],
     selector: name,
     name,
     words,
@@ -99,7 +110,6 @@ function start(over: Partial<Files & Options> = {}) {
 }
 
 const H1 = () => element("src/a.tsx:3:4", "h1", "One");
-const P = () => element("src/a.tsx:4:4", "p", "Two", 2);
 
 describe("the editor", () => {
   it("writes what was asked for in a row, each on what the last one left", async () => {
@@ -123,11 +133,14 @@ describe("the editor", () => {
     while (!t.page.said.some((m) => m.type === "written"))
       await new Promise((r) => setTimeout(r, 5));
     // The page still has it where it was before the copy.
-    t.page.tell("selected", { element: P() });
+    t.page.tell("selected", {
+      element: element("src/a.tsx:4:4", "p", "Two", 2, FILE),
+    });
     t.editor.look({ padding: "4px" });
     t.page.quick = true;
-    const now = { ...P(), marks: [{ ...P().marks[0], at: "src/a.tsx:5:4" }] };
-    t.page.tell("selected", { element: now });
+    t.page.tell("selected", {
+      element: element("src/a.tsx:5:4", "p", "Two", 2, t.now()),
+    });
     t.page.tell("settled", {});
     await t.editor.idle();
     expect(t.now()).toBe(
@@ -154,6 +167,93 @@ describe("the editor", () => {
     expect(t.editor.state.refused?.why).toMatch(/changed since it was picked/);
     // What was tried on the page is taken back.
     expect(t.page.said.at(-1)?.type).toBe("untry");
+  });
+
+  it("leaves alone what took the element's place before its file was read", async () => {
+    const other = FILE.replace("<h1>One", "<h1>Sale");
+    const t = start();
+    // Picked on a page drawn from FILE, and deleted at once.
+    t.page.tell("selected", {
+      element: element("src/a.tsx:3:4", "h1", "One", 1, FILE),
+    });
+    t.editor.remove();
+    t.be(other);
+    await t.editor.idle();
+    expect(t.now()).toBe(other);
+    expect(t.editor.state.refused?.why).toMatch(/changed since it was picked/);
+    // The page shows it now: picked again, it goes.
+    await t.pick(element("src/a.tsx:3:4", "h1", "Sale", 1, other));
+    t.editor.remove();
+    await t.editor.idle();
+    expect(t.now()).toBe(other.replace("    <h1>Sale</h1>\n", ""));
+  });
+
+  it("puts nothing by what took the place it was dropped at", async () => {
+    const other = FILE.replace("<p>Two</p>", "<footer>Pay</footer>");
+    const h1 = () => element("src/a.tsx:3:4", "h1", "One", 1, FILE);
+    const drop = (of: string | undefined) => ({
+      marks: element("src/a.tsx:4:4", "p", "Two", 2, of).marks,
+      where: "after",
+    });
+    // Of a page that tells its version, and by its tag of one that does not.
+    for (const of of [FILE, undefined]) {
+      const t = start();
+      await t.pick(h1());
+      t.be(other);
+      t.page.tell("dropped", drop(of));
+      await t.editor.idle();
+      expect(t.now()).toBe(other);
+      expect(t.editor.state.refused?.why).toMatch(/dropped changed/);
+    }
+    // Both are what they were, and something else is not.
+    const t = start();
+    await t.pick(h1());
+    t.be(`${FILE}// By an agent.\n`);
+    t.page.tell("dropped", drop(FILE));
+    await t.editor.idle();
+    expect(t.now()).toMatch(/<p>Two<\/p>\n {4}<h1>One<\/h1>/);
+  });
+
+  it("follows an element through what was written since the page was drawn", async () => {
+    const t = start();
+    await t.pick(element("src/a.tsx:3:4", "h1", "One", 1, FILE));
+    t.editor.duplicate();
+    await t.editor.idle();
+    // The page is behind: it tells of the text before the copy.
+    await t.pick(element("src/a.tsx:4:4", "p", "Two", 2, FILE));
+    t.editor.words("Zwei", "Two");
+    await t.editor.idle();
+    expect(t.now()).toContain("<p>Zwei</p>");
+    expect(t.editor.state.refused).toBeNull();
+  });
+
+  it("keeps what waits for the element it was asked for, whatever takes its place", async () => {
+    const other = FILE.replace("<p>Two", "<p>Sale");
+    const t = start();
+    await t.pick(element("src/a.tsx:4:4", "p", "Two", 2, FILE));
+    t.editor.remove();
+    // Someone else writes, and the page shows it as the one that is picked.
+    t.be(other);
+    t.page.tell("selected", {
+      element: element("src/a.tsx:4:4", "p", "Sale", 2, other),
+    });
+    await t.editor.idle();
+    expect(t.now()).toBe(other);
+    expect(t.editor.state.refused?.why).toMatch(/changed since it was picked/);
+  });
+
+  it("goes on with an element whose last change was undone", async () => {
+    const t = start();
+    await t.pick(element("src/a.tsx:3:4", "h1", "One", 1, FILE));
+    t.editor.words("Uno");
+    t.editor.look({ gap: "2px" });
+    await t.editor.idle();
+    t.editor.undo();
+    t.editor.undo();
+    t.editor.look({ padding: "4px" });
+    await t.editor.idle();
+    expect(t.editor.state.refused).toBeNull();
+    expect(t.now()).toBe(FILE.replace("<h1>", "<h1 style={{ padding: 4 }}>"));
   });
 
   it("reads again and tries once more when it lost to another write", async () => {

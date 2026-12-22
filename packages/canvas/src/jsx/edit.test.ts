@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { Where } from "../protocol";
 import type { Shape } from "./edit";
-import { change, copy, remap, shape, versionOf } from "./edit.js";
+import { change, copy, inverse, remap, shape, versionOf } from "./edit.js";
 
 const file = `export function A() {
   return (
@@ -485,4 +485,19 @@ test("what is made is picked next, and marks follow a change", () => {
 test("a text has a version of its own", () => {
   expect(versionOf("café\n")).toBe("6-ff2f5979");
   expect(versionOf("")).toBe("0-811c9dc5");
+});
+
+test("edits are taken back by their inverse, and places with them", () => {
+  const file = "const a = <p style={{ color: 1, gap: 2 }}>One</p>;";
+  const out = change(file, "a.tsx:1:10", {
+    text: "Three",
+    style: { color: null, top: "5px" },
+  });
+  if ("refused" in out) throw new Error(out.refused);
+  const back = inverse(file, out.edits);
+  let text = out.text;
+  for (const [start, end, put] of [...back].sort((a, b) => b[0] - a[0]))
+    text = text.slice(0, start) + put + text.slice(end);
+  expect(text).toBe(file);
+  expect(remap(out.text, back, "a.tsx:1:10")).toBe("a.tsx:1:10");
 });

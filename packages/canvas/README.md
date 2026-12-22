@@ -17,6 +17,15 @@ be swapped alone:
 A place is a string. The page tells it, the canvas carries it, and only the
 `Source` reads it: `src/app.tsx:12:4`, or an id in a database.
 
+An agent, or a person in an editor, may write the source while someone works
+on the board, and then another element may be at the same place. So a place
+that can come to mean another thing says which text it is of, its `version`.
+The `Source` checks both ends of a change, what is changed and where it goes,
+and refuses when it cannot tell that they are still the same. For React on
+Vite, whoever serves the page adds the version to each module's
+`_jsxFileName`, as `?v=…` (`versionOf` in `jsx/edit.js`; `e2e/serve.mjs` shows
+how). Without it, only the tag at the place is compared.
+
 ## Put it in a product
 
 1. **Serve the page's half** into the app while it is developed, before the

@@ -35,7 +35,9 @@ export type Intent =
 export type Refused = { refused: string };
 
 /** An element that was picked. `marks` are kept true as the source is
- * written; the object stays the same for as long as it is picked. */
+ * written; the object stays the same for as long as it is picked. Others
+ * write it too: where a mark may be of another element by now, the source
+ * refuses. */
 export type Target = { marks: Mark[] };
 
 /** Why each cannot be done; null where it can. */
@@ -73,6 +75,10 @@ export interface Source {
   /** Write it. Null when the source says so already. The canvas asks for one
    * at a time. */
   edit(target: Target, intent: Intent): Promise<Written | Refused | null>;
+  /** Whether `now`, the places of what the page shows for an element that was
+   * at `was`, are in the source just as the last change here left it, with
+   * nothing that others wrote. */
+  left(was: Mark[], now: Mark[]): boolean;
   /** Its source, to paste after another. */
   copy(target: Target): Promise<{ text: string } | Refused>;
   undo(): Promise<Kept>;
