@@ -1,11 +1,11 @@
 import { Button } from "@atom/ui/button";
 import { useNavigation } from "@atom/ui/navigation";
-import * as React from "react";
 import { useAgents } from "../agent-context";
 import { useRun } from "../running";
 import { ask } from "../server";
-import { inTurn, useWork } from "../work";
+import { useWork } from "../work";
 import { ScreenList } from "./screen-list";
+import { turn } from "./turn";
 import type { Ui } from "./ui";
 
 const SAID = {
@@ -29,7 +29,6 @@ export function Making({ ui }: { ui: Ui }) {
   const { agents, setPane, request } = useAgents();
   const { navigate } = useNavigation();
   const run = useRun();
-  const [turn] = React.useState(inTurn);
   const goOn = useWork(async () => {
     await turn.kept();
     await request({ task: "build_ui" });
@@ -53,7 +52,7 @@ export function Making({ ui }: { ui: Ui }) {
         <h2 className="text-sm font-medium">
           {good} of {ui.made.length} hold
         </h2>
-        <ScreenList ui={ui} choose turn={turn} />
+        <ScreenList ui={ui} choose />
       </section>
       <div className="flex gap-2">
         {agents === "none" ? null : (

@@ -6,6 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Ui } from "./ui";
 
@@ -120,6 +121,49 @@ it("asks only once a screen is left out, and not when it could not be", async ()
   expect(said.asked).toHaveLength(1);
   await waitFor(() => expect(make().hasAttribute("disabled")).toBe(false));
   fireEvent.click(make());
+  await waitFor(() => expect(said.asked.at(-1)).toBe("build_ui"));
+});
+
+it("does not ask when an earlier change was not kept, though the last was", async () => {
+  look([shop]);
+  fireEvent.click(screen.getByRole("button", { name: "1 screens" }));
+  fireEvent.click(screen.getByRole("button", { name: "Leave out Orders" }));
+  await settle();
+  fireEvent.click(screen.getByText("Sidebar"));
+  fireEvent.click(make());
+  await answer(false);
+  await answer(true);
+  await settle();
+  expect(said.asked).toEqual(["/ui/screens do,id", "/ui layout"]);
+  expect(toast.error).toHaveBeenLastCalledWith(
+    "Not kept: the screen orders (no). Look again, then go on.",
+  );
+  // Told, it is the person's to go on.
+  fireEvent.click(make());
+  await waitFor(() => expect(said.asked.at(-1)).toBe("build_ui"));
+});
+
+it("asks once what failed was kept after all", async () => {
+  look([shop]);
+  fireEvent.click(screen.getByText("Sidebar"));
+  await answer(false);
+  await settle();
+  fireEvent.click(screen.getByText("Top bar"));
+  await answer(true);
+  await settle();
+  fireEvent.click(make());
+  await waitFor(() => expect(said.asked.at(-1)).toBe("build_ui"));
+});
+
+it("waits for a change that was made before another tab was opened", async () => {
+  look([shop]);
+  fireEvent.click(screen.getByText("Sidebar"));
+  cleanup();
+  look([shop]);
+  fireEvent.click(make());
+  await settle();
+  expect(said.asked).toEqual(["/ui layout"]);
+  await answer(true);
   await waitFor(() => expect(said.asked.at(-1)).toBe("build_ui"));
 });
 

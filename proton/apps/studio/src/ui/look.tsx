@@ -9,12 +9,13 @@ import { toast } from "sonner";
 import { useAgents } from "../agent-context";
 import { Choice } from "../choices";
 import { ask } from "../server";
-import { inTurn, useWork } from "../work";
+import { useWork } from "../work";
 import { Cards, Palettes } from "./looks";
 import { Making } from "./making";
 import { leftOut, planned, ScreenList } from "./screen-list";
 import { SeeTenant } from "./see-tenant";
 import { inks, sketch } from "./sketches";
+import { turn } from "./turn";
 import { problems, type Settings, type Ui } from "./ui";
 
 /** A few choices about how the app looks, and then an agent makes it. */
@@ -32,12 +33,12 @@ export function Look({ ui }: { ui: Ui }) {
   const write = useWork((change: Partial<Settings>) =>
     ask("/ui", { method: "PUT", body: change }),
   );
-  // The agent reads the look and the screens once it is asked.
-  const [turn] = React.useState(inTurn);
   const save = (change: Partial<Settings>) => {
     setMine((mine) => ({ ...mine, ...change }));
     // Said by `useWork`; what the file has is shown again.
-    turn.add(() => write.mutateAsync(change)).catch(() => setMine({}));
+    turn
+      .add(Object.keys(change), () => write.mutateAsync(change))
+      .catch(() => setMine({}));
   };
   const [questions, setQuestions] = React.useState(ideas.questions);
   const [asked, setAsked] = React.useState(ideas.asked);
@@ -95,7 +96,7 @@ export function Look({ ui }: { ui: Ui }) {
         </p>
         {listed ? (
           <div className="mt-2 max-h-96 overflow-y-auto rounded-lg border bg-card p-3">
-            <ScreenList ui={ui} choose turn={turn} />
+            <ScreenList ui={ui} choose />
           </div>
         ) : null}
       </header>

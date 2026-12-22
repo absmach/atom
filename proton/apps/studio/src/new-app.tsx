@@ -7,7 +7,7 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { Textarea } from "@atom/ui/textarea";
-import { useMutation } from "@tanstack/react-query";
+import { useIsMutating, useMutation } from "@tanstack/react-query";
 import { ArrowRight, FileText, Paperclip, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
@@ -61,6 +61,8 @@ const EXAMPLES = [
   "A place for a company's teams to share notes, some of them private",
 ];
 
+const DOCUMENT = ["new-app", "document"];
+
 function About({ state }: { state: NewAppState }) {
   const { chosen } = useAgents();
   const { files, notes } = state.wizard;
@@ -80,6 +82,7 @@ function About({ state }: { state: NewAppState }) {
     onError: (e) => toast.error(e.message),
   });
   const take = useMutation({
+    mutationKey: DOCUMENT,
     mutationFn: async (files: File[]) => {
       await keep("/new-app", { method: "PUT", body: body("about") });
       for (const file of files) {
@@ -92,6 +95,7 @@ function About({ state }: { state: NewAppState }) {
     onError: (e) => toast.error(e.message),
   });
   const forget = useMutation({
+    mutationKey: DOCUMENT,
     mutationFn: (name: string) =>
       keep(`/new-app/document?name=${encodeURIComponent(name)}`, {
         method: "DELETE",
@@ -100,7 +104,11 @@ function About({ state }: { state: NewAppState }) {
   });
   // The text of a PDF or Word file is not a document of the person's.
   const documents = files.filter((f) => !f.startsWith(".proton/spec/text/"));
-  const ready = !!chosen && (!!about.trim() || documents.length > 0);
+  // The agent reads them once it is asked. Also one that was begun before the
+  // person went to another tab and came back.
+  const reading = useIsMutating({ mutationKey: DOCUMENT }) > 0;
+  const ready =
+    !!chosen && !reading && (!!about.trim() || documents.length > 0);
   if (go.isPending)
     return (
       <Waiting
@@ -177,7 +185,7 @@ function About({ state }: { state: NewAppState }) {
             type="button"
             size="sm"
             variant="ghost"
-            disabled={take.isPending}
+            disabled={reading}
             onClick={() => input.current?.click()}
           >
             <Paperclip /> Add a spec or notes
