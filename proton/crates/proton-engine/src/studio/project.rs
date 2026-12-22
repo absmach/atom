@@ -9,7 +9,7 @@ use proton_core::screens::{Screens, FILE};
 use proton_core::sql::Dialect;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 /// Marks a project that wants no UI of the app's own, or not now.
@@ -48,13 +48,50 @@ fn read(dir: &Path) -> Result<Project, String> {
     project::load(dir).map_err(|e| format!("reading {}: {e}", dir.display()))
 }
 
-/// Tell of each change in `dir` until the watcher is dropped; `None` when the
-/// folder cannot be watched. Bursts of changes are told once.
-pub fn watch(
-    dir: &Path,
-    tell: impl Fn(News) + Send + 'static,
-) -> Option<notify::RecommendedWatcher> {
-    let (tx, rx) = mpsc::channel::<bool>();
+/// What of a project's folder is watched, and how: only Proton's inputs and
+/// the files about the app's UI, so that its `node_modules`, a running app's
+/// database and the agents' files take no watch of their own. inotify takes
+/// one per folder, and a user has a few thousand at most.
+const WATCHED: [(&str, RecursiveMode); 6] = [
+    ("", RecursiveMode::NonRecursive),
+    ("schema", RecursiveMode::Recursive),
+    ("migrations", RecursiveMode::Recursive),
+    ("seeds", RecursiveMode::Recursive),
+    ("ui", RecursiveMode::NonRecursive),
+    (".proton", RecursiveMode::NonRecursive),
+];
+/// Where the UI's last check is.
+const CHECKED: &str = ".proton/ui";
+
+/// A project's folder, watched until this is dropped: the thread that tells
+/// holds the watcher only weakly.
+pub struct Watching {
+    _watcher: Arc<Mutex<notify::RecommendedWatcher>>,
+    #[cfg(test)]
+    watched: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+/// Watch each of the folders that are there and not watched yet.
+fn cover(dir: &Path, watcher: &Mutex<notify::RecommendedWatcher>, watched: &Mutex<Vec<PathBuf>>) {
+    let mut watcher = watcher.lock().unwrap_or_else(|e| e.into_inner());
+    let mut watched = watched.lock().unwrap_or_else(|e| e.into_inner());
+    let all = WATCHED
+        .iter()
+        .chain(&[(CHECKED, RecursiveMode::NonRecursive)]);
+    for (name, mode) in all {
+        let path = dir.join(name);
+        if !watched.contains(&path) && path.is_dir() && watcher.watch(&path, *mode).is_ok() {
+            watched.push(path);
+        }
+    }
+    // A folder that went takes its watch along, and may come back.
+    watched.retain(|p| p.is_dir());
+}
+
+/// Tell of each change in `dir` until what this gives is dropped; `None`
+/// when the folder cannot be watched. Bursts of changes are told once.
+pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watching> {
+    let (tx, rx) = mpsc::channel::<Seen>();
     let ui = dir.join("ui");
     let ours = [
         FILE,
@@ -72,11 +109,21 @@ pub fn watch(
         "access.tests.toml",
     ]
     .map(|f| dir.join(f));
+    let folders: Vec<PathBuf> = WATCHED
+        .iter()
+        .map(|w| w.0)
+        .chain([CHECKED])
+        .filter(|n| !n.is_empty())
+        .map(|n| dir.join(n))
+        .collect();
     let root = dir.to_path_buf();
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+    let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
         if !(ev.kind.is_modify() || ev.kind.is_create() || ev.kind.is_remove()) {
             return;
+        }
+        if ev.paths.iter().any(|p| folders.contains(p)) {
+            let _ = tx.send(Seen::Folder);
         }
         // Only Proton's inputs and `ours`: a running app's database, the
         // agents' files and the rest change often, and a reload checks and
@@ -87,25 +134,53 @@ pub fn watch(
                 || p.extension().is_some_and(cedar) && p.parent() == Some(root.as_path())
         };
         if ev.paths.iter().any(|p| input(p)) {
-            let _ = tx.send(false);
+            let _ = tx.send(Seen::Input);
         } else if ev.paths.iter().any(|p| ours.contains(p) || *p == ui) {
-            let _ = tx.send(true);
+            let _ = tx.send(Seen::Ui);
         }
     })
     .ok()?;
-    watcher.watch(dir, RecursiveMode::Recursive).ok()?;
+    let watcher = Arc::new(Mutex::new(watcher));
+    let watched = Arc::new(Mutex::new(Vec::new()));
+    cover(dir, &watcher, &watched);
+    if watched.lock().ok()?.is_empty() {
+        return None;
+    }
     let dir = dir.to_path_buf();
+    let (held, list) = (Arc::downgrade(&watcher), watched.clone());
     std::thread::spawn(move || {
         while let Ok(first) = rx.recv() {
             std::thread::sleep(BURST);
-            // Whether all that changed is the app's UI.
-            tell(match rx.try_iter().fold(first, |a, b| a && b) {
-                true => News::Screens,
-                false => News::Project(Box::new(read(&dir))),
-            });
+            let all: Vec<Seen> = std::iter::once(first).chain(rx.try_iter()).collect();
+            if all.contains(&Seen::Folder) {
+                let Some(watcher) = held.upgrade() else {
+                    return;
+                };
+                cover(&dir, &watcher, &list);
+            }
+            if all.contains(&Seen::Input) {
+                tell(News::Project(Box::new(read(&dir))));
+            } else if all.contains(&Seen::Ui) {
+                tell(News::Screens);
+            }
         }
     });
-    Some(watcher)
+    Some(Watching {
+        _watcher: watcher,
+        #[cfg(test)]
+        watched,
+    })
+}
+
+/// What a change in the folder was about.
+#[derive(PartialEq)]
+enum Seen {
+    /// One of Proton's inputs.
+    Input,
+    /// Only the app's own UI: its plan, its look or its last check.
+    Ui,
+    /// A folder that is watched came or went.
+    Folder,
 }
 
 impl Open {
@@ -295,20 +370,49 @@ mod tests {
     #[test]
     fn a_change_of_an_input_is_told_with_the_project_read_again() {
         let dir = std::env::temp_dir().join(format!("proton-watch-{}", std::process::id()));
-        std::fs::create_dir_all(dir.join("schema")).unwrap();
-        std::fs::create_dir_all(dir.join("ui")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("ui/node_modules/react/cjs")).unwrap();
         let dir = dir.canonicalize().unwrap();
         let (tx, rx) = mpsc::channel();
         let watcher = watch(&dir, move |n| drop(tx.send(n))).unwrap();
-        let next = || rx.recv_timeout(Duration::from_secs(20)).unwrap();
-        std::fs::write(dir.join("notes.txt"), "no input").unwrap();
-        std::fs::write(dir.join("schema/app.cedarschema"), "entity Note {};").unwrap();
-        let News::Project(p) = next() else {
-            panic!("the project changed")
+        let watched = |w: &super::Watching| -> Vec<String> {
+            let all = w.watched.lock().unwrap();
+            let all = all
+                .iter()
+                .map(|p| p.strip_prefix(&dir).unwrap().display().to_string());
+            all.collect()
         };
-        assert_eq!(p.unwrap().sources.len(), 1);
+        // No watch for what an app installs, nor for folders not there yet.
+        assert_eq!(watched(&watcher), ["", "ui"]);
+        let next = || rx.recv_timeout(Duration::from_secs(20)).unwrap();
+        std::fs::write(dir.join("ui/node_modules/react/cjs/x.js"), "").unwrap();
+        std::fs::write(dir.join("notes.txt"), "no input").unwrap();
+        // A folder made later is watched, and what is in it seen.
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        std::fs::write(dir.join("schema/app.cedarschema"), "entity Note {};").unwrap();
+        // The folder may be told first, then the file.
+        let sources = loop {
+            let News::Project(p) = next() else {
+                panic!("the project changed")
+            };
+            let n = (*p).map_or(0, |p| p.sources.len());
+            if n > 0 {
+                break n;
+            }
+        };
+        assert_eq!(sources, 1);
+        assert!(watched(&watcher).contains(&"schema".to_string()));
+        std::fs::create_dir_all(dir.join(".proton/ui")).unwrap();
+        std::thread::sleep(Duration::from_millis(400));
+        std::fs::write(dir.join(crate::ui::test::REPORT), "{}").unwrap();
+        assert!(matches!(next(), News::Screens));
         std::fs::write(dir.join(proton_core::screens::FILE), "").unwrap();
         assert!(matches!(next(), News::Screens));
+        assert!(
+            rx.recv_timeout(Duration::from_millis(500)).is_err(),
+            "nothing else"
+        );
         drop(watcher);
         // Its thread ends with it.
         assert!(matches!(

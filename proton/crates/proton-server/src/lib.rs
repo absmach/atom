@@ -158,7 +158,7 @@ pub struct Server {
     router: Router,
     app: Arc<App>,
     /// Tells of changes to the folder for as long as it is kept.
-    _watcher: Option<notify::RecommendedWatcher>,
+    _watcher: Option<project::Watching>,
 }
 
 impl Server {
