@@ -1,11 +1,10 @@
 //! Notes on the screens of the app's UI, pinned to an element, for an agent
 //! to act on. They are kept with the project, in `.proton/canvas/notes.json`,
-//! and know the turn that took them up. Studio and the turns change them at
-//! once, so each change holds the file's lock: see [`crate::kept`].
+//! and know how far each is: the agent says when one is done, with Proton's
+//! `ui_note_done` tool. Studio and that tool change them at once, so each
+//! change holds the file's lock: see [`crate::kept`].
 
 use anyhow::{ensure, Context as _, Result};
-use proton_harness::event::Outcome;
-use proton_harness::store::{Status, Store};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -25,24 +24,16 @@ pub struct Note {
     /// What the element shows, to find it in words.
     pub shows: String,
     pub text: String,
-    /// The agent's turn that took it up.
     #[serde(default)]
-    pub turn: Option<u64>,
-}
-
-/// A note as a page reads it: whether its turn has done it.
-#[derive(Debug, Serialize)]
-pub struct Seen {
-    #[serde(flatten)]
-    pub note: Note,
     pub state: State,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
+    #[default]
     Open,
-    /// Its turn is at work, or waits for a person.
+    /// An agent was asked for it.
     Taken,
     Done,
 }
@@ -59,35 +50,11 @@ fn update<R>(dir: &Path, change: impl FnOnce(&mut Vec<Note>) -> Result<R>) -> Re
     kept::update(&file(dir), change)
 }
 
-/// The notes, with how far each is. A turn that was undone, or did not get
-/// done, leaves its notes open again.
-pub fn seen(dir: &Path) -> Result<Vec<Seen>> {
-    let store = Store::of(dir);
-    let state = |n: &Note| match n.turn.and_then(|t| store.turn(t).ok()) {
-        None => State::Open,
-        Some(t) => match t.status {
-            Status::Running => State::Taken,
-            // What a person has yet to agree to is not done yet.
-            Status::Ended(_) if !t.held.is_empty() && !t.accepted => State::Taken,
-            Status::Ended(Outcome::Waiting) => State::Taken,
-            Status::Ended(Outcome::Done) => State::Done,
-            _ => State::Open,
-        },
-    };
-    let notes = load(dir)?.into_iter();
-    Ok(notes
-        .map(|note| Seen {
-            state: state(&note),
-            note,
-        })
-        .collect())
-}
-
 pub fn add(dir: &Path, mut note: Note) -> Result<Note> {
     ensure!(!note.text.trim().is_empty(), "the note says nothing");
     update(dir, |notes| {
         note.id = notes.iter().map(|n| n.id).max().unwrap_or(0) + 1;
-        note.turn = None;
+        note.state = State::Open;
         notes.push(note.clone());
         Ok(note)
     })
@@ -100,6 +67,8 @@ pub fn change(dir: &Path, id: u64, text: &str) -> Result<()> {
             .find(|n| n.id == id)
             .context("no such note")?;
         note.text = text.to_owned();
+        // Said otherwise, it is to be done again.
+        note.state = State::Open;
         Ok(())
     })
 }
@@ -111,11 +80,13 @@ pub fn remove(dir: &Path, id: u64) -> Result<()> {
     })
 }
 
-/// Those a turn takes up.
-pub fn taken(dir: &Path, ids: &[u64], turn: u64) -> Result<()> {
+/// Say how far the notes `ids` are.
+pub fn mark(dir: &Path, ids: &[u64], state: State) -> Result<()> {
     update(dir, |notes| {
-        for n in notes.iter_mut().filter(|n| ids.contains(&n.id)) {
-            n.turn = Some(turn);
+        for id in ids {
+            let note = notes.iter_mut().find(|n| n.id == *id);
+            note.with_context(|| format!("there is no note {id}"))?
+                .state = state;
         }
         Ok(())
     })
@@ -132,10 +103,11 @@ pub fn ask(dir: &Path, ids: &[u64]) -> Result<String> {
          Do what each asks, in the UI's code under `ui/`, keeping to `ui/DESIGN.md` \
          and `ui/AGENTS.md`. Where the element is written is given as file, line and \
          column under `ui/`; if the file has changed since, find it by what it shows. \
-         If a note asks for what the rules or the API do not allow, say so and leave it.\n",
+         If a note asks for what the rules or the API do not allow, say so and leave it. \
+         As you finish each, call Proton's `ui_note_done` tool with its number.\n",
     );
-    for (i, n) in notes.iter().enumerate() {
-        let _ = writeln!(s, "\n## {}. On `{}`, as {}\n", i + 1, n.screen, n.role);
+    for n in &notes {
+        let _ = writeln!(s, "\n## Note {}, on `{}`, as {}\n", n.id, n.screen, n.role);
         let _ = writeln!(s, "{}\n", n.text.trim());
         match &n.at {
             Some(at) => _ = writeln!(s, "- The element: `ui/{at}`"),
@@ -147,4 +119,32 @@ pub fn ask(dir: &Path, ids: &[u64]) -> Result<String> {
         }
     }
     Ok(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_note_goes_from_open_to_done_and_is_open_again_when_changed() {
+        let dir = std::env::temp_dir().join(format!("proton-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".proton/canvas")).unwrap();
+        // As one was kept when a note named the turn that took it up.
+        let old = r#"[{"id":4,"screen":"orders","role":"clerk","at":null,"selector":"h1",
+                       "shows":"Orders","text":"Larger","turn":2}]"#;
+        std::fs::write(dir.join(FILE), old).unwrap();
+        let state = || load(&dir).unwrap()[0].state;
+        assert_eq!(state(), State::Open);
+        let asked = ask(&dir, &[4]).unwrap();
+        assert!(asked.contains("## Note 4, on `orders`"), "{asked}");
+        mark(&dir, &[4], State::Taken).unwrap();
+        assert_eq!(state(), State::Taken);
+        mark(&dir, &[4], State::Done).unwrap();
+        assert_eq!(state(), State::Done);
+        assert!(mark(&dir, &[9], State::Done).is_err());
+        change(&dir, 4, "Smaller").unwrap();
+        assert_eq!(state(), State::Open);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

@@ -12,7 +12,6 @@ embed = []
 
 [dependencies]
 proton-core.workspace = true
-proton-harness.workspace = true
 proton-engine.workspace = true
 anyhow.workspace = true
 axum.workspace = true

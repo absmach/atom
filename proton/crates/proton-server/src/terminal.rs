@@ -13,6 +13,7 @@ use axum::response::Response;
 use axum::Json;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use proton_engine::studio::agent::{self, Begin, AGENTS};
+use proton_engine::ui::notes;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, VecDeque};
@@ -144,6 +145,10 @@ pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
                 },
             )?,
         };
+        if let Task::Notes { ids } = &r.task {
+            notes::mark(&app.dir, ids, notes::State::Taken)?;
+            app.tell("notes", Value::Null);
+        }
         Ok(json!({ "id": id }))
     })
     .await

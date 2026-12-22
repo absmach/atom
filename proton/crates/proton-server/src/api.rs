@@ -1,6 +1,6 @@
 //! The calls. Those that work do so on a thread that may block.
 
-use crate::{agent, asked, design, files, terminal, ui, App};
+use crate::{asked, design, files, terminal, ui, App};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
@@ -104,14 +104,6 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/database/plans", get(plans))
         .route("/run", get(running).post(start).delete(stop))
         .route("/run/reset", post(rerun))
-        .route("/agent", get(agent::turns).post(agent::run))
-        .route("/agent/stop", post(agent::stop))
-        .route("/agent/{id}", get(agent::turn))
-        .route("/agent/{id}/accept", post(agent::accept))
-        .route("/agent/{id}/undo", post(agent::undo))
-        .route("/agent/{id}/recovery", get(agent::recovery))
-        .route("/agent/{id}/recover", post(agent::recover))
-        .route("/agent/{id}/unrecover", post(agent::unrecover))
         .route("/terminals", get(terminal::list).post(terminal::start))
         .route("/terminals/ask", post(terminal::ask))
         .route("/terminals/{id}", delete(terminal::stop))

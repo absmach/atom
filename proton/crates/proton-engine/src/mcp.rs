@@ -145,6 +145,8 @@ fn tools() -> Value {
         { "name": "ui_prepare", "description": "Write ui/app.openapi.json (the app's API with its own models) and ui/AGENTS.md (what to build and how it is checked) again, after the models or the screens changed.", "inputSchema": only_dir },
         { "name": "ui_test", "description": "Open the app's UI in a browser as a seeded person of each role and compare each screen with the plan and with what Atom allows: marks, fields, actions, labels, phone width, errors on the page. Starts the app when it does not run. Returns each visit's problems, and the path of a picture to look at. Takes some seconds per screen and role: name the screens you are working on.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "screens": { "type": "array", "items": { "type": "string" }, "description": "Screen ids; `sign-in` is the sign-in page. Default: all" } } } },
+        { "name": "ui_note_done", "description": "Say that a note somebody left on the canvas is done, by its number, so that they see it.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "id": { "type": "integer" } }, "required": ["id"] } },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
     ])
 }
@@ -298,6 +300,12 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 Ok(serde_json::to_value(&m)?)
             }
         }
+        "ui_note_done" => {
+            let id = args["id"].as_u64().context("which note: its number")?;
+            let dir = load(root, args, "dir")?.root;
+            ui::notes::mark(&dir, &[id], ui::notes::State::Done)?;
+            Ok(json!({ "done": id }))
+        }
         "seeds" => {
             let p = load(root, args, "dir")?;
             let s = schema(&p)?;
@@ -408,7 +416,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 16);
+        assert_eq!(tools.as_array().unwrap().len(), 17);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }

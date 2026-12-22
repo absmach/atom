@@ -358,9 +358,9 @@ fn mark(at: &str) -> Option<(&str, usize)> {
     Some((file, line.parse().ok()?))
 }
 
-/// The notes on the canvas, and how far each is.
+/// The notes on the canvas.
 pub async fn notes(State(app): Shared) -> Answer {
-    work(app, |app| Ok(json!(notes::seen(&app.dir)?))).await
+    work(app, |app| Ok(json!(notes::load(&app.dir)?))).await
 }
 
 pub async fn note(State(app): Shared, Json(note): Json<notes::Note>) -> Answer {
