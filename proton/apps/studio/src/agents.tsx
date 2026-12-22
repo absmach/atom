@@ -14,8 +14,9 @@ import { toast } from "sonner";
 import { useAgents } from "./agent-context";
 import { Chat } from "./chat";
 import { Dock } from "./dock";
+import { poppedPath } from "./popped";
 import { ask } from "./server";
-import { atWork, bareTitle, poppedPath, TerminalView } from "./terminal";
+import { atWork, bareTitle, TerminalView } from "./terminal";
 
 /** The agents at work on the project. */
 export function AgentPane() {

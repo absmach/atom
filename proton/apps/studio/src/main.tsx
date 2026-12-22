@@ -2,14 +2,14 @@ import { Toaster } from "@atom/ui/sonner";
 import { TooltipProvider } from "@atom/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentsProvider } from "./agent-context";
 import { goBack, StudioNavigation } from "./navigation";
 import { Gate } from "./no-token";
+import { poppedTerminal } from "./popped";
 import { token } from "./server";
 import { opening, Shell } from "./shell";
-import { poppedTerminal, TerminalWindow } from "./terminal";
 import "./globals.css";
 
 const root = document.getElementById("root");
@@ -28,8 +28,12 @@ const queries = new QueryClient({
   },
 });
 
-// A terminal popped out of Studio's agents' pane is all its window shows.
+// A terminal popped out of Studio's agents' pane is all its window shows;
+// the terminal comes only with it.
 const popped = poppedTerminal(location.pathname);
+const TerminalWindow = lazy(() =>
+  import("./terminal").then((m) => ({ default: m.TerminalWindow })),
+);
 
 const show = () =>
   createRoot(root).render(
@@ -44,7 +48,9 @@ const show = () =>
           <QueryClientProvider client={queries}>
             <Gate>
               {popped != null ? (
-                <TerminalWindow id={popped} />
+                <Suspense fallback={null}>
+                  <TerminalWindow id={popped} />
+                </Suspense>
               ) : (
                 <StudioNavigation>
                   <AgentsProvider>
