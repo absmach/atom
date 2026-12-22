@@ -89,6 +89,10 @@ jobs:
         if: matrix.project == 'ui'
         run: pnpm --fail-if-no-match --filter proton-studio-web build
 
+      - name: Proton Studio's pages within their budget
+        if: matrix.project == 'ui'
+        run: pnpm --fail-if-no-match --filter proton-studio-web budget
+
       # Skipped on push, which is the path that publishes images: a CVE
       # disclosed after the code froze would otherwise block shipping an
       # already-tested tag. Pull requests and the weekly schedule still gate on

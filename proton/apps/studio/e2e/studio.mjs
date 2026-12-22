@@ -1,0 +1,207 @@
+// Studio in a browser, against `proton serve` on a copy of an example
+// project: how it is opened, each tab, a database made from nothing, and a
+// window opened again where the last was left.
+//
+//   node e2e/studio.mjs <proton> <project> [chromium]
+//
+// <proton> is the `proton` program, beside the `proton-server` it runs;
+// the pages are Studio's `dist`, built first. Without [chromium], the one
+// Playwright installed is used.
+
+import { spawn } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+
+const [proton, example, executablePath] = process.argv.slice(2);
+if (!proton || !example) {
+  console.error("usage: node e2e/studio.mjs <proton> <project> [chromium]");
+  process.exit(2);
+}
+const pages = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
+const scratch = mkdtempSync(join(tmpdir(), "studio-e2e-"));
+const dir = join(scratch, "project");
+cpSync(example, dir, { recursive: true });
+const env = {
+  ...process.env,
+  HOME: join(scratch, "home"),
+  PROTON_STUDIO_DIR: pages,
+};
+
+let failed = 0;
+const check = (what, ok, more = "") => {
+  if (!ok) failed++;
+  console.log(
+    `${ok ? "ok" : "FAILED"}: ${what}${ok || !more ? "" : ` (${more})`}`,
+  );
+};
+
+/** `proton serve`, and the address it prints. */
+function serve() {
+  return new Promise((ok, fail) => {
+    const p = spawn(resolve(proton), ["serve", "."], { cwd: dir, env });
+    let said = "";
+    const take = (d) => {
+      said += d;
+      const url = /http:\/\/\S+#token=\S+/.exec(said)?.[0];
+      if (url) ok({ p, url });
+    };
+    p.stdout.on("data", take);
+    p.stderr.on("data", take);
+    p.on("exit", (code) =>
+      fail(new Error(`proton serve ended (${code}): ${said}`)),
+    );
+  });
+}
+
+async function stop({ p }) {
+  p.removeAllListeners("exit");
+  const ended = new Promise((r) => p.on("exit", r));
+  p.kill("SIGTERM");
+  await ended;
+}
+
+const browser = await chromium.launch(executablePath ? { executablePath } : {});
+let server = await serve();
+let page;
+try {
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const { origin } = new URL(server.url);
+
+  // Without its token, Studio says how to open it, and asks nothing.
+  const asked = [];
+  page.on("request", (r) => r.url().includes("/api/") && asked.push(r.url()));
+  await page.goto(`${origin}/`);
+  const heading = page.getByRole("heading", {
+    name: "Open Studio from its address",
+  });
+  check("without a token it says how to open it", await heading.isVisible());
+  check(
+    "without a token it asks nothing",
+    asked.length === 0,
+    asked.join(", "),
+  );
+  await page.getByLabel("The address Proton printed").fill(server.url);
+  await page.getByRole("button", { name: "Open" }).click();
+
+  // Tabs carry a dot that says how they are: their names begin so.
+  const tab = (name) =>
+    page.getByRole("link", { name: new RegExp(`^${name}\\b`) }).first();
+  await tab("Design").waitFor();
+  check("a pasted address opens Studio", await tab("Design").isVisible());
+
+  for (const [name, shows] of [
+    ["Design", /models?|Model/],
+    ["Access", /Playground|Roles/],
+    ["UI", /Screens|screens/],
+    ["Run", /Start|Run/],
+  ]) {
+    await tab(name).click();
+    // The news stream stays open: no moment of no requests comes.
+    const seen = await page
+      .locator("main")
+      .getByText(shows)
+      .first()
+      .waitFor({ timeout: 20_000 })
+      .then(
+        () => true,
+        () => false,
+      );
+    const text = await page.locator("main").innerText();
+    check(`${name} shows itself`, seen, text.slice(0, 120));
+  }
+
+  // A database from nothing: its tables, then the rows of one.
+  await tab("Data").click();
+  const make = page.getByRole("button", { name: "Make the database" });
+  await make.waitFor();
+  // SQLite, which needs no Docker.
+  await page
+    .getByRole("combobox")
+    .filter({ hasText: /PostgreSQL|SQLite/ })
+    .first()
+    .click();
+  await page.getByRole("option", { name: "SQLite" }).click();
+  await page.getByText(/Studio makes one \(SQLite/).waitFor();
+  await make.click();
+  const tables = page.getByText(/^Tables · \d+/i);
+  await tables.waitFor({ timeout: 60_000 });
+  check(
+    "the database is made, and its tables listed",
+    await tables.isVisible(),
+  );
+  await page.getByRole("button", { name: "Run" }).first().waitFor();
+  check(
+    "a table's rows can be read",
+    await page.getByRole("button", { name: "Run" }).first().isVisible(),
+  );
+
+  // The access tests run, and say how they did.
+  await tab("Access").click();
+  await page
+    .getByRole("tab", { name: "Tests" })
+    .or(page.getByRole("link", { name: "Tests" }))
+    .first()
+    .click();
+  const said = page.getByText(/\d+ (pass|fail)/).first();
+  await said.waitFor({ timeout: 60_000 });
+  check("the access tests say how they did", await said.isVisible());
+
+  // Left on the canvas, Studio is found there when opened again.
+  await tab("UI").click();
+  await page
+    .getByRole("tab", { name: /^Canvas/ })
+    .or(page.getByRole("link", { name: /^Canvas/ }))
+    .first()
+    .click();
+  await page.waitForTimeout(1200);
+  const left = await page.evaluate(() => location.pathname + location.search);
+  await page.close();
+  await stop(server);
+  const kept = JSON.parse(
+    readFileSync(join(dir, ".proton/studio.json"), "utf8"),
+  );
+  check(
+    "how Studio was left is kept with the project",
+    kept.path === left,
+    JSON.stringify(kept),
+  );
+
+  server = await serve();
+  const again = await browser.newPage({
+    viewport: { width: 1280, height: 800 },
+  });
+  again.on("pageerror", (e) => errors.push(e.message));
+  const url = new URL(server.url);
+  await again.goto(`${url.origin}/${url.hash}`);
+  await again
+    .waitForFunction((at) => location.pathname + location.search === at, left, {
+      timeout: 10_000,
+    })
+    .catch(() => {});
+  const back = await again.evaluate(() => location.pathname + location.search);
+  check(
+    "opened again where it was left",
+    back === left,
+    `${back}, not ${left}`,
+  );
+  check("no page errors", errors.length === 0, errors.join("; "));
+} catch (e) {
+  // Where it stopped, for whoever reads why.
+  const shot = join(process.env.E2E_SHOTS ?? ".", "studio-e2e-failed.png");
+  await page?.screenshot({ path: shot }).catch(() => {});
+  console.log(
+    `FAILED: ${e.message.split("\n")[0]} (the page as it was: ${shot})`,
+  );
+  failed++;
+} finally {
+  await browser.close();
+  await stop(server).catch(() => {});
+  rmSync(scratch, { recursive: true, force: true });
+}
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

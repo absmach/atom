@@ -478,7 +478,12 @@ in a browser on this machine. Either way the pages talk to `proton-server`,
 which reads the project with Proton's own crates and tells every window
 whenever a file in the folder changes, whoever changed it. It listens on
 `127.0.0.1` only, makes a new token at each start, and refuses calls without
-it, from another host or origin, or for files outside the project.
+it, from another host or origin, or for files outside the project. In a
+browser, the address `proton serve` prints carries the token; a page opened
+without it, or with an earlier run's, says how to get one and takes the
+address pasted, and other tabs of the same address have it too. A window
+opened again goes back to where the last was left on the project: its tab, the
+canvas's role and where its board was, kept in `.proton/studio.json`.
 
 The line under the header says what to do next, and takes you there: fix the
 source, then the access rules, then write or apply a migration, then plan the
@@ -574,6 +579,26 @@ Proton's MCP server through the `proton` installed beside Studio.
 
 `make install` and `make run` are described in
 [Getting started](#getting-started).
+
+### Testing Studio
+
+`pnpm test` runs the pages' tests, the canvas's among them, and `cargo test
+--workspace` in `proton/` the server's. `cargo test --workspace -- --ignored
+--skip bench_` adds those that start PostgreSQL in Docker. Studio in a
+browser, against a copy of an example project, after `pnpm --filter
+proton-studio-web build` and building `proton` and `proton-server`:
+
+```sh
+pnpm --filter proton-studio-web e2e "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
+```
+
+`pnpm --filter proton-studio-web budget` fails when the first script of the
+built pages is over 450 KB or any later part over 500 KB. The measures are
+tests of their own, run by name with `--ignored --nocapture`: `bench_` in the
+gateway (answers through the canvas's gateway), the harness (a round of an
+agent's turn) and the explorer in `atom-app` (a page of rows as someone
+else). The canvas's sample host (`pnpm --filter @atom/canvas sample`) pans and
+zooms by itself with `?bench=<address>` and posts its frame times there.
 
 ## Migrations
 
