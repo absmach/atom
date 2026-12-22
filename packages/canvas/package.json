@@ -16,7 +16,8 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "sample": "vite sample"
+    "sample": "vite sample",
+    "e2e": "node e2e/edit.mjs && node e2e/templates.mjs"
   },
   "dependencies": {
     "@babel/parser": "^7.29.8"
@@ -25,10 +26,16 @@
     "react": "catalog:"
   },
   "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "catalog:",
+    "playwright-core": "1.66.1",
     "react": "catalog:",
+    "react-dom": "catalog:",
+    "tailwindcss": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:",
-    "vite": "catalog:"
+    "vite": "catalog:",
+    "vitest": "catalog:"
   }
 }

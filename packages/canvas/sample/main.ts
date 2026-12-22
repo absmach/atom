@@ -1,15 +1,22 @@
 // A host of the canvas without a framework: the shape of what Atomic does
 // from a LiveView hook. The screens come from the address:
 // `?token=…&size=1280x800&tiles=<JSON of [key, title, src]>`, and the comments
-// are kept in this browser.
+// are kept in this browser. With `&edit=<address>` its elements are changed by
+// hand, through a server there that reads and writes the app's files (as
+// `e2e/serve.mjs` does); `&styling=classes` when the app has Tailwind.
 
 import type { AtomCanvas, Mode } from "../src/board";
 import "../src/board";
 import type { AtomCanvasComments, Comment, Host } from "../src/comments";
 import "../src/comments";
+import { Editor } from "../src/editor";
+import type { AtomCanvasInspector, AtomCanvasToolbar } from "../src/inspector";
+import "../src/inspector";
+import { JsxSource, Stale } from "../src/jsx/source";
+import type { Kept } from "../src/source";
 
 // Behind `#` too, which no server sees: a hundred screens make a long address.
-const q = new URLSearchParams(location.search + "&" + location.hash.slice(1));
+const q = new URLSearchParams(`${location.search}&${location.hash.slice(1)}`);
 const board = document.querySelector("atom-canvas") as AtomCanvas;
 const layer = document.querySelector(
   "atom-canvas-comments",
@@ -65,12 +72,53 @@ const host: Host = {
 };
 layer.connect(board, host);
 
-for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]")) {
-  b.addEventListener("click", () => {
-    board.mode = b.dataset.mode as Mode;
-    for (const o of document.querySelectorAll("[data-mode]"))
-      o.setAttribute("aria-pressed", String(o === b));
+const use = (mode: Mode) => {
+  board.mode = mode;
+  for (const o of document.querySelectorAll<HTMLElement>("[data-mode]"))
+    o.setAttribute("aria-pressed", String(o.dataset.mode === mode));
+};
+for (const b of document.querySelectorAll<HTMLButtonElement>("[data-mode]"))
+  b.addEventListener("click", () => use(b.dataset.mode as Mode));
+
+// For whoever tries it from the console, and the tests.
+Object.assign(globalThis, { board, Editor });
+
+const files = q.get("edit");
+if (files) {
+  const ask = async (path: string, body?: unknown) => {
+    const r = await fetch(files + path, {
+      method: body ? "POST" : "GET",
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const said = await r.json();
+    if (r.status === 409) throw new Stale(said.error);
+    if (!r.ok) throw new Error(said.error);
+    return said;
+  };
+  const source = new JsxSource(
+    {
+      read: (at) => ask(`/source?at=${encodeURIComponent(at)}`),
+      write: (c): Promise<Kept> => ask("/edit", c),
+      undo: () => ask("/undo", {}),
+      redo: () => ask("/redo", {}),
+    },
+    q.get("styling") === "classes" ? "classes" : "style",
+  );
+  const editor = new Editor(board, source, {
+    ask: (tile, element, wish) => console.log("asked", tile, element.at, wish),
   });
+  Object.assign(globalThis, { editor });
+  const panel = document.querySelector(
+    "atom-canvas-inspector",
+  ) as AtomCanvasInspector;
+  panel.hidden = false;
+  panel.connect(editor);
+  (document.querySelector("atom-canvas-toolbar") as AtomCanvasToolbar).connect(
+    editor,
+    board,
+  );
+  (document.querySelector('[data-mode="edit"]') as HTMLElement).hidden = false;
+  use("edit");
 }
 document
   .querySelector("[data-fit]")

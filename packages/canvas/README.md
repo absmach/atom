@@ -1,0 +1,58 @@
+# @atom/canvas
+
+A board of an app's live screens, and the editing of them by hand: click an
+element to pick it, type over its words, size it, drag it to another place,
+change its look, undo. Plain DOM and custom elements. Studio uses it, and any
+product that can frame an app can.
+
+It knows nothing of how the app is written. Three parts say that, and each can
+be swapped alone:
+
+| Part | Asks | Given here | Another |
+|---|---|---|---|
+| `origins`, in the page | Where is this element written? | `page/react.js`; `attributes(name)` in `page/core.js`, for any server or compiler that marks its elements | A framework that keeps its own records |
+| `updates`, in the page | When does a change show? | `page/vite.js`; without one the page is watched | A dev server's own signal |
+| `Source`, at the board | What can be done here? Write it | `jsx/source.ts`: React in JSX, with Tailwind's classes or the `style` prop | Templates, drafts on a server |
+
+A place is a string. The page tells it, the canvas carries it, and only the
+`Source` reads it: `src/app.tsx:12:4`, or an id in a database.
+
+## Put it in a product
+
+1. **Serve the page's half** into the app while it is developed, before the
+   app's own scripts, with a token that only the board gets. `page/index.js` is
+   the one for React on Vite. Another app has its own, as short:
+
+   ```html
+   <script type="module" data-atom-canvas data-token="…">
+     import { attributes, start } from "/canvas/core.js";
+     const script = document.querySelector("[data-atom-canvas]");
+     start(script, { origins: attributes("data-source") });
+   </script>
+   ```
+
+2. **Show the board**: `<atom-canvas>` with its `tiles`, `token` and `size`, or
+   `Canvas` from `@atom/canvas/react`.
+
+3. **Give the editor a `Source`** (`source.ts`). It is asked with intents, such
+   as `{ kind: "words", text, was }` or `{ kind: "move", to, where }`, and
+   answers with where the element is now, or why not in words for a person:
+
+   ```ts
+   const editor = new Editor(board, source, { ask });
+   toolbar.connect(editor, board);
+   inspector.connect(editor);
+   ```
+
+   For JSX, `new JsxSource(files, "classes" | "style")` needs only the files:
+   `read`, `write`, `undo` and `redo`.
+
+`ask` is for what cannot be changed by hand: the canvas gives the element and
+the wish in words, and the product hands them to an agent.
+
+## Try and test it
+
+- `node e2e/serve.mjs plain` (or `tailwind`) prints the address of a board with
+  an app to change.
+- `pnpm e2e` tests it in a browser: `edit.mjs` on React, and `templates.mjs` on
+  pages that a server draws, with a `Source` of its own.

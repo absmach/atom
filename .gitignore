@@ -47,3 +47,6 @@ console/.pnpm-store
 
 # Web projects
 node_modules/
+
+# Copies of the apps the canvas is tested on.
+packages/canvas/e2e/.*-*/

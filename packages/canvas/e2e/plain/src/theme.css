@@ -1,0 +1,49 @@
+:root {
+  --primary: #18181b;
+  --soft: #f1f1f3;
+  --danger: #b42318;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    16px / 1.5 system-ui,
+    sans-serif;
+}
+h1,
+h2,
+p,
+ul {
+  margin: 0;
+  padding: 0;
+}
+.wide {
+  width: 800px;
+  margin: 0 auto;
+  padding: 40px 0;
+  display: grid;
+  gap: 16px;
+}
+.head {
+  display: flex;
+  justify-content: space-between;
+}
+.btn {
+  display: inline-flex;
+  padding: 8px 16px;
+  background: var(--primary);
+  color: #fff;
+}
+.card {
+  background: var(--soft);
+  padding: 16px;
+  width: 400px;
+  height: 80px;
+}
+.items {
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}

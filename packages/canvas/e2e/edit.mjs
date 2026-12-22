@@ -1,0 +1,480 @@
+// An app changed by hand on the board, in a browser: what is done on the page
+// is what is written in its files, and undone byte for byte.
+//
+//   node e2e/edit.mjs [browser's path] [--only plain|tailwind]
+//     [--test <a part of its name>] [--show <folder for pictures>]
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { serve } from "./serve.mjs";
+
+const args = process.argv.slice(2);
+/** What comes after `--name`, taken out of the arguments. */
+const option = (name) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? null : args.splice(i, 2)[1];
+};
+const show = option("show");
+const only = option("only");
+const named = option("test");
+const [executablePath] = args;
+const browser = await chromium.launch({ executablePath });
+let failed = 0;
+
+/** Tests on one app, each from its files as they came. */
+async function on(app, tests) {
+  if (only && only !== app) return;
+  const s = await serve(app);
+  const page = await browser.newPage({
+    viewport: { width: 1600, height: 1000 },
+  });
+  const errors = [];
+  page.setDefaultTimeout(8000);
+  page.on("pageerror", (e) => errors.push(e.message));
+  try {
+    await page.goto(s.url);
+    const src = (name) => readFileSync(join(s.root, "src", name), "utf8");
+    const first = {
+      app: src("App.tsx"),
+      kit: app === "plain" ? src("kit.tsx") : "",
+    };
+    const home = page.frameLocator('iframe[title="Home"]');
+    await home.locator("main").waitFor({ timeout: 60000 });
+    const at = async (sel, x = 0.5, y = 0.5) => {
+      const b = await home.locator(sel).first().boundingBox();
+      assert(b, `${sel} is on the page`);
+      return [b.x + b.width * x, b.y + b.height * y];
+    };
+    const t = {
+      page,
+      home,
+      src,
+      first,
+      at,
+      state: () => page.evaluate(() => globalThis.editor.state),
+      idle: () => page.evaluate(() => globalThis.editor.idle()),
+      zoom: async (z) => {
+        await page.evaluate((z) => {
+          const b = document.querySelector("atom-canvas");
+          b.look({ x: 40, y: 60, zoom: z });
+          b.zoom(1.0001);
+        }, z);
+        await page.waitForTimeout(300);
+      },
+      pick: async (sel, x, y) => {
+        // Nothing picked first: what is known after is of this one.
+        await t.idle();
+        await page.evaluate(() => globalThis.editor.goto("none"));
+        await page.waitForFunction(() => !globalThis.editor.state.element);
+        await page.mouse.click(...(await at(sel, x, y)));
+        await page.waitForFunction(() => globalThis.editor.state.can);
+      },
+      drag: async (from, to, keys) => {
+        await page.mouse.move(...from);
+        await page.mouse.down();
+        if (keys) await page.keyboard.down(keys);
+        await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2);
+        await page.waitForTimeout(40);
+        await page.mouse.move(...to);
+        await page.waitForTimeout(40);
+        await page.mouse.up();
+        if (keys) await page.keyboard.up(keys);
+        await page.waitForTimeout(60);
+        await t.idle();
+      },
+      undoAll: async () => {
+        for (let i = 0; i < 30 && (await t.state()).undoable; i++) {
+          await page.evaluate(() => globalThis.editor.undo());
+          await t.idle();
+        }
+        assert.equal(src("App.tsx"), first.app);
+        if (first.kit) assert.equal(src("kit.tsx"), first.kit);
+      },
+    };
+    await t.zoom(1);
+    for (const [name, test] of tests) {
+      if (named && !name.includes(named)) continue;
+      try {
+        await test(t);
+        await t.undoAll();
+        console.log(`ok   ${app}: ${name}`);
+      } catch (e) {
+        failed++;
+        console.log(
+          `FAIL ${app}: ${name}\n${e.stack}\n`,
+          JSON.stringify({
+            ...(await t.state()),
+            element: undefined,
+            colours: undefined,
+          }),
+        );
+        if (show)
+          await page.screenshot({ path: join(show, `${app}-${failed}.png`) });
+        await t.undoAll().catch(() => {});
+      }
+    }
+    if (errors.length) {
+      failed++;
+      console.log(`FAIL ${app}: the board threw`, errors);
+    }
+  } finally {
+    await page.close();
+    await s.close();
+  }
+}
+
+const line = (text, has) => text.split("\n").findIndex((l) => l.includes(has));
+
+await on("plain", [
+  [
+    "an element is picked with one click, and the app never hears of it",
+    async (t) => {
+      await t.pick("button");
+      const { element } = await t.state();
+      assert.equal(element.name, "Button");
+      assert.deepEqual(
+        element.marks.map((m) => [m.name, m.whole]).slice(0, 2),
+        [
+          ["button", true],
+          ["Button", true],
+        ],
+      );
+      assert.equal(await t.home.locator("#count").innerText(), "Pressed 0");
+      if (show) await t.page.screenshot({ path: join(show, "picked.png") });
+    },
+  ],
+  [
+    "words are typed over in place, beside a value of code too",
+    async (t) => {
+      await t.page.mouse.dblclick(...(await t.at("#first")));
+      await t.page.waitForFunction(() => globalThis.editor.state.typing);
+      await t.page.keyboard.type("New words & more");
+      await t.page.keyboard.press("Enter");
+      await t.page.waitForTimeout(50);
+      await t.idle();
+      assert.equal(
+        t.src("App.tsx"),
+        t.first.app.replace("First words", "New words & more"),
+      );
+      await t.home.locator("#first", { hasText: "New words & more" }).waitFor();
+      // Escape puts it back.
+      await t.page.mouse.dblclick(...(await t.at("#first")));
+      await t.page.waitForFunction(() => globalThis.editor.state.typing);
+      await t.page.keyboard.type("No");
+      await t.page.keyboard.press("Escape");
+      await t.page.waitForTimeout(100);
+      assert.equal(
+        await t.home.locator("#first").innerText(),
+        "New words & more",
+      );
+    },
+  ],
+  [
+    "words that a component is given are changed where they are given",
+    async (t) => {
+      // The toolbar of what was picked lies over it.
+      await t.page.keyboard.press("Escape");
+      await t.page.waitForTimeout(60);
+      await t.page.mouse.dblclick(...(await t.at("h1")));
+      await t.page.waitForFunction(() => globalThis.editor.state.typing);
+      await t.page.keyboard.type("Starred");
+      await t.page.keyboard.press("Enter");
+      await t.page.waitForTimeout(50);
+      await t.idle();
+      assert.equal(
+        t.src("App.tsx"),
+        t.first.app.replace('title="Favorites"', 'title="Starred"'),
+      );
+      assert.equal(t.src("kit.tsx"), t.first.kit);
+    },
+  ],
+  [
+    "a button takes spaces while it is typed in, and is not pressed",
+    async (t) => {
+      await t.page.mouse.dblclick(...(await t.at("button")));
+      await t.page.waitForFunction(() => globalThis.editor.state.typing);
+      await t.page.keyboard.type("Add it now");
+      await t.page.keyboard.press("Enter");
+      await t.page.waitForTimeout(50);
+      await t.idle();
+      assert.equal(
+        t.src("App.tsx"),
+        t.first.app.replace("Add a favorite", "Add it now"),
+      );
+      assert.equal(await t.home.locator("#count").innerText(), "Pressed 0");
+    },
+  ],
+  [
+    "a look is written as the element's style, with the theme's variables",
+    async (t) => {
+      await t.pick("#first");
+      const bar = t.page.locator("atom-canvas-toolbar");
+      await bar.getByRole("button", { name: "Fill" }).click();
+      await bar.getByRole("button", { name: "Fill danger" }).click();
+      await t.idle();
+      const panel = t.page.locator("atom-canvas-inspector");
+      await panel.getByRole("button", { name: "Padding 12" }).click();
+      await panel.getByRole("button", { name: "Corners 8" }).click();
+      await t.idle();
+      if (show) await t.page.screenshot({ path: join(show, "looks.png") });
+      assert.equal(
+        t.src("App.tsx"),
+        t.first.app.replace(
+          '<p id="first"',
+          '<p style={{ backgroundColor: "var(--danger)", padding: 12, borderRadius: 8 }} id="first"',
+        ),
+      );
+      const css = await t.home
+        .locator("#first")
+        .evaluate((e) => getComputedStyle(e).backgroundColor);
+      assert.equal(css, "rgb(180, 35, 24)");
+    },
+  ],
+  [
+    "a component that hands on its props is styled where it is used",
+    async (t) => {
+      await t.pick("button");
+      await t.page.evaluate(() => globalThis.editor.look({ gap: "4px" }));
+      await t.idle();
+      assert.match(
+        t.src("App.tsx"),
+        /<Button style=\{\{ gap: 4 \}\} className="btn"/,
+      );
+      assert.equal(t.src("kit.tsx"), t.first.kit);
+    },
+  ],
+  [
+    "nothing is drawn while nothing changes",
+    async (t) => {
+      await t.pick("#card", 0.5, 0.8);
+      await t.page.waitForTimeout(300);
+      const frames = await t.home.locator("body").evaluate(async () => {
+        let n = 0;
+        const real = globalThis.requestAnimationFrame;
+        globalThis.requestAnimationFrame = (f) => {
+          n++;
+          return real(f);
+        };
+        await new Promise((r) => setTimeout(r, 400));
+        globalThis.requestAnimationFrame = real;
+        return n;
+      });
+      assert(frames <= 1, `${frames} frames`);
+    },
+  ],
+  [
+    "it is sized by its corner, and by an edge",
+    async (t) => {
+      await t.pick("#card", 0.5, 0.8);
+      const [x, y] = await t.at("#card", 1, 1);
+      await t.drag([x, y], [x + 61, y + 33]);
+      assert.match(
+        t.src("App.tsx"),
+        /<section style=\{\{ width: 461, height: 113 \}\} id="card"/,
+      );
+      const [e, m] = await t.at("#card", 1, 0.5);
+      await t.drag([e, m], [e - 100, m]);
+      assert.match(t.src("App.tsx"), /style=\{\{ width: 361, height: 113 \}\}/);
+    },
+  ],
+  [
+    "it is dragged past another, with what shows it at times",
+    async (t) => {
+      await t.pick("#second");
+      const to = await t.at("#first", 0.3, 0.2);
+      await t.drag(await t.at("#second", 0.05), to);
+      const now = t.src("App.tsx");
+      assert(
+        line(now, "Second words") === line(t.first.app, "First words"),
+        now,
+      );
+      assert(now.includes('{open && <p id="second">'));
+      // It stays picked, though React drew it into another place.
+      assert.equal((await t.state()).element.words, "Second words");
+      // And goes on from there.
+      await t.page.keyboard.press("Control+d");
+      await t.idle();
+      assert.equal(t.src("App.tsx").match(/Second words/g).length, 2);
+    },
+  ],
+  [
+    "it is nudged by pixels with Alt",
+    async (t) => {
+      await t.pick("#card", 0.5, 0.8);
+      const [x, y] = await t.at("#card", 0.5, 0.8);
+      await t.drag([x, y], [x + 24, y + 10], "Alt");
+      assert.match(
+        t.src("App.tsx"),
+        /<section style=\{\{ translate: "24px 10px" \}\} id="card"/,
+      );
+    },
+  ],
+  [
+    "rows keep their order, and the page says why",
+    async (t) => {
+      await t.pick("li");
+      const { can, element } = await t.state();
+      assert.match(can.remove, /row of a list/);
+      assert.equal(element.same, 3);
+      await t.drag(
+        await t.at("li", 0.5),
+        await t.at("li:nth-child(3)", 0.5, 0.9),
+      );
+      const { refused } = await t.state();
+      assert.match(refused.why, /row of a list/);
+      assert.equal(t.src("App.tsx"), t.first.app);
+      if (show) await t.page.screenshot({ path: join(show, "refused.png") });
+    },
+  ],
+  [
+    "changes made one on another are all written, in order",
+    async (t) => {
+      await t.pick("#first");
+      await t.page.evaluate(() => {
+        const e = globalThis.editor;
+        e.look({ padding: "4px" });
+        e.look({ padding: "8px" });
+        e.duplicate();
+        e.look({ gap: "2px" });
+        e.words("Copy");
+      });
+      await t.idle();
+      const now = t.src("App.tsx");
+      assert(
+        now.includes(`<p style={{ padding: 8 }} id="first">First words</p>
+      <p style={{ padding: 8, gap: 2 }} id="first">Copy</p>`),
+        now,
+      );
+    },
+  ],
+  [
+    "another can be picked and changed while the page is behind",
+    async (t) => {
+      await t.pick("#first");
+      const to = await t.at("#second", 0.05);
+      // At several moments of the write, for each to be met.
+      for (const ms of [0, 15, 40, 80, 140, 220]) {
+        await t.pick("#first");
+        const { ref } = (await t.state()).element;
+        await t.page.evaluate(() => globalThis.editor.duplicate());
+        await t.page.waitForTimeout(ms);
+        await t.page.mouse.click(...to);
+        // The copy may be there by now, which is picked already.
+        await t.page
+          .waitForFunction(
+            (ref) => globalThis.editor.state.element?.ref !== ref,
+            ref,
+            { timeout: 200 },
+          )
+          .catch(() => {});
+        await t.page.evaluate(() => globalThis.editor.look({ gap: "2px" }));
+        await t.idle();
+        // The one that is picked, that one alone.
+        const on = (await t.state()).element.words;
+        const now = t.src("App.tsx");
+        const styled = now.split("\n").filter((l) => l.includes("gap: 2"));
+        assert.equal(styled.length, 1, `after ${ms} ms: ${now}`);
+        assert(styled[0].includes(on), `after ${ms} ms, ${on}: ${now}`);
+        await t.undoAll();
+      }
+    },
+  ],
+  [
+    "it goes with Delete, and nothing else is picked in its place",
+    async (t) => {
+      await t.pick("#first");
+      await t.page.keyboard.press("Delete");
+      await t.idle();
+      assert.equal(
+        t.src("App.tsx"),
+        t.first.app.replace('      <p id="first">First words</p>\n', ""),
+      );
+      assert.equal((await t.state()).element, null);
+      await t.page.keyboard.press("Delete");
+      await t.page.keyboard.press("Control+z");
+      await t.idle();
+      assert.equal(t.src("App.tsx"), t.first.app);
+      await t.page.keyboard.press("Control+Shift+z");
+      await t.idle();
+      assert(!t.src("App.tsx").includes("First words"));
+    },
+  ],
+  [
+    "keys go about the elements",
+    async (t) => {
+      await t.pick("#second");
+      const now = async () => (await t.state()).element?.name;
+      const press = async (k) => {
+        await t.page.keyboard.press(k);
+        await t.page.waitForTimeout(60);
+      };
+      await press("Shift+Enter");
+      assert.equal(await now(), "App");
+      await press("Enter");
+      assert.equal(await now(), "Head");
+      await press("Tab");
+      assert.equal((await t.state()).element.words, "First words");
+      await press("Shift+Tab");
+      assert.equal(await now(), "Head");
+      await press("Escape");
+      assert.equal(await now(), undefined);
+    },
+  ],
+  [
+    "it works the same far away",
+    async (t) => {
+      await t.zoom(0.25);
+      await t.pick("#card", 0.5, 0.8);
+      const [x, y] = await t.at("#card", 1, 1);
+      await t.drag([x, y], [x + 15, y + 5]);
+      const m = /width: (\d+), height: (\d+)/.exec(t.src("App.tsx"));
+      assert(
+        m && Math.abs(m[1] - 460) <= 8 && Math.abs(m[2] - 100) <= 8,
+        t.src("App.tsx"),
+      );
+      if (show) await t.page.screenshot({ path: join(show, "far.png") });
+      await t.undoAll();
+      await t.zoom(1);
+    },
+  ],
+]);
+
+await on("tailwind", [
+  [
+    "a look is written as classes, in cn() too",
+    async (t) => {
+      await t.pick("#title", 0.05);
+      await t.page.evaluate(() => {
+        globalThis.editor.look({ color: "var(--color-brand)" });
+        globalThis.editor.look({ fontSize: "30px" });
+      });
+      await t.idle();
+      assert(
+        t
+          .src("App.tsx")
+          .includes('className="text-3xl font-semibold text-brand"'),
+        t.src("App.tsx"),
+      );
+      await t.pick("#note", 0.9);
+      await t.page.evaluate(() => globalThis.editor.look({ padding: "24px" }));
+      await t.idle();
+      assert(
+        t.src("App.tsx").includes('cn("rounded-md", "bg-soft", "p-6")'),
+        t.src("App.tsx"),
+      );
+      const now = await t.home
+        .locator("#note")
+        .evaluate((e) => [
+          e.getAttribute("style"),
+          getComputedStyle(e).padding,
+        ]);
+      assert.deepEqual(now, [null, "24px"]);
+    },
+  ],
+]);
+
+await browser.close();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);
