@@ -74,9 +74,9 @@ describe("DatabasePage", () => {
   });
   afterEach(cleanup);
 
-  function show() {
+  function show(queries = new QueryClient()) {
     render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queries}>
         <NavigationProvider
           value={{
             Link: ({ scroll: _, replace: __, ...link }) => <a {...link} />,
@@ -124,6 +124,32 @@ describe("DatabasePage", () => {
     expect(asked.filter((q) => q.write).map((q) => q.sql)).toEqual([
       "DELETE FROM shop",
     ]);
+  });
+
+  it("makes what other views read old after a write, and not the write", async () => {
+    const queries = new QueryClient();
+    show(queries);
+    await screen.findByText("Acme");
+    await run("DELETE FROM shop");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Run it" }),
+    );
+    await screen.findByText("Done. It returned no rows.");
+    const views = queries
+      .getQueryCache()
+      .findAll({ queryKey: ["database-query"] });
+    const of = (sql: string) =>
+      views.find((q) => (q.queryKey[2] as { sql: string }).sql === sql);
+    await waitFor(() =>
+      expect(
+        of('SELECT * FROM "shop" ORDER BY "id"')?.state.isInvalidated,
+      ).toBe(true),
+    );
+    expect(of("DELETE FROM shop")?.state.isInvalidated).toBe(false);
+    // The write is not read again.
+    expect(
+      asked.filter((q) => q.sql === "DELETE FROM shop" && !q.write),
+    ).toHaveLength(1);
   });
 
   it("runs no SQL from its address", async () => {

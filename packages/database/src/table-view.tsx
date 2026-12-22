@@ -110,10 +110,15 @@ export function TableView({
           : `Done: ${changed.toLocaleString("en")} ${changed === 1 ? "row" : "rows"} changed`,
       );
     },
-    // It may have made or dropped tables, or changed any count.
-    onSettled: () => {
+    // It may have made or dropped tables, or changed any count or row that
+    // another view shows; not the write itself, which is not read again.
+    onSettled: (_, __, wrote) => {
       queryClient.invalidateQueries({ queryKey: ["database"] });
       queryClient.invalidateQueries({ queryKey: ["database-incoming"] });
+      queryClient.invalidateQueries({
+        queryKey: ["database-query"],
+        predicate: (q) => (q.queryKey[2] as Partial<Ran>)?.at !== wrote.at,
+      });
     },
   });
 
