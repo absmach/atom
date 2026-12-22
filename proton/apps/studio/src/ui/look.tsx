@@ -2,8 +2,8 @@ import { cn } from "@atom/ui/cn";
 import { Input } from "@atom/ui/input";
 import { Textarea } from "@atom/ui/textarea";
 import * as React from "react";
-import { useWork } from "../data";
 import { ask } from "../server";
+import { useWork } from "../work";
 import type { Ui } from "./ui";
 
 type Settings = Omit<Ui["settings"], "dev">;

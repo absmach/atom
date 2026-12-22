@@ -21,8 +21,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, X } from "lucide-react";
 import * as React from "react";
 import { type Decision, Failure, TraceTree, useRules } from "./access-rules";
-import { useWork } from "./data";
 import { ask } from "./server";
+import { useWork } from "./work";
 
 type Case = {
   caller: string;

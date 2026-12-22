@@ -2,9 +2,9 @@ import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
 import { Link, useNavigation } from "@atom/ui/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { useWork } from "./data";
 import type { Project } from "./project";
 import { ask } from "./server";
+import { useWork } from "./work";
 
 type Tone = "good" | "wait" | "bad" | "quiet";
 export type Tab = "design" | "data" | "access" | "ui" | "run";

@@ -10,10 +10,11 @@ import {
 import { FlaskConical } from "lucide-react";
 import { Proofs, Roles } from "./access-rules";
 import { Tests } from "./access-tests";
-import { ProjectDatabase, useWork } from "./data";
+import { ProjectDatabase } from "./data";
 import type { Project } from "./project";
 import { ask } from "./server";
 import { useView, Views } from "./views";
+import { useWork } from "./work";
 
 const VIEWS = {
   ask: { label: "Playground", View: Playground },

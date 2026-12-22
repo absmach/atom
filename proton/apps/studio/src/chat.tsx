@@ -1,5 +1,4 @@
 import {
-  type AgentEvent,
   waits as asks,
   Composer,
   conversation,
@@ -25,40 +24,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@atom/ui/select";
-import {
-  type QueryClient,
-  useMutation,
-  useQueries,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { MessageSquarePlus } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
+import type { Said } from "./news";
 import { Recover } from "./recover";
 import { ask } from "./server";
-
-type Said = { turn: Turn; events: AgentEvent[] };
-
-/** Take in one event, where the page has read those before it. */
-export function hear(
-  client: QueryClient,
-  news: { turn: number; n: number; event: AgentEvent } | null,
-) {
-  const kind = news?.event.event;
-  if (!news || kind === "started" || kind === "end")
-    client.invalidateQueries({ queryKey: ["agent"] });
-  if (!news) return;
-  const key = ["agent-turn", news.turn];
-  const now = client.getQueryData<Said>(key);
-  if (now?.events.length === news.n)
-    client.setQueryData<Said>(key, {
-      ...now,
-      events: [...now.events, news.event],
-    });
-  else if (!now || now.events.length < news.n)
-    client.invalidateQueries({ queryKey: key });
-}
 
 /** The conversation with an agent whose work is checked, and can be undone. */
 export function Chat() {

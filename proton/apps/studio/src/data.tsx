@@ -33,7 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@atom/ui/select";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Copy,
   Database,
@@ -44,50 +44,12 @@ import {
   Sparkles,
 } from "lucide-react";
 import * as React from "react";
-import { toast } from "sonner";
 import { useAgents } from "./agent-context";
 import { copy } from "./copy";
 import { IndexAdvice, Migrations, Seeds } from "./data-pages";
 import type { Project } from "./project";
 import { ask, send } from "./server";
-
-export type State = {
-  dialect: Project["database"];
-  /** Where the database is, in a few words. */
-  about: string;
-  /** A connection URL, or a file. */
-  address: string | null;
-  /** None while there is no database. */
-  state: {
-    pending: string[];
-    stuck: string | null;
-    seeds: string[];
-    old_seeds: boolean;
-  } | null;
-};
-
-export const DATABASES = { sqlite: "SQLite", postgres: "PostgreSQL" };
-
-export function useDatabaseState() {
-  return useQuery({
-    queryKey: ["state"],
-    queryFn: ({ signal }) => ask<State>("/database/state", { signal }),
-  });
-}
-
-/** Something done to the database; the server says what it made old. */
-export function useWork<T = unknown, V = void>(
-  work: (of: V) => Promise<T>,
-  done?: (answer: T) => string,
-) {
-  return useMutation({
-    mutationFn: work,
-    onSuccess: (answer) => {
-      if (done) toast.success(done(answer));
-    },
-    onError: (e) => toast.error(e.message),
-  });
-}
+import { DATABASES, type State, useDatabaseState, useWork } from "./work";
 
 const PAGES = {
   migrations: { label: "Migrations", Icon: FileStack, Page: Migrations },

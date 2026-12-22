@@ -21,8 +21,8 @@ import {
 } from "@atom/ui/select";
 import { X } from "lucide-react";
 import * as React from "react";
-import { useWork } from "../data";
 import { ask } from "../server";
+import { useWork } from "../work";
 import { type Design, type Model, typeText } from "./model";
 
 export type Change =

@@ -7,9 +7,9 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import * as React from "react";
-import { useWork } from "../data";
 import type { Problem, Project } from "../project";
 import { ask } from "../server";
+import { useWork } from "../work";
 import { place } from "./cedar";
 import { CodeFile } from "./code";
 import { useDrafts } from "./drafts";

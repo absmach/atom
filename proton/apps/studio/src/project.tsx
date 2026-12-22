@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
-import { hear } from "./chat";
 import type { Models } from "./design/model";
+import { hear } from "./news";
 import { ask, listen, type News } from "./server";
 
 export type Problem = {

@@ -14,9 +14,9 @@ import { Button } from "@atom/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import type * as React from "react";
 import { AskAgent } from "./ask-agent";
-import { type State, useWork } from "./data";
 import { useChange } from "./design/model-edit";
 import { ask } from "./server";
+import { type State, useWork } from "./work";
 
 type Change = { sql: string; note: string | null; commented: boolean };
 

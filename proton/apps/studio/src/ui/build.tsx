@@ -9,8 +9,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ScanEye } from "lucide-react";
 import * as React from "react";
 import { AskAgent } from "../ask-agent";
-import { useWork } from "../data";
 import { ask, send } from "../server";
+import { useWork } from "../work";
 import { problems, type Ui, type Visit } from "./ui";
 
 /** Have an agent write the UI, and a browser check it. */

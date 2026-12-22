@@ -26,5 +26,4 @@ function version(): Plugin {
 // build with `--watch` and reload.
 export default defineConfig({
   plugins: [react(), tailwindcss(), version()],
-  build: { chunkSizeWarningLimit: 1200 },
 });

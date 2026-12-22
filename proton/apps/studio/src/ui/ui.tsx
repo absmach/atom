@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useWork } from "../data";
 import { ask } from "../server";
 import { useView, Views } from "../views";
+import { useWork } from "../work";
 import { Build } from "./build";
 import { Canvas } from "./canvas";
 import { Look } from "./look";

@@ -21,19 +21,26 @@ import {
 import { useTheme } from "next-themes";
 import * as React from "react";
 import { toast } from "sonner";
-import { AccessTab } from "./access";
 import { useAgents } from "./agent-context";
-import { AgentPane } from "./agents";
-import { DataTab } from "./data";
-import { DesignTab } from "./design/design";
 import { useKeepDrafts } from "./design/drafts";
-import { Guide } from "./guide";
-import { NewApp } from "./new-app";
 import { Dot, NextLine, PATHS, type Tab, useNext } from "./next";
 import { type Project, useNews, useProject } from "./project";
-import { RunTab } from "./run";
 import { ask } from "./server";
-import { UiTab } from "./ui/ui";
+
+// Each tab, the guide and the agents' pane load when first shown.
+function lazily<P>(load: () => Promise<React.ComponentType<P>>) {
+  return React.lazy(async () => ({ default: await load() }));
+}
+const AccessTab = lazily(() => import("./access").then((m) => m.AccessTab));
+const DataTab = lazily(() => import("./data").then((m) => m.DataTab));
+const DesignTab = lazily(() =>
+  import("./design/design").then((m) => m.DesignTab),
+);
+const RunTab = lazily(() => import("./run").then((m) => m.RunTab));
+const UiTab = lazily(() => import("./ui/ui").then((m) => m.UiTab));
+const Guide = lazily(() => import("./guide").then((m) => m.Guide));
+const NewApp = lazily(() => import("./new-app").then((m) => m.NewApp));
+const AgentPane = lazily(() => import("./agents").then((m) => m.AgentPane));
 
 const TABS: {
   tab: Tab;
@@ -123,15 +130,21 @@ export function Shell() {
       <NextLine project={project} />
       <div className="flex min-h-0 grow">
         <main className="min-w-0 grow overflow-auto">
-          {guide ? (
-            <Guide />
-          ) : tab === "design" && project.empty ? (
-            <NewApp />
-          ) : (
-            <Page project={project} />
-          )}
+          <React.Suspense fallback={null}>
+            {guide ? (
+              <Guide />
+            ) : tab === "design" && project.empty ? (
+              <NewApp />
+            ) : (
+              <Page project={project} />
+            )}
+          </React.Suspense>
         </main>
-        {pane ? <AgentPane /> : null}
+        {pane ? (
+          <React.Suspense fallback={null}>
+            <AgentPane />
+          </React.Suspense>
+        ) : null}
       </div>
     </div>
   );

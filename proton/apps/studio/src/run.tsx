@@ -4,9 +4,10 @@ import { Button } from "@atom/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink, Play, Square } from "lucide-react";
 import * as React from "react";
-import { DATABASES, Reset, useWork } from "./data";
+import { Reset } from "./data";
 import type { Project } from "./project";
 import { ask } from "./server";
+import { DATABASES, useWork } from "./work";
 
 type Person = {
   identifier: string;
