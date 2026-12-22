@@ -126,6 +126,18 @@ export function TableView({
   const answer = wrote ? write.data : query.data;
   const error = wrote ? write.error : query.error;
   const page = answer && "rows" in answer ? answer : undefined;
+  // Rows asked again, as after the rules changed: the open record is the
+  // one the new page has, or none when it no longer shows.
+  React.useEffect(() => {
+    if (!selected || !page || page.rows.includes(selected)) return;
+    const id = page.columns.indexOf("id");
+    const same = page.rows.find((r) =>
+      id >= 0
+        ? r[id] === selected[id]
+        : JSON.stringify(r) === JSON.stringify(selected),
+    );
+    setSelected(same ?? null);
+  }, [page, selected]);
   // The whole table, only sorted, as the console sees it: its count is the
   // page's total.
   const whole =

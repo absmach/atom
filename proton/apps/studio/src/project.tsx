@@ -72,11 +72,13 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
 };
 /**
  * The database's answers that the access rules shape, which project news
- * makes old though the tables stay: what a caller may do, and rows seen as
- * one.
+ * makes old though the tables stay: what a caller may do, and rows, counts
+ * and records that refer to one, seen as a caller.
  */
+const SEEN = ["database-query", "database-seen", "database-incoming"];
+
 export function ruled(key: readonly unknown[]) {
-  if (key[0] !== "database-query") return false;
+  if (!SEEN.includes(key[0] as string)) return false;
   const seen = key[3];
   return (
     key[2] === "access" ||
