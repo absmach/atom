@@ -2,18 +2,33 @@
 
 const KEY = "proton-token";
 
-/** The token comes behind the address's `#`. It is kept for this tab, so
- * that a reload still has it, and taken out of the address. */
+/** The token comes behind the address's `#`. It is kept for this address,
+ * so that a reload and a new tab still have it, and taken out of the address.
+ * The server's port is new each run, and no other page on this machine can
+ * read what is kept for this one. */
 function takeToken() {
   const said = new URLSearchParams(location.hash.slice(1)).get("token");
   if (said) {
-    sessionStorage.setItem(KEY, said);
+    localStorage.setItem(KEY, said);
     history.replaceState(null, "", location.pathname + location.search);
   }
-  return said ?? sessionStorage.getItem(KEY) ?? "";
+  return said ?? localStorage.getItem(KEY) ?? "";
 }
 
 export const token = takeToken();
+
+/** Keep a token given by hand: the address Proton printed, or the token. */
+export function giveToken(said: string) {
+  const text = said.trim();
+  const found = /token=([0-9a-f]+)/i.exec(text)?.[1] ?? text;
+  if (!/^[0-9a-f]{16,}$/i.test(found)) return false;
+  localStorage.setItem(KEY, found);
+  location.reload();
+  return true;
+}
+
+/** A token the server does not take: another run's. */
+export const REFUSED = "proton-token-refused";
 
 export class ServerError extends Error {
   constructor(
@@ -41,6 +56,10 @@ export async function ask<T>(
     signal: init.signal,
   });
   const answer = await response.json().catch(() => null);
+  if (response.status === 401) {
+    localStorage.removeItem(KEY);
+    window.dispatchEvent(new Event(REFUSED));
+  }
   if (!response.ok) {
     throw new ServerError(
       response.status === 401

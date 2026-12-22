@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentsProvider } from "./agent-context";
 import { StudioNavigation } from "./navigation";
+import { Gate } from "./no-token";
 import { Shell } from "./shell";
 import "./globals.css";
 
@@ -35,11 +36,13 @@ createRoot(root).render(
     >
       <TooltipProvider delayDuration={150}>
         <QueryClientProvider client={queries}>
-          <StudioNavigation>
-            <AgentsProvider>
-              <Shell />
-            </AgentsProvider>
-          </StudioNavigation>
+          <Gate>
+            <StudioNavigation>
+              <AgentsProvider>
+                <Shell />
+              </AgentsProvider>
+            </StudioNavigation>
+          </Gate>
         </QueryClientProvider>
         <Toaster richColors />
       </TooltipProvider>
