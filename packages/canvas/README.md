@@ -54,7 +54,13 @@ how). Without a version, nothing is changed by hand: it says why.
    ```
 
    For JSX, `new JsxSource(files, "classes" | "style")` needs only the files:
-   `read`, `write`, `undo` and `redo`.
+   `read`, `write`, `undo` and `redo`, and `theme` where the theme can be
+   changed.
+
+`editor.tryTheme(values)` shows every live screen with other values of the
+theme's variables, and `editor.theme(values, was)` has the source write them,
+as one more step to undo. A rule that holds only at times, on small screens or
+in the dark, keeps its own.
 
 `ask` is for what cannot be changed by hand: the canvas gives the element and
 the wish in words, and the product hands them to an agent.

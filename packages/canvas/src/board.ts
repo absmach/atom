@@ -14,6 +14,7 @@ import {
   type Rect,
   type ToPage,
   VERSION,
+  without,
 } from "./protocol";
 
 export type * from "./protocol";
@@ -126,6 +127,8 @@ export class AtomCanvas extends HTMLElement {
   /** Where a press on a screen that was not live yet goes once it is. */
   #pressed: { key: string; x: number; y: number } | null = null;
   #typing: string | null = null;
+  /** The theme's values that every page shows and no source has yet. */
+  #theme: Record<string, string> = {};
 
   constructor() {
     super();
@@ -253,6 +256,25 @@ export class AtomCanvas extends HTMLElement {
       { atom: "canvas", v: VERSION, token: this.token, ...message },
       origin,
     );
+  }
+
+  /** Show every screen with these values of the theme's variables, by name:
+   * the ones there are now, until they are written or others are tried. */
+  get theme() {
+    return this.#theme;
+  }
+
+  set theme(values: Record<string, string>) {
+    this.#theme = values;
+    for (const key of this.#live.keys())
+      this.say({ type: "theme", values }, key);
+  }
+
+  /** The source has these now. */
+  themed(names: string[]) {
+    this.#theme = without(this.#theme, names);
+    for (const key of this.#live.keys())
+      this.say({ type: "themed", names }, key);
   }
 
   /** Whether a screen's elements are changed by hand, and at what zoom. */
@@ -625,6 +647,8 @@ export class AtomCanvas extends HTMLElement {
           this.#sendPins();
         }
         if (this.#mode === "edit") this.#hands(key);
+        if (Object.keys(this.#theme).length)
+          this.say({ type: "theme", values: this.#theme }, key);
         this.#emit("ready", {
           key,
           path: m.path,

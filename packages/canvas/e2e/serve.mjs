@@ -188,6 +188,22 @@ export async function serve(app) {
           future.length = 0;
           return kept(file);
         },
+        // A host reads the stylesheet with care; here each value ends at `;`.
+        "/theme": () => {
+          const file = join(root, "src/theme.css");
+          const before = readFileSync(file, "utf8");
+          let after = before;
+          for (const [name, value] of Object.entries(body))
+            after = after.replace(
+              new RegExp(`(${name}:\\s*)[^;]+`),
+              (_, at) => at + value,
+            );
+          if (after === before) throw new Error("the theme has none of these");
+          writeFileSync(file, after);
+          past.push({ file, before, after });
+          future.length = 0;
+          return kept(file);
+        },
         "/undo": () => step(past, future, "after", "before"),
         "/redo": () => step(future, past, "before", "after"),
       }[url.pathname]();

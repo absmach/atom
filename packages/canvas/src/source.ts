@@ -81,6 +81,9 @@ export interface Source {
   left(was: Mark[], now: Mark[]): boolean;
   /** Its source, to paste after another. */
   copy(target: Target): Promise<{ text: string } | Refused>;
+  /** Give variables of the theme other values, by name: one step to undo.
+   * Without it, there is no theme to change. */
+  theme?(values: Record<string, string>): Promise<Kept>;
   undo(): Promise<Kept>;
   redo(): Promise<Kept>;
 }

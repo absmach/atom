@@ -6,6 +6,7 @@
 
 import type { AtomCanvas, Element, Mark, Where } from "./board";
 import { inWords, type Look } from "./looks";
+import { without } from "./protocol";
 import type {
   Can,
   Excerpt,
@@ -41,6 +42,12 @@ export type State = {
   /** What was last done. */
   said: string | null;
 };
+
+/** A change that was made: where it left the element, and where that was
+ * before; or the theme's values, and those before. */
+type Step =
+  | { from: string | null; to: string | null }
+  | { was: Record<string, string>; values: Record<string, string> };
 
 /** An element that was picked, its places kept true as it is written. */
 type Picked = Target & { tile: string; element: Element };
@@ -84,6 +91,10 @@ function asWish(intent: Intent): string {
   }
 }
 
+/** Who serves the app misses a change of a file that comes within 50 ms of
+ * another. An element's changes wait for the page; the theme's wait this. */
+const apart = () => new Promise<void>((r) => setTimeout(r, 100));
+
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export class Editor extends EventTarget {
@@ -112,9 +123,8 @@ export class Editor extends EventTarget {
   #ahead: Written["forward"] | null = (marks) => marks;
   /** Called when the page shows what was written. */
   #settled: ((shown: boolean) => void) | null = null;
-  /** Where each change left the element, and where it was before. */
-  #past: { from: string | null; to: string | null }[] = [];
-  #future: { from: string | null; to: string | null }[] = [];
+  #past: Step[] = [];
+  #future: Step[] = [];
   /** What was changed, until the page shows it. */
   #done: Picked | null = null;
   /** Whether what was tried stays, of what is being written. */
@@ -419,6 +429,44 @@ export class Editor extends EventTarget {
     if (!shown && pick) this.#board.say({ type: "find", at: pick }, tile);
   }
 
+  /** Show every page with other values of the theme, not written yet. */
+  tryTheme(values: Record<string, string>) {
+    this.#board.theme = { ...this.#board.theme, ...values };
+  }
+
+  /** Write values of the theme's variables, in turn with all other changes;
+   * `was` is what they are now. Fails, with the pages as they were, when
+   * they cannot be. */
+  theme(values: Record<string, string>, was: Record<string, string>) {
+    this.tryTheme(values);
+    const names = Object.keys(values);
+    return new Promise<void>((done, fail) =>
+      this.#queue(async () => {
+        try {
+          if (!this.#source.theme) throw new Error("There is no theme here");
+          const kept = await this.#source.theme(values);
+          this.#past.push({ was, values });
+          this.#future = [];
+          this.#board.themed(names);
+          this.#themed(values, kept, `Changed the theme in ${kept.file}`);
+          done();
+          await apart();
+        } catch (e) {
+          this.#board.theme = without(this.#board.theme, names);
+          fail(e);
+        }
+      }),
+    );
+  }
+
+  #themed(values: Record<string, string>, kept: Kept, said: string) {
+    const colours = { ...this.state.colours };
+    for (const [name, value] of Object.entries(values))
+      if (name in colours) colours[name] = value;
+    const { undoable, redoable } = kept;
+    this.#set({ colours, undoable, redoable, refused: null, said });
+  }
+
   undo() {
     this.#step("undo");
   }
@@ -429,23 +477,31 @@ export class Editor extends EventTarget {
 
   #step(way: "undo" | "redo") {
     this.#queue(async () => {
-      const tile = this.state.tile ?? this.#board.selected;
+      const [out, into] =
+        way === "undo"
+          ? [this.#past, this.#future]
+          : [this.#future, this.#past];
+      const step = out.at(-1);
+      // No element is written elsewhere by it: the page need not say where.
+      const theme = !!step && "was" in step;
+      const tile = theme ? null : (this.state.tile ?? this.#board.selected);
       const picked = this.#picked;
       if (tile) this.#board.say({ type: "writing" }, tile);
       try {
-        this.#ahead = null;
+        if (!theme) this.#ahead = null;
         const kept: Kept = await this.#source[way]();
-        const [out, into] =
-          way === "undo"
-            ? [this.#past, this.#future]
-            : [this.#future, this.#past];
-        const step = out.pop();
+        out.pop();
         if (step) into.push(step);
+        const said = `${way === "undo" ? "Put back" : "Did again in"} ${kept.file}`;
+        if (step && "was" in step) {
+          this.#themed(way === "undo" ? step.was : step.values, kept, said);
+          return await apart();
+        }
         this.#set({
           undoable: kept.undoable,
           redoable: kept.redoable,
           refused: null,
-          said: `${way === "undo" ? "Put back" : "Did again in"} ${kept.file}`,
+          said,
         });
         const at = (way === "undo" ? step?.from : step?.to) ?? null;
         if (tile) {

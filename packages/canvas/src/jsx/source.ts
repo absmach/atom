@@ -27,6 +27,8 @@ export interface Files {
   read(at: string): Promise<{ text: string }>;
   /** Write it, while it still says `before`; `Stale` when it does not. */
   write(change: { at: string; before: string; after: string }): Promise<Kept>;
+  /** Write values of the theme's variables, by name. */
+  theme?(values: Record<string, string>): Promise<Kept>;
   undo(): Promise<Kept>;
   redo(): Promise<Kept>;
 }
@@ -34,7 +36,8 @@ export interface Files {
 /** A change of a file that said `before`, and the version it gave. */
 type Step = { before: string; edits: Edit.Edits; version: string };
 
-type Change = { file: string; versions: [string, string] };
+/** The versions are of a file with elements: a stylesheet has none. */
+type Change = { file: string; versions?: [string, string] };
 
 export type Styling = "classes" | "style";
 
@@ -76,6 +79,14 @@ export class JsxSource implements Source {
     this.#styling = styling;
   }
 
+  async theme(values: Record<string, string>) {
+    if (!this.#files.theme) throw new Error("the theme is not changed here");
+    const kept = await this.#files.theme(values);
+    this.#past.push({ file: kept.file });
+    this.#future = [];
+    return kept;
+  }
+
   async undo() {
     const kept = await this.#files.undo();
     this.#step(this.#past, this.#future, 0);
@@ -93,7 +104,7 @@ export class JsxSource implements Source {
     // One made before this page was loaded: it may be of any file.
     if (!change) return this.#left.clear();
     to.push(change);
-    this.#left.set(change.file, change.versions[which]);
+    if (change.versions) this.#left.set(change.file, change.versions[which]);
   }
 
   left(was: Mark[], now: Mark[]) {

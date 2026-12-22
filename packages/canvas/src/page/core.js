@@ -20,7 +20,7 @@
 
 import { hands } from "./hand.js";
 
-const VERSION = 2;
+const VERSION = 3;
 
 /** Places from an attribute that the server or the compiler gave each element:
  * all that a page needs of any framework. */
@@ -190,6 +190,49 @@ export function start(script, { origins = attributes(), updates } = {}) {
         out[name] = value;
     }
     return out;
+  };
+
+  /** Every rule that gives the whole page its variables at all times: what
+   * holds on small screens or in the dark only stays as it is. */
+  const themes = () => {
+    const out = [];
+    const read = (rules) => {
+      for (const r of rules) {
+        const whole = (r.selectorText ?? "")
+          .split(",")
+          .some((s) => [":root", "html", ":host"].includes(s.trim()));
+        if (whole) out.push(r.style);
+        else if (r.constructor.name === "CSSLayerBlockRule") read(r.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try {
+        if (!sheet.media.length) read(sheet.cssRules);
+      } catch {
+        // Another site's: it does not say.
+      }
+    }
+    return out;
+  };
+  /** What rules said before other values were tried, by variable. */
+  const themed = new Map();
+  const tryTheme = (values) => {
+    for (const [name, was] of themed)
+      if (!(name in values)) {
+        for (const [style, value] of was) style.setProperty(name, value);
+        themed.delete(name);
+      }
+    for (const [name, value] of Object.entries(values)) {
+      if (!name.startsWith("--")) continue;
+      const was = themed.get(name) ?? new Map();
+      themed.set(name, was);
+      for (const style of themes()) {
+        const now = style.getPropertyValue(name);
+        if (!now) continue;
+        if (!was.has(style)) was.set(style, now);
+        style.setProperty(name, value);
+      }
+    }
   };
 
   const show = (el) => {
@@ -396,6 +439,12 @@ export function start(script, { origins = attributes(), updates } = {}) {
         break;
       case "untry":
         untry();
+        break;
+      case "theme":
+        tryTheme(m.values ?? {});
+        break;
+      case "themed":
+        for (const name of m.names ?? []) themed.delete(name);
         break;
       default:
         hand.hear(m);

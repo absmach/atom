@@ -115,6 +115,11 @@ export type ToPage =
   | { type: "untry" }
   /** What was tried is in the source now: nothing to put back. */
   | { type: "forget" }
+  /** Show the whole page with other values of its theme's variables, before
+   * they are written: all that are tried now. Others go back. */
+  | { type: "theme"; values: Record<string, string> }
+  /** Of these, what was tried is in the source: nothing to put back. */
+  | { type: "themed"; names: string[] }
   /** The source is about to change. */
   | { type: "writing" }
   /** It did not, after all. */
@@ -155,4 +160,10 @@ export type FromPage =
   /** A pinch on the page, where the page has it. */
   | { type: "wheel"; x: number; y: number; dy: number; lines: boolean };
 
-export const VERSION = 2;
+export const VERSION = 3;
+
+/** `values` but for `names`. */
+export const without = (values: Record<string, string>, names: string[]) =>
+  Object.fromEntries(
+    Object.entries(values).filter(([name]) => !names.includes(name)),
+  );

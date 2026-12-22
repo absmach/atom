@@ -129,7 +129,63 @@ async function on(app, tests) {
 
 const line = (text, has) => text.split("\n").findIndex((l) => l.includes(has));
 
+/** The theme's `name`, which `sel` has as its background: tried on every
+ * screen, written, and undone among the other changes. */
+const themed = (name, sel, value) => async (t) => {
+  const other = t.page.frameLocator('iframe[title="Other"]');
+  const on = (rgb) =>
+    Promise.all(
+      [t.home, other].map((f) =>
+        f
+          .locator(sel)
+          .first()
+          .evaluate(async (e, rgb) => {
+            const now = () => getComputedStyle(e).backgroundColor;
+            for (let i = 0; i < 100 && now() !== rgb; i++)
+              await new Promise((r) => setTimeout(r, 50));
+            return now();
+          }, rgb),
+      ),
+    );
+  const both = async (rgb) => assert.deepEqual(await on(rgb), [rgb, rgb]);
+  const rgb = (hex) =>
+    `rgb(${[1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+  const css = t.src("theme.css");
+  const was = new RegExp(`${name}: (#\\w+)`).exec(css)[1];
+  await both(rgb(was));
+  await t.pick(sel);
+  const { ref } = (await t.state()).element;
+  const tried = (values) =>
+    t.page.evaluate((v) => globalThis.editor.tryTheme(v), values);
+  await tried({ [name]: "#ff0000" });
+  await both("rgb(255, 0, 0)");
+  assert.equal(t.src("theme.css"), css, "only tried");
+  await t.page.evaluate(
+    ([name, value, was]) =>
+      globalThis.editor.theme({ [name]: value }, { [name]: was }),
+    [name, value, was],
+  );
+  assert.equal(t.src("theme.css"), css.replace(was, value));
+  await both(rgb(value));
+  assert.equal((await t.state()).element.ref, ref, "it stays picked");
+  await t.page.evaluate(() => globalThis.editor.duplicate());
+  await t.idle();
+  for (const _ of [1, 2]) {
+    await t.page.evaluate(() => globalThis.editor.undo());
+    await t.idle();
+  }
+  assert.equal(t.src("theme.css"), css);
+  await both(rgb(was));
+  await t.page.evaluate(() => globalThis.editor.redo());
+  await t.idle();
+  await both(rgb(value));
+};
+
 await on("plain", [
+  [
+    "a value of the theme is tried on every screen, written and undone",
+    themed("--soft", "#card", "#0000ff"),
+  ],
   [
     "an element is picked with one click, and the app never hears of it",
     async (t) => {
@@ -625,6 +681,10 @@ await on("plain", [
 ]);
 
 await on("tailwind", [
+  [
+    "a value of Tailwind's theme is tried on every screen, written and undone",
+    themed("--color-soft", "#note", "#0000ff"),
+  ],
   [
     "a look is written as classes, in cn() too",
     async (t) => {

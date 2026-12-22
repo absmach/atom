@@ -19,6 +19,10 @@ class Page extends EventTarget {
   mode = "edit";
   selected = "home";
   said: { type: string; at?: string | null }[] = [];
+  theme: Record<string, string> = {};
+  themed(names: string[]) {
+    for (const name of names) delete this.theme[name];
+  }
   /** Whether it shows what is written at once. */
   quick = true;
   tell(type: string, detail: object) {
@@ -149,6 +153,63 @@ describe("the editor", () => {
         "<p style={{ padding: 4 }}>",
       ),
     );
+  });
+
+  it("changes the theme among the other changes, and undoes each in turn", async () => {
+    const asked: object[] = [];
+    let steps = 0;
+    const kept = () => ({
+      file: "src/theme.css",
+      undoable: ++steps,
+      redoable: 0,
+    });
+    const t = start({
+      theme: async (values) => {
+        if (values["--main"] === "no") throw new Error("not a value");
+        asked.push(values);
+        return kept();
+      },
+      undo: async () => kept(),
+      redo: async () => kept(),
+    });
+    t.page.tell("ready", { colours: { "--main": "#111", "--line": "#eee" } });
+    await t.pick(H1());
+    t.editor.words("Uno");
+    const [was, blue] = [{ "--main": "#111" }, { "--main": "#00f" }];
+    t.editor.tryTheme({ "--main": "#00e" });
+    const done = t.editor.theme(blue, was);
+    // Every page shows it before it is written.
+    expect(t.page.theme).toEqual(blue);
+    await done;
+    expect(asked).toEqual([blue]);
+    expect(t.page.theme).toEqual({});
+    expect(t.editor.state).toMatchObject({
+      colours: { "--main": "#00f", "--line": "#eee" },
+      said: "Changed the theme in src/theme.css",
+    });
+    expect(t.editor.state.element?.name).toBe("h1");
+
+    // Taken back, no page is waited for: none has an element of it.
+    const said = t.page.said.length;
+    t.editor.undo();
+    await t.editor.idle();
+    expect(t.editor.state.colours["--main"]).toBe("#111");
+    expect(t.page.said).toHaveLength(said);
+    t.editor.redo();
+    await t.editor.idle();
+    expect(t.editor.state.colours["--main"]).toBe("#00f");
+    t.editor.undo();
+    t.editor.undo();
+    await t.editor.idle();
+    // The words are the element's: its page is told.
+    expect(t.page.said.at(-1)).toMatchObject({ type: "written" });
+
+    // What cannot be written goes from the pages, and nothing else does.
+    t.editor.tryTheme({ "--line": "#ddd" });
+    await expect(t.editor.theme({ "--main": "no" }, was)).rejects.toThrow(
+      "not a value",
+    );
+    expect(t.page.theme).toEqual({ "--line": "#ddd" });
   });
 
   it("goes on when the file changed elsewhere, and not when the element did", async () => {

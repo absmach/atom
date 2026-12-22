@@ -93,7 +93,7 @@ describe("the canvas's half in a page", () => {
     expect(await f.next("ready")).toBeNull();
     f.tell({ type: "hello" });
     const ready = await f.next("ready");
-    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 2 });
+    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 3 });
     const no = { type: "try", key: "x", at: "src/app.tsx:3:4", text: "no" };
     // Not from the page that framed it: its own scripts, say.
     f.from(f.win, BOARD)(no);
@@ -102,6 +102,37 @@ describe("the canvas's half in a page", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(f.doc.querySelector("h1")?.textContent).toBe("Hi");
     expect(f.heard.filter((m) => m.type === "tried")).toEqual([]);
+  });
+
+  it("tries values of the theme where the whole page has them, and puts them back", async () => {
+    const f = open("<h1>Hi</h1>");
+    const css = `:root, [data-theme="light"] { --main: #111; --gap: 4px; }
+      @media (max-width: 1px) { :root { --main: #222; } }
+      .dark { --main: #333; }`;
+    f.doc.head.insertAdjacentHTML("beforeend", `<style>${css}</style>`);
+    const says = () => {
+      const [root, media, dark] = f.doc.styleSheets[0]
+        .cssRules as unknown as CSSStyleRule[];
+      const small = (media as unknown as CSSMediaRule).cssRules[0];
+      return [root, small as CSSStyleRule, dark].map((r) =>
+        r.style.getPropertyValue("--main"),
+      );
+    };
+    f.tell({ type: "hello" });
+    await f.next("ready");
+    f.tell({ type: "theme", values: { "--main": "red", "--gone": "1px" } });
+    f.tell({ type: "theme", values: { "--main": "blue", "--gap": "8px" } });
+    expect(says()).toEqual(["blue", "#222", "#333"]);
+    const gap = () =>
+      (f.doc.styleSheets[0].cssRules[0] as CSSStyleRule).style
+        .getPropertyValue("--gap")
+        .trim();
+    expect(gap()).toBe("8px");
+    // What is in the source now stays; the rest goes back.
+    f.tell({ type: "themed", names: ["--gap"] });
+    f.tell({ type: "theme", values: {} });
+    expect(says()).toEqual(["#111", "#222", "#333"]);
+    expect(gap()).toBe("8px");
   });
 
   it("tries a change, says so, and puts it back", async () => {
