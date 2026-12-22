@@ -50,6 +50,9 @@ const STYLE = `
 :host { display: block; position: relative; overflow: hidden; contain: strict; background: var(--canvas-background, #f1f1ee); color: var(--canvas-foreground, #1d1d1b); font: 13px/1.4 system-ui, sans-serif; touch-action: none; user-select: none; }
 :host(:focus-visible) { outline: 2px solid var(--canvas-accent, #6d5dfc); outline-offset: -2px; }
 .board { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+/* WebKit draws what may move once, at its own size, and stretches it: at
+   rest, a screen shown larger than that is drawn anew, sharp. */
+:host([data-sharp]) .board, :host([data-sharp]) iframe { will-change: auto; }
 .tile { position: absolute; }
 /* Titles and pins, over the board and not on it: they stay the size to read,
    and WebKitGTK would draw them small and stretch them. A zoom under way
@@ -462,6 +465,7 @@ export class AtomCanvas extends HTMLElement {
   #measure() {
     this.#moving = performance.now();
     if (this.#watch) return;
+    this.removeAttribute("data-sharp");
     const tick = (now: number) => {
       if (this.#last) {
         const took = now - this.#last;
@@ -473,6 +477,7 @@ export class AtomCanvas extends HTMLElement {
       if (now - this.#moving > 300) {
         this.#watch = 0;
         this.#last = 0;
+        this.toggleAttribute("data-sharp", this.#view.zoom > 1);
         return;
       }
       this.#watch = requestAnimationFrame(tick);
