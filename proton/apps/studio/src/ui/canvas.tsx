@@ -13,6 +13,7 @@ import {
   Maximize,
   MessageSquare,
   MousePointer2,
+  Palette,
   Play,
   Pointer,
   RotateCw,
@@ -23,13 +24,13 @@ import {
 } from "lucide-react";
 import * as React from "react";
 import { useAgents } from "../agent-context";
-import { CHECK } from "../next";
 import { said, useRun, useStart } from "../running";
 import { ask, send } from "../server";
 import { keepView, loadView, view } from "../view";
 import { Checks, wrong } from "./checks";
 import { Panel, Tools, useEditing } from "./editing";
 import { Find } from "./find";
+import { ThemePanel } from "./theme";
 import type { Ui } from "./ui";
 
 type Screens = {
@@ -129,9 +130,10 @@ export function Canvas({ ui }: { ui: Ui }) {
   const [listing, setListing] = React.useState(false);
   // In the address, so that others can lead to it.
   const { search, navigate } = useNavigation();
-  const checking = search.get("panel") === "check";
-  const setChecking = (on: boolean) =>
-    navigate(on ? `/ui${CHECK}` : "/ui?view=canvas", { scroll: false });
+  const panel = search.get("panel");
+  const checking = panel === "check";
+  const setPanel = (to: "check" | "theme" | null) =>
+    navigate(`/ui?view=canvas${to ? `&panel=${to}` : ""}`, { scroll: false });
   const editing = useEditing(board, !!data?.tailwind, chosen);
   const picked = editing.state?.element ?? null;
   // The element takes the place of the notes.
@@ -271,10 +273,19 @@ export function Canvas({ ui }: { ui: Ui }) {
           </Button>
           <Button
             size="sm"
+            variant={panel === "theme" ? "secondary" : "ghost"}
+            aria-pressed={panel === "theme"}
+            title="The colors, sizes and fonts of the whole app"
+            onClick={() => setPanel(panel === "theme" ? null : "theme")}
+          >
+            <Palette /> Theme
+          </Button>
+          <Button
+            size="sm"
             variant={checking ? "secondary" : "ghost"}
             aria-pressed={checking}
             title="What a browser finds of each screen"
-            onClick={() => setChecking(!checking)}
+            onClick={() => setPanel(checking ? null : "check")}
           >
             <ScanEye /> Check
             {wrong(ui).size ? ` · ${wrong(ui).size}` : ""}
@@ -426,12 +437,15 @@ export function Canvas({ ui }: { ui: Ui }) {
                     board?.fit(n.screen);
                   }}
                 />
-              ) : mode === "edit" && (picked || !checking) ? (
+              ) : mode === "edit" && (picked || !panel) ? (
                 <Panel of={editing} />
               ) : null}
             </div>
           )}
         </div>
+        {panel === "theme" && data ? (
+          <ThemePanel ui={ui} of={editing} onClose={() => setPanel(null)} />
+        ) : null}
         {checking ? (
           <Checks
             ui={ui}
@@ -440,7 +454,7 @@ export function Canvas({ ui }: { ui: Ui }) {
               setSelected(id);
               board?.fit(id);
             }}
-            onClose={() => setChecking(false)}
+            onClose={() => setPanel(null)}
           />
         ) : null}
       </div>

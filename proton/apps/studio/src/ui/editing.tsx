@@ -21,6 +21,7 @@ const FILES: Files = {
         throw new Stale(e.message);
       throw e;
     }),
+  theme: (body) => ask<Kept>("/ui/theme", { body }),
   undo: () => ask<Kept>("/ui/edit/undo", { method: "POST" }),
   redo: () => ask<Kept>("/ui/edit/redo", { method: "POST" }),
 };

@@ -46,8 +46,8 @@ export function Palettes({
     c.primary === color && c.background === background;
   const { shown, more } = useFew(all, Math.max(3, 9 - own.length), is);
   return (
-    <div className="grid justify-items-start gap-2">
-      <div className="grid w-full grid-cols-2 gap-2 sm:grid-cols-3">
+    <div className="@container grid justify-items-start gap-2">
+      <div className="grid w-full grid-cols-2 gap-2 @md:grid-cols-3">
         {[...own, ...shown].map((p, i) => {
           const on = is(p);
           const { primary, accent, background, text } = p.colors;
