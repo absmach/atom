@@ -3,19 +3,55 @@
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
+/** A place in the source that an element comes from. */
+export type Mark = {
+  /** `src/pages/items.tsx:12:4`. */
+  at: string;
+  /** The tag or the component written there. */
+  name: string;
+  /** Whether the element is all that is drawn for it, so that what is done to
+   * the element can be done there. */
+  whole: boolean;
+  /** Whether a component hands on the props it does not know, such as a
+   * `style`, to what it draws. */
+  passes?: boolean;
+  /** The component whose JSX this is written in. */
+  by?: string;
+};
+
+/** An element near the one picked, to go to by its place in the list. */
+export type Layer = {
+  depth: number;
+  name: string;
+  text: string;
+  current: boolean;
+};
+
 /** An element as a person points at it. */
 export type Element = {
+  /** Which it is to the page: the same as long as it stays picked. */
+  ref: number;
   /** `src/pages/items.tsx:12:4`, where it was written; null without marks. */
   at: string | null;
   /** Whether the mark is its own, not one of a parent's. */
   exact: boolean;
+  /** Where it comes from: its own place, then the components that drew it,
+   * from the nearest. */
+  marks: Mark[];
   /** What finds it again without a mark. */
   selector: string;
   tag: string;
-  /** Whether it holds only text. */
-  leaf: boolean;
+  /** What people call it: the component it is all of, or its tag. */
+  name: string;
   text: string;
+  /** Its own words, when they are one piece of text: what can be typed over. */
+  words: string | null;
   classes: string;
+  /** How it looks, by property as `CSSStyleDeclaration` names them. */
+  look: Record<string, string>;
+  /** How many elements of the screen are written at the same place. */
+  same: number;
+  layers: Layer[];
   screen: string | null;
   field: string | null;
   rect: Rect;
@@ -33,11 +69,36 @@ export type Pin = {
   done?: boolean;
 };
 
+/** Where something is put, next to another element or in it. */
+export type Where = "before" | "after" | "inside";
+
+export type Goto = "parent" | "child" | "next" | "previous" | "none" | number;
+
 export type ToPage =
   | { type: "hello" }
   | { type: "pick"; on: boolean }
   | { type: "pins"; pins: Pin[] }
   | { type: "show"; at: string | null; selector: string }
+  /** Elements are picked and changed by hand; `zoom` is the board's, so that
+   * handles keep their size. */
+  | { type: "edit"; on: boolean; zoom: number }
+  /** The pointer over the page, in its own pixels. */
+  | {
+      type: "point";
+      kind: "move" | "down" | "up" | "double" | "leave" | "cancel";
+      x: number;
+      y: number;
+      alt?: boolean;
+    }
+  | { type: "scroll"; x: number; y: number; dx: number; dy: number }
+  | { type: "goto"; to: Goto }
+  /** Pick the element written at a place. */
+  | { type: "find"; at: string }
+  /** Type over the picked element's words. */
+  | { type: "type" }
+  /** Be done with typing, and keep it. */
+  | { type: "typed" }
+  /** Show a change to an element before it is written. */
   | {
       type: "try";
       key: string;
@@ -45,18 +106,50 @@ export type ToPage =
       selector: string;
       text?: string;
       classes?: string;
+      /** By property; null takes one away. */
+      style?: Record<string, string | null>;
     }
   | { type: "untry" }
   /** What was tried is in the source now: nothing to put back. */
-  | { type: "forget" };
+  | { type: "forget" }
+  /** The source is about to change. */
+  | { type: "writing" }
+  /** It did not, after all. */
+  | { type: "unwritten" }
+  /** It has: say when the page shows it, and pick what is at `at`; nothing
+   * for null, and what is picked already without it. What was tried goes, or
+   * stays where the source says the same. */
+  | { type: "written"; at?: string | null; keep: boolean };
 
 export type FromPage =
-  | { type: "ready"; path: string; marks: boolean; version: number }
+  | {
+      type: "ready";
+      path: string;
+      marks: boolean;
+      version: number;
+      /** The theme's colours, by the names of its variables. */
+      colours: Record<string, string>;
+    }
   | { type: "picked"; element: Element }
   | { type: "rects"; rects: Record<string, Rect | null> }
   | { type: "moved"; path: string }
   | { type: "tried"; key: string; ok: boolean }
+  /** What is picked for a change, or nothing. Its places are those before
+   * what was just written, when the page is `behind`. */
+  | { type: "selected"; element: Element | null; behind?: boolean }
+  /** Where the picked element is now, as the page scrolls or changes. */
+  | { type: "box"; rect: Rect | null }
+  | { type: "cursor"; cursor: string }
+  /** Done by hand to the picked element. */
+  | { type: "resized"; style: Record<string, string> }
+  | { type: "dropped"; marks: Mark[]; where: Where; behind?: boolean }
+  | { type: "retyped"; text: string; was: string }
+  | { type: "typing"; on: boolean }
+  /** The page shows what was written. */
+  | { type: "settled" }
+  /** Scrolling the page had no use for. */
+  | { type: "unused"; dx: number; dy: number }
   /** A pinch on the page, where the page has it. */
   | { type: "wheel"; x: number; y: number; dy: number; lines: boolean };
 
-export const VERSION = 1;
+export const VERSION = 2;

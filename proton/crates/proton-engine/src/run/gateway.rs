@@ -6,7 +6,7 @@
 //! A second one is for the canvas, at `127.0.0.1`, the same site as Studio so
 //! that its frames get their cookies. It renames Atom's, so that signing in
 //! there signs nobody out of the console, and gives each page the canvas's
-//! half (`packages/canvas/src/page.js`).
+//! half (`packages/canvas/src/page/`).
 //!
 //! Both are HTTP/1.1 on one thread of their own: connections are kept, a
 //! connection to each server is kept for the next request, and answers go on
@@ -31,7 +31,30 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::oneshot;
 
 const SIGN_IN: &str = "/__proton/as/";
-const PAGE: &str = "/__proton/canvas/page.js";
+const PAGE: &str = "/__proton/canvas/index.js";
+/// The page's half of the canvas, by where it is served.
+const HALF: [(&str, &str); 5] = [
+    (
+        PAGE,
+        include_str!("../../../../../packages/canvas/src/page/index.js"),
+    ),
+    (
+        "/__proton/canvas/core.js",
+        include_str!("../../../../../packages/canvas/src/page/core.js"),
+    ),
+    (
+        "/__proton/canvas/hand.js",
+        include_str!("../../../../../packages/canvas/src/page/hand.js"),
+    ),
+    (
+        "/__proton/canvas/react.js",
+        include_str!("../../../../../packages/canvas/src/page/react.js"),
+    ),
+    (
+        "/__proton/canvas/vite.js",
+        include_str!("../../../../../packages/canvas/src/page/vite.js"),
+    ),
+];
 /// What Atom's cookies are called behind the canvas's gateway.
 const CANVAS: &str = "canvas_";
 /// The most of an answer the canvas's gateway reads whole to change it.
@@ -195,9 +218,11 @@ async fn answer(mut req: Request<Incoming>, ports: &Ports) -> Response<Body> {
         .path_and_query()
         .map_or("/", |p| p.as_str())
         .to_string();
-    if ports.canvas.is_some() && at.starts_with(PAGE) {
-        let page = include_str!("../../../../../packages/canvas/src/page.js");
-        let mut out = Response::new(full(page));
+    let half = HALF
+        .iter()
+        .find(|(served, _)| at.split('?').next() == Some(*served));
+    if let (Some((_, half)), true) = (half, ports.canvas.is_some()) {
+        let mut out = Response::new(full(*half));
         let h = out.headers_mut();
         h.insert(
             header::CONTENT_TYPE,
@@ -698,7 +723,16 @@ mod tests {
         let other = http::ask(g.port, "GET", "/src/app.js", &[], "").unwrap();
         assert_eq!(other.body, "var m = {};\nexport default m;\n");
         let half = http::ask(g.port, "GET", PAGE, &[], "").unwrap();
-        assert!(half.body.contains("data-atom-canvas") || half.body.len() > 1000);
+        assert!(half.body.contains("start("));
+        // Each file it asks for beside it is served too.
+        for (at, file) in HALF {
+            for line in file.lines().filter(|l| l.starts_with("import ")) {
+                let name = line.split("\"./").nth(1).unwrap().trim_end_matches("\";");
+                let at = format!("{}{name}", &at[..at.rfind('/').unwrap() + 1]);
+                let beside = http::ask(g.port, "GET", &at, &[], "").unwrap();
+                assert!(beside.body.contains("export "), "{at}");
+            }
+        }
 
         // Atom sees its own names, and only its own; the canvas keeps others.
         let cookie = [("Cookie", "atom_token=console; canvas_atom_token=c; theme=x")];

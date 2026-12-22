@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import page from "./page.js?raw";
+import page from "./page/core.js?raw";
 import { VERSION } from "./protocol";
 
 describe("the canvas protocol", () => {

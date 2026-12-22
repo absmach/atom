@@ -1,0 +1,399 @@
+// The canvas's half in the app's page while it is developed: which element is
+// under the pointer, where elements are and come from, and changes tried on
+// them. What a hand does to an element is in `hand.js`. It speaks only to the
+// page that framed it, with the token it was served with, and nothing it hears
+// runs as code. Its messages are in `../protocol.ts`.
+//
+// It knows no framework. What does is given to `start`:
+//
+//   origins  where elements come from (`attributes` here, or `react.js`)
+//     marked()          whether the page says where its elements are written
+//     marksOf(el)       the places of an element, its own first: `Mark[]`
+//     all(at)           every element of a place
+//     together(a, b)    whether one can be moved beside the other
+//   updates  when a change of the source is in the page (`vite.js`)
+//     (changed) => Promise<boolean>   calls `changed` each time; false when it
+//                                     cannot tell, and the page is watched
+//
+// A place is a string that only `origins` and who writes the source know the
+// meaning of.
+
+import { hands } from "./hand.js";
+
+const VERSION = 2;
+
+/** Places from an attribute that the server or the compiler gave each element:
+ * all that a page needs of any framework. */
+export const attributes = (name = "data-at") => ({
+  marked: () => !!document.querySelector(`[${name}]`),
+  marksOf: (el) => {
+    const at = el.getAttribute(name);
+    return at ? [{ at, name: el.tagName.toLowerCase(), whole: true }] : [];
+  },
+  all: (at) => [...document.querySelectorAll(`[${name}="${CSS.escape(at)}"]`)],
+  together: () => true,
+});
+
+/** Answer the board that framed this page. `script` is the element it was
+ * served by, with its `data-token`. */
+export function start(script, { origins = attributes(), updates } = {}) {
+  const token = script?.dataset.token;
+  if (window.parent === window || !token) return;
+  const { marked, marksOf, all, together } = origins;
+  let parent = null;
+  let picking = false;
+  let hovered = null;
+  let pins = [];
+  const box = document.createElement("div");
+  box.setAttribute("aria-hidden", "true");
+  box.style.cssText =
+    "position:fixed;pointer-events:none;z-index:2147483647;border:2px solid #6d5dfc;background:#6d5dfc22;border-radius:3px;display:none;transition:all 60ms";
+
+  const say = (type, more = {}) =>
+    parent &&
+    window.parent.postMessage(
+      { atom: "canvas", v: VERSION, token, type, ...more },
+      parent,
+    );
+
+  /** The element a person means by `el`: the nearest that is written
+   * somewhere, and a drawing as one. */
+  const closest = (el) => {
+    let e = el?.closest?.("svg")
+      ? el.closest("svg")
+      : el instanceof Element
+        ? el
+        : null;
+    const inside = (x) =>
+      x && x !== document.body && x !== document.documentElement;
+    if (!marked()) return inside(e) ? e : null;
+    while (inside(e) && !marksOf(e).some((m) => m.whole)) e = e.parentElement;
+    return inside(e) ? e : null;
+  };
+
+  /** The one piece of text that is the element's own. */
+  const wordsOf = (el) => {
+    const own = [...el.childNodes].filter(
+      (n) => n.nodeType === 3 && n.data.trim(),
+    );
+    return own.length === 1 ? own[0] : null;
+  };
+  const LOOK = [
+    "display",
+    "flexDirection",
+    "backgroundColor",
+    "color",
+    "fontSize",
+    "fontWeight",
+    "textAlign",
+    "borderRadius",
+    "padding",
+    "margin",
+    "gap",
+    "width",
+    "height",
+    "translate",
+  ];
+  const textOf = (el) => (el.innerText ?? el.textContent ?? "").trim();
+  const nameIn = (el, marks) =>
+    marks.findLast((m) => m.whole)?.name ?? el.tagName.toLowerCase();
+
+  /** What a person would call the element: its mark, a selector that finds
+   * it again without one, and what it shows. */
+  const describe = (el) => {
+    const r = el.getBoundingClientRect();
+    const marks = marksOf(el);
+    const computed = getComputedStyle(el);
+    return {
+      ref: 0,
+      at:
+        marks.find((m) => m.whole)?.at ??
+        (marked() && closest(el) && marksOf(closest(el))[0].at) ??
+        null,
+      exact: marks.some((m) => m.whole),
+      marks,
+      selector: selector(el),
+      tag: el.tagName.toLowerCase(),
+      name: nameIn(el, marks),
+      text: textOf(el).slice(0, 200),
+      words: wordsOf(el)?.data.trim() ?? null,
+      classes: typeof el.className === "string" ? el.className : "",
+      look: Object.fromEntries(LOOK.map((k) => [k, computed[k] ?? ""])),
+      same: marks[0] ? all(marks[0].at).length : 1,
+      layers: [],
+      screen: el.closest("[data-screen]")?.getAttribute("data-screen") ?? null,
+      field: el.closest("[data-field]")?.getAttribute("data-field") ?? null,
+      rect: { x: r.x, y: r.y, width: r.width, height: r.height },
+    };
+  };
+  const selector = (el) => {
+    const parts = [];
+    for (
+      let e = el;
+      e && e !== document.body && parts.length < 6;
+      e = e.parentElement
+    ) {
+      if (e.id) {
+        parts.unshift(`#${CSS.escape(e.id)}`);
+        break;
+      }
+      let part = e.tagName.toLowerCase();
+      for (const a of [
+        "data-field",
+        "data-action",
+        "data-screen",
+        "data-part",
+      ]) {
+        if (e.hasAttribute(a))
+          part += `[${a}="${CSS.escape(e.getAttribute(a))}"]`;
+      }
+      const same = [...(e.parentElement?.children ?? [])].filter(
+        (s) => s.tagName === e.tagName,
+      );
+      if (same.length > 1) part += `:nth-of-type(${same.indexOf(e) + 1})`;
+      parts.unshift(part);
+    }
+    return parts.join(" > ");
+  };
+  const find = (pin) =>
+    (pin.at && all(pin.at)[0]) ||
+    (pin.selector && document.querySelector(pin.selector)) ||
+    null;
+
+  /** The colours of the page's theme: its variables that are one. */
+  const colours = () => {
+    const names = new Set();
+    const read = (rules) => {
+      for (const r of rules) {
+        if (/(^|,)\s*(:root|html|:host)\b/.test(r.selectorText ?? ""))
+          for (const p of r.style) if (p.startsWith("--")) names.add(p);
+        if (r.cssRules) read(r.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try {
+        read(sheet.cssRules);
+      } catch {
+        // Another site's: it does not say.
+      }
+    }
+    const now = getComputedStyle(document.documentElement);
+    const out = {};
+    for (const name of names) {
+      const value = now.getPropertyValue(name).trim();
+      if (Object.keys(out).length >= 40) break;
+      if (value && globalThis.CSS?.supports?.("color", value))
+        out[name] = value;
+    }
+    return out;
+  };
+
+  const show = (el) => {
+    if (!el) {
+      box.style.display = "none";
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    Object.assign(box.style, {
+      display: "block",
+      left: `${r.x}px`,
+      top: `${r.y}px`,
+      width: `${r.width}px`,
+      height: `${r.height}px`,
+    });
+  };
+
+  // Where each pinned element is now, at most once a frame.
+  let queued = false;
+  const place = () => {
+    if (queued || !pins.length) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      const rects = {};
+      for (const pin of pins) {
+        const r = find(pin)?.getBoundingClientRect();
+        rects[pin.key] = r
+          ? { x: r.x, y: r.y, width: r.width, height: r.height }
+          : null;
+      }
+      say("rects", { rects });
+    });
+  };
+
+  const stop = (e) => {
+    if (!picking) return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  addEventListener(
+    "pointermove",
+    (e) => {
+      if (!picking) return;
+      hovered = e.target instanceof Element ? e.target : null;
+      show(hovered);
+    },
+    true,
+  );
+  for (const kind of [
+    "pointerdown",
+    "mousedown",
+    "pointerup",
+    "mouseup",
+    "submit",
+  ])
+    addEventListener(kind, stop, true);
+  addEventListener(
+    "click",
+    (e) => {
+      if (!picking || !(e.target instanceof Element)) return;
+      stop(e);
+      say("picked", { element: describe(e.target) });
+    },
+    true,
+  );
+  addEventListener("scroll", place, true);
+  // A pinch, or Ctrl and the wheel, zooms the board, not the page.
+  addEventListener(
+    "wheel",
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      say("wheel", {
+        x: e.clientX,
+        y: e.clientY,
+        dy: e.deltaY,
+        lines: e.deltaMode !== 0,
+      });
+    },
+    { passive: false },
+  );
+  addEventListener("resize", place);
+  new MutationObserver(place).observe(document.documentElement, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    characterData: true,
+  });
+
+  // An app that moves on its own says where it is.
+  let path = location.pathname + location.search;
+  setInterval(() => {
+    const now = location.pathname + location.search;
+    if (now !== path) {
+      path = now;
+      say("moved", { path });
+    }
+  }, 250);
+
+  /** Changes shown before they are written: what each element was. */
+  const tried = new Map();
+  const remember = (el) => {
+    if (!tried.has(el)) tried.set(el, { style: {} });
+    return tried.get(el);
+  };
+  const tryStyle = (el, style) => {
+    const was = remember(el);
+    for (const [k, v] of Object.entries(style)) {
+      if (!(k in was.style)) was.style[k] = el.style[k];
+      el.style[k] = v ?? "";
+    }
+  };
+  const tryText = (el, text) => {
+    // Its own piece of text, which the framework may keep hold of.
+    const node = wordsOf(el);
+    if (!node && el.children.length) return false;
+    const was = remember(el);
+    was.text ??= [node, node ? node.data : el.textContent];
+    if (node) node.data = text;
+    else el.textContent = text;
+    return true;
+  };
+  const tryOn = (change) => {
+    const el = hand.find(change) ?? find(change);
+    if (!el) return false;
+    // What is written for one is written for all of its place.
+    const mine = change.at ? all(change.at) : [];
+    for (const e of mine.includes(el) ? mine : [el]) {
+      if (typeof change.classes === "string") {
+        remember(e).classes ??= e.className;
+        e.className = change.classes;
+      }
+      if (change.style) tryStyle(e, change.style);
+    }
+    return typeof change.text !== "string" || tryText(el, change.text);
+  };
+  const untry = () => {
+    for (const [el, was] of tried) {
+      if (was.text) {
+        const [node, text] = was.text;
+        if (node) node.data = text;
+        else el.textContent = text;
+      }
+      if (was.classes !== undefined) el.className = was.classes;
+      Object.assign(el.style, was.style);
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+    }
+    tried.clear();
+  };
+
+  const hand = hands({
+    say,
+    closest,
+    marksOf,
+    describe,
+    nameOf: (el) => nameIn(el, marksOf(el)),
+    textOf,
+    wordsOf,
+    all,
+    together,
+    updates,
+    tryStyle,
+    tryText,
+    untry,
+    forget: () => tried.clear(),
+  });
+
+  addEventListener("message", (e) => {
+    const m = e.data;
+    if (e.source !== window.parent || m?.atom !== "canvas" || m.token !== token)
+      return;
+    // The first to know the token is the one to answer.
+    parent ??= e.origin;
+    if (e.origin !== parent) return;
+    switch (m.type) {
+      case "hello":
+        say("ready", {
+          path,
+          marks: marked(),
+          version: VERSION,
+          colours: colours(),
+        });
+        break;
+      case "pick":
+        picking = !!m.on;
+        if (!box.isConnected) document.documentElement.append(box);
+        document.documentElement.style.cursor = picking ? "crosshair" : "";
+        if (!picking) show(null);
+        break;
+      case "pins":
+        pins = Array.isArray(m.pins) ? m.pins : [];
+        place();
+        break;
+      case "show":
+        show(find(m));
+        break;
+      case "try":
+        say("tried", { key: m.key, ok: tryOn(m) });
+        break;
+      case "forget":
+        tried.clear();
+        break;
+      case "untry":
+        untry();
+        break;
+      default:
+        hand.hear(m);
+    }
+  });
+}

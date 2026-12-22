@@ -3,7 +3,18 @@
 // never runs as code.
 
 import { afterEach, describe, expect, it } from "vitest";
-import page from "./page.js?raw";
+import core from "./core.js?raw";
+import hand from "./hand.js?raw";
+import index from "./index.js?raw";
+import react from "./react.js?raw";
+import vite from "./vite.js?raw";
+
+/** All its files as one script: it is run in the frame as it is. */
+const HALF = [vite, react, hand, core, index]
+  .map((s) => s.replace(/^import .*$/gm, "").replace(/^export /gm, ""))
+  // Nothing serves Vite's client here.
+  .map((s) => s.replace(/import\(.*\)/, "Promise.reject()"))
+  .join("\n");
 
 const TOKEN = "0123456789abcdef";
 /** Where the board is: it is answered there only. */
@@ -28,7 +39,7 @@ function frame(body: string) {
     CSS: { escape: (s: string) => s.replace(/["\\\][]/g, "\\$&") },
   });
   // A module there; here, a script run in the frame as it is.
-  win.eval(page.replace("import.meta.url", "location.href"));
+  win.eval(`(() => {${HALF}\n})()`);
   const heard: Said[] = [];
   // jsdom's messages say neither who sent them nor from where: they are
   // given here as a browser gives them.
@@ -62,8 +73,11 @@ function frame(body: string) {
   return { f, win, doc, heard, tell, from, next, end };
 }
 
-const opened: { end: () => void }[] = [];
-afterEach(() => {
+const opened: ReturnType<typeof frame>[] = [];
+afterEach(async () => {
+  // jsdom empties a page as it goes, which would have it drawn on once more.
+  for (const f of opened) f.tell({ type: "edit", on: false });
+  await new Promise((r) => setTimeout(r, 40));
   for (const f of opened.splice(0)) f.end();
 });
 function open(body: string) {
@@ -79,7 +93,7 @@ describe("the canvas's half in a page", () => {
     expect(await f.next("ready")).toBeNull();
     f.tell({ type: "hello" });
     const ready = await f.next("ready");
-    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 1 });
+    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 2 });
     const no = { type: "try", key: "x", at: "src/app.tsx:3:4", text: "no" };
     // Not from the page that framed it: its own scripts, say.
     f.from(f.win, BOARD)(no);
@@ -198,12 +212,82 @@ describe("the canvas's half in a page", () => {
       id: "t",
       "data-at": "src/app.tsx:4:6",
     });
-    // Components, and what is marked already, are left as they are.
+    // What is marked already is left as it is. A component's props are its
+    // own: its place is kept beside them.
     expect(made(() => null, {}, null, false, source).props).toEqual({});
     expect(made("p", { "data-at": "x" }, null, false, source).props).toEqual({
       "data-at": "x",
     });
     // Marked once, however often it is given the runtime.
     expect(marks(runtime).jsxDEV).toBe(made);
+  });
+
+  /** An element made by React, and the components it was written in. */
+  const drawn = (f: ReturnType<typeof frame>) => {
+    const marks = (
+      f.win as unknown as {
+        __atomCanvasMarks: (r: object) => {
+          jsxDEV: (...a: unknown[]) => { props: object };
+        };
+      }
+    ).__atomCanvasMarks;
+    const { jsxDEV } = marks({
+      jsxDEV: (type: unknown, props: object) => ({ type, props }),
+    });
+    function Head() {}
+    const { props } = jsxDEV(Head, { title: "Hi" }, null, false, {
+      fileName: "/app/ui/src/app.tsx",
+      lineNumber: 8,
+      columnNumber: 5,
+    });
+    return { type: Head, memoizedProps: props, _debugOwner: null };
+  };
+  const pick = async (f: ReturnType<typeof frame>) => {
+    f.tell({ type: "hello" });
+    await f.next("ready");
+    f.tell({ type: "edit", on: true, zoom: 1 });
+    f.tell({ type: "find", at: "src/kit.tsx:3:4" });
+    return (await f.next("selected"))?.element as {
+      marks: { at: string; name: string; whole: boolean; passes?: boolean }[];
+      words: string;
+    };
+  };
+
+  it("tells the components an element was drawn by, where React says", async () => {
+    const f = open('<header><h1 data-at="src/kit.tsx:3:4">Hi</h1></header>');
+    Object.assign(f.doc.querySelector("h1") as object, {
+      __reactFiber$x: { type: "h1", memoizedProps: {}, _debugOwner: drawn(f) },
+    });
+    const { marks, words } = await pick(f);
+    expect(words).toBe("Hi");
+    expect(marks.map((m) => [m.name, m.at])).toEqual([
+      ["h1", "src/kit.tsx:3:4"],
+      ["Head", "src/app.tsx:8:4"],
+    ]);
+  });
+
+  it("tells whether a component hands on the props it does not know", async () => {
+    const names = {
+      yes: ({ to, ...rest }: Record<string, string>) => ({ to, ...rest }),
+      all: (props: object) => ({ ...props }),
+      no: ({ name }: { name: string }) => ({ name }),
+      drops: ({ a, ...rest }: Record<string, string>) => [a, rest.b],
+    };
+    const got: Record<string, unknown> = {};
+    for (const [name, type] of Object.entries(names)) {
+      const f = open('<h1 data-at="src/kit.tsx:3:4">Hi</h1>');
+      const owner = Object.assign(drawn(f), { type: { render: type } });
+      Object.assign(f.doc.querySelector("h1") as object, {
+        __reactFiber$x: { type: "h1", memoizedProps: {}, _debugOwner: owner },
+      });
+      got[name] = (await pick(f)).marks[1].passes;
+    }
+    expect(got).toEqual({ yes: true, all: true, no: false, drops: false });
+  });
+
+  it("tells the element's own place where React says nothing", async () => {
+    const f = open('<header><h1 data-at="src/kit.tsx:3:4">Hi</h1></header>');
+    const { marks } = await pick(f);
+    expect(marks.map((m) => m.at)).toEqual(["src/kit.tsx:3:4"]);
   });
 });

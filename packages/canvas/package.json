@@ -7,7 +7,7 @@
     ".": "./src/board.ts",
     "./react": "./src/react.tsx",
     "./source": "./src/jsx/edit.js",
-    "./page.js": "./src/page.js",
+    "./page/*": "./src/page/*",
     "./comments": "./src/comments.ts"
   },
   "scripts": {
