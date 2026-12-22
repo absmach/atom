@@ -25,10 +25,19 @@ pub struct Shown {
 /// chosen in a list, and whether the project may drop the model.
 fn declared(open: &Open, m: &Model) -> Value {
     let text = open.declaring(&m.name).map(|(_, text)| text);
-    let body = text.as_ref().and_then(|t| {
-        let body = schema_edit::find_entity(t, &m.name)?.body?;
-        Some(schema_edit::attributes(t, &body))
-    });
+    let entity = text
+        .as_ref()
+        .and_then(|t| schema_edit::find_entity(t, &m.name));
+    let body = text
+        .as_ref()
+        .zip(entity.as_ref())
+        .and_then(|(t, e)| Some(schema_edit::attributes(t, e.body.as_ref()?)));
+    // The declaration as written, which a change is made over: whatever of
+    // it changed meanwhile, a type, a `?`, an annotation, says so.
+    let source = text
+        .as_ref()
+        .zip(entity.as_ref())
+        .map(|(t, e)| &t[e.span.clone()]);
     let fields: Map<String, Value> = (body.unwrap_or_default().into_iter())
         .filter_map(|a| {
             let ty = model::type_label(&m.fields.get(&a.name)?.ty);
@@ -38,6 +47,7 @@ fn declared(open: &Open, m: &Model) -> Value {
     json!({
         "fields": fields,
         "deletable": m.origin == Origin::Project && text.is_some(),
+        "source": source,
     })
 }
 

@@ -302,16 +302,17 @@ async fn a_model_change_is_not_saved_over_one_made_meanwhile() {
     // Out of Studio, and read again before the change is saved.
     let file = s.dir.join("schema/app.cedarschema");
     let text = std::fs::read_to_string(&file).unwrap();
-    std::fs::write(&file, text.replace("name: String", "name: Long")).unwrap();
+    // Only optional now: the type stays, and the change is still seen.
+    std::fs::write(&file, text.replace("name: String", "name?: String")).unwrap();
     let mut now = Value::Null;
     for _ in 0..100 {
         now = s.good("GET /api/design", Value::Null).await["declared"]["Tag"].clone();
-        if now["fields"]["name"] == "Long" {
+        if now != seen {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
-    assert_eq!(now["fields"]["name"], "Long", "{now}");
+    assert_ne!(now, seen, "{now}");
     let save = |seen: &Value| {
         json!({
             "do": "save_field", "model": "Tag", "old": "name", "name": "name",
@@ -321,7 +322,7 @@ async fn a_model_change_is_not_saved_over_one_made_meanwhile() {
     assert_eq!(s.ask("POST /api/design", save(&seen)).await.0, 409);
     assert!(std::fs::read_to_string(&file)
         .unwrap()
-        .contains("name: Long"));
+        .contains("name?: String"));
     s.good("POST /api/design", save(&now)).await;
     assert!(std::fs::read_to_string(&file)
         .unwrap()

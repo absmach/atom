@@ -66,7 +66,12 @@ export type Design = {
   types: string[];
   declared: Record<
     string,
-    { fields: Record<string, string>; deletable: boolean }
+    {
+      fields: Record<string, string>;
+      deletable: boolean;
+      /** The declaration as written: a change is made only over it. */
+      source: string | null;
+    }
   >;
 };
 
