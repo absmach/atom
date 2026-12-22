@@ -1,6 +1,7 @@
 import { Link, useNavigation } from "@atom/ui/navigation";
 
-type ViewsOf = Record<string, { label: string }>;
+/** A view's name on its tab, and the longer one it goes by, if any. */
+type ViewsOf = Record<string, { label: string; title?: string }>;
 
 /** The one of a tab's views that the address names, or its first. */
 export function useView<T extends ViewsOf>(views: T): T[keyof T] {
@@ -23,13 +24,18 @@ export function Views({
 }) {
   const current = useView(views);
   return (
-    <nav aria-label={label} className="flex flex-wrap gap-1">
+    // In a narrow pane the views scroll sideways rather than wrap.
+    <nav
+      aria-label={label}
+      className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]"
+    >
       {Object.entries(views).map(([name, v], i) => (
         <Link
           key={name}
           href={i === 0 ? path : `${path}?view=${name}`}
           aria-current={v === current ? "page" : undefined}
-          className="rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:text-link"
+          title={v.title}
+          className="shrink-0 rounded-md px-3 py-1.5 whitespace-nowrap text-sm font-medium text-muted-foreground hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:text-link"
         >
           {v.label}
         </Link>

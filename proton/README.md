@@ -500,8 +500,9 @@ It has five tabs, and the agent beside them:
   and the project's models, fields and roles. The graph marks the tenant, the
   models inside it and the built-in ones, with a legend. Its card also edits
   the model (add, drop or make optional an attribute, add or remove a model),
-  rewriting just that declaration in the schema file. **Generated Cedar**
-  shows the whole schema and policies, with what Proton adds to yours.
+  rewriting just that declaration in the schema file. **Cedar** shows the
+  whole schema and policies Proton makes, with what it adds to yours, and
+  **SQL** the tables and queries they become.
 - **Data** is where Studio opens once the project has migrations. **Tables**
   shows the development database: the app's tables first, and a table's rows
   under the query that reads them, to change and run with Ctrl+Enter. The

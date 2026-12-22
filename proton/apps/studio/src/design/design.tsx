@@ -16,8 +16,12 @@ import { type Goal, Source } from "./source";
 const SOURCE = "proton-source";
 const VIEWS = {
   model: { label: "Model", View: ModelView },
-  cedar: { label: "Generated Cedar", View: GeneratedCedar },
-  sql: { label: "Generated SQL", View: GeneratedSql },
+  cedar: {
+    label: "Cedar",
+    title: "The Cedar Proton makes",
+    View: GeneratedCedar,
+  },
+  sql: { label: "SQL", title: "The SQL Proton makes", View: GeneratedSql },
 };
 
 type ViewProps = { project: Project; onShow: (model: string) => void };
@@ -36,13 +40,13 @@ export function DesignTab({ project }: { project: Project }) {
   return (
     <div className="flex h-full">
       <div className="flex min-w-0 grow flex-col">
-        <div className="flex items-center justify-between border-b bg-card px-3 py-1.5">
+        <div className="flex items-center justify-between gap-2 border-b bg-card px-3 py-1.5">
           <Views label="Design" path="/" views={VIEWS} />
           <Button
             size="sm"
             variant="ghost"
             aria-pressed={open}
-            className="aria-pressed:bg-tint aria-pressed:text-link"
+            className="shrink-0 aria-pressed:bg-tint aria-pressed:text-link"
             onClick={() => {
               localStorage.setItem(SOURCE, open ? "closed" : "open");
               setOpen(!open);

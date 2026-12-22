@@ -25,11 +25,12 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
-import { MessageSquarePlus } from "lucide-react";
+import { MessageSquarePlus, Wrench } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
 import type { Said } from "./news";
+import { useNext } from "./next";
 import { Recover } from "./recover";
 import { ask } from "./server";
 
@@ -90,6 +91,8 @@ export function Chat() {
   const running = last?.status === "running" && !!work?.busy;
   const waits = undoable && asks(undoable);
   const can = work?.agents.find((a) => a.kind === chosen?.kind)?.can;
+  // What is wrong now is the first thing worth asking for.
+  const { data: next } = useNext();
   return (
     <div className="flex min-h-0 grow flex-col">
       <div
@@ -113,6 +116,18 @@ export function Chat() {
               <p>
                 What holds {chosen?.label} back: {can.held_by}.
               </p>
+            ) : null}
+            {chosen && next?.step.tone === "bad" ? (
+              <Button
+                variant="outline"
+                className="mt-2 h-auto justify-start py-2 text-left whitespace-normal"
+                onClick={() => {
+                  const text = `Fix this: ${next.step.text}`;
+                  request({ task: "said", text }, text);
+                }}
+              >
+                <Wrench /> Fix: {next.step.text}
+              </Button>
             ) : null}
           </div>
         ) : null}
