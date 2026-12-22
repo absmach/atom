@@ -171,10 +171,23 @@ try {
 
   // An agent's terminal in a window of its own, and back in the pane.
   await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await page.getByRole("button", { name: "Terminals" }).click();
   await page.getByRole("button", { name: "Start", exact: true }).click();
   const pane = page.getByRole("complementary", { name: "Agents" });
   await pane.getByText("stand-in agent ready").waitFor({ timeout: 20_000 });
+  // Dragged wide in a large window, it still fits a small one.
+  const edge = pane.getByRole("separator");
+  await edge.focus();
+  for (let i = 0; i < 20; i++) await edge.press("ArrowLeft");
+  await page.setViewportSize({ width: 900, height: 700 });
+  const fits = await page.evaluate(
+    () =>
+      document
+        .querySelector('aside[aria-label="Agents"]')
+        .getBoundingClientRect().right <= innerWidth &&
+      document.body.scrollWidth <= innerWidth,
+  );
+  check("the agents' pane stays inside a smaller window", fits);
+  await page.setViewportSize({ width: 1280, height: 800 });
   const [popped] = await Promise.all([
     page.context().waitForEvent("page"),
     pane.getByRole("button", { name: /^Pop out/ }).click(),

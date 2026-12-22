@@ -63,7 +63,6 @@ export type Note = {
   selector: string;
   shows: string;
   text: string;
-  turn: number | null;
   state: "open" | "taken" | "done";
 };
 
@@ -71,6 +70,9 @@ export function useNotes() {
   return useQuery({
     queryKey: ["notes"],
     queryFn: ({ signal }) => ask<Note[]>("/ui/notes", { signal }),
+    // The agent says in the project's files when it has done one.
+    refetchInterval: (q) =>
+      q.state.data?.some((n) => n.state === "taken") ? 3000 : false,
   });
 }
 
@@ -701,6 +703,8 @@ function Notes({
   const agents = useAgents();
   const client = useQueryClient();
   const open = notes.filter((n) => n.state === "open");
+  const send = (notes: Note[]) =>
+    agents.request({ task: "notes", ids: notes.map((n) => n.id) });
   const remove = useMutation({
     mutationFn: (id: number) => ask(`/ui/notes/${id}`, { method: "DELETE" }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["notes"] }),
@@ -748,28 +752,22 @@ function Notes({
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={n.state === "taken"}
                   onClick={() => remove.mutate(n.id)}
                 >
                   Remove
                 </Button>
+                {n.state === "open" ? null : (
+                  <Button size="sm" variant="ghost" onClick={() => send([n])}>
+                    Ask again
+                  </Button>
+                )}
               </div>
             </li>
           ))}
         </ol>
       )}
       {open.length ? (
-        <Button
-          size="sm"
-          onClick={() =>
-            agents.request(
-              { task: "notes", ids: open.map((n) => n.id) },
-              open.length === 1
-                ? `Do what my note on ${titles[open[0].screen] ?? open[0].screen} says`
-                : `Do what my ${open.length} notes on the screens say`,
-            )
-          }
-        >
+        <Button size="sm" onClick={() => send(open)}>
           Send {open.length === 1 ? "it" : `${open.length}`} to the agent
         </Button>
       ) : null}

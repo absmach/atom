@@ -1,7 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import type { Models } from "./design/model";
-import { hear } from "./news";
 import { ask, listen, type News } from "./server";
 
 export type Problem = {
@@ -67,8 +66,6 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   ],
   run: ["run"],
   terminals: ["terminals"],
-  // Its events are taken in one by one.
-  agent: [],
 };
 /**
  * The database's answers that the access rules shape, which project news
@@ -117,14 +114,6 @@ export function useNews() {
           client.invalidateQueries({
             predicate: (q) => q.queryKey[0] !== "drafts",
           });
-          return;
-        }
-        if (news.what === "agent") {
-          hear(client, news.more as Parameters<typeof hear>[1]);
-          // A turn that ends, is undone or accepted may have done notes.
-          const said = news.more as { event?: { event?: string } } | null;
-          if (!said || said.event?.event === "end")
-            client.invalidateQueries({ queryKey: ["notes"] });
           return;
         }
         for (const key of OLD[news.what])

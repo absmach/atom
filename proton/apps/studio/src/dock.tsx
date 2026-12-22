@@ -19,7 +19,7 @@ export function Dock({
     () => Number(localStorage.getItem(kept)) || first,
   );
   const fits = (w: number) =>
-    Math.round(Math.min(Math.max(w, 320), innerWidth - 480));
+    Math.round(Math.min(Math.max(w, 320), Math.max(320, innerWidth - 480)));
   function resize(to: number) {
     setWidth(fits(to));
     localStorage.setItem(kept, String(fits(to)));
@@ -28,8 +28,9 @@ export function Dock({
     <aside
       ref={pane}
       aria-label={label}
-      style={{ width }}
-      className="relative flex max-w-[60%] shrink-0 flex-col border-l bg-card"
+      // The window may have become smaller since the width was kept.
+      style={{ width: `min(${width}px, max(320px, 100vw - 480px))` }}
+      className="relative flex min-w-0 shrink-0 flex-col border-l bg-card"
     >
       {/* biome-ignore lint/a11y/useSemanticElements: a rule cannot be dragged */}
       <div
@@ -51,7 +52,9 @@ export function Dock({
           if (e.key === "ArrowRight") resize(width - 20);
         }}
       />
-      {children}
+      <div className="flex min-h-0 min-w-0 grow flex-col overflow-hidden">
+        {children}
+      </div>
     </aside>
   );
 }
