@@ -22,8 +22,10 @@ use axum::extract::State;
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use axum::{middleware, Router};
+use proton_core::project::Project;
 use proton_core::sql::Dialect;
 use proton_core::verify::{Finding, Matrix};
+use proton_core::Schema;
 use proton_engine::db::Conn;
 use proton_engine::run::{self, Runner};
 use proton_engine::studio::project::{self, News, Open};
@@ -31,6 +33,7 @@ use proton_engine::studio::run::Heard;
 use proton_engine::studio::{checks, database};
 use proton_engine::{draft, seeds};
 use serde_json::{json, Value};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -80,6 +83,8 @@ struct App {
     windows: Option<Arc<dyn Windows>>,
     terminals: terminal::Terminals,
     turns: agent::Work,
+    /// What tells the rules of one version from another's.
+    rules: Kept<u64>,
     matrix: Kept<Matrix>,
     proofs: Kept<(String, Vec<Finding>)>,
     cases: Kept<Option<checks::Run>>,
@@ -117,17 +122,23 @@ impl App {
         self.reopen(Open::reload);
     }
 
+    /// [`rules_of`] the project, worked out once for each version of it.
+    fn rules(&self, open: &Open) -> Result<u64> {
+        let (p, s) = api::compiled(open)?;
+        Ok(*self.rules.get(open.version, || rules_of(p, s)))
+    }
+
     /// What each role may do, by the solver.
     fn matrix(&self, open: &Open) -> Result<Arc<Matrix>> {
         let s = api::compiled(open)?.1;
-        Ok(self.matrix.get(open.version, || checks::matrix(s)))
+        Ok(self.matrix.get(self.rules(open)?, || checks::matrix(s)))
     }
 
     /// The solver's name, and what it found.
     fn proofs(&self, open: &Open) -> Result<Arc<(String, Vec<Finding>)>> {
         let (p, s) = api::compiled(open)?;
         let made = || checks::prove(s, &p.props);
-        Ok(self.proofs.get(open.version, made))
+        Ok(self.proofs.get(self.rules(open)?, made))
     }
 
     /// The seeds' names and checksums in dialect `d`, as the database keeps
@@ -190,6 +201,16 @@ impl App {
     }
 }
 
+/// A number for the compiled rules and properties, which is all the solver is
+/// asked about: a change to a seed, a test, a migration or a comment leaves
+/// it, and what was proved, as it was.
+fn rules_of(p: &Project, s: &Schema) -> u64 {
+    let mut of = DefaultHasher::new();
+    serde_json::to_string(s).unwrap_or_default().hash(&mut of);
+    format!("{:?}", p.props).hash(&mut of);
+    of.finish()
+}
+
 /// Bring an open draft up to date with the model, before anyone asks what the
 /// database lacks. Why it cannot is said with the migrations.
 fn follow(open: &Open) {
@@ -238,6 +259,7 @@ impl Server {
             windows,
             terminals: Default::default(),
             turns: Default::default(),
+            rules: Default::default(),
             matrix: Default::default(),
             proofs: Default::default(),
             cases: Default::default(),
@@ -339,4 +361,43 @@ async fn protected(State(policy): State<HeaderValue>, mut response: Response) ->
         headers.insert(name, HeaderValue::from_static(value));
     }
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_rules_and_properties_are_proved_again() {
+        let dir = std::env::temp_dir().join(format!("proton-rules-of-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        std::fs::create_dir_all(dir.join("seeds")).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+        let of = || {
+            let p = proton_core::project::load(&dir).unwrap();
+            assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+            rules_of(&p, p.schema.as_ref().unwrap())
+        };
+        let rule = r#"permit (principal, action == Action::"read", resource is Note);"#;
+        write("proton.toml", "runtime = \"atom\"\n");
+        write(
+            "schema/app.cedarschema",
+            "@tenant entity Shop { admin: Role };\nentity Note in [Shop] { shop: Shop, title: String };",
+        );
+        write("schema/app.cedar", rule);
+        let first = of();
+        write("seeds/0001_demo.toml", "[fixtures]\n");
+        write("schema/app.cedar", &format!("// Said again.\n{rule}"));
+        assert_eq!(of(), first);
+        write(
+            "access.props.cedar",
+            r#"@never("nobody deletes") permit (principal, action == Action::"delete", resource is Note);"#,
+        );
+        let with_property = of();
+        assert_ne!(with_property, first);
+        write("schema/app.cedar", &rule.replace("read", "update"));
+        assert_ne!(of(), with_property);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

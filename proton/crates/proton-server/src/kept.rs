@@ -1,4 +1,5 @@
-//! What takes long to work out, kept for as long as the project is the same.
+//! What takes long to work out, kept for as long as what it is made of is the
+//! same.
 
 use std::sync::{Arc, Mutex};
 
@@ -11,7 +12,7 @@ impl<T> Default for Kept<T> {
 }
 
 impl<T> Kept<T> {
-    /// What `make` gives for this `version` of the project. Whoever asks
+    /// What `make` gives for this `version` of what it reads. Whoever asks
     /// meanwhile waits for the same answer.
     pub fn get(&self, version: u64, make: impl FnOnce() -> T) -> Arc<T> {
         let mut kept = self.0.lock().unwrap_or_else(|e| e.into_inner());
