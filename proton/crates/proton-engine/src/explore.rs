@@ -477,6 +477,33 @@ fn several(e: &postgres::Error) -> bool {
         .is_some_and(|d| d.message().contains("multiple commands"))
 }
 
+/// Have PostgreSQL say what `sql` reads, with views of the veil's names that
+/// read nothing: a table of the app is there only by the statement's own
+/// naming it, past the veil, whatever way it is written.
+fn probe_pg(t: &mut postgres::Transaction, sql: &str, veil: &Veil) -> Result<(), Refused> {
+    if shared::reading(sql, Dialect::Postgres).is_none() {
+        return Err(Refusal::Writes.into());
+    }
+    t.batch_execute(&format!("SAVEPOINT probe; {}", veil.probe))?;
+    match t.prepare(sql) {
+        Err(e) if several(&e) => return Err(Refusal::Writes.into()),
+        prepared => prepared?,
+    };
+    if let Some(using) = shared::using(sql)? {
+        match t.batch_execute(&using) {
+            // It is well formed, as it was prepared: a `WITH` that writes.
+            Err(e) if (e.code()).is_some_and(|c| shared::NO_VIEW.contains(&c.code())) => {
+                return Err(Refusal::Writes.into())
+            }
+            made => made?,
+        }
+        if let Some(why) = shared::past(&rows_of(t.simple_query(shared::USED)?)) {
+            return Err(why.into());
+        }
+    }
+    Ok(t.batch_execute("ROLLBACK TO probe")?)
+}
+
 fn read_pg(
     c: &mut postgres::Client,
     sql: &str,
@@ -490,6 +517,7 @@ fn read_pg(
     let limits = LONGEST.as_millis();
     t.batch_execute(&format!("SET LOCAL statement_timeout = {limits}"))?;
     if let Some(veil) = veil {
+        probe_pg(&mut t, sql, veil)?;
         t.batch_execute(&format!("{}; SET TRANSACTION READ ONLY", veil.put))?;
     }
     // Takes a single statement, so none can end the transaction.
@@ -941,12 +969,13 @@ mod tests {
     /// Needs Docker, as above.
     #[test]
     #[ignore]
-    fn postgres_itself_holds_a_batch() {
+    fn postgres_itself_holds_a_batch_and_a_veil() {
         let mut conn = crate::db::scratch_pg().unwrap();
         conn.batch(
             "CREATE TABLE tag (id int, name text); INSERT INTO tag VALUES (1, 'a'), (2, 'b')",
         )
         .unwrap();
+        let home = conn.query("SELECT current_schema()").unwrap().1[0][0].clone();
         let count = |c: &mut Conn| c.query("SELECT count(*) FROM tag").unwrap().1[0][0].clone();
         for hidden in [
             "CREATE FUNCTION begin() RETURNS int LANGUAGE sql AS 'SELECT 1'",
@@ -969,6 +998,64 @@ mod tests {
         assert_eq!(page.rows, [[Some("7".to_string())]]);
         assert_eq!(count(&mut conn), "2");
 
+        let relations = all(&mut conn, shared::relations(Dialect::Postgres)).unwrap();
+        let sight = shared::Sight {
+            table: "tag".into(),
+            columns: vec!["id".into(), "name".into()],
+            sql: "SELECT id, name FROM tag WHERE id = 1".into(),
+        };
+        let mut see = |sql: &str| {
+            let relations = relations.clone();
+            let veil = shared::veil(
+                std::slice::from_ref(&sight),
+                (sql, false),
+                relations,
+                Dialect::Postgres,
+            )?;
+            let Conn::Pg(c, _) = &mut conn else {
+                unreachable!("a Postgres database")
+            };
+            read_pg(c, sql, (0, 5), &[], Some(&veil))
+        };
+        let escaped = format!("U&\"\\{:04X}{}\"", home.as_bytes()[0], &home[1..]);
+        for past in [
+            format!("SELECT id FROM {home}.tag"),
+            format!("SELECT id FROM {home} /* /* */ */ . tag"),
+            format!("SELECT id FROM {escaped}.tag"),
+            format!("EXPLAIN SELECT id FROM {escaped}.tag"),
+            format!("WITH t AS (SELECT * FROM {escaped}.tag) SELECT count(*) FROM t"),
+            format!("SELECT query_to_xml('SELECT id FROM {home}.tag', true, true, '')"),
+            "SELECT U&\"query\\005Fto_xml\"('SELECT 1', true, true, '')".into(),
+            "SELECT g()".into(),
+            "SELECT most_common_vals::text FROM pg_stats".into(),
+        ] {
+            assert!(see(&past).is_err(), "{past}");
+        }
+        for (sql, rows) in [
+            ("SELECT id FROM tag;", 1),
+            (
+                "SELECT a.id, b.id, ROW(1, 2), NULL FROM tag a JOIN tag b USING (id) -- all",
+                1,
+            ),
+            (
+                "WITH t AS (SELECT * FROM tag) SELECT t FROM t ORDER BY id LIMIT 3",
+                1,
+            ),
+            ("SELECT (SELECT max(id) FROM tag), lower('query_to_xml')", 1),
+            ("TABLE tag", 1),
+            ("VALUES (1), (2)", 2),
+            ("SELECT count(*) FROM pg_class", 1),
+            ("SHOW work_mem", 1),
+        ] {
+            let page = see(sql).unwrap_or_else(|e| panic!("{sql}: {e:?}"));
+            assert_eq!(page.rows.len(), rows, "{sql}");
+        }
+        assert!(!see("EXPLAIN (COSTS off) SELECT id FROM tag")
+            .unwrap()
+            .rows
+            .is_empty());
+        let writes = "WITH t AS (DELETE FROM more RETURNING n) SELECT * FROM t";
+        assert!(see(writes).is_err());
         conn.drop_scratch();
     }
 

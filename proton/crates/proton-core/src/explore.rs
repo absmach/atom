@@ -410,10 +410,13 @@ pub struct Statement<'a> {
     words: Vec<Word>,
 }
 
-/// A word in lower case; one that is quoted is empty.
+/// A word in lower case, where it stands in its statement, and in how many
+/// parentheses. One that is quoted is empty.
 #[derive(Debug)]
 struct Word {
     text: String,
+    at: usize,
+    parens: usize,
 }
 
 impl Statement<'_> {
@@ -563,7 +566,8 @@ pub fn statements(sql: &str) -> Vec<Statement<'_>> {
                 _ => {}
             }
         }
-        words.push(Word { text });
+        let at = at - from;
+        words.push(Word { text, at, parens });
     }
     if some {
         let sql = &sql[from..];
@@ -589,6 +593,93 @@ fn routine(words: &[Word]) -> bool {
 /// SQLite's own tables say what there is, not what is in it.
 pub fn probed_read(database: Option<&str>, table: &str) -> bool {
     database != Some("main") || table.starts_with("sqlite_")
+}
+
+/// On PostgreSQL, a view of what `sql`, one statement that reads, takes its
+/// rows from, made over the veil's [`Veil::probe`]: PostgreSQL then keeps
+/// what the statement's names stand for, which [`USED`] reads. `None` where
+/// it reads no table.
+pub fn using(sql: &str) -> Result<Option<String>, Refusal> {
+    let said = statements(sql);
+    let [one] = &said[..] else {
+        return Err(not_apart());
+    };
+    let of = match one.word(0) {
+        "show" => return Ok(None),
+        // What it explains, past its options.
+        "explain" => {
+            let query = |w: &&Word| {
+                w.parens == 0 && matches!(&*w.text, "select" | "with" | "values" | "table")
+            };
+            let query = one.words.iter().find(query).ok_or_else(|| {
+                Refusal::statement("as someone else, only a query can be explained")
+            })?;
+            &one.sql[query.at..]
+        }
+        _ => one.sql,
+    };
+    // In EXISTS, its columns need neither names of their own nor types a
+    // view may have.
+    Ok(Some(format!(
+        "CREATE TEMP VIEW veil_used AS SELECT EXISTS (\n{of}\n) AS used"
+    )))
+}
+
+/// What PostgreSQL answers when what [`using`] makes a view of writes.
+pub const NO_VIEW: [&str; 2] = ["0A000", "42601"];
+
+/// What the view of [`using`] reads and calls, past PostgreSQL's own and the
+/// veil: each a kind and a name, and the statement as PostgreSQL read it.
+pub const USED: &str = "
+SELECT DISTINCT 'table', c.relname::text
+  FROM pg_rewrite r
+  JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+  JOIN pg_class c ON d.refclassid = 'pg_class'::regclass AND c.oid = d.refobjid
+ WHERE r.ev_class = 'pg_temp.veil_used'::regclass
+   AND c.relnamespace NOT IN (pg_my_temp_schema(), 'pg_catalog'::regnamespace,
+                              'information_schema'::regnamespace)
+UNION ALL
+SELECT DISTINCT 'function', p.proname::text
+  FROM pg_rewrite r
+  JOIN pg_depend d ON d.classid = 'pg_rewrite'::regclass AND d.objid = r.oid
+  JOIN pg_proc p ON d.refclassid = 'pg_proc'::regclass AND p.oid = d.refobjid
+ WHERE r.ev_class = 'pg_temp.veil_used'::regclass
+   AND p.pronamespace NOT IN ('pg_catalog'::regnamespace, 'information_schema'::regnamespace)
+   AND NOT EXISTS (SELECT 1 FROM pg_depend e
+                    WHERE e.classid = 'pg_proc'::regclass AND e.objid = p.oid AND e.deptype = 'e')
+UNION ALL
+SELECT 'read', pg_get_viewdef('pg_temp.veil_used'::regclass)";
+
+/// Why a statement that uses what [`USED`] gave may not run as someone else:
+/// it reads a table past the veil, or calls what may.
+pub fn past(used: &[Cells]) -> Option<Refusal> {
+    // Functions that run SQL given as text, whose tables no one resolves
+    // before they run, and what PostgreSQL keeps of the values in tables.
+    let reads = |w: &str| {
+        w.contains("_to_xml")
+            || ["dblink", "crosstab"].iter().any(|f| w.starts_with(f))
+            || ["ts_stat", "ts_rewrite", "connectby", "xpath_table"].contains(&w)
+            || w == "pg_stats"
+            || w.starts_with("pg_stats_ext")
+            || w.starts_with("pg_statistic")
+    };
+    let call = |name: &str| {
+        Refusal::statement(&format!(
+            "{name}: as someone else, SQL may not use what can read tables past their rules"
+        ))
+    };
+    used.iter().find_map(|r| match &r[..] {
+        [Some(kind), Some(name)] => match kind.as_str() {
+            "table" => Some(past_veil(name)),
+            "function" => Some(call(name)),
+            _ => {
+                let said = statements(name);
+                let mut words = said.iter().flat_map(|s| &s.words);
+                words.find(|w| reads(&w.text)).map(|w| call(&w.text))
+            }
+        },
+        _ => None,
+    })
 }
 
 /// What a statement is told that names a table past the veil.
@@ -705,8 +796,9 @@ pub struct Veil {
     /// Puts them there, on the connection the statement runs on.
     pub put: String,
     /// Puts views of the same names and columns there that read nothing:
-    /// a statement read with these, on SQLite, reads a table of `main`
-    /// only by naming it itself, which [`probed_read`] refuses.
+    /// a statement read with these reads a table of the app only by naming it
+    /// itself, which [`probed_read`] refuses on SQLite, and [`past`] on
+    /// PostgreSQL.
     pub probe: String,
     /// Takes them away again, where the connection stays.
     pub lift: String,
@@ -1285,6 +1377,25 @@ mod tests {
         ] {
             assert!(!refused(sql), "{sql}");
         }
+    }
+
+    #[test]
+    fn what_a_statement_uses_is_asked_of_the_query_it_explains() {
+        let of = |sql| using(sql).map(|v| v.map(|v| v.split('\n').nth(1).unwrap().to_string()));
+        assert_eq!(of("SELECT 1;").unwrap().unwrap(), "SELECT 1");
+        assert_eq!(of("SHOW work_mem").unwrap(), None);
+        for explain in [
+            "EXPLAIN ",
+            "explain (analyze, format json) ",
+            "EXPLAIN VERBOSE ",
+        ] {
+            let sql = format!("SELECT 1; {explain}TABLE t");
+            assert!(using(&sql).is_err());
+            let sql = format!("/* é */ {explain}TABLE t");
+            let read = using(&sql).unwrap().unwrap();
+            assert!(read.contains("(\nTABLE t\n)"), "{read}");
+        }
+        assert!(using("EXPLAIN DELETE FROM t").is_err());
     }
 
     #[test]

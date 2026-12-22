@@ -319,6 +319,23 @@ async fn as_someone_else_sql_sees_what_the_app_lists_for_them() {
     };
     let around = run(&format!("SELECT * FROM {schema}.device"), false).await;
     assert!(matches!(around, Err(AppError::BadRequest(_))), "{around:?}");
+    if schema == "public" {
+        // PostgreSQL says what a statement reads, however it is written.
+        for past in [
+            "SELECT id FROM public /* /* */ */ . device",
+            "SELECT id FROM U&\"pub\\006Cic\".device",
+            "EXPLAIN SELECT id FROM U&\"pub\\006Cic\".device",
+            "SELECT query_to_xml('SELECT id FROM public.device', true, true, '')",
+        ] {
+            let r = run(past, false).await;
+            assert!(
+                matches!(&r, Err(AppError::BadRequest(m)) if m.contains("their rules")),
+                "{past}: {r:?}"
+            );
+        }
+        let sql = "SELECT a.id, b.id, ROW(1, 2) FROM device a JOIN device b USING (id); -- all";
+        assert!(run(sql, false).await.is_ok());
+    }
     for (sql, write) in [
         ("DELETE FROM device", false),
         ("DELETE FROM device", true),

@@ -59,6 +59,7 @@ pub(super) async fn run(
         return Ok(taken.page());
     }
     if let Some(veil) = veil {
+        probe(&mut c, sql, veil).await?;
         let put = format!("{}; SET TRANSACTION READ ONLY", veil.put);
         (&mut *c).execute(&*put).await?;
     }
@@ -79,6 +80,38 @@ pub(super) async fn run(
 /// Whether PostgreSQL was given several commands to prepare as one.
 fn several(e: &sqlx::Error) -> bool {
     matches!(e, sqlx::Error::Database(d) if d.message().contains("multiple commands"))
+}
+
+/// Have PostgreSQL say what `sql` reads, with views of the veil's names that
+/// read nothing: a table of the app is there only by the statement's own
+/// naming it, past the veil, whatever way it is written.
+async fn probe(c: &mut PgConnection, sql: &str, veil: &Veil) -> Result<(), Refused> {
+    if shared::reading(sql, Dialect::Postgres).is_none() {
+        return Err(Refused::Writes);
+    }
+    let put = format!("SAVEPOINT probe; {}", veil.probe);
+    (&mut *c).execute(&*put).await?;
+    match (&mut *c).prepare(sql).await {
+        Err(e) if several(&e) => return Err(Refused::Writes),
+        prepared => prepared?,
+    };
+    if let Some(using) = shared::using(sql)? {
+        match (&mut *c).execute(&*using).await {
+            // It is well formed, as it was prepared: a `WITH` that writes.
+            Err(sqlx::Error::Database(d))
+                if d.code().is_some_and(|c| shared::NO_VIEW.contains(&&*c)) =>
+            {
+                return Err(Refused::Writes)
+            }
+            made => made?,
+        };
+        let used: Vec<Cells> = all(c, shared::USED).await?;
+        if let Some(why) = shared::past(&used) {
+            return Err(why.into());
+        }
+    }
+    (&mut *c).execute("ROLLBACK TO probe").await?;
+    Ok(())
 }
 
 async fn read_pg(
