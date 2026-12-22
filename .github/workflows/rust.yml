@@ -321,3 +321,31 @@ jobs:
           name: studio-bench
           path: ${{ runner.temp }}/studio-bench.json
           if-no-files-found: ignore
+
+  # Proton builds and passes its tests on macOS too; the release builds the
+  # app there. Z3 is Homebrew's, found through pkg-config.
+  proton-macos:
+    name: Proton on macOS
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: proton
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install build dependencies
+        run: brew install z3 pkgconf
+
+      - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: proton
+
+      - name: cargo clippy
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: cargo test
+        run: cargo test --locked --workspace

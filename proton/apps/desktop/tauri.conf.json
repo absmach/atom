@@ -39,6 +39,15 @@
         }
       }
     },
-    "longDescription": "Proton Studio designs an app's data model and access rules with you and your coding agent, proves the rules, and runs the app on Atom. The package also installs the proton command and proton-server."
+    "longDescription": "Proton Studio designs an app's data model and access rules with you and your coding agent, proves the rules, and runs the app on Atom. The package also installs the proton command and proton-server.",
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-",
+      "files": {
+        "MacOS/proton": "../../target/release/proton",
+        "MacOS/proton-server": "../../target/release/proton-server",
+        "share/proton/plugin": "../../plugin"
+      }
+    }
   }
 }

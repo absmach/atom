@@ -74,6 +74,17 @@ cd proton-X.Y.Z-linux-x86_64
 ./install.sh --uninstall      # remove it again
 ```
 
+### macOS
+
+The releases have the same archive for macOS 11 or newer on Apple silicon,
+`proton-X.Y.Z-macos-aarch64.tar.gz`, which `install.sh` installs as on Linux
+(its `--setup` installs Node.js with Homebrew and says where to get Docker
+Desktop), and a `.dmg` of Proton Studio's app with `proton` and
+`proton-server` inside. The app is signed for no Apple identity: the first
+time, open it with **Open** in its menu in Finder. From source, `brew install
+z3 pkgconf` and then `make install`, as above; `make packages` makes the
+`.dmg`. CI builds and tests Proton on macOS with each change.
+
 ### Z3
 
 Proton proves its checks with Z3 and links the Z3 library installed on your

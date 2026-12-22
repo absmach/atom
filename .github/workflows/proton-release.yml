@@ -1,7 +1,7 @@
 name: Proton release
 
 # A tag `proton-vX.Y.Z` builds Proton (the CLI and Studio) for Linux and
-# publishes the archive as a GitHub release. Atom's own `vX.Y.Z` tags are the
+# macOS (Apple silicon) and publishes the archives as a GitHub release. Atom's own `vX.Y.Z` tags are the
 # image workflow's. Run it by hand to get the archive as a build artifact
 # without a release.
 on:
@@ -124,17 +124,100 @@ jobs:
             proton/dist/*.AppImage
           if-no-files-found: error
 
+  macos:
+    name: macOS aarch64
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          package_json_file: package.json
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.15.0
+          cache: pnpm
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: proton
+
+      - name: Version
+        id: version
+        run: |
+          crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' proton/Cargo.toml | head -1)
+          case "$GITHUB_REF" in
+            refs/tags/proton-v*) version=${GITHUB_REF#refs/tags/proton-v} ;;
+            *) version=$crate-dev.${GITHUB_SHA::7} ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Z3 is compiled in, as on Linux; WebKit is the system's.
+      - name: Build the archive
+        working-directory: proton
+        run: make dist FEATURES=bundled VERSION=${{ steps.version.outputs.version }}
+
+      - name: Check the binaries
+        working-directory: proton
+        run: |
+          set -euo pipefail
+          dir=dist/proton-${{ steps.version.outputs.version }}-macos-aarch64
+          if otool -L "$dir/bin/proton-studio" | grep -q z3; then echo "Z3 is not bundled" >&2; exit 1; fi
+          "$dir/bin/proton" --version
+          "$dir/bin/proton" check examples/projects
+          "$dir/install.sh" "$RUNNER_TEMP/prefix"
+          test -x "$RUNNER_TEMP/prefix/bin/proton-studio"
+          test -x "$RUNNER_TEMP/prefix/bin/proton-server"
+          "$RUNNER_TEMP/prefix/bin/proton" serve examples/projects > "$RUNNER_TEMP/serve.log" 2>&1 &
+          serve=$!
+          for _ in $(seq 50); do grep -q http "$RUNNER_TEMP/serve.log" && break; sleep 0.2; done
+          url=$(grep -o 'http://[^#]*' "$RUNNER_TEMP/serve.log" | head -1)
+          curl -fsS "$url" | grep -q 'name="proton-version"'
+          test "$(curl -s -o /dev/null -w '%{http_code}' "${url}api/project")" = 401
+          kill "$serve"
+          "$dir/install.sh" --uninstall "$RUNNER_TEMP/prefix"
+
+      # Studio's app, signed for this machine only (no Apple identity), with
+      # proton, proton-server and the plugin inside, in a .dmg.
+      - name: Build the packages
+        working-directory: proton
+        run: |
+          make packages FEATURES=bundled VERSION=${{ steps.version.outputs.version }} \
+            TAURI="pnpm dlx @tauri-apps/cli@2.10.1"
+
+      - name: Check the packages
+        working-directory: proton
+        run: |
+          set -euo pipefail
+          app="target/release/bundle/macos/Proton Studio.app"
+          for b in proton proton-server proton-studio; do test -x "$app/Contents/MacOS/$b"; done
+          test -f "$app/Contents/share/proton/plugin/.mcp.json"
+          codesign --verify --deep --strict "$app"
+          "$app/Contents/MacOS/proton" check examples/projects
+          ls dist/*.dmg
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proton-macos-aarch64
+          path: |
+            proton/dist/*.tar.gz
+            proton/dist/*.sha256
+            proton/dist/*.dmg
+          if-no-files-found: error
+
   release:
     name: Publish the release
     if: startsWith(github.ref, 'refs/tags/proton-v')
-    needs: linux
+    needs: [linux, macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: proton-linux-x86_64
+          pattern: proton-*
+          merge-multiple: true
           path: dist
 
       - name: Create the release
@@ -144,4 +227,4 @@ jobs:
         run: |
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "Proton ${TAG#proton-v}" \
-            --notes "Proton for Linux x86_64: the \`proton\` CLI and Proton Studio. Install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`). It needs glibc 2.39 or newer and WebKitGTK 4.1."
+            --notes "Proton for Linux x86_64 and macOS on Apple silicon: the \`proton\` CLI and Proton Studio. On Linux, install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`); it needs glibc 2.39 or newer and WebKitGTK 4.1. On macOS 11 or newer, open the .dmg, or unpack the archive and run \`./install.sh\`. The app is not signed by an Apple identity: open it the first time with Open in its menu in Finder. \`install.sh --setup\` also installs Docker and Node.js and pulls Atom's image."

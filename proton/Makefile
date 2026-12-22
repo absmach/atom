@@ -11,8 +11,9 @@
 #                 into proton-server and proton-studio
 #   make uninstall
 #   make dist     build, then pack a release archive into dist/
-#   make packages build, then a .deb and an AppImage of Studio, with proton
-#                 and proton-server inside, into dist/
+#   make packages build, then a .deb and an AppImage of Studio, or on macOS
+#                 a .dmg of its app, with proton and proton-server inside,
+#                 into dist/
 #   make clean    remove build outputs, caches and temporary files
 #
 # Variables: PROJECT (default examples/projects), PREFIX (default ~/.local),
@@ -53,7 +54,11 @@ uninstall:
 # A release archive for this machine's OS and CPU: the binaries, the plugin,
 # the icon and install.sh, in dist/. CI builds it with FEATURES=bundled.
 VERSION ?= $(shell git describe --tags --match 'proton-v*' 2>/dev/null | sed 's/^proton-v//' || echo dev)
-DIST    := proton-$(or $(VERSION),dev)-$(shell uname -s | tr A-Z a-z)-$(shell uname -m)
+# As install.sh --download names them: linux or macos, x86_64 or aarch64.
+HOST_OS   := $(shell uname -s | tr A-Z a-z | sed 's/darwin/macos/')
+HOST_ARCH := $(shell uname -m | sed 's/arm64/aarch64/')
+DIST    := proton-$(or $(VERSION),dev)-$(HOST_OS)-$(HOST_ARCH)
+SHA256  := $(shell command -v sha256sum >/dev/null 2>&1 && echo sha256sum || echo shasum -a 256)
 dist: build
 	rm -rf dist/$(DIST) dist/$(DIST).tar.gz
 	mkdir -p dist/$(DIST)/bin
@@ -61,20 +66,28 @@ dist: build
 	cp -r plugin install.sh proton.svg proton.png dist/$(DIST)/
 	printf '%s\n' 'Proton $(or $(VERSION),dev)' '' \
 		'./install.sh            installs into ~/.local (or ./install.sh PREFIX)' \
+		'./install.sh --setup    also installs what it needs, Docker and Node.js, and pulls Atom' \
 		'./install.sh --uninstall  removes it again' > dist/$(DIST)/README
 	tar -C dist -czf dist/$(DIST).tar.gz $(DIST)
-	cd dist && sha256sum $(DIST).tar.gz > $(DIST).tar.gz.sha256
+	cd dist && $(SHA256) $(DIST).tar.gz > $(DIST).tar.gz.sha256
 	@echo "wrote dist/$(DIST).tar.gz"
 
 # Tauri's bundler: `cargo tauri` here, the npm package in CI.
 TAURI ?= cargo tauri
 comma := ,
+TAURI_FEATURES := --features embed$(if $(FEATURES),$(comma)$(FEATURES))
 packages: build
 	rm -rf target/release/bundle
-	cd apps/desktop && $(TAURI) build --features embed$(if $(FEATURES),$(comma)$(FEATURES))
 	mkdir -p dist
+ifeq ($(HOST_OS),macos)
+	cd apps/desktop && $(TAURI) build --bundles app,dmg $(TAURI_FEATURES)
+	cp target/release/bundle/dmg/*.dmg dist/proton-studio-$(or $(VERSION),dev)-$(HOST_OS)-$(HOST_ARCH).dmg
+	@ls dist/*.dmg
+else
+	cd apps/desktop && $(TAURI) build --bundles deb,appimage $(TAURI_FEATURES)
 	cp target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage dist/
 	@ls dist/*.deb dist/*.AppImage
+endif
 
 clean:
 	cargo clean
