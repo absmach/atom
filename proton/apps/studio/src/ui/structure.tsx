@@ -8,7 +8,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@atom/ui/dropdown-menu";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ClipboardPaste,
   Copy,
@@ -27,16 +27,27 @@ type Out = { text: string } | { refused: string };
 /**
  * Write a change made to the file the mark `at` is in: `make` gets what the
  * file says and gives it changed, or why not. Read again and made once more
- * when the file changed between reading and writing it.
+ * when the file changed between reading and writing it. With `picked`, the
+ * element's source when it was picked, only while the mark still finds that
+ * element: a change elsewhere may have put another where it was.
  */
 export async function writeAt(
   at: string,
   make: (source: string) => Out,
+  picked?: string,
 ): Promise<Written> {
+  const { copy } = await import("@atom/canvas/source");
   for (let tries = 2; ; tries--) {
     const { text: before } = await ask<{ text: string }>(
       `/ui/source?at=${encodeURIComponent(at)}`,
     );
+    if (picked !== undefined) {
+      const now = copy(before, at);
+      if ("refused" in now || now.text !== picked)
+        throw new Error(
+          "Not written: the element changed since it was picked. Pick it again.",
+        );
+    }
     const out = make(before);
     if ("refused" in out) throw new Error(`Not written: ${out.refused}`);
     try {
@@ -83,12 +94,13 @@ export function Structure({
   /** The element is no longer where the mark says. */
   onGone: () => void;
 }) {
+  const client = useQueryClient();
   const [, setCopied] = React.useState(copied);
   // What the source lets be done, asked before anything is clicked.
   const can = useQuery({
     queryKey: ["ui", "shape", at],
     queryFn: async ({ signal }) => {
-      const [{ shape }, { text }] = await Promise.all([
+      const [{ shape, copy }, { text }] = await Promise.all([
         import("@atom/canvas/source"),
         ask<{ text: string }>(`/ui/source?${new URLSearchParams({ at })}`, {
           signal,
@@ -98,7 +110,9 @@ export function Structure({
         const out = shape(text, at, op);
         return "refused" in out ? out.refused : null;
       };
+      const picked = copy(text, at);
       return {
+        picked: "refused" in picked ? undefined : picked.text,
         duplicate: why({ kind: "duplicate" }),
         remove: why({ kind: "remove" }),
         group: why({ kind: "group" }),
@@ -112,18 +126,21 @@ export function Structure({
     try {
       const r = await ask<Written>("/ui/edit/undo", { method: "POST" });
       onWritten(r.undoable);
+      client.invalidateQueries({ queryKey: ["ui", "shape", at] });
       toast.success(`Put back ${r.file}`);
     } catch (err) {
       toast.error((err as Error).message);
     }
-  }, [onWritten]);
+  }, [onWritten, client, at]);
   const run = useMutation({
     mutationFn: async (op: Shape) => {
       const { shape } = await import("@atom/canvas/source");
-      return writeAt(at, (source) => shape(source, at, op));
+      return writeAt(at, (source) => shape(source, at, op), can.data?.picked);
     },
     onSuccess: (r, op) => {
       onWritten(r.undoable);
+      // What it is now is what a next change is made to.
+      client.invalidateQueries({ queryKey: ["ui", "shape", at] });
       const did = {
         duplicate: "Copied it",
         remove: "Removed it",

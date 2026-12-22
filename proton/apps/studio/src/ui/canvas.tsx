@@ -798,10 +798,10 @@ function Change({
   // What of it the source lets be changed, and why not, before anything is
   // typed: the editor is asked as it will be on Save.
   const can = useQuery({
-    queryKey: ["ui", "editable", e.at, base.text],
+    queryKey: ["ui", "editable", e.at, base.text, base.classes],
     queryFn: async ({ signal }) => {
       const at = e.at ?? "";
-      const [{ change }, { text: source }] = await Promise.all([
+      const [{ change, copy }, { text: source }] = await Promise.all([
         import("@atom/canvas/source"),
         ask<{ text: string }>(`/ui/source?${new URLSearchParams({ at })}`, {
           signal,
@@ -811,7 +811,9 @@ function Change({
         const out = change(source, at, c);
         return "refused" in out ? out.refused : null;
       };
+      const picked = copy(source, at);
       return {
+        picked: "refused" in picked ? undefined : picked.text,
         text: why({ text: "x", was: base.text }),
         classes: why({ classes: "x" }),
       };
@@ -842,7 +844,11 @@ function Change({
         ...(e.leaf && text !== base.text ? { text, was: base.text } : {}),
         ...(classes !== base.classes ? { classes } : {}),
       };
-      return writeAt(at, (before) => change(before, at, asked));
+      return writeAt(
+        at,
+        (before) => change(before, at, asked),
+        can.data?.picked,
+      );
     },
     onSuccess: (r) => {
       say({ type: "forget" });

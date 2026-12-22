@@ -91,6 +91,26 @@ describe("the element's structure", () => {
     expect(file).not.toContain("Shop");
   });
 
+  it("removes nothing when another element took the picked one's place", async () => {
+    const gone = vi.fn();
+    show("src/a.tsx:4:6", { onGone: gone });
+    const remove = await screen.findByRole("button", { name: /Remove/ });
+    await waitFor(() => expect(remove).toBeEnabled());
+    // Written meanwhile, out of this panel: a heading where Shop was.
+    file = FILE.replace("<h1>Shop</h1>", "<h1>Sale</h1>\n      <h1>Shop</h1>");
+    const before = file;
+    fireEvent.click(remove);
+    await waitFor(() =>
+      expect(asked.filter((a) => a.path.startsWith("/ui/source")).length).toBe(
+        2,
+      ),
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(asked.some((a) => a.path === "/ui/edit")).toBe(false);
+    expect(file).toBe(before);
+    expect(gone).not.toHaveBeenCalled();
+  });
+
   it("says why what would break the code is not offered", async () => {
     // An element a callback makes is a value of code.
     show("src/a.tsx:5:22", {});
