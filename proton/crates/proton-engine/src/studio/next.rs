@@ -215,7 +215,7 @@ impl Facts {
                         "The rules no longer allow the screens as planned: {n}. Making the UI \
                          brings them in line."
                     ),
-                    Some(("Go to Look", ui(UiView::Look))),
+                    Some(("Make it again", ui(UiView::Look))),
                 );
             }
             if let Screens::Wrong(n) = self.screens {

@@ -14,10 +14,12 @@ const said = vi.hoisted(() => ({
   /** What was asked of the server, and of an agent, in order. */
   asked: [] as string[],
   answer: [] as ((ok: boolean) => void)[],
+  theme: { file: "ui/a.css", variables: [] as object[] },
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 vi.mock("@atom/ui/navigation", () => ({
   useNavigation: () => ({ navigate: vi.fn() }),
+  Link: (props: object) => <a {...props} />,
 }));
 vi.mock("../agent-context", () => ({
   useAgents: () => ({
@@ -27,8 +29,9 @@ vi.mock("../agent-context", () => ({
   }),
 }));
 vi.mock("../server", () => ({
-  ask: (path: string, { body }: { body: object }) => {
+  ask: (path: string, { body = {} }: { body?: object }) => {
     said.asked.push(`${path} ${Object.keys(body)}`);
+    if (path === "/ui/theme") return Promise.resolve(said.theme);
     if (path !== "/ui" && path !== "/ui/screens") return Promise.resolve(null);
     return new Promise((done, fail) =>
       said.answer.push((ok) => (ok ? done(null) : fail(new Error("no")))),
@@ -69,10 +72,10 @@ const ui = (plan: object[]) =>
     },
     ideas: { asked: true, making: false, questions: [], palettes: [] },
   }) as unknown as Ui;
-const look = (plan: object[]) =>
+const look = (plan: object[], dev = "") =>
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <Look ui={ui(plan)} />
+      <Look ui={{ ...ui(plan), settings: { ...ui(plan).settings, dev } }} />
     </QueryClientProvider>,
   );
 const make = () => screen.getByRole("button", { name: "Make the UI" });
@@ -171,4 +174,27 @@ it("makes no UI without a screen", () => {
   look([]);
   expect(make().hasAttribute("disabled")).toBe(true);
   screen.getByText(/Every screen is left out/);
+});
+
+it("says what making a UI again means, and the way to change less", async () => {
+  look([shop]);
+  expect(screen.queryByText("Remake the UI")).toBeNull();
+  cleanup();
+  look([shop], "npm run dev");
+  screen.getByRole("heading", { name: "Remake the UI" });
+  expect(
+    screen
+      .getByRole("link", { name: "Theme on the canvas" })
+      .getAttribute("href"),
+  ).toBe("/ui?view=canvas&panel=theme");
+  screen.getByRole("button", { name: "Make it again with this" });
+  // The settings do not follow a theme with names of its own.
+  await screen.findByText(/what was changed in Theme since/);
+  cleanup();
+  said.theme.variables = ["primary", "accent", "background", "text"].map(
+    (n) => ({ name: `--look-${n}`, value: "#111111", kind: "colour" }),
+  );
+  look([shop], "npm run dev");
+  await settle();
+  expect(screen.queryByText(/what was changed in Theme since/)).toBeNull();
 });

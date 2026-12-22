@@ -70,7 +70,14 @@ export function Making({ ui }: { ui: Ui }) {
             Open the canvas now
           </Button>
         ) : null}
-        <Button variant="ghost" onClick={stop}>
+        <Button
+          variant="ghost"
+          onClick={async () => {
+            await stop();
+            // With some of it there, the tab opens on the canvas.
+            navigate("/ui?view=look");
+          }}
+        >
           Back to the look
         </Button>
       </div>

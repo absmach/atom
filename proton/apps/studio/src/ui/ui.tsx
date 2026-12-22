@@ -93,23 +93,31 @@ export type Ui = {
 export const problems = (ui: Ui) =>
   ui.found.filter((f) => f.level === "problem");
 
-const VIEWS = {
-  look: { label: "Look", View: Look },
-  canvas: { label: "Canvas", View: Canvas },
-};
+/** Whether there is a UI, and no agent making it: it is changed on the canvas
+ * from then on, and Look is only for having it made anew. */
+export const built = (ui: Ui) => !!ui.settings.dev.trim() && !ui.ideas.making;
+
+const look = { label: "Look", View: Look };
+const canvas = { label: "Canvas", View: Canvas };
+/** The first is the one that the tab opens on. */
+const MAKING = { look, canvas };
+const BUILT = { canvas, look };
 
 /** The app's own UI: what it needs, how it looks, and having it built. */
 export function UiTab() {
-  const { View } = useView(VIEWS);
   const { data, error } = useQuery({
     queryKey: ["ui"],
     queryFn: ({ signal }) => ask<Ui>("/ui", { signal }),
   });
+  const done = !!data && built(data);
+  const { View } = useView(done ? BUILT : MAKING);
   return (
     <div className="flex h-full flex-col">
-      <div className="border-b bg-card px-3 py-1.5">
-        <Views label="The app's UI" path="/ui" views={VIEWS} />
-      </div>
+      {data && !done ? (
+        <div className="border-b bg-card px-3 py-1.5">
+          <Views label="The app's UI" path="/ui" views={MAKING} />
+        </div>
+      ) : null}
       <div
         className={`min-h-0 grow ${View === Canvas ? "flex flex-col" : "overflow-y-auto"}`}
       >

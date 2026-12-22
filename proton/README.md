@@ -551,7 +551,9 @@ It has five tabs, and the agent beside them:
   there, and what else a screen shows and offers is changed in that file.
   **Make the UI** hands them to the agent, says of each whether it holds and
   why not, and opens the canvas when all do. A plan that a later change of the
-  rules breaks is mended as the UI is made again. On the canvas, **Check**
+  rules breaks is mended as the UI is made again. Once there is a UI, the tab
+  opens on the canvas: **Theme** changes the colors and sizes of the whole app
+  in its stylesheet, and leads to **Remake the UI** for the rest. **Check**
   opens the same list beside the screens: it has a browser open each as every
   role, shows what is wrong and the pictures, and has the agent fix it. A rule without which no UI can be made is added with
   **Add this rule**.

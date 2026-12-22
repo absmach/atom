@@ -1,6 +1,6 @@
 import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
-import { useNavigation } from "@atom/ui/navigation";
+import { Link, useNavigation } from "@atom/ui/navigation";
 import { Textarea } from "@atom/ui/textarea";
 import { useMutation } from "@tanstack/react-query";
 import { LoaderCircle, Sparkles } from "lucide-react";
@@ -15,8 +15,9 @@ import { Making } from "./making";
 import { leftOut, planned, ScreenList } from "./screen-list";
 import { SeeTenant } from "./see-tenant";
 import { inks, sketch } from "./sketches";
+import { named, useTheme } from "./theme";
 import { turn } from "./turn";
-import { problems, type Settings, type Ui } from "./ui";
+import { built, problems, type Settings, type Ui } from "./ui";
 
 /** A few choices about how the app looks, and then an agent makes it. */
 export function Look({ ui }: { ui: Ui }) {
@@ -69,7 +70,7 @@ export function Look({ ui }: { ui: Ui }) {
   const broken = ui.settings_error ?? ui.error;
   if (broken) return <p className="p-6 text-sm text-destructive">{broken}</p>;
   if (ideas.making) return <Making ui={ui} />;
-  const built = !!ui.settings.dev.trim();
+  const again = built(ui);
   const left = leftOut(ui).length;
   const none = !planned(ui).length;
   // The rest is mended when the UI is made.
@@ -78,8 +79,9 @@ export function Look({ ui }: { ui: Ui }) {
     <div className="mx-auto grid max-w-3xl gap-8 p-6 pb-0" style={inks(s)}>
       <header className="grid gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">
-          How should it look?
+          {again ? "Remake the UI" : "How should it look?"}
         </h1>
+        {again ? <Again /> : null}
         <p className="text-sm text-muted-foreground">
           Pick what you like and skip the rest. The agent makes{" "}
           <button
@@ -217,7 +219,7 @@ export function Look({ ui }: { ui: Ui }) {
           }
           onClick={() => make.mutate()}
         >
-          <Sparkles /> {built ? "Make it again with this" : "Make the UI"}
+          <Sparkles /> {again ? "Make it again with this" : "Make the UI"}
         </Button>
         <p className="text-sm text-muted-foreground">
           {stuck.length
@@ -229,6 +231,32 @@ export function Look({ ui }: { ui: Ui }) {
                 : `${chosen?.label ?? "An agent"} writes the code in ui/.`}
         </p>
       </footer>
+    </div>
+  );
+}
+
+/** What it means to have the UI made once more, and the way to less. */
+function Again() {
+  const { data } = useTheme();
+  return (
+    <div className="mb-2 grid gap-1 text-sm">
+      <p>
+        The agent goes over every screen again. To change only colors, sizes or
+        fonts, use{" "}
+        <Link
+          href="/ui?view=canvas&panel=theme"
+          className="text-link underline underline-offset-2"
+        >
+          Theme on the canvas
+        </Link>
+        .
+      </p>
+      {data?.file && !named(data) ? (
+        <p className="text-muted-foreground">
+          The colors below are those chosen before: what was changed in Theme
+          since is not among them.
+        </p>
+      ) : null}
     </div>
   );
 }

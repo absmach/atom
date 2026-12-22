@@ -1,4 +1,5 @@
 import { Button } from "@atom/ui/button";
+import { Link } from "@atom/ui/navigation";
 import { ScanEye, X } from "lucide-react";
 import { AskAgent } from "../ask-agent";
 import { ask } from "../server";
@@ -62,11 +63,21 @@ export function Checks({
         </Button>
       </header>
       <p className="text-muted-foreground">
-        {allowed
-          ? "A browser opens each screen as a person of each role: whether it shows what the rules allow, and offers nothing they refuse."
-          : ui.blind.length
-            ? "One rule is missing before the UI can work: add it under Look."
-            : "The rules no longer allow the screens as planned. Make the UI again, under Look."}
+        {allowed ? (
+          "A browser opens each screen as a person of each role: whether it shows what the rules allow, and offers nothing they refuse."
+        ) : (
+          <>
+            {ui.blind.length
+              ? "One rule is missing before the UI can work."
+              : "The rules no longer allow the screens as planned."}{" "}
+            <Link
+              href="/ui?view=look"
+              className="text-link underline underline-offset-2"
+            >
+              {ui.blind.length ? "Add it" : "Make the UI again"}
+            </Link>
+          </>
+        )}
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Button
