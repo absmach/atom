@@ -448,9 +448,86 @@ async fn until(s: &Studio, line: &str, wanted: impl Fn(&Value) -> bool) -> Value
     panic!("{line}: {now}");
 }
 
+/// A file of an example: not one of Atom's own, or it would be run here.
+fn example(name: &str) -> String {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects-fixed");
+    std::fs::read_to_string(dir.join(name)).unwrap()
+}
+
+const WORKSPACES: &str = "[fixtures]
+Workspace = [{ id = 1, name = \"Acme\", plan = \"team\" }]
+User = [{ id = 10, email = \"ada@acme.test\" }]
+Membership = [{ id = 1, workspace = 1, principal = \"user:10\", roles = [\"admin\"] }]
+";
+
+/// Put the example's records, rules and migration in a project.
+fn workspaces(dir: &std::path::Path) {
+    use proton_core::sql::Dialect;
+    std::fs::remove_dir_all(dir.join("schema")).unwrap();
+    std::fs::create_dir(dir.join("schema")).unwrap();
+    let from = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects-fixed");
+    for file in std::fs::read_dir(from.join("schema")).unwrap() {
+        let name = format!("schema/{}", file.unwrap().file_name().to_str().unwrap());
+        std::fs::write(dir.join(&name), example(&name)).unwrap();
+    }
+    std::fs::write(
+        dir.join("access.props.cedar"),
+        example("access.props.cedar"),
+    )
+    .unwrap();
+    std::fs::write(dir.join("proton.toml"), "database = \"sqlite\"\n").unwrap();
+    let schema = proton_core::project::load(dir).unwrap().schema.unwrap();
+    let m = proton_engine::migrations::load(dir, &schema, Dialect::Sqlite).unwrap();
+    m.write(dir, &schema, "init").unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_database_with_something_else_in_it_is_the_persons_to_decide_on() {
+    let sql = |sql: &str, write: bool| json!({ "sql": sql, "write": write });
+    let stage = |v: &Value| v["wizard"]["stage"].as_str().unwrap().to_string();
+    let refused = |p: &Value| {
+        let why = p[5]["why"][0].as_str();
+        why.is_some_and(|w| w.contains("has mine, which no migration"))
+    };
+    for (decision, kept) in [("apply", true), ("reset", false)] {
+        let s = studio(&format!("theirs-{decision}")).await;
+        // Someone's own, before there was any migration.
+        let file = s.dir.join(proton_engine::reset::SQLITE);
+        let mut c = proton_engine::db::open_sqlite(&file).unwrap();
+        c.batch("CREATE TABLE mine (word TEXT); INSERT INTO mine VALUES ('kept');")
+            .unwrap();
+        drop(c);
+        workspaces(&s.dir);
+        std::fs::create_dir_all(s.dir.join("seeds")).unwrap();
+        std::fs::write(s.dir.join("seeds/0001_demo.toml"), WORKSPACES).unwrap();
+        let tests = example("access.tests.toml");
+        std::fs::write(s.dir.join("access.tests.toml"), tests).unwrap();
+        let building = json!({ "stage": "building", "about": "Tags", "questions": [] });
+        std::fs::write(s.dir.join(".proton/new-app.json"), building.to_string()).unwrap();
+
+        until(&s, "GET /api/new-app/parts", refused).await;
+        assert_eq!(s.ask("POST /api/database/open", Value::Null).await.0, 400);
+        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+        let word = sql("select word from mine", false);
+        let rows = s.good("POST /api/database/query", word.clone()).await;
+        assert!(rows.to_string().contains("kept"), "{rows}");
+        let now = s.good("GET /api/new-app", Value::Null).await;
+        assert_eq!(stage(&now), "building");
+
+        // Decided, Studio goes on by itself.
+        s.good(&format!("POST /api/database/{decision}"), Value::Null)
+            .await;
+        until(&s, "GET /api/new-app", |a| stage(a) == "done").await;
+        let (_, rows) = s.ask("POST /api/database/query", word).await;
+        assert_eq!(rows.to_string().contains("kept"), kept, "{rows}");
+        let mut c = proton_engine::db::open_sqlite(&file).unwrap();
+        assert_eq!(c.seeded().unwrap().len(), 1);
+        std::fs::remove_dir_all(&s.dir).unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_so() {
-    use proton_core::sql::Dialect;
     use proton_engine::ui::test::{source, Report, Visit, REPORT};
     let s = studio("made").await;
     let write = |name: &str, text: &str| {
@@ -473,19 +550,8 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
         "plan"
     );
 
-    // Not one of Atom's own, or it would be run here.
-    let example = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects-fixed");
-    let of = |name: &str| std::fs::read_to_string(example.join(name)).unwrap();
-    std::fs::remove_dir_all(s.dir.join("schema")).unwrap();
-    for file in std::fs::read_dir(example.join("schema")).unwrap() {
-        let name = file.unwrap().file_name().into_string().unwrap();
-        write(&format!("schema/{name}"), &of(&format!("schema/{name}")));
-    }
-    write("access.props.cedar", &of("access.props.cedar"));
-    write("proton.toml", "database = \"sqlite\"\n");
-    let schema = proton_core::project::load(&s.dir).unwrap().schema.unwrap();
-    let m = proton_engine::migrations::load(&s.dir, &schema, Dialect::Sqlite).unwrap();
-    m.write(&s.dir, &schema, "init").unwrap();
+    workspaces(&s.dir);
+    let of = example;
     // The files are there, and neither holds.
     write("access.tests.toml", "");
     write(
@@ -509,9 +575,7 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
     assert!(!s.dir.join(".proton/atom.sqlite").exists());
 
     // Mended, the database is made of them, and Studio goes on by itself.
-    let seed = "[fixtures]\nWorkspace = [{ id = 1, name = \"Acme\", plan = \"team\" }]\n\
-        User = [{ id = 10, email = \"ada@acme.test\" }]\n\
-        Membership = [{ id = 1, workspace = 1, principal = \"user:10\", roles = [\"admin\"] }]\n";
+    let seed = WORKSPACES;
     write("access.tests.toml", &of("access.tests.toml"));
     write("seeds/0001_demo.toml", seed);
     until(&s, "GET /api/new-app", |a| stage(a) == "done").await;

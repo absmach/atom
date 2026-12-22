@@ -78,6 +78,13 @@ impl App {
             .map(|(_, why)| why.clone())
     }
 
+    /// Someone did something to the database: say so. What kept it from being
+    /// made may be gone.
+    pub fn touched(&self) {
+        *self.unmade.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.tell("database", Value::Null);
+    }
+
     /// Whether the database was filled with other seeds than there are now.
     fn old_seeds(&self, open: &Open) -> bool {
         matches!(self.database(open), Ok(Some(s)) if s.old_seeds)

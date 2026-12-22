@@ -453,7 +453,7 @@ async fn set_kind(State(app): Shared, Json(k): Json<Kind>) -> Answer {
         app.open().set_database(k.database)?;
         app.reload();
         *app.conn() = None;
-        app.tell("database", Value::Null);
+        app.touched();
         Ok(Value::Null)
     })
     .await
@@ -472,7 +472,7 @@ pub fn on<T>(app: &App, work: impl FnOnce(&mut Conn) -> T) -> Result<T> {
 /// As [`on`], then say that the database is another.
 fn change<T>(app: &App, work: impl FnOnce(&mut Conn) -> Result<T>) -> Result<T> {
     let done = on(app, work)?;
-    app.tell("database", Value::Null);
+    app.touched();
     done
 }
 
@@ -494,7 +494,7 @@ async fn query(State(app): Shared, Json(q): Json<explore::Query>) -> Answer {
         match asked {
             Ok(page) => {
                 if write {
-                    app.tell("database", Value::Null);
+                    app.touched();
                 }
                 Ok(json!(page))
             }
@@ -552,7 +552,7 @@ async fn open(State(app): Shared) -> Answer {
         let (c, filled) = reset::open(&app.dir, d)?;
         *held = Some(c);
         drop(held);
-        app.tell("database", Value::Null);
+        app.touched();
         Ok(json!({ "filled": filled.map(|f| f.summary()) }))
     })
     .await
@@ -592,6 +592,7 @@ async fn start_over(State(app): Shared) -> Answer {
         if let Some(runner) = &*app.runner() {
             *app.conn() = None;
             runner.reset();
+            app.touched();
             return Ok(json!({ "said": "The app starts over with its database." }));
         }
         let d = app.open().database();
@@ -600,7 +601,7 @@ async fn start_over(State(app): Shared) -> Answer {
         let (conn, said) = database::reset(&app.dir, d);
         *held = conn?;
         drop(held);
-        app.tell("database", Value::Null);
+        app.touched();
         Ok(json!({ "said": said }))
     })
     .await

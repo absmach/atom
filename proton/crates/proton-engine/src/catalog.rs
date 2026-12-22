@@ -114,6 +114,30 @@ pub fn indexes(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Resul
         .collect())
 }
 
+/// The names of what a database holds, but Proton's own records: tables and
+/// views, and in Postgres sequences, in any schema. What an extension brings
+/// is nobody's.
+pub fn anything(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<Vec<String>> {
+    Ok(first(query(match d {
+        Dialect::Sqlite => {
+            "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')
+               AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\'
+               AND name NOT IN ('app_migrations', 'proton_seeds') ORDER BY name"
+        }
+        Dialect::Postgres => {
+            "SELECT CASE WHEN n.nspname = current_schema() THEN '' ELSE n.nspname || '.' END || c.relname
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+             WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+               AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_'
+               AND NOT (n.nspname = current_schema() AND c.relname IN ('app_migrations', 'proton_seeds'))
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                               WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                                 AND (d.deptype = 'e' OR c.relkind = 'S' AND d.deptype IN ('a', 'i')))
+             ORDER BY 1"
+        }
+    })?))
+}
+
 /// The tables as they stand, through `query`, which runs one statement.
 pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<Shape> {
     let mut out = Vec::new();

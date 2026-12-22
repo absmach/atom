@@ -284,6 +284,12 @@ impl Conn {
         crate::catalog::shape(d, &mut |q| self.query(q))
     }
 
+    /// The names of all there is, but Proton's own records.
+    pub fn anything(&mut self) -> Result<Vec<String>> {
+        let d = self.dialect();
+        crate::catalog::anything(d, &mut |q| self.query(q))
+    }
+
     pub fn indexes(&mut self) -> Result<Vec<crate::indexes::Found>> {
         let d = self.dialect();
         crate::catalog::indexes(d, &mut |q| self.query(q))

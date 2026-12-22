@@ -151,8 +151,13 @@ fn exists(c: &mut postgres::Client, db: &str) -> Result<bool> {
 }
 
 /// Put a new database in the place of the project's. `fill` gets the new
-/// one's URL; when it fails, the new one goes and the old one stays.
-pub fn replace<T>(dir: &Path, fill: impl FnOnce(&str) -> Result<T>) -> Result<(String, T)> {
+/// one's URL, and then `may` the old one's; when either fails, the new one
+/// goes and the old one stays.
+pub fn replace<T>(
+    dir: &Path,
+    fill: impl FnOnce(&str) -> Result<T>,
+    may: impl FnOnce(&str) -> Result<()>,
+) -> Result<(String, T)> {
     let (port, db) = (serve(dir)?, DATABASE);
     let mut c = admin(port)?;
     not_in_use(&mut c, db)?;
@@ -160,7 +165,11 @@ pub fn replace<T>(dir: &Path, fill: impl FnOnce(&str) -> Result<T>) -> Result<(S
     // Each on its own: these cannot run inside a transaction.
     c.batch_execute(&drop_sql(&new))?;
     c.batch_execute(&format!("CREATE DATABASE \"{new}\""))?;
-    let filled = fill(&url(port, &new)).inspect_err(|_| {
+    let filled = fill(&url(port, &new)).and_then(|filled| {
+        may(&url(port, db))?;
+        Ok(filled)
+    });
+    let filled = filled.inspect_err(|_| {
         let _ = c.batch_execute(&drop_sql(&new));
     })?;
     c.batch_execute(&drop_sql(db))?;

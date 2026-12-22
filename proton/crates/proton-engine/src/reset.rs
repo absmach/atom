@@ -58,14 +58,41 @@ pub fn find(dir: &Path, d: Dialect) -> Result<Option<Conn>> {
 }
 
 /// Open the project's database, first filling one that is empty with the
-/// migrations and seeds. One that has rows stays as it is.
+/// migrations and seeds. One that they made stays as it is. One that holds
+/// something else is refused: only [`reset`] takes that away.
 pub fn open(dir: &Path, d: Dialect) -> Result<(Conn, Option<Filled>)> {
     let mut c = connect(dir, d)?;
     if !c.applied()?.is_empty() {
         return Ok((c, None));
     }
+    empty(&mut c)?;
     drop(c);
-    reset(dir, d).map(|(c, filled)| (c, Some(filled)))
+    replace(dir, d, Old::Empty).map(|(c, filled)| (c, Some(filled)))
+}
+
+/// What a new database may take the place of.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Old {
+    Any,
+    /// One with nothing in it, also once the new one is filled: that takes a
+    /// while, in which someone may have begun to use the old one.
+    Empty,
+}
+
+/// Refuse a database that has anything in it but Proton's own records.
+fn empty(c: &mut Conn) -> Result<()> {
+    let found = c.anything()?;
+    let more = found.len().saturating_sub(3);
+    let mut names = found[..found.len() - more].join(", ");
+    if more > 0 {
+        names += &format!(" and {more} more");
+    }
+    ensure!(
+        found.is_empty(),
+        "the database has {names}, which no migration here made, so it is left as it is. In \
+         Studio's Data tab, apply the migrations beside what is there, or reset it to start over"
+    );
+    Ok(())
 }
 
 /// What the new database was given.
@@ -147,12 +174,20 @@ impl Scripts {
 /// Reset the project's database and connect to the new one. Close your own
 /// connection to a SQLite file first; Postgres closes the others itself.
 pub fn reset(dir: &Path, d: Dialect) -> Result<(Conn, Filled)> {
+    replace(dir, d, Old::Any)
+}
+
+fn replace(dir: &Path, d: Dialect, old: Old) -> Result<(Conn, Filled)> {
     let scripts = Scripts::read(dir, d)?;
     let mut filled = match d {
-        Dialect::Sqlite => replace_sqlite(&project_file(dir, Path::new(SQLITE))?, &scripts)?,
+        Dialect::Sqlite => replace_sqlite(&project_file(dir, Path::new(SQLITE))?, &scripts, old)?,
         Dialect::Postgres => {
             let fill = |url: &str| scripts.fill(&mut db::connect_pg(url)?);
-            docker_pg::replace(dir, fill)?.1
+            let may = |url: &str| match old {
+                Old::Any => Ok(()),
+                Old::Empty => empty(&mut db::connect_pg(url)?),
+            };
+            docker_pg::replace(dir, fill, may)?.1
         }
     };
     drop(scripts);
@@ -243,7 +278,7 @@ fn own(path: &Path) -> Result<std::fs::File> {
 
 /// Fill a new file and put it in the place of `path`. Holds Atom's lock on
 /// `path` throughout.
-fn replace_sqlite(path: &Path, scripts: &Scripts) -> Result<Filled> {
+fn replace_sqlite(path: &Path, scripts: &Scripts, old: Old) -> Result<Filled> {
     let _owned = own(path)?;
     let new = beside(path, ".new");
     let clean = || {
@@ -255,6 +290,9 @@ fn replace_sqlite(path: &Path, scripts: &Scripts) -> Result<Filled> {
         let filled = scripts.fill(&mut c)?;
         // One file to move: a migration may have turned the WAL on.
         c.query("PRAGMA journal_mode = DELETE")?;
+        if old == Old::Empty {
+            empty(&mut db::open_sqlite(path)?)?;
+        }
         Ok(filled)
     });
     let filled = filled.inspect_err(|_| clean())?;
@@ -375,6 +413,49 @@ mod tests {
     }
 
     #[test]
+    fn what_no_migration_made_is_not_replaced() {
+        for made in ["CREATE TABLE mine (word)", "CREATE VIEW mine AS SELECT 1"] {
+            let p = Project::new("theirs", "sqlite");
+            let mut c = connect(&p.0, Dialect::Sqlite).unwrap();
+            // Looked at by Studio before: its records are there, and empty.
+            c.applied().unwrap();
+            c.seeded().unwrap();
+            c.batch(made).unwrap();
+            drop(c);
+            let before = std::fs::read(p.0.join(SQLITE)).unwrap();
+            let e = open(&p.0, Dialect::Sqlite).err().expect("it is refused");
+            assert!(
+                e.to_string().contains("has mine, which no migration"),
+                "{e}"
+            );
+            assert!(std::fs::read(p.0.join(SQLITE)).unwrap() == before);
+            // Whoever asks for it has it replaced all the same.
+            let (mut c, _) = reset(&p.0, Dialect::Sqlite).unwrap();
+            assert_eq!(c.anything().unwrap(), ["note", "org"]);
+        }
+        // Those records alone are nobody's.
+        let p = Project::new("nobodys", "sqlite");
+        let mut c = connect(&p.0, Dialect::Sqlite).unwrap();
+        c.applied().unwrap();
+        c.seeded().unwrap();
+        drop(c);
+        assert!(open(&p.0, Dialect::Sqlite).unwrap().1.is_some());
+    }
+
+    #[test]
+    fn what_was_made_while_it_was_filled_is_kept() {
+        let p = Project::new("meanwhile", "sqlite");
+        let mut c = connect(&p.0, Dialect::Sqlite).unwrap();
+        empty(&mut c).unwrap();
+        c.batch("CREATE TABLE mine (word)").unwrap();
+        drop(c);
+        assert!(replace(&p.0, Dialect::Sqlite, Old::Empty).is_err());
+        let mut c = connect(&p.0, Dialect::Sqlite).unwrap();
+        assert_eq!(c.anything().unwrap(), ["mine"]);
+        assert!(!p.0.join(".proton/atom.sqlite.new").exists());
+    }
+
+    #[test]
     fn a_failure_keeps_the_old_database() {
         let p = Project::new("kept", "sqlite");
         reset(&p.0, Dialect::Sqlite).unwrap();
@@ -479,6 +560,22 @@ mod tests {
         let (mut new, _) = reset(&p.0, Dialect::Postgres).unwrap();
         assert_eq!(notes(&mut new), "2");
         assert!(c.query("SELECT 1").is_err(), "the old one is gone");
+
+        // What no migration made is refused, wherever it is; and what is made
+        // while the new one is filled stays.
+        let wipe = "DROP SCHEMA public CASCADE; CREATE SCHEMA public;";
+        new.batch(&format!(
+            "{wipe} CREATE SCHEMA own; CREATE TABLE own.mine (id SERIAL);"
+        ))
+        .unwrap();
+        let e = open(&p.0, Dialect::Postgres).err().unwrap();
+        assert!(e.to_string().contains("has own.mine, which"), "{e}");
+        assert!(replace(&p.0, Dialect::Postgres, Old::Empty).is_err());
+        assert_eq!(new.anything().unwrap(), ["own.mine"]);
+        new.batch("DROP SCHEMA own CASCADE; CREATE EXTENSION pg_stat_statements;")
+            .unwrap();
+        assert!(new.anything().unwrap().is_empty());
+        assert!(open(&p.0, Dialect::Postgres).unwrap().1.is_some());
         drop(new);
         crate::stack::remove(&p.0).unwrap();
     }
