@@ -6,6 +6,8 @@ import { ask } from "./server";
 export type View = {
   /** The page: its path and query. */
   path?: string;
+  /** The agent chosen for the project. */
+  agent?: string;
   /** The role the canvas shows. */
   role?: string;
   /** Where the canvas's board was, by role. */

@@ -293,9 +293,20 @@ try {
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(server.url);
+  await page.getByRole("heading", { name: "Which agent" }).waitFor();
+  await page.getByRole("button", { name: /^Codex/ }).click();
   await page
     .getByRole("heading", { name: "What do you want to build?" })
     .waitFor();
+  check(
+    "the agent is chosen first, and kept",
+    /Codex/.test(
+      await page.getByRole("combobox", { name: "Agent" }).innerText(),
+    ),
+  );
+  // The rest is asked of the stand-in that speaks Claude Code's way.
+  await page.getByRole("combobox", { name: "Agent" }).click();
+  await page.getByRole("option", { name: "Claude Code" }).click();
   await page.locator("input[type=file]").setInputFiles(spec);
   await page.getByText("spec.md").waitFor();
   await page.getByRole("button", { name: "Continue" }).click();

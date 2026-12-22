@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import { toast } from "sonner";
 import { ask } from "./server";
+import { keepView, loadView } from "./view";
 
 export type Terminals = {
   agents: { kind: string; label: string; installed: boolean }[];
@@ -26,18 +27,22 @@ export function useTerminals() {
   });
 }
 
-const KIND = "proton-agent";
-
 function useAgentsState() {
   const client = useQueryClient();
   const { data } = useTerminals();
   /** Whether their pane is shown. */
   const [pane, setPane] = React.useState(false);
   const [shown, setShown] = React.useState<number | null>(null);
-  const [kind, setKind] = React.useState(() => localStorage.getItem(KIND));
+  const { data: left } = useQuery({
+    queryKey: ["view"],
+    queryFn: loadView,
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+  const [kind, setKind] = React.useState<string | null>(null);
 
   const installed = data?.agents.filter((a) => a.installed) ?? [];
-  const chosen = installed.find((a) => a.kind === kind) ?? installed[0];
+  const picked = installed.find((a) => a.kind === (kind ?? left?.agent));
+  const chosen = picked ?? installed[0];
   const current = data?.open.find((t) => t.id === shown) ?? data?.open.at(-1);
 
   return {
@@ -46,8 +51,10 @@ function useAgentsState() {
     terminals: data,
     installed,
     chosen,
+    /** Whether someone chose it, for this project; nothing until known. */
+    picked: data && left ? !!picked : undefined,
     choose(kind: string) {
-      localStorage.setItem(KIND, kind);
+      keepView({ agent: kind });
       setKind(kind);
     },
     current,

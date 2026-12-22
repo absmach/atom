@@ -15,26 +15,42 @@ import { useAgents } from "./agent-context";
 import { AppPlan } from "./app-plan";
 import { Building } from "./building";
 import { Choice, Steps, Waiting } from "./choices";
+import { ChooseAgent } from "./choose-agent";
 import { send } from "./server";
 import { type NewAppState, type Stage, useKeep, useNewApp } from "./wizard";
+
+/** The stages that ask something, each with its page. */
+const PAGES: [Stage, React.ComponentType<{ state: NewAppState }>][] = [
+  ["about", About],
+  ["questions", Questions],
+  ["plan", AppPlan],
+];
 
 /** From a sentence or a document to a plan that an agent builds. */
 export function NewApp() {
   const { data, error } = useNewApp();
+  const { picked } = useAgents();
   if (error)
     return <p className="p-6 text-sm text-destructive">{error.message}</p>;
-  if (!data) return null;
+  if (!data || picked === undefined) return null;
   const { stage } = data.wizard;
-  const Page = { about: About, questions: Questions, plan: AppPlan }[
-    stage as "about"
-  ];
+  const at = PAGES.findIndex(([s]) => s === stage);
+  const Page = PAGES[at]?.[1];
+  // Who does the work comes first; a build is with one already.
+  const first = !!Page && !picked;
   return (
     <div className="mx-auto grid max-w-2xl gap-6 p-6 pb-16">
       <Steps
-        steps={["Describe", "Decide", "Agree", "Build"]}
-        at={["about", "questions", "plan"].indexOf(stage) + 1 || 4}
+        steps={["Agent", "Describe", "Decide", "Agree", "Build"]}
+        at={first ? 1 : Page ? at + 2 : 5}
       />
-      {Page ? <Page key={stage} state={data} /> : <Building state={data} />}
+      {first ? (
+        <ChooseAgent />
+      ) : Page ? (
+        <Page key={stage} state={data} />
+      ) : (
+        <Building state={data} />
+      )}
     </div>
   );
 }
@@ -199,17 +215,10 @@ function About({ state }: { state: NewAppState }) {
   );
 }
 
-/** Which agent drafts and builds. */
+/** Which agent drafts and builds: chosen already, and to change here. */
 function AgentChoice() {
-  const { terminals, installed, chosen, choose } = useAgents();
-  if (!terminals) return null;
-  if (!chosen)
-    return (
-      <span className="text-sm text-destructive">
-        Install an agent first:{" "}
-        {terminals.agents.map((a) => a.label).join(", ")}
-      </span>
-    );
+  const { installed, chosen, choose } = useAgents();
+  if (!chosen) return null;
   return (
     <Select value={chosen.kind} onValueChange={choose}>
       <SelectTrigger size="sm" aria-label="Agent">
