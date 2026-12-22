@@ -511,7 +511,8 @@ async fn access(State(app): Shared, Json(ask): Json<Ask>) -> Answer {
 async fn state(State(app): Shared) -> Answer {
     work(app, |app| {
         let mut held = app.conn();
-        let d = app.open().database();
+        let open = app.open();
+        let d = open.database();
         if held.is_none() {
             *held = reset::find(&app.dir, d)?;
         }
@@ -520,7 +521,10 @@ async fn state(State(app): Shared) -> Answer {
             "dialect": d,
             "about": reset::describe(&app.dir, d),
             "address": reset::address(&app.dir, d).ok().flatten(),
-            "state": of.map(|c| database::state(c, &app.dir)),
+            "state": of.map(|c| {
+                let seeds = app.seed_sums(&open, c.dialect());
+                database::state(c, &app.dir, &seeds)
+            }),
         }))
     })
     .await

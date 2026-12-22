@@ -221,9 +221,16 @@ async fn a_project_goes_from_its_model_to_rows_as_someone_sees_them() {
     let wrote = s.good("POST /api/migrations", Value::Null).await;
     assert_eq!(wrote["wrote"], "migrations/sqlite/0001_init.sql");
     s.good("POST /api/database/open", Value::Null).await;
+    // Asked once before, so that what the seeds were is kept.
+    s.good("GET /api/database/state", Value::Null).await;
     for (table, count) in [("tenants", 1), ("human", 2), ("tag", 6)] {
         let more = json!({ "table": table, "count": count });
         s.good("POST /api/database/rows", more).await;
+        // The seed just written and loaded is told as such at once, before
+        // the project is read again.
+        let state = s.good("GET /api/database/state", Value::Null).await;
+        assert_eq!(state["state"]["old_seeds"], false, "{state}");
+        assert_eq!(state["state"]["seeds"], json!([]), "{state}");
     }
     let state = s.good("GET /api/database/state", Value::Null).await;
     assert_eq!(state["state"]["pending"], json!([]));

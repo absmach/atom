@@ -30,6 +30,24 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// What the seed files of the project in `dir` are for dialect `d`, by
+/// name, size and time: what [`sql`] reads, to tell when it would read
+/// something else.
+pub fn stamp(dir: &Path, d: Dialect) -> Vec<(PathBuf, u64, Option<std::time::SystemTime>)> {
+    let seeds = dir.join("seeds");
+    let mut out: Vec<_> = [seeds.clone(), seeds.join(db::dialect_dir(d))]
+        .iter()
+        .flat_map(|f| std::fs::read_dir(f).into_iter().flatten())
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let m = e.metadata().ok()?;
+            m.is_file().then(|| (e.path(), m.len(), m.modified().ok()))
+        })
+        .collect();
+    out.sort();
+    out
+}
+
 /// A seed file as the person keeps it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Seed {
