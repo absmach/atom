@@ -507,6 +507,41 @@ mod tests {
         assert_eq!((page.rows.len(), page.columns.len()), (0, 4));
     }
 
+    /// 100 rows of 100,000 the caller may see, through what it may see.
+    #[tokio::test]
+    #[ignore = "a measure, not a check"]
+    async fn bench_a_page_of_many_visible_rows() {
+        let db = shop().await;
+        let fill =
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 100000)
+            INSERT INTO item (shop_id, price) SELECT x'00000000000040008000000000000001', i FROM n";
+        run(&db, fill, true, (0, 10), &[], None).await.unwrap();
+        let sights = [Sight {
+            table: "item".into(),
+            columns: vec!["id".into(), "shop_id".into(), "price".into()],
+            sql: "SELECT id, shop_id, price FROM \"item\" WHERE price > 0".into(),
+        }];
+        let mut took = Vec::new();
+        for _ in 0..9 {
+            let t = std::time::Instant::now();
+            let page = run(
+                &db,
+                "SELECT * FROM item",
+                false,
+                (0, 100),
+                &[],
+                Some(&sights),
+            );
+            assert_eq!(page.await.unwrap().rows.len(), 100);
+            took.push(t.elapsed());
+        }
+        took.sort();
+        eprintln!(
+            "BENCH a page through the caller's view: median {:?}",
+            took[4]
+        );
+    }
+
     #[tokio::test]
     async fn with_sights_it_sees_what_they_say_and_only_reads() {
         let db = shop().await;

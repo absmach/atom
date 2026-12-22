@@ -518,12 +518,6 @@ pub fn veil(
     if write || ["insert", "update", "delete", "merge"].contains(&verb(sql).as_str()) {
         return Err(only_reads());
     }
-    // What a table gives is worked out as it is read, or, on SQLite, once: a
-    // view there would read the views and not the tables.
-    let temp = match d {
-        Dialect::Postgres => "VIEW",
-        Dialect::Sqlite => "TABLE",
-    };
     let mut there: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
     let mut home = String::new();
     for r in relations {
@@ -557,21 +551,30 @@ pub fn veil(
             })
             .collect();
         let select = select.join(", ");
-        let rows = match sight {
-            Some(s) => format!("SELECT {select} FROM ({}) r", s.sql),
-            None => format!("SELECT {select} WHERE 1 = 0"),
+        // What a table gives is worked out as it is read. PostgreSQL binds a
+        // view's tables as it is made; SQLite looks names up as it reads, so
+        // there they say whose they are, or the views would read themselves.
+        let rows = match (sight, d) {
+            (Some(s), Dialect::Postgres) => format!("SELECT {select} FROM ({}) r", s.sql),
+            (Some(s), Dialect::Sqlite) => {
+                // SQLite's names are the same in any case.
+                let known = |t: &str| there.keys().any(|k| k.eq_ignore_ascii_case(t));
+                let own = qualified(&s.sql, &home, known);
+                format!("SELECT {select} FROM ({own}) r")
+            }
+            (None, _) => format!("SELECT {select} WHERE 1 = 0"),
         };
         if sight.is_none() && stated(table) {
             unruled.push(table.clone());
         }
         // All of them read the tables before any takes a table's name.
-        first.push(format!("CREATE TEMP {temp} veil_{i} AS {rows}"));
+        first.push(format!("CREATE TEMP VIEW veil_{i} AS {rows}"));
         let table = ident(table);
         then.push(format!(
             "CREATE TEMP VIEW {table} AS SELECT * FROM veil_{i}"
         ));
         lift.push(format!(
-            "DROP VIEW IF EXISTS temp.{table}; DROP TABLE IF EXISTS temp.veil_{i}"
+            "DROP VIEW IF EXISTS temp.{table}; DROP VIEW IF EXISTS temp.veil_{i}"
         ));
     }
     first.append(&mut then);
@@ -583,6 +586,68 @@ pub fn veil(
         lift: lift.join("; "),
         unruled,
     })
+}
+
+/// `sql` with each table it reads by name, a name right after `FROM` or
+/// `JOIN` that `table` knows, quoted or not, said to be `schema`'s.
+/// Nothing in a string or a quoted name is taken for a word.
+fn qualified(sql: &str, schema: &str, table: impl Fn(&str) -> bool) -> String {
+    let mut out = String::with_capacity(sql.len() + 64);
+    let mut rest = sql;
+    // Whether the last word was FROM or JOIN, with only space after it.
+    let mut after = false;
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '\'' | '"' => {
+                // To the closing quote; a doubled one stays inside.
+                let mut end = 1;
+                let bytes = rest.as_bytes();
+                while end < bytes.len() {
+                    if bytes[end] == c as u8 {
+                        if bytes.get(end + 1) == Some(&(c as u8)) {
+                            end += 2;
+                            continue;
+                        }
+                        end += 1;
+                        break;
+                    }
+                    end += 1;
+                }
+                let quoted = &rest[..end];
+                if c == '"' && after {
+                    let name = quoted[1..quoted.len().saturating_sub(1)].replace("\"\"", "\"");
+                    if table(&name) {
+                        out.push_str(&ident(schema));
+                        out.push('.');
+                    }
+                }
+                out.push_str(quoted);
+                rest = &rest[end..];
+                after = false;
+            }
+            c if c.is_alphanumeric() || c == '_' => {
+                let end = rest
+                    .find(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .unwrap_or(rest.len());
+                let word = &rest[..end];
+                if after && table(word) {
+                    out.push_str(&ident(schema));
+                    out.push('.');
+                }
+                after = word.eq_ignore_ascii_case("from") || word.eq_ignore_ascii_case("join");
+                out.push_str(word);
+                rest = &rest[end..];
+            }
+            c => {
+                if !c.is_whitespace() {
+                    after = false;
+                }
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    out
 }
 
 /// The app's tables as the caller in `ctx` reads them: the records and fields
@@ -940,6 +1005,38 @@ SELECT name, sql FROM sqlite_master
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tables_read_by_name_say_whose_they_are() {
+        let known = |t: &str| ["order", "a\"b", "tenant_memberships"].contains(&t);
+        let q = |sql| qualified(sql, "main", known);
+        assert_eq!(
+            q("SELECT t.\"order\" FROM \"order\" t JOIN\n  \"tenant_memberships\" m ON 1"),
+            "SELECT t.\"order\" FROM \"main\".\"order\" t JOIN\n  \"main\".\"tenant_memberships\" m ON 1"
+        );
+        // Not in a string, not another table, not a column, a doubled quote kept.
+        assert_eq!(
+            q("SELECT 'FROM \"order\"' FROM \"other\" WHERE x IN (select 1 from \"a\"\"b\")"),
+            "SELECT 'FROM \"order\"' FROM \"other\" WHERE x IN (select 1 from \"main\".\"a\"\"b\")"
+        );
+        assert_eq!(
+            q("SELECT 1 FROM (SELECT 2) \"order\""),
+            "SELECT 1 FROM (SELECT 2) \"order\""
+        );
+        assert_eq!(
+            q("SELECT 'it''s' FROM \"order\""),
+            "SELECT 'it''s' FROM \"main\".\"order\""
+        );
+        assert_eq!(
+            q("SELECT 'open"),
+            "SELECT 'open",
+            "an open string is left as it is"
+        );
+        assert_eq!(
+            q("SELECT * FROM order, other JOIN tenant_memberships ON from_x = order"),
+            "SELECT * FROM \"main\".order, other JOIN \"main\".tenant_memberships ON from_x = order"
+        );
+    }
 
     #[test]
     fn words_are_what_is_not_text() {
