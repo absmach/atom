@@ -119,8 +119,9 @@ pub fn give_passwords(c: &mut Conn) -> Result<bool> {
 /// The most people to offer to sign in as.
 pub const PEOPLE: usize = 30;
 
-/// The people who can sign in, up to [`PEOPLE`]: the administrator first and
-/// those a seed generates last.
+/// The people who can sign in, up to [`PEOPLE`]: the administrator, then one
+/// for each set of roles in each tenant, then the others. Those a seed names
+/// come before those it generates.
 pub fn people(c: &mut Conn) -> Result<Vec<Person>> {
     let (id, tenant, roles) = match c.dialect() {
         Dialect::Postgres => ("e.id::text", "t.id::text", "array_to_string(m.roles, ', ')"),
@@ -140,15 +141,21 @@ pub fn people(c: &mut Conn) -> Result<Vec<Person>> {
         "SELECT {id}, e.name, coalesce(t.name, ''), coalesce({roles}, ''),
                 (SELECT count(*) FROM entities o WHERE o.name = e.name AND o.deleted_at IS NULL),
                 coalesce({tenant}, '')
-         FROM (SELECT e.id, e.name,
-                      CASE WHEN {hex} = '00000000000000000000000000000001' THEN 0
-                           WHEN {hex} BETWEEN {generated} THEN 2 ELSE 1 END AS place
-               FROM entities e
-               WHERE e.kind = 'human' AND e.status = 'active' AND e.deleted_at IS NULL
-               ORDER BY place, e.name, e.id LIMIT {PEOPLE}) e
+         FROM (SELECT id, name, min(CASE WHEN place = 0 THEN 0 WHEN nth = 1 THEN 1 ELSE 2 END) AS turn, place
+               FROM (SELECT p.id, p.name, p.place,
+                            row_number() OVER (PARTITION BY m.tenant_id, m.roles
+                                               ORDER BY p.place, p.name, p.id) AS nth
+                     FROM (SELECT e.id, e.name,
+                                  CASE WHEN {hex} = '00000000000000000000000000000001' THEN 0
+                                       WHEN {hex} BETWEEN {generated} THEN 2 ELSE 1 END AS place
+                           FROM entities e
+                           WHERE e.kind = 'human' AND e.status = 'active' AND e.deleted_at IS NULL) p
+                     LEFT JOIN tenant_memberships m ON m.principal_id = p.id AND m.status = 'active') r
+               GROUP BY id, name, place
+               ORDER BY turn, place, name, id LIMIT {PEOPLE}) e
          LEFT JOIN tenant_memberships m ON m.principal_id = e.id AND m.status = 'active'
          LEFT JOIN tenants t ON t.id = m.tenant_id
-         ORDER BY e.place, e.name, e.id, t.name"
+         ORDER BY e.turn, e.place, e.name, e.id, t.name"
     ))?;
     let mut people: Vec<(String, Person)> = Vec::new();
     for row in rows.1 {
@@ -274,5 +281,42 @@ mod tests {
         );
         assert_eq!(people[1].summary("; "), "Acme: admin, support; Bolt");
         assert!(people[2].tenants.is_empty());
+    }
+
+    #[test]
+    fn someone_with_each_set_of_roles_is_offered_before_the_others() {
+        let mut c = db::memory().unwrap();
+        c.batch(
+            "CREATE TABLE entities (id BLOB, kind TEXT, name TEXT, status TEXT, deleted_at TEXT);
+             CREATE TABLE tenants (id BLOB, name TEXT);
+             CREATE TABLE tenant_memberships (tenant_id BLOB, principal_id BLOB, roles TEXT, status TEXT);
+             INSERT INTO tenants VALUES (x'01', 'Acme');",
+        )
+        .unwrap();
+        // More named clerks than fit, and the one admin is generated.
+        let mut add = |id: String, name: &str, role: &str| {
+            c.batch(&format!(
+                "INSERT INTO entities VALUES (x'{id}', 'human', '{name}', 'active', NULL);
+                 INSERT INTO tenant_memberships VALUES (x'01', x'{id}', '[\"{role}\"]', 'active');"
+            ))
+            .unwrap();
+        };
+        for n in 0..PEOPLE + 5 {
+            add(
+                format!("{:032x}", n + 16),
+                &format!("clerk {n:02}"),
+                "clerk",
+            );
+        }
+        add("00000000000040008000000000100000".into(), "zoe", "admin");
+        add(
+            format!("00000000000040008000{:012x}", crate::generate::IDS + 9),
+            "yan",
+            "owner",
+        );
+        let people = people(&mut c).unwrap();
+        assert_eq!(people.len(), PEOPLE);
+        let first: Vec<&str> = people[..4].iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(first, ["clerk 00", "yan", "zoe", "clerk 01"]);
     }
 }
