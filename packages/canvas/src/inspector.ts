@@ -6,7 +6,7 @@
  * written as text, never as markup.
  */
 
-import type { AtomCanvas, Rect } from "./board";
+import type { AtomCanvas, Element as Picked, Rect } from "./board";
 import type { Editor, State } from "./editor";
 import { type Choice, GROUPS, type Group } from "./looks";
 
@@ -288,6 +288,11 @@ const QUICK = [
 export class AtomCanvasToolbar extends Drawn {
   #board: AtomCanvas | null = null;
   #rect: Rect | null = null;
+  /** Where it was put by the element, and how far from there, in the page's
+   * pixels, to be in view. None until it is put. */
+  #spot: { above: boolean; dx: number; dy: number } | null = null;
+  /** What it was put for. */
+  #placed: { element: Picked | null; open: string | null } | null = null;
   #open: string | null = null;
   #for = -1;
   /** What was written for the agent and not sent, by the element: a click
@@ -330,19 +335,42 @@ export class AtomCanvasToolbar extends Drawn {
     return signal;
   }
 
-  /** Over the element where there is room, else under it. */
+  /** Over the element where there is room, else under it, in view as it is
+   * picked. From then on it stays there on the board, and leaves the view
+   * with it. */
   #place() {
+    const board = this.#board;
     const { tile, element, typing } = this.editor?.state ?? {};
-    const at =
-      tile && element && this.#rect && this.#board?.place(tile, this.#rect);
-    this.body.toggleAttribute("data-on", !!at && !typing);
+    const rect = this.#rect;
+    const at = board && tile && element && rect && board.place(tile, rect);
+    // Scrolled out of its screen, the element is not seen.
+    const seen =
+      at &&
+      rect.x < board.size[0] &&
+      rect.y < board.size[1] &&
+      rect.x + rect.width > 0 &&
+      rect.y + rect.height > 0;
+    this.body.toggleAttribute("data-on", !!seen && !typing);
     if (!at) return;
     const { clientWidth: w, clientHeight: hh } = this;
     const { offsetWidth: mine, offsetHeight: tall } = this.body;
-    const above = at.y - tall - 10;
-    const y = above >= 8 ? above : at.y + at.height + 10;
-    const x = Math.max(8, Math.min(w - mine - 8, at.x));
-    this.body.style.transform = `translate(${Math.round(x)}px, ${Math.round(Math.max(8, Math.min(hh - tall - 8, y)))}px)`;
+    const y = (above: boolean) =>
+      above ? at.y - tall - 10 : at.y + at.height + 10;
+    const zoom = board.zoomLevel;
+    if (!this.#spot) {
+      const above = y(true) >= 8;
+      const inView =
+        at.x < w && at.y < hh && at.x + at.width > 0 && at.y + at.height > 0;
+      const into = (v: number, room: number) =>
+        inView ? (Math.max(8, Math.min(room - 8, v)) - v) / zoom : 0;
+      this.#spot = {
+        above,
+        dx: into(at.x, w - mine),
+        dy: into(y(above), hh - tall),
+      };
+    }
+    const { above, dx, dy } = this.#spot;
+    this.body.style.transform = `translate(${Math.round(at.x + dx * zoom)}px, ${Math.round(y(above) + dy * zoom)}px)`;
   }
 
   #annotate(open: boolean) {
@@ -415,6 +443,14 @@ export class AtomCanvasToolbar extends Drawn {
     }
     this.#about = about;
     this.body.toggleAttribute("data-note", this.#open === "note");
+    if (element && element !== this.#placed?.element) this.#rect = element.rect;
+    if (
+      element !== this.#placed?.element ||
+      this.#open !== this.#placed?.open
+    ) {
+      this.#placed = { element, open: this.#open };
+      this.#spot = null;
+    }
     // Once it is drawn.
     queueMicrotask(() => {
       this.#place();

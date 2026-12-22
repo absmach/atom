@@ -235,6 +235,38 @@ await on("plain", [
     },
   ],
   [
+    "the menu of what is picked moves with it, and out of view with it",
+    async (t) => {
+      await t.pick("#first");
+      const bar = t.page.locator("atom-canvas-toolbar").getByRole("toolbar");
+      const from = async () => {
+        const [b, e] = [await bar.boundingBox(), await t.at("#first", 0, 0)];
+        return [Math.round(b.x - e[0]), Math.round(b.y - e[1])];
+      };
+      const move = (dx) =>
+        t.page.evaluate(async (dx) => {
+          const b = document.querySelector("atom-canvas");
+          const v = b.view;
+          b.look({ ...v, x: v.x + dx });
+          await new Promise((r) => setTimeout(r, 200));
+        }, dx);
+      const picked = await from();
+      for (const by of [-300, -900, 700, 500, 1600]) {
+        await move(by);
+        assert.deepEqual(await from(), picked, `moved by ${by}`);
+      }
+      const host = await t.page.locator("atom-canvas").boundingBox();
+      const out = await bar.boundingBox();
+      assert(out.x > host.x + host.width, "it left the view");
+      // Picked where it does not fit beside the element, it is in view.
+      await move(-750);
+      await t.pick("#first", 0.05);
+      const shown = await bar.boundingBox();
+      assert(shown.x >= host.x && shown.x + shown.width <= host.x + host.width);
+      await t.zoom(1);
+    },
+  ],
+  [
     "a component that hands on its props is styled where it is used",
     async (t) => {
       await t.pick("button");
