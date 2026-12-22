@@ -273,6 +273,41 @@ async fn a_project_goes_from_its_model_to_rows_as_someone_sees_them() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_model_change_is_not_saved_over_one_made_meanwhile() {
+    let s = studio("model").await;
+    let seen = s.good("GET /api/design", Value::Null).await["declared"]["Tag"].clone();
+    assert_eq!(seen["fields"]["name"], "String", "{seen}");
+    // Out of Studio, and read again before the change is saved.
+    let file = s.dir.join("schema/app.cedarschema");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replace("name: String", "name: Long")).unwrap();
+    let mut now = Value::Null;
+    for _ in 0..100 {
+        now = s.good("GET /api/design", Value::Null).await["declared"]["Tag"].clone();
+        if now["fields"]["name"] == "Long" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert_eq!(now["fields"]["name"], "Long", "{now}");
+    let save = |seen: &Value| {
+        json!({
+            "do": "save_field", "model": "Tag", "old": "name", "name": "name",
+            "type": "String", "optional": false, "seen": seen,
+        })
+    };
+    assert_eq!(s.ask("POST /api/design", save(&seen)).await.0, 409);
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("name: Long"));
+    s.good("POST /api/design", save(&now)).await;
+    assert!(std::fs::read_to_string(&file)
+        .unwrap()
+        .contains("name: String"));
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_answer_becomes_a_test_when_the_test_data_gives_it() {
     let s = studio("case").await;
     let data = r#"[fixtures]

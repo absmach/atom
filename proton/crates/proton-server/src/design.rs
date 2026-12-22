@@ -6,6 +6,7 @@ use anyhow::{Context as _, Result};
 use axum::extract::{Query, State};
 use axum::Json;
 use proton_core::schema::{Model, Origin};
+use proton_engine::kept::Stale;
 use proton_engine::studio::layout::{layout, Show};
 use proton_engine::studio::project::Open;
 use proton_engine::studio::{model, schema_edit};
@@ -93,7 +94,26 @@ pub enum Change {
     },
 }
 
+/// A change, with what the page showed of its model's declaration when the
+/// change was begun: it is made only while the source still says that.
+#[derive(Deserialize)]
+pub struct Asked {
+    #[serde(flatten)]
+    change: Change,
+    #[serde(default)]
+    seen: Option<Value>,
+}
+
 impl Change {
+    fn model(&self) -> &str {
+        match self {
+            Self::SaveField { model, .. }
+            | Self::RemoveField { model, .. }
+            | Self::SetIndex { model, .. } => model,
+            Self::AddModel { name } | Self::RemoveModel { name } => name,
+        }
+    }
+
     fn make(&self, open: &Open) -> Result<()> {
         match self {
             Self::SaveField {
@@ -115,10 +135,23 @@ impl Change {
 
 /// Change the model in its source. One that no longer compiles is saved too,
 /// and the problems say what is left to do.
-pub async fn change(State(app): Shared, Json(change): Json<Change>) -> Answer {
+pub async fn change(State(app): Shared, Json(asked): Json<Asked>) -> Answer {
     work(app, move |app| {
         let open = app.open();
         open.project.as_ref().context("there is no project")?;
+        let Asked { change, seen } = asked;
+        if let Some(seen) = seen {
+            let name = change.model();
+            let now = (open.schema())
+                .and_then(|s| s.models.get(name))
+                .map(|m| declared(&open, m));
+            if now.as_ref() != Some(&seen) {
+                return Err(Stale(format!(
+                    "{name} changed since you began this change: look at it again"
+                ))
+                .into());
+            }
+        }
         change.make(&open)?;
         app.reload();
         Ok(Value::Null)

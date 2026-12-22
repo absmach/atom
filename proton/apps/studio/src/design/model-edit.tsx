@@ -25,18 +25,23 @@ import { ask } from "../server";
 import { useWork } from "../work";
 import { type Design, type Model, typeText } from "./model";
 
-export type Change =
-  | {
-      do: "save_field";
-      model: string;
-      old: string | null;
-      name: string;
-      type: string;
-      optional: boolean;
-    }
-  | { do: "remove_field"; model: string; name: string }
-  | { do: "add_model" | "remove_model"; name: string }
-  | { do: "set_index"; model: string; fields: string[]; on: boolean };
+/** What the page showed of the model's declaration when a change began. */
+type Seen = { seen?: Design["declared"][string] };
+
+export type Change = Seen &
+  (
+    | {
+        do: "save_field";
+        model: string;
+        old: string | null;
+        name: string;
+        type: string;
+        optional: boolean;
+      }
+    | { do: "remove_field"; model: string; name: string }
+    | { do: "add_model" | "remove_model"; name: string }
+    | { do: "set_index"; model: string; fields: string[]; on: boolean }
+  );
 
 /** Changes the model in its source. */
 export function useChange(said: string) {
@@ -46,7 +51,7 @@ export function useChange(said: string) {
   );
 }
 
-type FieldDraft = {
+type FieldDraft = Seen & {
   old: string | null;
   name: string;
   type: string;
@@ -85,6 +90,8 @@ export function Fields({ design, model: m }: { design: Design; model: Model }) {
                       name: f.name,
                       type,
                       optional: f.optional,
+                      // Saved only over the field as it is now.
+                      seen: design.declared[m.name],
                     })
                   }
                 >
@@ -109,6 +116,7 @@ export function Fields({ design, model: m }: { design: Design; model: Model }) {
                       do: "remove_field",
                       model: m.name,
                       name: f.name,
+                      seen: design.declared[m.name],
                     })
                   }
                 >
