@@ -4005,7 +4005,7 @@ paths:
               required: [caller, model, id]
               properties:
                 caller: { type: string, format: uuid }
-                tenant: { type: [string, "null"], format: uuid, description: "Where it works; none is outside any tenant" }
+                tenant: { type: string, format: uuid, nullable: true, description: "Where it works; none is outside any tenant" }
                 model: { type: string }
                 id: { type: string, format: uuid }
       responses:
