@@ -11,6 +11,7 @@ use proton_core::write::Values;
 use crate::{App, ListError};
 
 mod plans;
+pub use plans::Record;
 
 /// A write the rules refused, or that found nothing to write.
 pub const REFUSED: &str = "not allowed, or no such record";

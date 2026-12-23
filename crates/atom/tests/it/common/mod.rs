@@ -119,3 +119,16 @@ pub async fn make_tenant_member(pool: &Database, subject: uuid::Uuid, tenant: uu
     .await
     .expect("make a tenant member");
 }
+
+/// The folder `from`, copied to `to`.
+pub fn copy(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).expect("project folder");
+    for entry in std::fs::read_dir(from).expect("read the example") {
+        let path = entry.expect("entry").path();
+        let to = to.join(path.file_name().expect("a name"));
+        match path.is_dir() {
+            true => copy(&path, &to),
+            false => drop(std::fs::copy(&path, &to).expect("copy the example")),
+        }
+    }
+}

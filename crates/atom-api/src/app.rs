@@ -110,6 +110,10 @@ fn list_error(e: ListError) -> AppError {
     match e {
         ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
         ListError::Member => AppError::Conflict(e.to_string()),
+        ListError::Moved(revision) => AppError::Moved {
+            message: e.to_string(),
+            revision,
+        },
         ListError::UnknownCaller => AppError::unauthorized(e.to_string()),
         ListError::Inactive | ListError::Outsider => AppError::Forbidden,
         ListError::Database(e) => AppError::Database(e),
@@ -419,6 +423,10 @@ pub struct UpdateRequest {
     tenant_id: Option<Uuid>,
     model: String,
     id: Uuid,
+    /// The revision of the record that the caller read, for a model that keeps
+    /// one: when someone else wrote it since, nothing is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_revision: Option<i64>,
     values: serde_json::Map<String, Value>,
 }
 
@@ -428,6 +436,10 @@ pub struct DeleteRequest {
     tenant_id: Option<Uuid>,
     model: String,
     id: Uuid,
+    /// The revision of the record that the caller read, for a model that keeps
+    /// one: when someone else wrote it since, nothing is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_revision: Option<i64>,
 }
 
 /// `POST /app/create`: create a record where the caller's rules allow it.
@@ -455,7 +467,11 @@ pub async fn create(
         tx,
     )
     .await?;
-    Ok(json!({ "id": id }))
+    let counted = app()?.schema().models.get(&req.model);
+    Ok(match counted.and_then(|m| m.revision()) {
+        Some(_) => json!({ "id": id, "revision": 1 }),
+        None => json!({ "id": id }),
+    })
 }
 
 /// A write of an app record, made or refused. Updates, deletes and changes
@@ -517,8 +533,14 @@ pub async fn update(
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
     let id = req.id;
     let values = atom_app::write_values(&req.values).map_err(list_error)?;
+    let of = atom_app::Record {
+        tenant,
+        model: &req.model,
+        id,
+        expected: req.expected_revision,
+    };
     let written = app()?
-        .update(state.pool(), who(auth)?, tenant, &req.model, id, &values)
+        .update(state.pool(), who(auth)?, of, &values)
         .await
         .map_err(list_error)?;
     let event = "app.record.update";
@@ -532,7 +554,11 @@ pub async fn update(
         written,
     )
     .await?;
-    Ok(json!({ "id": id }))
+    // Each write counts one.
+    Ok(match req.expected_revision {
+        Some(read) => json!({ "id": id, "revision": read + 1 }),
+        None => json!({ "id": id }),
+    })
 }
 
 /// `POST /app/delete`: delete a record where the caller's rules allow it.
@@ -545,8 +571,14 @@ pub async fn delete(
     callout(state, auth, "appDelete", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
     let id = req.id;
+    let of = atom_app::Record {
+        tenant,
+        model: &req.model,
+        id,
+        expected: req.expected_revision,
+    };
     let written = app()?
-        .delete(state.pool(), who(auth)?, tenant, &req.model, id)
+        .delete(state.pool(), who(auth)?, of)
         .await
         .map_err(|e| match e {
             ListError::Database(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => {
@@ -575,6 +607,10 @@ pub struct MemberRequest {
     tenant_id: Option<Uuid>,
     model: String,
     id: Uuid,
+    /// The revision of the record that the caller read, for a model that keeps
+    /// one: when someone else wrote it since, nothing is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    expected_revision: Option<i64>,
     /// A set field of the model: `publishers`.
     field: String,
     member: Uuid,
@@ -592,13 +628,17 @@ pub async fn members(
 ) -> Result<(), AppError> {
     callout(state, auth, "appMembers", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
+    let of = atom_app::Record {
+        tenant,
+        model: &req.model,
+        id: req.id,
+        expected: req.expected_revision,
+    };
     let written = app()?
         .member(
             state.pool(),
             who(auth)?,
-            tenant,
-            &req.model,
-            req.id,
+            of,
             &req.field,
             req.member,
             !req.remove,

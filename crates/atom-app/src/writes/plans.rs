@@ -8,7 +8,7 @@ use std::future::Future;
 
 use atom_core::{db::DbTransaction, error::is_write_conflict};
 use proton_core::list::Value;
-use proton_core::write::Values;
+use proton_core::write::{Changing, Values};
 use uuid::Uuid;
 
 use crate::{App, ListError};
@@ -32,16 +32,56 @@ where
     write().await
 }
 
+/// The record a write is for, as the caller names it.
+#[derive(Clone, Copy)]
+pub struct Record<'a> {
+    pub tenant: Option<Uuid>,
+    pub model: &'a str,
+    pub id: Uuid,
+    /// The revision the caller read, for a model that keeps one.
+    pub expected: Option<i64>,
+}
+
 impl App {
-    /// Return the authorized write transaction for the caller's outbox commit.
+    /// What a write that changed nothing is answered: [`ListError::Moved`]
+    /// when the caller may make it, but someone else wrote the record first.
+    async fn refused<T>(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        of: Record<'_>,
+        what: Changing<'_>,
+        ctx: &proton_core::contract::AccessContext,
+    ) -> Result<Option<T>, ListError> {
+        let id = Value::Text(of.id.to_string());
+        let d = crate::dialect(tx.kind());
+        let plan = proton_core::write::moved_plan(
+            self.schema(),
+            of.model,
+            &id,
+            &what,
+            of.expected,
+            ctx,
+            d,
+        );
+        let Some(plan) = plan.map_err(ListError::Plan)? else {
+            return Ok(None);
+        };
+        match crate::run(tx, &plan, "moved_sql").await?.first() {
+            Some(row) => Err(ListError::Moved(
+                row.get("revision").and_then(serde_json::Value::as_i64),
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// Whether the plan wrote anything.
     async fn written(
         stage: &'static str,
-        mut tx: DbTransaction<'static>,
+        tx: &mut DbTransaction<'_>,
         plan: Result<proton_core::contract::Plan, String>,
-    ) -> Result<Option<DbTransaction<'static>>, ListError> {
+    ) -> Result<bool, ListError> {
         let plan = plan.map_err(ListError::Plan)?;
-        let rows = crate::run(&mut tx, &plan, stage).await?;
-        Ok((!rows.is_empty()).then_some(tx))
+        Ok(!crate::run(tx, &plan, stage).await?.is_empty())
     }
 
     /// Whether `caller` may do `action` on record `id` of `model` in `tenant`.
@@ -163,7 +203,7 @@ impl App {
         Ok(rows.into_iter().next().map(|id| (id, tx)))
     }
 
-    /// Update record `id` of `model` with `values`, where allowed: the
+    /// Update a record with `values`, where allowed: the
     /// update rule holds on the record before the change and after it, as
     /// Proton's row-level security has it (`USING … WITH CHECK`). So does the
     /// rule of each field that moves it into another record. A change the
@@ -172,75 +212,65 @@ impl App {
         &self,
         db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
-        tenant: Option<Uuid>,
-        model: &str,
-        id: Uuid,
+        of: Record<'_>,
         values: &Values,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller = caller.into();
-        retried(|| self.update_once(db, caller, tenant, model, id, values))
+        retried(|| self.update_once(db, caller, of, values))
             .await
-            .map_err(|e| self.refused_value(model, values, e))
+            .map_err(|e| self.refused_value(of.model, values, e))
     }
 
     async fn update_once(
         &self,
         db: &atom_core::db::Database,
         caller: crate::Who,
-        tenant: Option<Uuid>,
-        model: &str,
-        id: Uuid,
+        of: Record<'_>,
         values: &Values,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
+        use proton_core::write::{update_plan, update_result_plan};
         let mut tx = db.write_snapshot().await?;
-        let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
-        let id = Value::Text(id.to_string());
-        let d = crate::dialect(db.kind());
-        let plan =
-            proton_core::write::update_plan(self.schema(), model, &id, values, None, &ctx, d);
-        let Some(mut tx) = Self::written("update_sql", tx, plan).await? else {
-            return Ok(None);
-        };
-        let after =
-            proton_core::write::update_result_plan(self.schema(), model, &id, values, &ctx, d)
-                .map_err(ListError::Plan)?;
+        let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
+        let id = Value::Text(of.id.to_string());
+        let (s, d) = (self.schema(), crate::dialect(db.kind()));
+        let plan = update_plan(s, of.model, &id, values, of.expected, &ctx, d);
+        if !Self::written("update_sql", &mut tx, plan).await? {
+            let what = Changing::Fields(values);
+            return self.refused(&mut tx, of, what, &ctx).await;
+        }
+        let after = update_result_plan(s, of.model, &id, values, &ctx, d);
         // Dropped, the transaction is undone.
-        Ok((!crate::run(&mut tx, &after, "update_check_sql")
-            .await?
-            .is_empty())
-        .then_some(tx))
+        let holds = Self::written("update_check_sql", &mut tx, after).await?;
+        Ok(holds.then_some(tx))
     }
 
-    /// Delete record `id` of `model`, where allowed, with the grants on it
+    /// Delete a record, where allowed, with the grants on it
     /// and, when it is a group of callers, those made to it; and so for the
     /// records the database deletes with it.
     pub async fn delete(
         &self,
         db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
-        tenant: Option<Uuid>,
-        model: &str,
-        id: Uuid,
+        of: Record<'_>,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller = caller.into();
-        retried(|| self.delete_once(db, caller, tenant, model, id)).await
+        retried(|| self.delete_once(db, caller, of)).await
     }
 
     async fn delete_once(
         &self,
         db: &atom_core::db::Database,
         caller: crate::Who,
-        tenant: Option<Uuid>,
-        model: &str,
-        id: Uuid,
+        of: Record<'_>,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
+        let Record { model, id, .. } = of;
         let mut tx = db.write_snapshot().await?;
-        let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
+        let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
         let plan = proton_core::write::delete_plan(
             self.schema(),
             model,
             &Value::Text(id.to_string()),
-            None,
+            of.expected,
             &ctx,
             crate::dialect(db.kind()),
         )
@@ -263,9 +293,9 @@ impl App {
             }
             self.cascaded(&mut tx, model, id).await?
         };
-        let Some(mut tx) = Self::written("delete_sql", tx, Ok(plan)).await? else {
-            return Ok(None);
-        };
+        if !Self::written("delete_sql", &mut tx, Ok(plan)).await? {
+            return self.refused(&mut tx, of, Changing::Gone, &ctx).await;
+        }
         gone.push((model.to_string(), id));
         for (model, id) in gone {
             self.forget_grants(&mut tx, &model, id).await?;
@@ -273,50 +303,45 @@ impl App {
         Ok(Some(tx))
     }
 
-    /// Add `member` to set field `field` of record `id`, or remove it.
+    /// Add `member` to set field `field` of a record, or remove it.
     /// Adding one it has is [`ListError::Member`], to whoever may add it.
-    #[allow(clippy::too_many_arguments)]
     pub async fn member(
         &self,
         db: &atom_core::db::Database,
         caller: impl Into<crate::Who>,
-        tenant: Option<Uuid>,
-        model: &str,
-        id: Uuid,
+        of: Record<'_>,
         field: &str,
         member: Uuid,
         add: bool,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller = caller.into();
-        retried(|| self.member_once(db, caller, tenant, model, id, field, member, add)).await
+        retried(|| self.member_once(db, caller, of, field, member, add)).await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn member_once(
         &self,
         db: &atom_core::db::Database,
         caller: crate::Who,
-        tenant: Option<Uuid>,
-        model: &str,
-        id: Uuid,
+        of: Record<'_>,
         field: &str,
         member: Uuid,
         add: bool,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
+        use proton_core::write::{count_plan, member_plan};
         let mut tx = db.write_snapshot().await?;
-        let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
-        let plan = |add| {
-            proton_core::write::member_plan(
-                self.schema(),
-                model,
-                &Value::Text(id.to_string()),
-                field,
-                &Value::Text(member.to_string()),
-                add,
-                &ctx,
-                crate::dialect(db.kind()),
-            )
-        };
+        let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
+        let (s, d) = (self.schema(), crate::dialect(db.kind()));
+        let id = Value::Text(of.id.to_string());
+        let member = Value::Text(member.to_string());
+        let plan = |add| member_plan(s, of.model, &id, field, &member, add, &ctx, d);
+        // What changes nothing is dropped, and with it the count.
+        let count = count_plan(s, of.model, &id, field, of.expected, &ctx, d);
+        if let Some(count) = count.map_err(ListError::Plan)? {
+            if !Self::written("member_sql", &mut tx, Ok(count)).await? {
+                let what = Changing::Set(field);
+                return self.refused(&mut tx, of, what, &ctx).await;
+            }
+        }
         let change = plan(add).map_err(ListError::Plan)?;
         if !crate::run(&mut tx, &change, "member_sql").await?.is_empty() {
             return Ok(Some(tx));

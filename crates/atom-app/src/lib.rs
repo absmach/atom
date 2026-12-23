@@ -20,7 +20,7 @@ mod sqlite;
 mod writes;
 
 pub use proton_core::access;
-pub use writes::{values as write_values, REFUSED};
+pub use writes::{values as write_values, Record, REFUSED};
 
 pub use grants::{GrantError, NewGrant, RecordRef, MANAGE_ACCESS};
 pub use models::{FieldInfo, ModelInfo};
@@ -182,6 +182,10 @@ pub const APP_DIR: &str = "ATOM_APP_DIR";
 /// or nothing, starts from what the caller holds. Both list the same.
 pub const LISTS: &str = "ATOM_APP_LISTS";
 
+fn now_at(revision: &Option<i64>) -> String {
+    revision.map_or(String::new(), |r| format!(": it is at revision {r} now"))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ListError {
     #[error("the caller is not registered")]
@@ -199,6 +203,10 @@ pub enum ListError {
     Plan(String),
     #[error("already a member")]
     Member,
+    /// Someone else wrote the record since the caller read it. It is at this
+    /// revision now, if they may read that.
+    #[error("the record changed since you read it{}", now_at(.0))]
+    Moved(Option<i64>),
     #[error("`{0}` is not an id")]
     NotAnId(String),
     #[error("run the list: {0}")]

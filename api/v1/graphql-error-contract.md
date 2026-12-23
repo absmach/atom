@@ -58,6 +58,9 @@ distinguishes them.
   response.
 - `extensions.retryAfterSeconds` — present only when `code` is
   `RATE_LIMITED` and Atom knows the wait window.
+- `extensions.revision` — present only when `code` is `CONFLICT` because
+  someone else wrote the record since the caller read it, and the caller may
+  read its revision: the one it is at now. REST carries it beside `code`.
 
 ## Codes
 
@@ -114,7 +117,7 @@ resolvers and extensions through request context. Browser clients may send
 ## Producing this contract (implementation notes)
 
 - `AppError::public_contract()` (`src/error.rs`) is the one exhaustive
-  mapping from `AppError` to `{code, message, retryable, retry_after_secs}`.
+  mapping from `AppError` to `{code, message, retryable, retry_after_secs, revision}`.
   It is reused by `graphql::auth::gql_error` (the adapter every GraphQL
   resolver failure goes through — see its doc comment) and by
   `graphql::graphql_error` (transport-level authentication failures that

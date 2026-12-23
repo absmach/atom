@@ -144,6 +144,9 @@ pub(crate) fn gql_error(err: AppError) -> async_graphql::Error {
         if let Some(retry_after_secs) = contract.retry_after_secs {
             e.set("retryAfterSeconds", retry_after_secs);
         }
+        if let Some(revision) = contract.revision {
+            e.set("revision", revision);
+        }
     })
 }
 

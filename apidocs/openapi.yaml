@@ -473,15 +473,17 @@ paths:
                 tenant_id: { type: string, format: uuid }
                 model: { type: string }
                 id: { type: string, format: uuid }
+                expected_revision: { type: integer, format: int64, description: "The revision the caller read. Required for a model with a `@revision` field, refused for another" }
                 values: { type: object, additionalProperties: true, description: "Field values; a principal reference is \"kind:id\"" }
       responses:
         "200":
           description: Updated
           content:
             application/json:
-              schema: { type: object, properties: { id: { type: string, format: uuid } } }
+              schema: { type: object, properties: { id: { type: string, format: uuid }, revision: { type: integer, format: int64, description: "What it is at now, for a model with a `@revision` field" } } }
         "400": { description: "An unknown model, field or action, a value of the wrong kind, a move to another tenant, or a field Atom keeps of its callers and tenants (status, managed_by, revision)" }
         "403": { description: "The caller's rules do not allow it, the bootstrap configuration manages the record, or there is no such record" }
+        "409": { $ref: "#/components/responses/RecordMoved" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "503":
@@ -506,11 +508,12 @@ paths:
                 tenant_id: { type: string, format: uuid }
                 model: { type: string }
                 id: { type: string, format: uuid }
+                expected_revision: { type: integer, format: int64, description: "The revision the caller read. Required for a model with a `@revision` field, refused for another" }
       responses:
         "204": { description: Deleted }
         "400": { description: "An unknown model, or one of Atom's callers or tenants: deleteEntity and deleteTenant delete those" }
         "403": { description: "The caller's rules do not allow it, or there is no such record" }
-        "409": { description: "Other records still refer to it" }
+        "409": { description: "Other records still refer to it, or it changed since the caller read it" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "503":
@@ -535,6 +538,7 @@ paths:
                 tenant_id: { type: string, format: uuid }
                 model: { type: string }
                 id: { type: string, format: uuid }
+                expected_revision: { type: integer, format: int64, description: "The revision the caller read. Required for a model with a `@revision` field, refused for another" }
                 field: { type: string }
                 member: { type: string, format: uuid }
                 remove: { type: boolean }
@@ -542,7 +546,7 @@ paths:
         "204": { description: Done }
         "400": { description: "An unknown model, field or action, or a value of the wrong kind" }
         "403": { description: "The caller's rules do not allow it, or there is no such record" }
-        "409": { description: "Already a member; only a caller who may add it is told" }
+        "409": { description: "Already a member, or the record changed since the caller read it; only a caller who may change it is told" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
         "503":
@@ -5760,6 +5764,12 @@ components:
             type: string
     RequestTimeout:
       description: The listener's total request deadline expired
+    RecordMoved:
+      description: Someone else wrote the record since the caller read it; nothing was written
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     ServiceUnavailable:
       description: A dependency (such as the object store) is unavailable, a required key is not configured, or the database is busy with other writes; nothing was written
       content:
@@ -6010,6 +6020,10 @@ components:
             - RATE_LIMITED
             - SERVICE_UNAVAILABLE
             - INTERNAL
+        revision:
+          type: integer
+          format: int64
+          description: For a write that came after another's, what the record is at now, if the caller may read it
 
     Tenant:
       type: object
@@ -7262,3 +7276,7 @@ components:
           type: integer
           minimum: 0
           description: Present only when `code` is `RATE_LIMITED` and the wait window is known.
+        revision:
+          type: integer
+          format: int64
+          description: Present only when `code` is `CONFLICT` because someone else wrote the record first, and the caller may read its revision.

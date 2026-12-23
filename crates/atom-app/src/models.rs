@@ -45,6 +45,10 @@ pub struct FieldInfo {
     pub required: bool,
     /// Atom sets it; a write may not.
     pub kept: bool,
+    /// It counts the writes to the record: a change sends the one it read as
+    /// `expected_revision`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub revision: bool,
     /// A list's `search` looks through it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub searched: bool,
@@ -102,6 +106,7 @@ impl App {
                                 && f.stamp.is_none(),
                             kept: f.stamp.is_some()
                                 || proton_core::write::kept(self.schema(), m, f),
+                            revision: f.stamp == Some(proton_core::schema::Stamp::Revision),
                             searched: m.searched().any(|s| s.name == f.name),
                         })
                     })

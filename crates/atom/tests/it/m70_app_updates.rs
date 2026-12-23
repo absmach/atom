@@ -164,13 +164,19 @@ async fn a_write_that_waited_for_another_runs_on_what_it_left() {
     )
     .await;
     let app = atom_app::atom_project().expect("app");
+    let record = |model, id| atom_app::Record {
+        tenant: Some(market),
+        model,
+        id,
+        expected: None,
+    };
     let change = |values: Value| atom_app::write_values(values.as_object().unwrap()).unwrap();
     let body = |model: &str, id: Uuid, values: Value| json!({ "tenant_id": market, "model": model, "id": id, "values": values });
 
     // Each changes its own field; neither is lost.
     let name = change(json!({ "name": "First" }));
     let first = app
-        .update(&db, mia, Some(market), "Business", studio, &name)
+        .update(&db, mia, record("Business", studio), &name)
         .await
         .expect("first update")
         .expect("allowed");
@@ -187,7 +193,7 @@ async fn a_write_that_waited_for_another_runs_on_what_it_left() {
 
     // The first leaves nothing the second may update: refused, not an error.
     let gone = app
-        .delete(&db, mia, Some(market), "TimeOff", off)
+        .delete(&db, mia, record("TimeOff", off))
         .await
         .expect("delete")
         .expect("allowed");

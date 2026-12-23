@@ -22,6 +22,13 @@ pub enum AppError {
     Denied(String),
     #[error("{0}")]
     Conflict(String),
+    /// A conflict with another's write of the same record, which is at this
+    /// revision now, when the caller may know.
+    #[error("{message}")]
+    Moved {
+        message: String,
+        revision: Option<i64>,
+    },
     #[error("{0}")]
     PayloadTooLarge(String),
     #[error("{message}")]
@@ -120,6 +127,8 @@ pub struct PublicError {
     pub message: String,
     pub retryable: bool,
     pub retry_after_secs: Option<u64>,
+    /// For a conflict with another's write: the record's revision now.
+    pub revision: Option<i64>,
 }
 
 impl AppError {
@@ -129,6 +138,7 @@ impl AppError {
             message: message.into(),
             retryable: false,
             retry_after_secs: None,
+            revision: None,
         }
     }
 
@@ -146,6 +156,10 @@ impl AppError {
             AppError::Forbidden => Self::not_retryable(PublicErrorCode::Forbidden, "forbidden"),
             AppError::Denied(m) => Self::not_retryable(PublicErrorCode::Forbidden, m.clone()),
             AppError::Conflict(m) => Self::not_retryable(PublicErrorCode::Conflict, m.clone()),
+            AppError::Moved { message, revision } => PublicError {
+                revision: *revision,
+                ..Self::not_retryable(PublicErrorCode::Conflict, message.clone())
+            },
             AppError::PayloadTooLarge(m) => {
                 Self::not_retryable(PublicErrorCode::PayloadTooLarge, m.clone())
             }
@@ -157,12 +171,14 @@ impl AppError {
                 message: message.clone(),
                 retryable: true,
                 retry_after_secs: Some(*retry_after_secs),
+                revision: None,
             },
             AppError::ServiceUnavailable(m) => PublicError {
                 code: PublicErrorCode::ServiceUnavailable,
                 message: m.clone(),
                 retryable: true,
                 retry_after_secs: None,
+                revision: None,
             },
             // The app's caller tables refuse a write in words meant for the
             // caller (a kind the app has no table for).
@@ -190,6 +206,7 @@ impl AppError {
                         message: BUSY.into(),
                         retryable: true,
                         retry_after_secs: None,
+                        revision: None,
                     }
                 }
                 None => {
@@ -225,7 +242,10 @@ impl IntoResponse for PublicError {
             PublicErrorCode::ServiceUnavailable => StatusCode::SERVICE_UNAVAILABLE,
             PublicErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        let body = json!({ "error": self.message, "code": self.code.as_str() });
+        let mut body = json!({ "error": self.message, "code": self.code.as_str() });
+        if let Some(revision) = self.revision {
+            body["revision"] = revision.into();
+        }
         let mut response = (status, Json(body)).into_response();
         if let Some(seconds) = self.retry_after_secs {
             let headers = response.headers_mut();
@@ -244,6 +264,7 @@ impl From<AppError> for tonic::Status {
             AppError::Forbidden => tonic::Status::permission_denied("forbidden"),
             AppError::Denied(m) => tonic::Status::permission_denied(m),
             AppError::Conflict(msg) => tonic::Status::already_exists(msg),
+            AppError::Moved { message, .. } => tonic::Status::aborted(message),
             AppError::PayloadTooLarge(msg) => tonic::Status::invalid_argument(msg),
             AppError::RateLimited { message, .. } => tonic::Status::resource_exhausted(message),
             AppError::ServiceUnavailable(msg) => tonic::Status::unavailable(msg),

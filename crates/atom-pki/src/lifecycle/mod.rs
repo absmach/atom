@@ -442,7 +442,7 @@ fn public_error_code(error: &AppError) -> &'static str {
         AppError::NotFound(_) => "not_found",
         AppError::BadRequest(_) | AppError::PayloadTooLarge(_) => "invalid_certificate",
         AppError::Unauthorized(_) | AppError::Forbidden | AppError::Denied(_) => "forbidden",
-        AppError::Conflict(_) => "conflict",
+        AppError::Conflict(_) | AppError::Moved { .. } => "conflict",
         AppError::RateLimited { .. } => "rate_limited",
         AppError::ServiceUnavailable(_) => "service_unavailable",
         AppError::Database(_) | AppError::Internal(_) => "internal",

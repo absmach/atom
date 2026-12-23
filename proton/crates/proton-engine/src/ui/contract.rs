@@ -139,6 +139,13 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
     let names: Vec<&str> = models.iter().map(|m| m.name.as_str()).collect();
     let uuid = json!({ "type": "string", "format": "uuid" });
     let tenant = json!({ "type": "string", "format": "uuid", "description": "The tenant the person works in" });
+    // What a change of a record must send along, where its model counts them.
+    let counted: Vec<String> = (names.iter())
+        .filter_map(|n| Some(format!("{n} ({})", schema.models[*n].revision()?.name)))
+        .collect();
+    let read = json!({ "type": "integer", "description": format!(
+        "The revision that was read, so that nobody's change is lost: 409 when the record moved on. For {}",
+        counted.join(", ")) });
     // One shape per model: `model` says which.
     let per_model = |suffix: &str, with_id: bool| {
         let of = names
@@ -156,6 +163,10 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
                 }
                 let values = format!("#/components/schemas/{n}{suffix}");
                 p.insert("values".into(), json!({ "$ref": values }));
+                if with_id && schema.models[*n].revision().is_some() {
+                    p.insert("expected_revision".into(), read.clone());
+                    needed.push("expected_revision".into());
+                }
                 object(p, needed)
             })
             .collect();
@@ -217,10 +228,17 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
     let page = json!({ "type": "object", "required": ["items"], "properties": {
         "items": { "type": "array", "items": { "anyOf": any }, "description": "Records of the model asked for" },
         "total": { "type": "integer" } } });
-    let made = object(
-        Map::from_iter([("id".to_string(), uuid.clone())]),
-        vec!["id".into()],
-    );
+    let mut made = Map::from_iter([("id".to_string(), uuid.clone())]);
+    let mut gone = json!({});
+    if !counted.is_empty() {
+        let now = json!({ "type": "integer", "description": "What the record is at now, where its model counts" });
+        made.insert("revision".into(), now);
+        gone["expected_revision"] = read.clone();
+    }
+    let made = object(made, vec!["id".into()]);
+    let mut gone = record(gone);
+    // Only some models take it.
+    gone["required"] = json!(["model", "id"]);
     let allowed = json!({ "type": "object", "required": ["allowed"], "properties": { "allowed": { "type": "boolean" } } });
     let credentials = json!({ "type": "object", "additionalProperties": false, "required": ["identifier", "secret"],
         "properties": { "identifier": { "type": "string" }, "secret": { "type": "string", "format": "password" } } });
@@ -258,9 +276,9 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             "/app/list": { "post": operation("list", "The records the person may read, a page at a time", Some(list), Some(("200", page))) },
             "/app/check": { "post": operation("check", "Whether the person may do an action on a record", Some(record(json!({
                 "action": { "type": "string", "description": "`update`, `delete`, `update.<field>`, `manage_access` (may they share it) or an action of the app's own" } }))), Some(("200", allowed))) },
-            "/app/create": { "post": operation("create", "Create a record", Some(per_model("Create", false)), Some(("201", made))) },
-            "/app/update": { "post": operation("update", "Change a record: only the fields given", Some(per_model("Update", true)), None) },
-            "/app/delete": { "post": operation("delete", "Delete a record", Some(record(json!({}))), None) }
+            "/app/create": { "post": operation("create", "Create a record", Some(per_model("Create", false)), Some(("201", made.clone()))) },
+            "/app/update": { "post": operation("update", "Change a record: only the fields given", Some(per_model("Update", true)), Some(("200", made))) },
+            "/app/delete": { "post": operation("delete", "Delete a record", Some(gone), None) }
         },
         "components": {
             "securitySchemes": { "cookie": { "type": "apiKey", "in": "cookie", "name": "atom_token" } },
@@ -438,6 +456,10 @@ fn operation(id: &str, says: &str, body: Option<Value>, answer: Option<(&str, Va
     responses.insert("400".into(), refused("The request is wrong, and why"));
     responses.insert("401".into(), refused("Nobody is signed in"));
     responses.insert("403".into(), refused("The rules do not allow it"));
+    if ["create", "update", "delete"].contains(&id) {
+        let says = "It clashes with another record, or someone changed this one since it was read";
+        responses.insert("409".into(), refused(says));
+    }
     let mut o = json!({ "operationId": id, "summary": says, "responses": responses });
     if let Some(schema) = body {
         o["requestBody"] =
@@ -461,11 +483,14 @@ mod tests {
             source(
                 "schema/app.cedarschema",
                 r#"@tenant entity Shop { name: String, admin: Role };
-                   entity Order { shop: Shop, owner: User, title: String, note?: String };"#,
+                   entity Order { shop: Shop, owner: User, title: String, note?: String };
+                   entity Page { shop: Shop, @revision version: Long, title: String };"#,
             ),
             source(
                 "schema/app.cedar",
                 r#"permit (principal, action in [Action::"read", Action::"create"], resource is Order)
+                   when { principal in resource.shop.admin };
+                   permit (principal, action in [Action::"read", Action::"update"], resource is Page)
                    when { principal in resource.shop.admin };"#,
             ),
         ]);
@@ -477,6 +502,17 @@ mod tests {
         // The request names the tenant; nobody may update.
         assert!(of("OrderCreate")["properties"].get("shop").is_none());
         assert!(of("OrderUpdate").is_null());
+        // A change says which revision it is of, and does not set it.
+        let body = |path: &str| {
+            d["paths"][path]["post"]["requestBody"]["content"]["application/json"]["schema"].clone()
+        };
+        let update = &body("/app/update")["oneOf"][0];
+        assert_eq!(
+            update["required"],
+            json!(["model", "values", "id", "expected_revision"])
+        );
+        assert!(of("PageUpdate")["properties"].get("version").is_none());
+        assert_eq!(body("/app/delete")["required"], json!(["model", "id"]));
         // What is read may be hidden.
         let title = &of("Order")["properties"]["title"]["type"];
         assert_eq!(*title, json!(["string", "null"]));

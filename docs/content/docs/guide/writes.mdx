@@ -32,7 +32,7 @@ The answer holds the new `id`. Do not send one yourself.
 | Money | Whole minor units |
 | An enum | Its text |
 | An optional field | Left out, or `null` |
-| A `@created` or `@updated` field | Not at all. Atom sets it |
+| A `@created`, `@updated` or `@revision` field | Not at all. Atom sets it |
 
 ## Edit
 
@@ -50,6 +50,27 @@ curl -fsS "$base/app/update" -H "Authorization: Bearer $token" \
 
 The rule has to hold on the record before the change and after it. Try an end
 before the start: the example refuses it, and the record stays as it was.
+
+### Two people, one record
+
+A model with a [`@revision`](/guide/models#revisions) counts its writes. Send
+the number you read, and the write goes through only while the record is still
+at it:
+
+```json
+{"tenant_id": "…", "model": "Note", "id": "…", "expected_revision": 3, "values": {"title": "New"}}
+```
+
+The answer holds the `id` and the new `revision`. If someone wrote the record
+since you read it, nothing is changed and the answer is 409:
+
+```json
+{"error": "the record changed since you read it: it is at revision 4 now", "code": "CONFLICT", "revision": 4}
+```
+
+Read it again, show what changed, and send the new number. The `revision` is
+there only for who may read that field. A delete and a change to a set take
+`expected_revision` as well, and count too. Left out, the write is refused.
 
 ## Delete
 
@@ -89,6 +110,7 @@ The input is the same JSON.
 | "this is kept per tenant: name the tenant (tenant_id)" | You belong to more than one |
 | An unknown model or field | A spelling. See `GET /app/models` |
 | "other records still refer to this one" | Delete those first |
+| "the record changed since you read it" | Read it again, then send its new revision |
 
 `POST /app/explain` says which rule failed.
 

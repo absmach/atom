@@ -536,6 +536,7 @@ const TOOLS: &[Tool] = &[
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
                 "id": uuid("Record id."),
+                "expected_revision": {"type":"integer","description":"The record's revision as you read it. Required when app_models marks a field of the model as its revision."},
                 "values": {"type":"object","description":"Fields and their new values."}
                 }),
                 &["model", "id", "values"],
@@ -554,7 +555,8 @@ const TOOLS: &[Tool] = &[
             app_schema(
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
-                "id": uuid("Record id.")
+                "id": uuid("Record id."),
+                "expected_revision": {"type":"integer","description":"The record's revision as you read it. Required when app_models marks a field of the model as its revision."}
                 }),
                 &["model", "id"],
             )
@@ -573,6 +575,7 @@ const TOOLS: &[Tool] = &[
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
                 "id": uuid("Record id."),
+                "expected_revision": {"type":"integer","description":"The record's revision as you read it. Required when app_models marks a field of the model as its revision."},
                 "field": {"type":"string"},
                 "member": uuid("Member id."),
                 "remove": {"type":"boolean"}

@@ -20,7 +20,7 @@ async fn pool() -> atom::db::Database {
     APP.call_once(|| {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("m68_app_records");
         let _ = std::fs::remove_dir_all(&dir);
-        copy(
+        crate::common::copy(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/magistrala"),
             &dir,
         );
@@ -48,18 +48,6 @@ async fn pool() -> atom::db::Database {
         );
     });
     crate::common::pool().await
-}
-
-fn copy(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("project folder");
-    for entry in std::fs::read_dir(from).expect("read the example") {
-        let path = entry.expect("entry").path();
-        let to = to.join(path.file_name().expect("a name"));
-        match path.is_dir() {
-            true => copy(&path, &to),
-            false => drop(std::fs::copy(&path, &to).expect("copy the example")),
-        }
-    }
 }
 
 /// `POST` as `token`.

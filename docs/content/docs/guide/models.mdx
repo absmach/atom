@@ -184,3 +184,24 @@ revoke credentials. See [Operations](/guide/operations).
 `@created` and `@updated` on a `Long` are set by the runtime, and a client may
 not send them. A rule can trust them. Two writes can share a second, so do not
 use one as a counter of versions.
+
+## Revisions
+
+Two people open a note, and both save. Without more, the second save replaces
+the first, and nobody is told. `@revision` prevents that:
+
+```cedarschema
+entity Note in [Tenant] {
+  tenant: Tenant,
+  @revision version: Long,
+  title: String,
+};
+```
+
+A new record is at 1, and every write through Atom adds 1. A client sends the
+revision it read with each change, and is refused when the record moved on. See
+[Two people, one record](/guide/writes#two-people-one-record). Let everyone who
+may change the record read this field.
+
+A field added to a table that has records starts at 1 for all of them. People,
+devices and the tenant take none: Atom's own operations write those too.
