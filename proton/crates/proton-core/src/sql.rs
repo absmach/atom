@@ -115,6 +115,13 @@ pub(crate) fn text(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
+/// A name of the rules as a parameter's: letters, digits and `_`.
+pub(crate) fn param_name(name: &str) -> String {
+    name.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect()
+}
+
 /// Column holding the kind of a principal reference.
 pub fn kind_column(column: &str) -> String {
     format!("{}_kind", column.trim_end_matches("_id"))
@@ -1290,11 +1297,7 @@ impl<'s> Lower<'s> {
                 Some(rs) if rs.contains(&crate::policy::platform_key(role)) => "1 = 1".into(),
                 Some(_) => "1 = 0".into(),
                 None => {
-                    let name: String = role
-                        .chars()
-                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                        .collect();
-                    format!(":platform_{name} = {}", self.d.bool_lit(true))
+                    format!(":platform_{} = {}", param_name(role), self.d.bool_lit(true))
                 }
             },
             // Request attributes are folded in with the roles too, as
@@ -1305,10 +1308,7 @@ impl<'s> Lower<'s> {
                     _ => "1 = 0".into(),
                 },
                 None => {
-                    let param: String = name
-                        .chars()
-                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-                        .collect();
+                    let param = param_name(name);
                     match like {
                         false => format!(":context_{param} = '{}'", value.replace('\'', "''")),
                         true => format!(
