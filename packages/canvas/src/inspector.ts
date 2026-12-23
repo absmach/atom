@@ -110,6 +110,23 @@ function anyColour(
 
 type Hold = (on: boolean) => void;
 
+/** With the field for any other, two rows of the panel. */
+const SWATCHES = 13;
+
+/** The theme's colours to choose from: one of those that look the same, and
+ * the one it has now among them. */
+function swatches(colours: Record<string, string>, seen: string | null) {
+  const all = new Map<string, { variable: string; value: string }>();
+  for (const [variable, value] of Object.entries(colours)) {
+    const as = plain(value);
+    if (!all.has(as)) all.set(as, { variable, value });
+  }
+  const shown = [...all].map(([as, c]) => ({ ...c, on: as === seen }));
+  const at = shown.findIndex((c) => c.on);
+  if (at >= SWATCHES) shown.splice(SWATCHES - 1, 0, ...shown.splice(at, 1));
+  return shown.slice(0, SWATCHES);
+}
+
 /** The choices of a part of the look, with the one it has now. */
 function choices(editor: Editor, group: Group, hold: Hold): HTMLElement {
   const { element, colours, can } = editor.state;
@@ -136,10 +153,11 @@ function choices(editor: Editor, group: Group, hold: Hold): HTMLElement {
     "aria-label": group.label,
   });
   if (group.colour) {
-    const seen = plain(now);
     let known = !toHex(now);
-    for (const [variable, value] of Object.entries(colours).slice(0, 24)) {
-      const on = !!now && plain(value) === seen;
+    for (const { variable, value, on } of swatches(
+      colours,
+      now ? plain(now) : null,
+    )) {
       known ||= on;
       const mark = h("i");
       mark.style.background = value;

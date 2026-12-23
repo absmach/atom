@@ -56,13 +56,19 @@ pub enum Task {
 }
 
 impl Task {
-    /// The whole request, after a brief on the project as it stands.
+    /// The whole request, after a brief on the project as it stands where the
+    /// task needs one.
     pub fn text(&self, app: &App) -> Result<String> {
         let open = app.open();
         let plugin = proton_engine::shared::plugin_dir();
         let d = open.database();
         let task = match self {
             Self::NewApp => return Ok(brief::new_app(&app.dir, &plugin)),
+            // A change to a screen needs neither the data model nor the rules.
+            Self::Notes { ids } => {
+                let notes = proton_engine::ui::notes::ask(&app.dir, ids)?;
+                return Ok(brief::request(&brief::place(&app.dir), &notes));
+            }
             Self::Said { text } => text.clone(),
             Self::Seed => asks::SEED.into(),
             Self::MoreRows { model } => asks::more_rows(model),
@@ -101,7 +107,6 @@ impl Task {
                 proton_engine::ui::prepare(&app.dir, schema, &matrix)?;
                 asks::build_ui(!Settings::load(&app.dir)?.dev.trim().is_empty())
             }
-            Self::Notes { ids } => proton_engine::ui::notes::ask(&app.dir, ids)?,
             Self::NameTheme => asks::name_theme(),
             Self::SetFonts => asks::set_fonts(&Settings::load(&app.dir)?.font),
             Self::FixUi => {

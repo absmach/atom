@@ -8,10 +8,14 @@ use proton_core::schema::Scope;
 use std::fmt::Write as _;
 use std::path::Path;
 
+/// Where the project is, for a task that says itself what to read.
+pub fn place(dir: &Path) -> String {
+    format!("Context: a Proton project in {}.\n", dir.display())
+}
+
 /// The project as the agent should see it before the task.
 pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> String {
-    let mut s = String::new();
-    let _ = writeln!(s, "Context: a Proton project in {}.", dir.display());
+    let mut s = place(dir);
     s.push_str(
         "Proton compiles a Cedar schema and Cedar policies into SQL tables and row filters, and proves \
          what the policies allow. Files: schema/*.cedarschema is the data model (entities with Proton's \
@@ -117,7 +121,7 @@ pub fn request(brief: &str, task: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{brief, new_app};
+    use super::{brief, new_app, place};
 
     #[test]
     fn a_new_app_names_a_skill_that_is_there() {
@@ -143,6 +147,11 @@ mod tests {
             "{b}"
         );
         assert!(b.contains("never weaken them"), "{b}");
+        let short = place(&dir);
+        assert!(
+            b.starts_with(&short) && short.lines().count() == 1,
+            "{short}"
+        );
         assert!(
             b.ends_with("Database in use from Studio: SQLite, .proton/atom.sqlite.\n"),
             "{b}"

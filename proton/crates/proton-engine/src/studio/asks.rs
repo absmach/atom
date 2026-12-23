@@ -1,5 +1,5 @@
 //! What the agent is asked for, from the buttons of Studio. The brief on the
-//! project goes before each (see [`crate::studio::brief`]).
+//! project goes before each but the notes on screens (see [`crate::studio::brief`]).
 
 use crate::db;
 use crate::drift::Finding as Drift;
