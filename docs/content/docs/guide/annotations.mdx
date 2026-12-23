@@ -27,7 +27,7 @@ entity Booking in [Marketplace, Business] {
 | `@table("orders")` | Names the table |
 | `@indexes("customer; shop, customer")` | Two indexes. `;` separates indexes, `,` the fields of one |
 | `@unique("shop, slug")` | The pair is unique. Two shops can use the same slug |
-| `@soft_delete("deletedAt")` | Deleting marks the row in that column and hides it |
+| `@soft_delete("deletedAt")` | Deleting marks the row in that column and hides it. Rules can read it as [a field](/guide/models#deletion) |
 | `@materialize` | Keeps who may read each record in a table. Not available on Atom yet |
 | `@external` | Another component creates the table, as Atom does for files |
 | `@principal` | Records of this model sign in |

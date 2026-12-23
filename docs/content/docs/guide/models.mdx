@@ -157,6 +157,25 @@ where you need it:
 | Deleted records stay in the table, hidden | `@soft_delete("deletedAt")` on the model | Nothing cascades from it |
 | Nobody deletes at all | No `permit` for `delete` | |
 
+What points at a deleted record stays, and so does the access that follows from
+it: the owner of a deleted project still reads its tasks. A shop wants that,
+since a seller keeps the orders of a withdrawn product. Where you do not, declare
+the column as a field and let the rule ask:
+
+```cedar
+@soft_delete("deletedAt")
+entity Project in [Workspace] { workspace: Workspace, owner: Human, deletedAt?: Long };
+```
+
+```cedar
+permit (principal, action == Action::"read", resource is Task)
+when { resource.project.owner == principal && !(resource.project has deletedAt) };
+```
+
+The field holds the time in Unix seconds. Only deleting sets it: a client that
+sends it is refused. Declared from the start, it needs nothing else; for a table
+that exists already, the migration leaves the change of type for you to write.
+
 People and tenants have their own operations, which also end sessions and
 revoke credentials. See [Operations](/guide/operations).
 

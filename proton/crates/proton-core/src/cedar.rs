@@ -1311,7 +1311,8 @@ impl Decider<'_> {
                 .platform_roles()
                 .iter()
                 .any(|r| req.platform_roles.contains(r));
-        let guard = rec.is_some()
+        let live = |r: &crate::eval::Record| m.deleted().is_none_or(|f| !r.contains_key(&f.name));
+        let guard = rec.is_some_and(live)
             && match &m.scope {
                 Scope::Global => true,
                 Scope::TenantRoot => admitted && req.tenant == Some(ent.id),

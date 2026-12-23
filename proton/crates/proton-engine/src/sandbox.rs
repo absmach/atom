@@ -1044,6 +1044,154 @@ mod tests {
         (p.schema.unwrap(), p.suite.unwrap())
     }
 
+    /// Deleting a project hides it, and what follows from it stays: its owner
+    /// reads its tasks still, and not its notes, whose rule asks. The mark is
+    /// one column, which only a deletion sets.
+    #[test]
+    fn a_rule_can_ask_whether_the_parent_is_deleted() {
+        use proton_core::contract::{AccessContext, Caller};
+        use proton_core::eval::Val;
+        use proton_core::list::Value;
+        use proton_core::write::{create_plan, delete_plan, update_plan, Values};
+        let of = |name: &str, text: &str| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let sources = [
+            of(
+                "schema/app.cedarschema",
+                r#"@tenant entity Org { name: String, admin: Role };
+                   entity User;
+                   @soft_delete("deletedAt") entity Project in [Org] { org: Org, owner: User, deletedAt?: Long };
+                   entity Task in [Project] { org: Org, project: Project };
+                   entity Note in [Project] { org: Org, project: Project };"#,
+            ),
+            of(
+                "schema/app.cedar",
+                r#"permit (principal, action, resource is Project) when { resource.owner == principal };
+                   permit (principal, action == Action::"read", resource is Task)
+                   when { resource.project.owner == principal };
+                   permit (principal, action == Action::"read", resource is Note)
+                   when { resource.project.owner == principal && !(resource.project has deletedAt) };"#,
+            ),
+        ];
+        let c = proton_core::schema::compile(&sources);
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let mut on_atom = sources.clone();
+        for s in &mut on_atom {
+            // Atom has its people already.
+            s.text = s
+                .text
+                .replace("entity User;", "")
+                .replace(": User", ": Human");
+        }
+        let on_atom = proton_core::schema::compile_for(&on_atom, proton_core::Runtime::Atom);
+        for schema in [&schema, &on_atom.schema.unwrap()] {
+            let ddl = sql::ddl(schema, Dialect::Sqlite);
+            let table = &ddl[ddl.find("CREATE TABLE \"project\"").unwrap()..];
+            let table = &table[..table.find(";").unwrap()];
+            assert!(table.contains(r#""deletedAt" INTEGER"#), "{table}");
+            assert_eq!(table.matches("deletedAt").count(), 1, "{table}");
+        }
+
+        let ent = |model: &str, id: i64| Ent {
+            model: model.into(),
+            id,
+        };
+        let ctx = AccessContext {
+            caller: Caller {
+                kind: "user".into(),
+                id: Value::Int(7),
+            },
+            tenant: Some(Value::Int(1)),
+            member: true,
+            roles: Default::default(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 50,
+            clock: Default::default(),
+            platform_roles: Default::default(),
+            context: Default::default(),
+        };
+        let mut world = proton_core::eval::World::default();
+        world.insert("Org", 1, Default::default());
+        world.insert("User", 7, Default::default());
+        let project = [
+            ("org".to_string(), Val::Int(1)),
+            ("owner".to_string(), Val::Int(7)),
+        ];
+        world.insert("Project", 2, project.into());
+        for model in ["Task", "Note"] {
+            let rec = [
+                ("org".to_string(), Val::Int(1)),
+                ("project".to_string(), Val::Int(2)),
+            ];
+            world.insert(model, 3, rec.into());
+        }
+        let req = Request {
+            caller: ent("User", 7),
+            tenant: Some(1),
+            roles: Default::default(),
+            member: true,
+            now: 50,
+            clock: Default::default(),
+            platform_roles: Default::default(),
+            context: Default::default(),
+        };
+        let engine = proton_core::cedar::Engine::new(&schema).unwrap();
+        let sb = Sandbox::loose(&schema).unwrap();
+        let mut suite = Suite {
+            now: 50,
+            world,
+            cases: Vec::new(),
+            lists: Vec::new(),
+        };
+        sb.load(&schema, &suite).unwrap();
+        let read = Target::Action(Action::Read);
+        let decide = |world: &proton_core::eval::World| {
+            [("Project", 2), ("Task", 3), ("Note", 3)].map(|(model, id)| {
+                let rec = ent(model, id);
+                let by_sql = sb.allows(&schema, &req, &rec, &read).unwrap();
+                let by_eval = proton_core::eval::Evaluator::new(&schema, world, &req)
+                    .decide(model, Action::Read, id)
+                    .allowed;
+                let by_cedar = engine.on(&schema, world).decide(&req, &rec, &read).allowed;
+                assert_eq!((by_eval, by_cedar), (by_sql, by_sql), "{model}");
+                by_sql
+            })
+        };
+        assert_eq!(decide(&suite.world), [true, true, true]);
+
+        let run = |plan: &proton_core::contract::Plan| {
+            let params = plan.binds.iter().map(|b| match &b.value {
+                Some(Value::Int(i)) => Sq::Integer(*i),
+                Some(Value::Text(t)) => Sq::Text(t.clone()),
+                Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
+                None => Sq::Null,
+            });
+            let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
+            stmt.exists(rusqlite::params_from_iter(params)).unwrap()
+        };
+        let (id, d) = (Value::Int(2), Dialect::Sqlite);
+        assert!(run(&delete_plan(&schema, "Project", &id, &ctx, d).unwrap()));
+        let at: i64 = sb
+            .conn
+            .query_row("SELECT \"deletedAt\" FROM project", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(at, 50, "in Unix seconds, as rules compare it");
+        let deleted = suite.world.records.get_mut("Project").unwrap();
+        let mark = ("deletedAt".to_string(), Val::Int(50));
+        deleted.get_mut(&2).unwrap().extend([mark]);
+        assert_eq!(decide(&suite.world), [false, true, false]);
+
+        let values = Values::from([("deletedAt".into(), None)]);
+        let says = "Project.deletedAt is set when the record is deleted: leave it out";
+        let restore = update_plan(&schema, "Project", &id, &values, &ctx, d);
+        assert_eq!(restore.unwrap_err(), says);
+        let made = create_plan(&schema, "Project", &values, &ctx, d);
+        assert_eq!(made.unwrap_err(), says);
+    }
+
     /// Grants as rows of the grants table: the SQL agrees with the evaluator
     /// on every case and every list of the grants example.
     #[test]

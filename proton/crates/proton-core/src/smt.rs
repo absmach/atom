@@ -872,8 +872,18 @@ impl Encoder {
         }
     }
 
-    /// Tenant and membership guard for a record of `model`.
+    /// Tenant and membership guard for a record of `model`, which is not
+    /// deleted.
     pub fn guard(&mut self, schema: &Schema, root: &Root) -> String {
+        let inside = self.tenant_guard(schema, root);
+        let Some(f) = schema.models[&root.model].deleted() else {
+            return inside;
+        };
+        let (_, defined, _) = self.path(schema, root, std::slice::from_ref(&f.name));
+        format!("(and {inside} (not (and true {})))", defined.join(" "))
+    }
+
+    fn tenant_guard(&mut self, schema: &Schema, root: &Root) -> String {
         let m = &schema.models[&root.model];
         // In a tenant unless the request has none (see `Schema::may_be_outside`).
         let in_tenant = match self

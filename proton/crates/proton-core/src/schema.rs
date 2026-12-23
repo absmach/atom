@@ -281,19 +281,20 @@ pub struct Field {
     /// it references is deleted.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub cascade: bool,
-    /// `@created` or `@updated`: a time the runtime sets, in Unix seconds,
-    /// never the client.
+    /// `@created`, `@updated` or the field `@soft_delete` names: a time the
+    /// runtime sets, in Unix seconds, never the client.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stamp: Option<Stamp>,
 }
 
-/// When the runtime sets a stamped field: as the record is made, or each
-/// time it is written.
+/// When the runtime sets a stamped field: as the record is made, each time
+/// it is written, or as it is deleted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stamp {
     Created,
     Updated,
+    Deleted,
 }
 
 /// The records of `target` whose reference `field` is this record.
@@ -563,6 +564,13 @@ impl Schema {
 }
 
 impl Model {
+    /// The field that marks a row deleted, where rules can read it.
+    pub fn deleted(&self) -> Option<&Field> {
+        self.fields
+            .values()
+            .find(|f| f.stamp == Some(Stamp::Deleted))
+    }
+
     /// The fields a search looks through: those marked `@search`, and a
     /// caller's name, which Atom gives every caller, so that people can be
     /// found to choose from.
@@ -755,6 +763,7 @@ impl Resolver {
         self.check_patterns();
         self.check_search();
         self.check_cascades();
+        self.mark_deletions();
         self.check_reverses();
         self.check_searches();
         if !self.diags.is_empty() {
@@ -1584,6 +1593,46 @@ impl Resolver {
                     ),
                 }
             }
+        }
+    }
+
+    /// A field `@soft_delete` names is the column that marks a row deleted,
+    /// so rules can read it: a time only the runtime sets.
+    fn mark_deletions(&mut self) {
+        for m in self.models.values_mut().filter(|m| !m.external) {
+            let Some(c) = &m.soft_delete else { continue };
+            let Some(f) = m
+                .fields
+                .values_mut()
+                .find(|f| f.name == *c || f.column == *c)
+            else {
+                continue;
+            };
+            let time = matches!(
+                f.ty,
+                FieldType::Scalar {
+                    scalar: Scalar::Int | Scalar::BigInt | Scalar::Timestamp
+                }
+            );
+            if !time || !f.optional || f.default.is_some() || f.stamp.is_some() {
+                self.diags.push(
+                    err(
+                        "P0117",
+                        format!(
+                            "{}.{} marks a row deleted, so it is a time, and optional",
+                            m.name, f.name
+                        ),
+                    )
+                    .at(format!("model.{}.fields.{}", m.name, f.name))
+                    .help(format!("declare it `{}?: Long`, or leave it out", f.name)),
+                );
+                continue;
+            }
+            f.column = c.clone();
+            f.ty = FieldType::Scalar {
+                scalar: Scalar::Timestamp,
+            };
+            f.stamp = Some(Stamp::Deleted);
         }
     }
 
@@ -2822,6 +2871,29 @@ mod tests {
             ),
             "Shop is the tenant: deleting another record must not delete one"
         );
+    }
+
+    /// The field `@soft_delete` names is an optional time, on both runtimes.
+    #[test]
+    fn a_deletion_mark_is_an_optional_time() {
+        for (field, fine) in [
+            ("", true),
+            (", gone?: Long", true),
+            (", gone: Long", false),
+            (", gone?: String", false),
+            (", @updated gone?: Long", false),
+        ] {
+            let text = format!(
+                r#"@tenant entity Shop {{ admin: Role }};
+                   @soft_delete("gone") entity Note in [Shop] {{ shop: Shop{field} }};"#
+            );
+            let c = compile(&[Source {
+                name: "schema/app.cedarschema".into(),
+                text,
+            }]);
+            let refused = c.diagnostics.iter().any(|d| d.code == "P0117");
+            assert_eq!(refused, !fine, "{field}: {:?}", c.diagnostics);
+        }
     }
 
     #[test]

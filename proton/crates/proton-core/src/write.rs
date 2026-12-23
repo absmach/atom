@@ -115,14 +115,18 @@ fn stamped(m: &Model, values: &Values, ctx: &AccessContext, new: bool) -> Result
         .keys()
         .find(|f| m.fields.get(*f).is_some_and(|f| f.stamp.is_some()))
     {
+        let when = match m.fields[f].stamp {
+            Some(Stamp::Deleted) => "deleted",
+            _ => "written",
+        };
         return Err(format!(
-            "{}.{f} is set when the record is written: leave it out",
+            "{}.{f} is set when the record is {when}: leave it out",
             m.name
         ));
     }
     let mut values = values.clone();
     for f in m.fields.values() {
-        if matches!(f.stamp, Some(Stamp::Updated)) || (new && f.stamp.is_some()) {
+        if f.stamp == Some(Stamp::Updated) || (new && f.stamp == Some(Stamp::Created)) {
             values.insert(f.name.clone(), Some(Value::Int(ctx.now)));
         }
     }
@@ -396,7 +400,7 @@ pub fn create_plan(
         (None, Runtime::Proton, _) => return Err(format!("{model_name} needs an id")),
     };
     cols.insert(0, ("id".into(), id_expr));
-    if let (Runtime::Atom, Some(c)) = (schema.runtime, &m.soft_delete) {
+    if let (Runtime::Atom, Some(c), None) = (schema.runtime, &m.soft_delete, m.deleted()) {
         cols.push((c.clone(), "NULL".into()));
     }
     let select = cols
@@ -538,9 +542,10 @@ pub fn delete_plan(
     let table = ident(&m.table);
     let text = match &m.soft_delete {
         Some(c) => {
-            let now = match d {
-                Dialect::Postgres => "now()",
-                Dialect::Sqlite => "CURRENT_TIMESTAMP",
+            let now = match (m.deleted(), d) {
+                (Some(_), _) => ":now",
+                (None, Dialect::Postgres) => "now()",
+                (None, Dialect::Sqlite) => "CURRENT_TIMESTAMP",
             };
             format!(
                 "UPDATE {table} AS t SET {} = {now} WHERE t.id = :record AND ({rule}) RETURNING id",

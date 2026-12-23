@@ -9,7 +9,7 @@
 
 use crate::policy::Op;
 use crate::policy::{Action, Pred, Target, Term};
-use crate::schema::{Field, FieldType, Lit, Model, Runtime, Scalar, Schema, Scope};
+use crate::schema::{Field, FieldType, Lit, Model, Runtime, Scalar, Schema, Scope, Stamp};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -389,7 +389,7 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
         });
         // A stamped time defaults to now, so rows not written through a
         // plan (seeds, fixtures) have one too.
-        let default = match (f.stamp, d) {
+        let default = match (f.stamp.filter(|s| *s != Stamp::Deleted), d) {
             (Some(_), Dialect::Postgres) => " DEFAULT extract(epoch FROM now())::bigint".into(),
             (Some(_), Dialect::Sqlite) => " DEFAULT (unixepoch())".into(),
             _ => default.unwrap_or_default(),
@@ -573,7 +573,7 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
             Origin::Automatic("keeps references within one tenant"),
         );
     }
-    if let (true, Some(c)) = (atom, &m.soft_delete) {
+    if let (true, Some(c), None) = (atom, &m.soft_delete, m.deleted()) {
         let ty = match d {
             Dialect::Postgres => "TIMESTAMPTZ",
             Dialect::Sqlite => "TEXT",

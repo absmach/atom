@@ -400,6 +400,10 @@ impl<'a> Evaluator<'a> {
     }
 
     fn guard(&self, m: &Model, ent: &Ent) -> Trace {
+        let mark = m.deleted().map(|f| Path(vec![f.name.clone()]));
+        if mark.is_some_and(|f| !matches!(self.path(ent, &f), V::Unset)) {
+            return Trace::leaf("record is not deleted", false);
+        }
         let admitted = self.admitted();
         match &m.scope {
             Scope::Global => Trace::leaf("global model: no tenant guard", true),

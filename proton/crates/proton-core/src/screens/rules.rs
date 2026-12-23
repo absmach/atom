@@ -2,7 +2,7 @@
 //! of each role, as far as it concerns people.
 
 use crate::condition;
-use crate::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope, GRANT};
+use crate::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope, Stamp, GRANT};
 use crate::verify::{CellKind, Matrix};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -401,7 +401,7 @@ pub fn shown(m: &Model, f: &Field) -> bool {
     !tenant
         && !f.implicit
         && !matches!(f.ty, FieldType::Roles | FieldType::Many { .. })
-        && m.soft_delete.as_ref() != Some(&f.name)
+        && f.stamp != Some(Stamp::Deleted)
 }
 
 pub fn required(f: &Field) -> bool {

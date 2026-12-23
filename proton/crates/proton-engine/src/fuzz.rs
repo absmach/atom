@@ -133,6 +133,11 @@ fn walk(j: &serde_json::Value) -> Vec<serde_json::Value> {
     }
 }
 
+/// Whether the field marks a record deleted: rules may read it.
+fn marks(f: &schema::Field) -> bool {
+    f.stamp == Some(schema::Stamp::Deleted)
+}
+
 /// The tenant field of a model in a tenant, if any.
 fn tenant_field(m: &Model) -> Option<&str> {
     match &m.scope {
@@ -259,7 +264,7 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
             for f in m
                 .fields
                 .values()
-                .filter(|f| !f.implicit && f.stamp.is_none())
+                .filter(|f| !f.implicit && (f.stamp.is_none() || marks(f)))
             {
                 if Some(f.name.as_str()) == tenant_field(m) {
                     // Some records of a model whose tenant is optional are
@@ -269,7 +274,7 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                     }
                     continue;
                 }
-                if f.optional && rng.chance(25) {
+                if f.optional && rng.chance(if marks(f) { 75 } else { 25 }) {
                     continue;
                 }
                 let v = match &f.ty {
@@ -694,7 +699,7 @@ mod tests {
 
     /// Apps for what the examples do not have: records six models deep,
     /// teams in teams, folders in a set of folders and in a project, and sums.
-    const SMALL: [(&str, &str, &str); 5] = [
+    const SMALL: [(&str, &str, &str); 6] = [
         (
             "chain",
             r#"@tenant entity Org { name: String, admin: Role };
@@ -746,6 +751,20 @@ mod tests {
                permit (principal in ?principal, action == Action::"read", resource is Folder in ?resource);"#,
         ),
         ("sums", SUMS[0].1, SUMS[1].1),
+        (
+            "deleted",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               @soft_delete("deletedAt") entity Project in [Org] { org: Org, owner: User, deletedAt?: Long };
+               entity Task in [Project] { org: Org, project: Project };
+               entity Note in [Project] { org: Org, project?: Project };"#,
+            r#"permit (principal, action in [Action::"read", Action::"delete"], resource is Project)
+               when { resource.owner == principal };
+               permit (principal, action == Action::"read", resource is Task)
+               when { resource.project.owner == principal };
+               permit (principal, action == Action::"read", resource is Note)
+               when { resource has project && resource.project.owner == principal && !(resource.project has deletedAt) };"#,
+        ),
     ];
 
     fn small(app: &str) -> Schema {
