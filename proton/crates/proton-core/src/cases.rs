@@ -808,7 +808,7 @@ pub fn run_lists(schema: &Schema, suite: &Suite) -> Vec<ListResult> {
 }
 
 /// The request a case makes.
-fn case_request(schema: &Schema, suite: &Suite, c: &Case) -> Request {
+pub(crate) fn case_request(schema: &Schema, suite: &Suite, c: &Case) -> Request {
     Request {
         platform_roles: c.platform_roles.iter().cloned().collect(),
         context: c.context.clone(),

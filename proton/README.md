@@ -256,7 +256,7 @@ caller's role (`"member"` for a member with none).
 | `proton diff old new` | which requests gain or lose access between two versions |
 | `proton test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite, and check every model's list query against the evaluator, and the `[[list]]` cases (the ids a caller finds, with search words and filters) against the list query; `--pg` on Postgres, list cases included (a local Docker container, or `--pg-url`), also through row-level security and the materialized access tables. Tables come from the migration files when there are any |
 | `proton explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
-| `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set |
+| `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set, for another Cedar engine: it refuses everything until `context.admitted` says the tenant was checked |
 | `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
 | `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--draft` writes one that follows the model until `--finish` or `--discard`; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
 | `proton run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |

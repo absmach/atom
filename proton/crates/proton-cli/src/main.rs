@@ -306,7 +306,8 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Print the generated Cedar schema and policies.
+    /// Print the generated Cedar schema and policies, for another Cedar
+    /// engine: they refuse everything until it has checked the tenant.
     Cedar {
         #[arg(default_value = ".")]
         dir: PathBuf,
@@ -953,18 +954,19 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Cmd::Cedar { dir, out } => {
             let p = load(&dir)?;
-            let c = &schema_of(&p)?.cedar;
+            let (schema, policies) =
+                proton_core::cedar::export(schema_of(&p)?).map_err(anyhow::Error::msg)?;
             match out {
                 Some(o) => {
                     std::fs::create_dir_all(&o)?;
-                    std::fs::write(o.join("schema.cedarschema"), &c.schema)?;
-                    std::fs::write(o.join("policies.cedar"), &c.policies)?;
+                    std::fs::write(o.join("schema.cedarschema"), schema)?;
+                    std::fs::write(o.join("policies.cedar"), policies)?;
                     println!(
                         "wrote {}/schema.cedarschema and policies.cedar",
                         o.display()
                     );
                 }
-                None => println!("{}\n{}", c.schema, c.policies),
+                None => println!("{schema}\n{policies}"),
             }
             Ok(true)
         }

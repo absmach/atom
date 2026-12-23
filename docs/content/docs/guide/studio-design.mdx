@@ -64,7 +64,12 @@ write over each other. Stop the agent or wait for it.
 **Cedar** shows the whole schema and policy set as Proton uses it: yours, and
 what it adds, such as the built-in models, the `read`, `create`, `update` and
 `delete` actions and the roles. This is plain Cedar that other tools can read.
-On the command line, `proton cedar --out effective` writes the same.
+
+On the command line, `proton cedar --out effective` writes it for another Cedar
+engine, with one policy more. Proton checks that the record is in the request's
+tenant and that the caller belongs there before any policy counts. Another engine
+does not know this, so the added policy refuses everything until your program
+says in `context.admitted` that it has checked. The file lists what to check.
 
 ## SQL
 

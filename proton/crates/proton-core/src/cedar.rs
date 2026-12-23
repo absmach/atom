@@ -1154,6 +1154,65 @@ fn context_json(schema: &Schema, req: &Request, action: &str) -> Value {
     ctx
 }
 
+/// Whether the record is one the request reaches at all: it exists, is not
+/// deleted, and is in the request's tenant, where the caller is a member or
+/// holds a platform role that the rules name. No policy says this.
+fn reaches(schema: &Schema, world: &World, req: &Request, ent: &Ent) -> bool {
+    let m = &schema.models[&ent.model];
+    let Some(rec) = world.get(ent) else {
+        return false;
+    };
+    let admitted = req.member
+        || schema
+            .platform_roles()
+            .iter()
+            .any(|r| req.platform_roles.contains(r));
+    m.deleted().is_none_or(|f| !rec.contains_key(&f.name))
+        && match &m.scope {
+            Scope::Global => true,
+            Scope::TenantRoot => admitted && req.tenant == Some(ent.id),
+            Scope::Tenant { field } => match (req.tenant, rec.get(field)) {
+                // With no tenant, the request reaches records outside any.
+                (None, home) => schema.may_be_outside(m) && !matches!(home, Some(Val::Int(_))),
+                (Some(t), Some(Val::Int(home))) => admitted && *home == t,
+                _ => false,
+            },
+        }
+}
+
+/// The request attribute that says [`reaches`] held, in the exported text.
+const ADMITTED: &str = "admitted";
+
+/// The schema and policies for another Cedar engine. Proton checks the tenant
+/// before Cedar, which these policies alone do not: so that a program which
+/// forgets is refused, not let in, the first one asks whether it was done.
+pub fn export(schema: &Schema) -> Result<(String, String), String> {
+    if schema.context.values().flatten().any(|a| a == ADMITTED) {
+        return Err(format!(
+            "`{ADMITTED}` is what the exported policies call the tenant check: name the request attribute otherwise"
+        ));
+    }
+    let context = "\n  context: { ";
+    let text = schema
+        .cedar
+        .schema
+        .replace(context, &format!("{context}\"{ADMITTED}\"?: Bool, "));
+    let guard = format!(
+        r#"// Not in the project: no policy below keeps one tenant's records from another.
+// Set `context.{ADMITTED}` to true once you have checked, before asking Cedar, that
+//   - the record exists and is not deleted;
+//   - it is in the tenant of the request, unless its model is in none;
+//   - the caller is a member of that tenant, or holds a platform role that the
+//     policies name.
+// Ask `read` before `read.<field>`, and `update` before `update.<field>`.
+@id("admitted")
+forbid (principal, action, resource)
+unless {{ context has {ADMITTED} && context.{ADMITTED} }};
+"#
+    );
+    Ok((text, format!("{guard}\n{}", schema.cedar.policies)))
+}
+
 pub struct Engine {
     pub schema: cp::Schema,
     pub policies: cp::PolicySet,
@@ -1302,33 +1361,7 @@ impl Decider<'_> {
 
     fn decide_one(&mut self, req: &Request, ent: &Ent, target: &Target) -> CedarDecision {
         let (engine, schema, world) = (self.engine, self.schema, self.world);
-        let m = &schema.models[&ent.model];
-        let rec = world.get(ent);
-        // Members pass a tenant's guard, and callers holding a platform role
-        // the rules name.
-        let admitted = req.member
-            || schema
-                .platform_roles()
-                .iter()
-                .any(|r| req.platform_roles.contains(r));
-        let live = |r: &crate::eval::Record| m.deleted().is_none_or(|f| !r.contains_key(&f.name));
-        let guard = rec.is_some_and(live)
-            && match &m.scope {
-                Scope::Global => true,
-                Scope::TenantRoot => admitted && req.tenant == Some(ent.id),
-                Scope::Tenant { field } => match req.tenant {
-                    // With no tenant, the request reaches records outside any.
-                    None => {
-                        schema.may_be_outside(m)
-                            && !matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(_)))
-                    }
-                    Some(_) => {
-                        admitted
-                            && matches!(rec.and_then(|r| r.get(field)), Some(Val::Int(t)) if Some(*t) == req.tenant)
-                    }
-                },
-            };
-        if !guard {
+        if !reaches(schema, world, req, ent) {
             return CedarDecision {
                 allowed: false,
                 reasons: vec![],
@@ -1548,6 +1581,94 @@ mod tests {
 
     fn read(cond: &str) -> String {
         format!("permit (principal, action == Action::\"read\", resource is Project) when {{ {cond} }};")
+    }
+
+    /// The exported text, given to Cedar alone, decides every case of a
+    /// shipped app as Atom does once the tenant check is said to have passed,
+    /// and refuses them all until then. Without its guard it lets callers in
+    /// from other tenants.
+    #[test]
+    fn the_exported_policies_refuse_until_the_tenant_is_checked() {
+        use super::*;
+        use crate::cases::Case;
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/proton-app");
+        let p = crate::project::load(&dir).unwrap();
+        let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
+        let (text, policies) = export(&schema).unwrap();
+        let cschema = cp::Schema::from_cedarschema_str(&text).unwrap().0;
+        let read = |policies: &str| Engine {
+            schema: cschema.clone(),
+            policies: policies.parse().unwrap(),
+        };
+        let (exported, unguarded) = (read(&policies), read(&schema.cedar.policies));
+        assert_eq!(validation_errors(&cschema, &exported.policies), []);
+
+        let ask = |engine: &Engine, req: &Request, ent: &Ent, action: &str, admitted| {
+            let mut context = context_json(&schema, req, action);
+            if let Some(admitted) = admitted {
+                context[ADMITTED] = json!(admitted);
+            }
+            let action = format!("Action::{action:?}").parse().unwrap();
+            let context = cp::Context::from_json_value(context, Some((&cschema, &action)));
+            let request = cp::Request::new(
+                uid(&req.caller.model, req.caller.id),
+                action,
+                uid(&ent.model, ent.id),
+                context.unwrap(),
+                Some(&cschema),
+            );
+            let entities = entities_json(&schema, &suite.world, req);
+            let entities = cp::Entities::from_json_value(entities, None).unwrap();
+            let linked = engine.linked(&suite.world, req.now).unwrap();
+            let said = cp::Authorizer::new().is_authorized(&request.unwrap(), &linked, &entities);
+            said.decision() == cp::Decision::Allow
+        };
+        let (mut allowed, mut let_in) = (0, 0);
+        // Each case as it is, and as a request in a tenant of nobody's.
+        let elsewhere = suite.cases.iter().map(|c| Case {
+            tenant: Some(999),
+            ..c.clone()
+        });
+        for c in suite.cases.iter().cloned().chain(elsewhere) {
+            let atom = crate::cases::run(
+                &schema,
+                &crate::cases::Suite {
+                    now: suite.now,
+                    world: suite.world.clone(),
+                    cases: vec![c.clone()],
+                    lists: Vec::new(),
+                },
+            );
+            let atom = atom[0].decision.allowed;
+            let req = crate::cases::case_request(&schema, &suite, &c);
+            let ent = Ent {
+                model: c.model.clone(),
+                id: c.id,
+            };
+            let mut actions = vec![match &c.custom {
+                Some(own) => own.clone(),
+                None => c.action.as_str().to_string(),
+            }];
+            if let Target::Field(f, fa) = crate::cases::target(&c) {
+                if schema.models[&c.model].access.field(&f, fa).is_some() {
+                    actions.push(field_action(&f, fa));
+                }
+            }
+            let all = |engine: &Engine, admitted| {
+                let mut each = actions.iter();
+                each.all(|a| ask(engine, &req, &ent, a, admitted))
+            };
+            let reached = reaches(&schema, &suite.world, &req, &ent);
+            assert_eq!(all(&exported, Some(reached)), atom, "{c:?}");
+            assert!(!all(&exported, None), "{c:?}");
+            allowed += usize::from(atom);
+            let_in += usize::from(!atom && all(&unguarded, None));
+        }
+        assert!(
+            allowed > 0 && let_in > 0,
+            "{allowed} allowed, {let_in} let in"
+        );
     }
 
     #[test]
