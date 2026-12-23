@@ -2142,6 +2142,21 @@ impl Resolver {
             return;
         };
         let tenant_field_name = snake(&tenant);
+        // `in [Tenant]` marks a model as inside the tenant, whichever file
+        // declares the tenant: read on its own, a file knows only its own.
+        let builtins: &[&str] = match self.runtime {
+            Runtime::Proton => &cedar_src::BUILTINS,
+            Runtime::Atom => &cedar_src::ATOM_BUILTINS,
+        };
+        for m in self.models.values_mut() {
+            let before = m.parents.len();
+            m.parents.retain(|p| *p != tenant);
+            if m.parents.len() < before && !builtins.contains(&m.name.as_str()) {
+                m.scope = Scope::Tenant {
+                    field: String::new(),
+                };
+            }
+        }
         // Fixpoint: a model is scoped if it references the tenant, is marked
         // scoped, or has a required reference to a scoped model.
         let mut scoped: BTreeMap<String, Option<String>> = BTreeMap::new();
@@ -2605,6 +2620,41 @@ mod tests {
             name: "app.cedarschema".into(),
             text: text.into(),
         }]
+    }
+
+    #[test]
+    fn a_model_is_in_the_tenant_whichever_file_declares_it() {
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let tenant = "@tenant entity Shop { name: String, admin: Role };";
+        let models = "entity Paper in [Shop] { shop?: Shop, title: String };
+                      entity Bin in [Shop] { title: String };
+                      entity Notice { shop?: Shop, title: String };";
+        let rules = r#"permit (principal, action == Action::"read", resource is Paper);"#;
+        for runtime in [Runtime::Proton, Runtime::Atom] {
+            let one = [
+                source("a.cedarschema", &format!("{tenant}\n{models}")),
+                source("a.cedar", rules),
+            ];
+            let two = [
+                source("a.cedarschema", tenant),
+                source("b.cedarschema", models),
+                source("a.cedar", rules),
+            ];
+            let scopes = [&one[..], &two[..]].map(|sources| {
+                let c = compile_for(sources, runtime);
+                let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+                ["Paper", "Bin", "Notice"]
+                    .map(|m| (s.models[m].scope.clone(), s.models[m].parents.clone()))
+            });
+            assert_eq!(scopes[0], scopes[1]);
+            assert!(matches!(&scopes[1][0].0, Scope::Tenant { field } if field == "shop"));
+            assert!(matches!(&scopes[1][1].0, Scope::Tenant { .. }));
+            // Only a reference, and an optional one: not inside the tenant.
+            assert_eq!(scopes[1][2].0, Scope::Global);
+        }
     }
 
     #[test]

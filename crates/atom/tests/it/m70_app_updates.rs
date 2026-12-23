@@ -337,3 +337,45 @@ async fn a_slot_is_one_guests_until_they_cancel() {
         assert_eq!(status, expected, "{body}");
     }
 }
+
+/// The app's `File` is in the tenant that another of its files declares.
+#[tokio::test]
+#[ignore]
+async fn a_file_is_its_tenants_only() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let (market, other) = (w.tenant("Market").await, w.tenant("Other").await);
+    let (mia, mia_t) = w.person("mia").await;
+    let (eve, eve_t) = w.person("eve").await;
+    w.join(market, mia, "member").await;
+    w.join(other, eve, "admin").await;
+    let file = Uuid::new_v4();
+    query(
+        "INSERT INTO file_objects (id, tenant_id, name, storage_key, size_bytes, content_type, sha256) VALUES ($1, $2, 'plan', $3, 1, 'text/plain', 'x')",
+        "INSERT INTO file_objects (id, tenant_id, name, storage_key, size_bytes, content_type, sha256) VALUES ($1, $2, 'plan', $3, 1, 'text/plain', 'x')",
+    )
+    .bind(file)
+    .bind(market)
+    .bind(file.to_string())
+    .execute(&db)
+    .await
+    .expect("file");
+    let listed = |token: String, tenant: Uuid| {
+        let w = &w;
+        async move {
+            let body = json!({ "tenant_id": tenant, "model": "File" });
+            let (_, page) = post(w, &token, "/app/list", body).await;
+            page["items"].to_string().contains(&file.to_string())
+        }
+    };
+    assert!(listed(mia_t.clone(), market).await);
+    for tenant in [market, other] {
+        assert!(!listed(eve_t.clone(), tenant).await, "a stranger lists it");
+    }
+    let path = format!("/files/{file}");
+    let (status, _) = w.send(Method::GET, &path, &eve_t, None).await;
+    assert!(
+        [StatusCode::FORBIDDEN, StatusCode::NOT_FOUND].contains(&status),
+        "a stranger reads it: {status}"
+    );
+}
