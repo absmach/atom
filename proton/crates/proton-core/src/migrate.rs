@@ -112,12 +112,35 @@ fn widens(old: &str, new: &str) -> bool {
     }
 }
 
-/// What turns the `old` tables into the `new` ones.
-/// SQLite's way to change a column: a new table with the new definition,
-/// the rows copied over, the old one dropped and the new one renamed, with
+/// Whether every row of `o` can move into `t` as it is, as far as the tables
+/// tell: no column goes or asks for more, each new one can be left out, and a
+/// new key is on a new column, which is empty. Keys are not checked while a
+/// table is rebuilt. A row that breaks a new condition stops the migration.
+fn takes_every_row(o: &Table, t: &Table, looser: &[&String]) -> bool {
+    let is = |table: &Table, c: &str| table.columns.iter().any(|(n, _)| n == c);
+    let kept = (t.columns.iter()).all(|(c, def)| match o.columns.iter().find(|(n, _)| n == c) {
+        Some((_, was)) => was == def || looser.contains(&c),
+        None => !def.contains(" NOT NULL") || def.contains(" DEFAULT "),
+    });
+    let empty = |key: &str| {
+        let on = key.split(')').next().unwrap_or_default();
+        (t.columns.iter())
+            .any(|(c, def)| on.contains(&ident(c)) && !is(o, c) && !def.contains(" DEFAULT "))
+    };
+    let keys = (t.constraints.iter())
+        .filter(|c| !o.constraints.contains(c))
+        .all(|c| c.strip_prefix("FOREIGN KEY (").is_none_or(empty));
+    kept && keys
+        && o.columns.iter().all(|(c, _)| is(t, c))
+        && o.constraints.iter().all(|c| t.constraints.contains(c))
+}
+
+/// SQLite's way to change a table: a new one with the new definition, the
+/// rows copied over, the old one dropped and the new one renamed, with
 /// foreign keys off meanwhile (Studio turns them off around a migration;
 /// the pragmas do it when the file runs elsewhere, outside a transaction).
-fn rebuild(t: &Table) -> String {
+/// A view on the table stops the renaming unless it is done the legacy way.
+fn rebuild(o: &Table, t: &Table) -> String {
     let tmp = format!("{}__proton_new", t.name);
     let create = Table {
         name: tmp.clone(),
@@ -125,9 +148,13 @@ fn rebuild(t: &Table) -> String {
         ..t.clone()
     }
     .create();
-    let cols: Vec<String> = t.columns.iter().map(|(c, _)| ident(c)).collect();
+    let cols: Vec<String> = (t.columns.iter())
+        .filter(|(c, _)| o.columns.iter().any(|(n, _)| n == c))
+        .map(|(c, _)| ident(c))
+        .collect();
     let mut s = format!(
-        "PRAGMA foreign_keys = OFF;\n{}INSERT INTO {} ({cols}) SELECT {cols} FROM {};\nDROP TABLE {};\nALTER TABLE {} RENAME TO {};\n",
+        "PRAGMA foreign_keys = OFF;\n{}INSERT INTO {} ({cols}) SELECT {cols} FROM {};\nDROP TABLE {};\n\
+         PRAGMA legacy_alter_table = ON;\nALTER TABLE {} RENAME TO {};\nPRAGMA legacy_alter_table = OFF;\n",
         create,
         ident(&tmp),
         ident(&t.name),
@@ -144,6 +171,7 @@ fn rebuild(t: &Table) -> String {
     s
 }
 
+/// What turns the `old` tables into the `new` ones.
 pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
     let mut out = Vec::new();
     for t in new {
@@ -171,21 +199,27 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                 (odef != def && widens(odef, def)).then_some(c)
             })
             .collect();
-        // SQLite cannot alter a column: rebuild the table, when relaxing and
-        // widening are all that changed in its columns and constraints.
-        let only_safe = !(relaxed.is_empty() && widened.is_empty())
-            && t.columns.len() == o.columns.len()
-            && t.columns.iter().all(|(c, def)| {
-                relaxed.contains(&c)
-                    || widened.contains(&c)
-                    || o.columns.iter().any(|(oc, od)| oc == c && od == def)
-            })
-            && t.constraints == o.constraints;
-        if d == Dialect::Sqlite && only_safe {
-            let cols: Vec<String> = relaxed.iter().chain(&widened).map(|c| ident(c)).collect();
+        // SQLite cannot alter a column or add a constraint, nor add a column
+        // whose default is worked out: rebuild the table for those.
+        let looser: Vec<&String> = relaxed.iter().chain(&widened).copied().collect();
+        let mut why: Vec<String> = Vec::new();
+        if !looser.is_empty() {
+            let cols: Vec<String> = looser.iter().map(|c| ident(c)).collect();
+            why.push(format!("{} accept more than before", cols.join(", ")));
+        }
+        let new_con = (t.constraints.iter()).filter(|c| !o.constraints.contains(c));
+        why.extend(new_con.map(|c| format!("rows must satisfy {c}")));
+        let worked_out = t.columns.iter().filter(|(c, def)| {
+            def.contains(" DEFAULT (") && !o.columns.iter().any(|(oc, _)| oc == c)
+        });
+        why.extend(worked_out.map(|(c, _)| format!("{} gets a value in every row", ident(c))));
+        if d == Dialect::Sqlite && !why.is_empty() && takes_every_row(o, t, &looser) {
             out.push(review(
-                format!("{name}: {} accept more than before; SQLite rebuilds the table to change that, keeping every row", cols.join(", ")),
-                rebuild(t),
+                format!(
+                    "{name}: {}; SQLite rebuilds the table for that, keeping every row",
+                    why.join("; ")
+                ),
+                rebuild(o, t),
                 false,
             ));
             continue;

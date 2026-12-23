@@ -345,6 +345,55 @@ pub fn dialect_dir(d: Dialect) -> &'static str {
 mod tests {
     use super::*;
 
+    /// A table that gets a key, a default that is worked out or a condition is
+    /// made anew: its rows, what refers to it and what reads it stay.
+    #[test]
+    fn a_table_is_rebuilt_around_its_rows() {
+        let tables = |note: &str| {
+            let c = proton_core::schema::compile(&[proton_core::Source {
+                name: "schema/app.cedarschema".into(),
+                text: format!(
+                    r#"@tenant entity Shop {{ name: String }};
+                       entity Folder {{ shop: Shop, name: String }};
+                       @indexes("title") entity Note {{ shop: Shop, title: String{note} }};
+                       entity Line {{ shop: Shop, @on_delete("cascade") note: Note }};"#
+                ),
+            }]);
+            let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+            proton_core::sql::tables(&schema, Dialect::Sqlite)
+        };
+        let (old, new) = (tables(""), tables(", folder?: Folder, @created made: Long"));
+        let mut db = memory().unwrap();
+        let made: String = old.iter().map(|t| t.create()).collect();
+        db.batch(&format!(
+            "{made} CREATE VIEW titles AS SELECT title FROM note;
+             INSERT INTO shop (id, name) VALUES (1, 'a'), (2, 'b');
+             INSERT INTO folder (id, shop_id, name) VALUES (7, 1, 'f');
+             INSERT INTO note (id, shop_id, title) VALUES (3, 1, 't');
+             INSERT INTO line (id, shop_id, note_id) VALUES (4, 1, 3);"
+        ))
+        .unwrap();
+        let changes = proton_core::migrate::diff(&old, &new, Dialect::Sqlite);
+        assert!(changes.iter().all(|c| !c.commented), "{changes:?}");
+        let sql: Vec<String> = changes.into_iter().map(|c| c.sql).collect();
+        db.change(&sql.join("\n"), "SELECT 1;").unwrap();
+        let mut one = |sql: &str| db.query(sql).unwrap().1[0][0].clone();
+        assert_eq!(
+            one("SELECT count(*) FROM line JOIN note ON note.id = note_id"),
+            "1"
+        );
+        assert_eq!(one("SELECT title FROM titles"), "t");
+        assert_eq!(one("SELECT made > 0 FROM note"), "1");
+        assert_eq!(
+            one("SELECT count(*) FROM sqlite_master WHERE name = 'note_title_ix'"),
+            "1"
+        );
+        // The key holds, and within the tenant.
+        assert!(db.batch("UPDATE note SET folder_id = 9").is_err());
+        assert!(db.batch("UPDATE note SET folder_id = 7").is_ok());
+        assert!(db.batch("UPDATE note SET shop_id = 2").is_err());
+    }
+
     #[test]
     fn applies_migrations_once_and_runs_seeds() {
         let path =

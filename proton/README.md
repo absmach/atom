@@ -654,8 +654,9 @@ The tables are yours to adjust; the row filters are not. `proton migrate`
 since the last migration as a numbered file in `migrations/postgres/` or
 `migrations/sqlite/`, beside `schema.json`, a snapshot of what it generated.
 New tables, columns and indexes are written as SQL; anything that can lose
-data or needs a table rebuilt is written as a `-- review:` comment with the
-statement commented out. Atom does not start on a pending migration until
+data is written as a `-- review:` comment with the statement commented out. On
+SQLite a new key or condition rebuilds the table around its rows, marked for
+review too. Atom does not start on a pending migration until
 each marker is removed or renamed to `-- reviewed:` after resolving the
 change. Adding SQL alone does not clear a marker in newly generated files.
 Edit the files by hand or let an agent do it: Proton

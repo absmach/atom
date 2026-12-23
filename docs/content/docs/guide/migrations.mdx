@@ -41,6 +41,11 @@ What could lose data is written as a comment, with a marker:
 -- ALTER TABLE "booking" DROP COLUMN "note";
 ```
 
+SQLite cannot add a key or a condition to a table that exists. There the
+migration makes the table anew and copies every row, with a marker to read it
+first. A row that breaks a new condition stops the migration, and nothing is
+changed.
+
 Atom does not start while a file has an open marker. Decide, write the SQL
 that is right, then remove the marker or rename it to `-- reviewed:`. Adding
 SQL below it does not clear it.
