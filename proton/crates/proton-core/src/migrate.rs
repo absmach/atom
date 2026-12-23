@@ -174,6 +174,7 @@ fn rebuild(o: &Table, t: &Table) -> String {
 }
 
 const TRIGGER: &str = "CREATE TRIGGER";
+const LOOKS_FROM_NOW: &str = "looks at rows written from now on: see that none before it break it";
 
 /// What turns the `old` tables into the `new` ones.
 pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
@@ -218,7 +219,17 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
         });
         let freed = (o.constraints.iter()).filter(|c| !t.constraints.contains(c));
         why.extend(freed.filter_map(|c| Some(format!("{} no longer holds", named(c)?))));
+        let added = |(ix, sql): &&(String, String)| {
+            sql.starts_with(TRIGGER) && !o.indexes.iter().any(|(n, _)| n == ix)
+        };
+        let triggers = t.indexes.iter().filter(added);
+        let triggers: Vec<String> = triggers
+            .map(|(ix, _)| format!("{} {LOOKS_FROM_NOW}", ident(ix)))
+            .collect();
         why.extend(worked_out.map(|(c, _)| format!("{} gets a value in every row", ident(c))));
+        if !why.is_empty() {
+            why.extend(triggers);
+        }
         if d == Dialect::Sqlite && !why.is_empty() && takes_every_row(o, t, &looser) {
             out.push(review(
                 format!(
@@ -347,9 +358,8 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
         }
         for (ix, sql) in t.indexes.iter().filter(added) {
             if sql.starts_with(TRIGGER) {
-                let says = "looks at rows written from now on: see that none before it break it";
                 out.push(review(
-                    format!("{} on {name} {says}", ident(ix)),
+                    format!("{} on {name} {LOOKS_FROM_NOW}", ident(ix)),
                     sql.clone(),
                     false,
                 ));
