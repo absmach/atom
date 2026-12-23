@@ -185,6 +185,18 @@ revoke credentials. See [Operations](/guide/operations).
 not send them. A rule can trust them. Two writes can share a second, so do not
 use one as a counter of versions.
 
+## Set once
+
+A rule for an update has to hold before the change and after it, so no rule can
+say "cancel only what is not cancelled". `@once` says it on the field:
+
+```cedarschema
+@once @type("timestamp") cancelledAt?: Long,
+```
+
+It can be filled, when the record is made or later. After that, a write of the
+field is refused with 409, whatever its value.
+
 ## Revisions
 
 Two people open a note, and both save. Without more, the second save replaces

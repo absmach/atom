@@ -125,7 +125,9 @@ export function EditRecord({
   const client = useRecords();
   const stale = useStale();
   const may = (name: string) => access.fields.find((f) => f.name === name);
-  const fields = writable(model).filter((f) => may(f.name)?.update);
+  const fields = writable(model).filter(
+    (f) => may(f.name)?.update && !(f.once && draftOf(f, record)),
+  );
   // What the form was filled from; another's change moves it forward.
   const [before, setBefore] = React.useState(() => drafts(fields, record));
   const [draft, setDraft] = React.useState(before);

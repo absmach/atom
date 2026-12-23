@@ -65,6 +65,12 @@ fn value(f: &Field, read: bool) -> Value {
         FieldType::Roles => json!({ "type": "array", "items": { "type": "string" } }),
         FieldType::Many { .. } => json!({}),
     };
+    if f.once && !read {
+        let says = v["description"]
+            .as_str()
+            .map_or(String::new(), |d| format!("{d}. "));
+        v["description"] = json!(says + "Set once: 409 when it has a value already");
+    }
     if !read {
         if let Some((min, max)) = f.length {
             v["minLength"] = json!(min);

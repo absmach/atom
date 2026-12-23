@@ -109,6 +109,13 @@ it("does not write over another's change without saying so", async () => {
   expect(sent[0].values).toEqual({ title: "One!" });
 });
 
+it("does not offer a field that is set once and has its value", () => {
+  const done = field("title", "text", { optional: true, once: true });
+  edit({ id: "n1" }, { ...model, fields: [done, field("body")] });
+  expect(screen.queryByLabelText("Title")).toBeNull();
+  expect(screen.queryByLabelText("Body")).not.toBeNull();
+});
+
 it("shows a change that came between the reading and the saving", async () => {
   const version = field("version", "bigint", { kept: true, revision: true });
   const counted = { ...model, fields: [...model.fields, version] };

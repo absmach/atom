@@ -101,6 +101,7 @@ fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
         implicit: true,
         cascade: false,
         stamp: None,
+        once: false,
     }
 }
 
@@ -289,6 +290,9 @@ pub struct Field {
     /// runtime sets, in Unix seconds, never the client.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stamp: Option<Stamp>,
+    /// `@once`: it can be filled, and then neither changed nor emptied.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub once: bool,
 }
 
 /// What the runtime sets a field to: the time the record is made, each time
@@ -1179,6 +1183,7 @@ impl Resolver {
             implicit: false,
             cascade: false,
             stamp: None,
+            once: false,
         };
         match v {
             Value::String(s) => {
@@ -1252,6 +1257,7 @@ impl Resolver {
                                     .at(format!("{path}.{k}")),
                             ),
                         },
+                        "once" => field.once = true,
                         "on_delete" => match val.as_str() {
                             Some("cascade") => field.cascade = true,
                             _ => self.diags.push(
@@ -1668,6 +1674,14 @@ impl Resolver {
 
     fn check_revisions(&mut self) {
         for m in self.models.values() {
+            for f in m.fields.values().filter(|f| f.once) {
+                let set = matches!(f.ty, FieldType::Many { .. } | FieldType::Roles);
+                if !f.optional || set || f.stamp.is_some() || f.default.is_some() {
+                    let says = "`@once` is for an optional field with no default: it is empty until someone fills it";
+                    self.diags
+                        .push(err("P0186", says).at(format!("model.{}.fields.{}", m.name, f.name)));
+                }
+            }
             let of = |f: &&Field| f.stamp == Some(Stamp::Revision);
             let mut all = m.fields.values().filter(of);
             let Some(first) = all.next() else { continue };
@@ -2197,6 +2211,7 @@ impl Resolver {
                             implicit: true,
                             cascade: false,
                             stamp: None,
+                            once: false,
                         },
                     );
                     m.scope = Scope::Tenant { field: name };
@@ -2405,6 +2420,7 @@ impl Resolver {
                             implicit: true,
                             cascade: false,
                             stamp: None,
+                            once: false,
                         },
                     );
                 }
@@ -2485,6 +2501,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
                 implicit: true,
                 cascade: false,
                 stamp: None,
+                once: false,
             },
         );
     }

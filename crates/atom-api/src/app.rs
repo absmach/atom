@@ -109,7 +109,7 @@ fn app() -> Result<&'static atom_app::App, AppError> {
 fn list_error(e: ListError) -> AppError {
     match e {
         ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
-        ListError::Member => AppError::Conflict(e.to_string()),
+        ListError::Member | ListError::Set(_) => AppError::Conflict(e.to_string()),
         ListError::Moved(revision) => AppError::Moved {
             message: e.to_string(),
             revision,

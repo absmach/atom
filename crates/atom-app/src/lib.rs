@@ -207,6 +207,9 @@ pub enum ListError {
     /// revision now, if they may read that.
     #[error("the record changed since you read it{}", now_at(.0))]
     Moved(Option<i64>),
+    /// The field takes a value `@once`, and has one.
+    #[error("`{0}` is set once, and it is set already")]
+    Set(String),
     #[error("`{0}` is not an id")]
     NotAnId(String),
     #[error("run the list: {0}")]

@@ -12,6 +12,8 @@ export type AppField = {
   kept: boolean;
   /** It counts the writes to the record; a change sends the one it read. */
   revision?: boolean;
+  /** It can be filled, and then not changed. */
+  once?: boolean;
   searched?: boolean;
 };
 

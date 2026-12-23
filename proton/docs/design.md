@@ -211,6 +211,7 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 | `@length("min,max")`, `@default("...")`, `@unique`, `@column("...")` | attribute | constraints and names |
 | `@through("Model")` | `Set<T>` attribute | the join model; without it one is generated |
 | `@created`, `@updated` | `Long` attribute | a time the runtime sets when the record is made, or each time it is written, in Unix seconds; a client may not give one, so rules can trust it |
+| `@once` | optional attribute | filled once: the statement that fills it needs it empty |
 | `@revision` | `Long` attribute | counts the writes to the record; each write compares the one its caller read, in the statement itself, and adds 1 |
 | `@on_delete("cascade")` | reference attribute | deleted with the record it references; not to a soft-deleted model, nor on a principal, the tenant or a built-in |
 | `@reverse("field")` | `Set<T>` attribute | the records of `T` whose `field` references this one; no column, followed by list filters |

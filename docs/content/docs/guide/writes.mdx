@@ -110,6 +110,7 @@ The input is the same JSON.
 | "this is kept per tenant: name the tenant (tenant_id)" | You belong to more than one |
 | An unknown model or field | A spelling. See `GET /app/models` |
 | "other records still refer to this one" | Delete those first |
+| "`cancelledAt` is set once, and it is set already" | Someone was first. It keeps its value |
 | "the record changed since you read it" | Read it again, then send its new revision |
 
 `POST /app/explain` says which rule failed.

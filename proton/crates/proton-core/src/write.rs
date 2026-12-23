@@ -503,6 +503,7 @@ pub fn update_plan(
         rules.push(same);
         set.push(count);
     }
+    rules.extend(once(m, values).map(|f| format!("t.{} IS NULL", ident(&f.column))));
     if set.is_empty() {
         set.push("id = id".into());
     }
@@ -513,6 +514,13 @@ pub fn update_plan(
         rules.join(") AND (")
     );
     finish(&text, &params, ctx, d)
+}
+
+/// The fields of `values` that can be filled once.
+fn once<'a>(m: &'a Model, values: &'a Values) -> impl Iterator<Item = &'a Field> {
+    (values.keys())
+        .filter_map(|f| m.fields.get(f))
+        .filter(|f| f.once)
 }
 
 /// What a write changes of a record, which says whose rules it needs.
@@ -547,11 +555,13 @@ fn may_change(
     }
 }
 
-/// The revision that record `id` is at, for a caller whose write changed
-/// nothing: a row when they may change it, but it moved on from the `expected`
-/// one. The number is NULL when they may not read that field. To run after the
-/// write, in its transaction.
-pub fn moved_plan(
+/// Why a write of record `id` changed nothing, for a caller who may change it:
+/// a row when others came first. `held` is a field they fill that is filled
+/// already and takes a value `@once`; without one the record moved on from the
+/// `expected` revision, and `revision` is where it is at, or NULL when they may
+/// not read that. To run after the write, in its transaction. `None` when
+/// nothing of the kind can be.
+pub fn lost_plan(
     schema: &Schema,
     model_name: &str,
     id: &Value,
@@ -562,26 +572,60 @@ pub fn moved_plan(
 ) -> Result<Option<Plan>, String> {
     let m = model(schema, model_name)?;
     let mut params = BTreeMap::from([record(id)]);
-    let (Some(f), Some((same, _))) = (m.revision(), unmoved(m, expected, &mut params)?) else {
-        return Ok(None);
+    let same = unmoved(m, expected, &mut params)?.map(|(same, _)| same);
+    let filled: Vec<&Field> = match what {
+        Changing::Fields(values) => once(m, values).collect(),
+        _ => Vec::new(),
     };
-    let read = Target::Field(f.name.clone(), FieldAction::Read);
+    let out = |name: &str, field: &str, ty| crate::contract::PlanColumn {
+        name: name.into(),
+        model: m.name.clone(),
+        field: field.into(),
+        ty,
+        masked: false,
+    };
+    let (mut cols, mut lost, mut columns) = (Vec::new(), Vec::new(), Vec::new());
+    if let (Some(f), Some(same)) = (m.revision(), &same) {
+        let read = Target::Field(f.name.clone(), FieldAction::Read);
+        cols.push(format!(
+            "CASE WHEN {} THEN t.{} END AS revision",
+            filter(schema, m, read, ctx, d, "t"),
+            ident(&f.column)
+        ));
+        lost.push(format!("NOT ({same})"));
+        columns.push(out(
+            "revision",
+            &f.name,
+            column(schema, m, &f.name, "revision")?,
+        ));
+    }
+    if !filled.is_empty() {
+        // Who read an older record is told that first: it shows them the value.
+        let same = same.map_or(String::new(), |same| format!("{same} AND "));
+        let mut held = String::from("CASE");
+        for f in filled {
+            let is = format!("t.{} IS NOT NULL", ident(&f.column));
+            held.push_str(&format!(" WHEN {same}{is} THEN {}", sql::text(&f.name)));
+            lost.push(is);
+        }
+        cols.push(format!("{held} END AS held"));
+        let ty = ColumnType::Scalar {
+            scalar: crate::schema::Scalar::Text,
+        };
+        columns.push(out("held", "", ty));
+    }
+    if cols.is_empty() {
+        return Ok(None);
+    }
     let text = format!(
-        "SELECT CASE WHEN {} THEN t.{} END AS revision FROM {} t \
-         WHERE t.id = :record AND NOT ({same}) AND ({})",
-        filter(schema, m, read, ctx, d, "t"),
-        ident(&f.column),
+        "SELECT {} FROM {} t WHERE t.id = :record AND ({}) AND ({})",
+        cols.join(", "),
         ident(&m.table),
+        lost.join(" OR "),
         may_change(schema, m, what, ctx, d)
     );
     let mut plan = finish(&text, &params, ctx, d)?;
-    plan.columns = vec![crate::contract::PlanColumn {
-        name: "revision".into(),
-        model: m.name.clone(),
-        field: f.name.clone(),
-        ty: column(schema, m, &f.name, "revision")?,
-        masked: false,
-    }];
+    plan.columns = columns;
     Ok(Some(plan))
 }
 

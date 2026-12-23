@@ -43,8 +43,8 @@ pub struct Record<'a> {
 }
 
 impl App {
-    /// What a write that changed nothing is answered: [`ListError::Moved`]
-    /// when the caller may make it, but someone else wrote the record first.
+    /// What a write that changed nothing is answered: [`ListError::Moved`] or
+    /// [`ListError::Set`] when the caller may make it, but others came first.
     async fn refused<T>(
         &self,
         tx: &mut DbTransaction<'_>,
@@ -54,24 +54,19 @@ impl App {
     ) -> Result<Option<T>, ListError> {
         let id = Value::Text(of.id.to_string());
         let d = crate::dialect(tx.kind());
-        let plan = proton_core::write::moved_plan(
-            self.schema(),
-            of.model,
-            &id,
-            &what,
-            of.expected,
-            ctx,
-            d,
-        );
+        let plan =
+            proton_core::write::lost_plan(self.schema(), of.model, &id, &what, of.expected, ctx, d);
         let Some(plan) = plan.map_err(ListError::Plan)? else {
             return Ok(None);
         };
-        match crate::run(tx, &plan, "moved_sql").await?.first() {
-            Some(row) => Err(ListError::Moved(
-                row.get("revision").and_then(serde_json::Value::as_i64),
-            )),
-            None => Ok(None),
-        }
+        let rows = crate::run(tx, &plan, "lost_sql").await?;
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        Err(match row.get("held").and_then(serde_json::Value::as_str) {
+            Some(field) => ListError::Set(field.into()),
+            None => ListError::Moved(row.get("revision").and_then(serde_json::Value::as_i64)),
+        })
     }
 
     /// Whether the plan wrote anything.

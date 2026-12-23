@@ -49,6 +49,9 @@ pub struct FieldInfo {
     /// `expected_revision`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub revision: bool,
+    /// It can be filled, and then not changed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub once: bool,
     /// A list's `search` looks through it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub searched: bool,
@@ -107,6 +110,7 @@ impl App {
                             kept: f.stamp.is_some()
                                 || proton_core::write::kept(self.schema(), m, f),
                             revision: f.stamp == Some(proton_core::schema::Stamp::Revision),
+                            once: f.once,
                             searched: m.searched().any(|s| s.name == f.name),
                         })
                     })

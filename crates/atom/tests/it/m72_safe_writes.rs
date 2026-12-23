@@ -12,9 +12,9 @@ use crate::common::app::World;
 
 const MODELS: &str = r#"
 entity Note in [Tenant] {
-  tenant: Tenant, @revision version: Long, title: String, secret: Bool, readers: Set<Human>,
+  tenant: Tenant, @revision version: Long, title: String, secret: Bool, readers: Set<Human>, @once closedAt?: Long,
 };
-entity Memo in [Tenant] { tenant: Tenant, title: String };
+entity Memo in [Tenant] { tenant: Tenant, title: String, @once doneAt?: Long, @once doneBy?: Human };
 @check("startsAt < endsAt && seats > 0")
 entity Slot in [Tenant] { tenant: Tenant, startsAt: Long, endsAt: Long, seats: Long };
 "#;
@@ -257,5 +257,70 @@ async fn a_row_that_breaks_a_check_is_refused_in_words() {
     assert_eq!(
         (status, &body["error"]),
         (StatusCode::BAD_REQUEST, &json!(says))
+    );
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_field_that_is_set_once_keeps_its_first_value() {
+    let n = Notes::new(false).await;
+    let memo = json!({ "tenant_id": n.acme, "model": "Memo", "values": { "title": "a" } });
+    let (_, made) = post(&n.w, &n.ada, "/app/create", memo).await;
+    let update = |values: Value| {
+        let body =
+            json!({ "tenant_id": n.acme, "model": "Memo", "id": made["id"], "values": values });
+        post(&n.w, &n.ada, "/app/update", body)
+    };
+    // Empty stays empty until someone fills it; of two at once, one does.
+    assert_eq!(update(json!({ "doneAt": null })).await.0, StatusCode::OK);
+    let (one, two) = tokio::join!(
+        update(json!({ "doneAt": 1 })),
+        update(json!({ "doneAt": 2 }))
+    );
+    let (won, lost) = if one.0 == StatusCode::OK {
+        (one, two)
+    } else {
+        (two, one)
+    };
+    assert_eq!(
+        (won.0, lost.0),
+        (StatusCode::OK, StatusCode::CONFLICT),
+        "{}",
+        lost.1
+    );
+    let says = "`doneAt` is set once, and it is set already";
+    assert_eq!(lost.1["error"], says);
+    let (status, body) = update(json!({ "doneAt": null, "doneBy": n.ben_id })).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::CONFLICT, &json!(says))
+    );
+    assert_eq!(
+        update(json!({ "title": "b", "doneBy": n.ben_id })).await.0,
+        StatusCode::OK
+    );
+    // Who may not change the record is not told that it is set.
+    let body = json!({ "tenant_id": n.acme, "model": "Memo", "id": made["id"], "values": { "doneAt": 3 } });
+    assert_eq!(
+        post(&n.w, &n.ben, "/app/update", body).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    // With a revision, an old one is said first: the new record shows the value.
+    let close = |revision| {
+        let values = json!({ "values": { "closedAt": revision } });
+        n.write(&n.ada, "/app/update", Some(revision), values)
+    };
+    assert_eq!(close(1).await.0, StatusCode::OK);
+    let (status, body) = close(1).await;
+    assert_eq!(
+        (status, &body["revision"]),
+        (StatusCode::CONFLICT, &json!(2))
+    );
+    let (status, body) = close(2).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(
+        body["error"].as_str().unwrap().contains("set once"),
+        "{body}"
     );
 }

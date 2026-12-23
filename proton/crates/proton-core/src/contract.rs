@@ -2159,8 +2159,11 @@ SELECT"#,
         }];
         let d = crate::compile(&wrong).diagnostics;
         assert!(d.iter().any(|d| d.code == "P0181"), "{d:?}");
-        // One count of the writes, which nobody gives a value.
+        // One count of the writes, which nobody gives a value; and `@once` is
+        // for a field that can be empty.
         for wrong in [
+            "entity Note { @once done: Long };",
+            "entity Note { @once done?: Set<User> };",
             "entity Note { @revision version: String };",
             "entity Note { @revision version?: Long };",
             r#"entity Note { @revision @default("5") version: Long };"#,
@@ -2171,7 +2174,12 @@ SELECT"#,
                 text: wrong.into(),
             };
             let d = crate::compile(&[source]).diagnostics;
-            assert!(d.iter().any(|d| d.code == "P0184"), "{wrong}: {d:?}");
+            let code = if wrong.contains("@once") {
+                "P0186"
+            } else {
+                "P0184"
+            };
+            assert!(d.iter().any(|d| d.code == code), "{wrong}: {d:?}");
         }
     }
 

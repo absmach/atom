@@ -1198,7 +1198,7 @@ mod tests {
         use proton_core::contract::{AccessContext, Caller, Plan};
         use proton_core::list::Value;
         use proton_core::write::{
-            count_plan, delete_plan, moved_plan, update_plan, Changing, Values,
+            count_plan, delete_plan, lost_plan, update_plan, Changing, Values,
         };
         let models = r#"entity User;
             entity Note { @revision version: Long, title: String, owner: User, readers: Set<User> };"#;
@@ -1266,7 +1266,7 @@ mod tests {
         let moved = |who: i64, read: i64| {
             let values = titled("b");
             let what = Changing::Fields(&values);
-            let plan = moved_plan(&schema, "Note", &note, &what, Some(read), &ctx(who), d);
+            let plan = lost_plan(&schema, "Note", &note, &what, Some(read), &ctx(who), d);
             run(plan.unwrap().unwrap())
         };
         assert!(update(1, "b", 1), "it is as it was read");
@@ -1543,7 +1543,7 @@ mod tests {
                             let gone = write::Changing::Gone;
                             let before = read.map(|_| 0);
                             if let Some(plan) =
-                                write::moved_plan(schema, &m.name, &v, &gone, before, &ctx, d)
+                                write::lost_plan(schema, &m.name, &v, &gone, before, &ctx, d)
                                     .unwrap()
                             {
                                 see(Ok(plan), Some(id), "moved");
