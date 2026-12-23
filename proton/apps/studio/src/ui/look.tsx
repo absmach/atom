@@ -47,7 +47,9 @@ export function Look({ ui }: { ui: Ui }) {
     setAsked(ideas.asked);
     setQuestions(ideas.questions);
   }
-  const thinking = useIdeas(ui, chosen?.kind);
+  const suggest = useWork((agent: string) =>
+    ask("/ui/ideas", { body: { agent } }),
+  );
   const make = useMutation({
     mutationFn: async () => {
       await turn.kept();
@@ -103,12 +105,25 @@ export function Look({ ui }: { ui: Ui }) {
         ) : null}
       </header>
       <SeeTenant ui={ui} />
-      {thinking ? (
+      {suggest.isPending ? (
         <output className="flex items-center gap-2 text-sm text-muted-foreground">
           <LoaderCircle className="size-4 animate-spin text-link" />
           Thinking of questions and colors for this app. You can go on
           meanwhile.
         </output>
+      ) : chosen && !ideas.asked && ui.suggested.length ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => suggest.mutate(chosen.kind)}
+          >
+            <Sparkles /> Suggest ideas
+          </Button>
+          <p className="text-sm text-muted-foreground">
+            {`${chosen.label} gets the description of the app and the names of its screens, and answers with a few questions and colors.`}
+          </p>
+        </div>
       ) : null}
       {questions.map((q, i) => (
         <Choice
@@ -263,21 +278,6 @@ function Again() {
 
 const fontsOf = (f: { heading: string; body: string }) =>
   f.heading === f.body ? f.heading : `${f.heading} and ${f.body}`;
-
-/** Asks once for ideas about this app. Whether an agent is at it. */
-function useIdeas(ui: Ui, agent: string | undefined) {
-  const { mutate, isPending } = useMutation({
-    mutationFn: (agent: string) => ask("/ui/ideas", { body: { agent } }),
-  });
-  const begun = React.useRef(false);
-  const wanted = !ui.ideas.asked && ui.suggested.length > 0;
-  React.useEffect(() => {
-    if (!wanted || !agent || begun.current) return;
-    begun.current = true;
-    mutate(agent);
-  }, [wanted, agent, mutate]);
-  return isPending;
-}
 
 function Part({
   title,

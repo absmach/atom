@@ -198,3 +198,19 @@ it("says what making a UI again means, and the way to change less", async () => 
   await settle();
   expect(screen.queryByText(/what was changed in Theme since/)).toBeNull();
 });
+
+it("asks an agent for ideas only when told to", async () => {
+  const fresh = { ...ui([shop]) };
+  fresh.ideas = { ...fresh.ideas, asked: false };
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Look ui={fresh} />
+    </QueryClientProvider>,
+  );
+  await settle();
+  expect(said.asked).toEqual([]);
+  // It says who is asked, and what they are told.
+  expect(screen.getByText(/Claude Code.*description.*screens/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Suggest ideas" }));
+  await waitFor(() => expect(said.asked).toEqual(["/ui/ideas agent"]));
+});

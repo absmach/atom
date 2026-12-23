@@ -241,13 +241,13 @@ pub async fn ideas(State(app): Shared, Json(by): Json<Agent>) -> Answer {
         };
         let said = std::fs::read_to_string(app.dir.join(proton_engine::ui::ASKED));
         let prompt = ideas::ask(&said.unwrap_or_default(), &screens);
-        let found = crate::new_app::ask(&by.agent, &prompt, true).and_then(|r| ideas::read(&r));
+        let found = ideas::read(&crate::new_app::ask(&by.agent, &prompt, true)?)?;
         let now = Ideas::load(&app.dir);
         Ideas {
             asked: true,
             making: now.making,
             made: now.made,
-            ..found.unwrap_or_default()
+            ..found
         }
         .save(&app.dir)?;
         app.tell("screens", Value::Null);
