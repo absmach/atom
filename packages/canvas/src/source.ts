@@ -81,6 +81,13 @@ export type Written = Kept & {
   forward: (marks: Mark[]) => Mark[];
 };
 
+/** What waited is written: as one change of the files. */
+export type Saved = Kept & {
+  forward: Written["forward"];
+  /** Of what waited, in its order, what others left no place for. */
+  lost?: { why: string; stood: boolean[] };
+};
+
 export interface Source {
   /** What can be done to an element that has these `words` of its own, and the
    * piece of source it is written in. */
@@ -104,6 +111,13 @@ export interface Source {
   theme?(values: Record<string, string>): Promise<Kept>;
   undo(): Promise<Kept>;
   redo(): Promise<Kept>;
+  /** For a source that keeps `drafts` only for a while: write all of them now.
+   * Null when none wait. The editor asks for it once nothing was changed for
+   * a moment. */
+  save?(): Promise<Saved | null>;
+  /** Whether what `edit` makes of it waits for `save`. Where it does not, all
+   * that waits is written before it. */
+  waits?(intent: Intent): boolean;
 }
 
 /** `title` says where: `src/app.tsx:12`. */
