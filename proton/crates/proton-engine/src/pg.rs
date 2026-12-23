@@ -16,6 +16,7 @@ use proton_core::schema::FieldType;
 use proton_core::sql::{ident, Dialect};
 use proton_core::Schema;
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 fn docker(args: &[&str]) -> Result<String> {
@@ -149,7 +150,10 @@ impl PgSandbox {
         };
         let mut client = connect(&url)?;
         let nanos = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let name = format!("proton_{}_{nanos}", std::process::id());
+        // Two may be made at the same moment.
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("proton_{}_{nanos}_{n}", std::process::id());
         client.batch_execute(&format!("CREATE SCHEMA {name}; SET search_path TO {name};"))?;
         let mut sb = PgSandbox {
             client,
