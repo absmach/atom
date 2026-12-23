@@ -542,9 +542,10 @@ fields shared with external services because writes can include private data.
 | What | Where |
 |---|---|
 | Cedar validates every policy against the schema | every compile |
-| Fixtures through Cedar, the evaluator and the generated SQL agree | `proton test --sql`, Studio's Tests |
+| Fixtures through Cedar, the evaluator and the generated SQL agree: the SQL decides while the app runs, and Cedar is what it is held to | `proton test --sql`, Studio's Tests |
+| The same on random records | `proton fuzz` |
 | Built-in properties (no self-granted access, no hidden read) and declared ones, proved for every record and caller | `proton prove`, Studio's Proofs |
-| Who may do what, per role | `proton matrix`, Studio's Matrix |
+| Who may do what, per role and without one, the app's own actions included | `proton matrix`, Studio's Matrix |
 | Access gained or lost between two versions | `proton diff` |
 | The migrations still match the model | `proton check --migrations`; tests refuse to run on migrations behind the model |
 

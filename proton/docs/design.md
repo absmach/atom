@@ -902,12 +902,12 @@ presets, agents as callers, quantifiers, temporal windows.
 ### 9.1 Cedar as the source language
 
 Models, policies and properties are Cedar. Proton keeps its own Policy IR
-because SQL and the proofs are generated from it; Cedar decides requests at
-runtime.
+because SQL and the proofs are generated from it. While an app runs, that SQL
+decides; Cedar's authorizer is what tests and counterexamples compare it with.
 
 ```
 app.cedarschema ─► Schema IR ─► effective Cedar schema ──┐
-access.cedar ───────────────────────────────────────────┴─► Cedar validator (strict) ─► Cedar authorizer   runtime decisions
+access.cedar ───────────────────────────────────────────┴─► Cedar validator (strict) ─► Cedar authorizer   the reference in tests
                                                                      │
                                                                      └─► translate ─► Policy IR ─► SQL filters, SMT proofs, evaluator traces
 ```

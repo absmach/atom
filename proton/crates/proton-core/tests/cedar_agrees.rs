@@ -1,6 +1,6 @@
-//! Cedar decides requests at runtime; the policy IR is what the proofs and the
-//! SQL are about. Both must decide every request in the example fixtures the
-//! same way.
+//! The generated SQL decides while an app runs, and Cedar is what it is held
+//! to. Here the policy IR, which the SQL and the proofs are made from, and
+//! Cedar must decide every request in the example fixtures the same way.
 
 use proton_core::cases;
 use proton_core::cedar::Engine;

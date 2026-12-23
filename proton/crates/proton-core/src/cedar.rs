@@ -1,7 +1,8 @@
 //! Cedar: access rules are Cedar policies. This module generates the
 //! effective Cedar schema from the Schema IR, validates the policies with
 //! Cedar, turns every policy into the Policy IR that the SQL and SMT backends
-//! use, and decides requests with Cedar's authorizer.
+//! use, and decides requests with Cedar's authorizer, to compare: while an app
+//! runs, the generated SQL decides.
 //!
 //! Generated shape:
 //!

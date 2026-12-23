@@ -136,6 +136,11 @@ A counterexample is a possible case, not something that happened.
 
 ## What a proof takes for granted
 
+A proof is about your rules, as Proton reads them. While the app runs, SQL made
+from the same reading decides, and Cedar itself takes no part. That the two say
+the same is not proved but tested: `proton test --sql` asks Cedar and the
+database about your cases, and `proton fuzz` about random records.
+
 - The roles and memberships in the database are right.
 - Requests go through Atom, or through the same generated SQL.
 - A request stays in its tenant. No rule can change that, so there is nothing to

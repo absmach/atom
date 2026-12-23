@@ -72,7 +72,7 @@ pub struct CaseResult {
     pub case: Case,
     /// The policy IR's decision, with a trace: what the proofs are about.
     pub decision: Decision,
-    /// Cedar's decision: what the runtime does.
+    /// Cedar's decision: what the policies mean.
     pub cedar: CedarDecision,
     /// Both agree with `expect`.
     pub passed: bool,
