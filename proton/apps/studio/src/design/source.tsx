@@ -1,5 +1,5 @@
 import { Button } from "@atom/ui/button";
-import { MovePane } from "@atom/ui/pane";
+import { PaneButtons } from "@atom/ui/pane";
 import {
   Select,
   SelectContent,
@@ -97,7 +97,7 @@ export function Source({
         >
           Save
         </Button>
-        <MovePane />
+        <PaneButtons />
       </div>
       {moved ? (
         <div

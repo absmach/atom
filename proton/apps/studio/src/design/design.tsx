@@ -1,10 +1,11 @@
 import { Button } from "@atom/ui/button";
 import { Pane } from "@atom/ui/pane";
 import { useQuery } from "@tanstack/react-query";
-import { FileCode } from "lucide-react";
+import { ChevronDown, FileCode } from "lucide-react";
 import * as React from "react";
 import type { Project } from "../project";
 import { ask } from "../server";
+import { keepView, view } from "../view";
 import { useView, Views } from "../views";
 import { GeneratedCedar, GeneratedSql } from "./generated";
 import { Graph, type Show } from "./graph";
@@ -13,7 +14,6 @@ import { Card, ModelCard, Part } from "./model-card";
 import { NewModel } from "./model-edit";
 import { type Goal, Source } from "./source";
 
-const SOURCE = "proton-source";
 const VIEWS = {
   model: { label: "Model", View: ModelView },
   cedar: {
@@ -29,9 +29,11 @@ type ViewProps = { project: Project; onShow: (model: string) => void };
 /** The models and rules of the app, and the files that say them. */
 export function DesignTab({ project }: { project: Project }) {
   const { View } = useView(VIEWS);
-  const [open, setOpen] = React.useState(
-    () => localStorage.getItem(SOURCE) !== "closed",
-  );
+  const [open, setOpen] = React.useState(() => view().source ?? true);
+  const showSource = (source: boolean) => {
+    keepView({ source });
+    setOpen(source);
+  };
   const [goal, setGoal] = React.useState<Goal | null>(null);
   const show = React.useCallback(
     (model: string) => setGoal({ file: null, path: model }),
@@ -47,10 +49,7 @@ export function DesignTab({ project }: { project: Project }) {
             variant="ghost"
             aria-pressed={open}
             className="shrink-0 aria-pressed:bg-tint aria-pressed:text-link"
-            onClick={() => {
-              localStorage.setItem(SOURCE, open ? "closed" : "open");
-              setOpen(!open);
-            }}
+            onClick={() => showSource(!open)}
           >
             <FileCode /> Source
           </Button>
@@ -60,7 +59,14 @@ export function DesignTab({ project }: { project: Project }) {
         </div>
       </div>
       {open ? (
-        <Pane name="source" label="Source" side="right" width={520} least={320}>
+        <Pane
+          name="source"
+          label="Source"
+          side="right"
+          width={520}
+          least={320}
+          onHide={() => showSource(false)}
+        >
           <Source project={project} goal={goal} />
         </Pane>
       ) : null}
@@ -124,6 +130,8 @@ function ModelView({ project, onShow }: ViewProps) {
   );
 }
 
+/** What there is of all models, until it is wanted a button: the diagram has
+ * the room. */
 function Summary({
   design,
   onSelect,
@@ -131,11 +139,32 @@ function Summary({
   design: Design;
   onSelect: (name: string) => void;
 }) {
+  const count = design.layout.nodes.length;
+  const [open, setOpen] = React.useState(() => view().overview ?? count === 0);
+  const show = (overview: boolean) => {
+    keepView({ overview });
+    setOpen(overview);
+  };
+  const title = `${count} ${count === 1 ? "model" : "models"}`;
+  if (!open)
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        className="absolute top-2 right-2 h-10 bg-popover"
+        aria-expanded={false}
+        title="The roles, and a new model"
+        onClick={() => show(true)}
+      >
+        {title} <ChevronDown />
+      </Button>
+    );
   const includes = Object.entries(design.role_includes);
   return (
     <Card
-      title={`${design.layout.nodes.length} models`}
+      title={title}
       about="Open one to see its fields and rules."
+      onClose={() => show(false)}
     >
       <Part title="Roles">
         <p>{design.roles.join(", ") || "None"}</p>

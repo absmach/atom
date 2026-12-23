@@ -1,6 +1,6 @@
 "use client";
 
-import { PanelLeft, PanelRight } from "lucide-react";
+import { ArrowLeftRight, PanelLeftClose, PanelRightClose } from "lucide-react";
 import * as React from "react";
 import { Button } from "./button";
 import { cn } from "./cn";
@@ -36,27 +36,43 @@ export const PaneKeeperContext = React.createContext(BROWSER);
 const REST = 480;
 const STEP = 20;
 
-const Moving = React.createContext<{
+const Placed = React.createContext<{
+  label: string;
   side: Side;
   move: (to: Side) => void;
+  hide?: () => void;
 } | null>(null);
 
-/** Puts the pane it is in at the other side of what is beside it. */
-export function MovePane({ className }: { className?: string }) {
-  const pane = React.useContext(Moving);
+/** For the corner of the pane it is in: puts it at the other side of what is
+ * beside it, and hides it where the page can show it again. */
+export function PaneButtons({ className }: { className?: string }) {
+  const pane = React.useContext(Placed);
   if (!pane) return null;
   const to = pane.side === "left" ? "right" : "left";
   return (
-    <Button
-      size="icon-sm"
-      variant="ghost"
-      className={className}
-      aria-label={`Move to the ${to}`}
-      title={`Move to the ${to}`}
-      onClick={() => pane.move(to)}
-    >
-      {to === "left" ? <PanelLeft /> : <PanelRight />}
-    </Button>
+    <div className={cn("flex shrink-0 items-center", className)}>
+      <Button
+        size="icon-sm"
+        variant="ghost"
+        className="text-muted-foreground"
+        aria-label={`Move to the ${to}`}
+        title={`Move to the ${to}`}
+        onClick={() => pane.move(to)}
+      >
+        <ArrowLeftRight />
+      </Button>
+      {pane.hide ? (
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label={`Hide ${pane.label}`}
+          title={`Hide ${pane.label}`}
+          onClick={pane.hide}
+        >
+          {pane.side === "left" ? <PanelLeftClose /> : <PanelRightClose />}
+        </Button>
+      ) : null}
+    </div>
   );
 }
 
@@ -68,6 +84,7 @@ export function Pane({
   width: first,
   least,
   most = Number.POSITIVE_INFINITY,
+  onHide,
   className,
   children,
 }: {
@@ -79,6 +96,8 @@ export function Pane({
   width: number;
   least: number;
   most?: number;
+  /** Hides it, where the page has a way to show it again. */
+  onHide?: () => void;
   className?: string;
   children: React.ReactNode;
 }) {
@@ -135,9 +154,16 @@ export function Pane({
         }}
       />
       <div className="flex min-h-0 min-w-0 grow flex-col overflow-hidden">
-        <Moving value={{ side, move: (to) => change({ side: to }) }}>
+        <Placed
+          value={{
+            label,
+            side,
+            move: (to) => change({ side: to }),
+            hide: onHide,
+          }}
+        >
           {children}
-        </Moving>
+        </Placed>
       </div>
     </aside>
   );

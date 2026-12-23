@@ -162,7 +162,7 @@ export function Graph({
   return (
     <div
       ref={frame}
-      className="relative size-full min-w-0 overflow-hidden bg-background"
+      className="@container relative size-full min-w-0 overflow-hidden bg-background"
     >
       {/* biome-ignore lint/a11y/noSvgWithoutTitle: the models in it have names */}
       <svg
@@ -227,7 +227,7 @@ export function Graph({
           ))}
         </g>
       </svg>
-      <div className="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1 rounded-lg border bg-popover p-1">
+      <div className="absolute top-2 left-2 flex max-w-[calc(100%-9rem)] flex-wrap items-center gap-1 rounded-lg border bg-popover p-1">
         <Input
           type="search"
           aria-label="Find a model or field"
@@ -266,6 +266,27 @@ export function Graph({
           on={show.generated}
           onChange={(generated) => onShow({ ...show, generated })}
         />
+      </div>
+      <ul className="absolute bottom-2 left-2 flex max-w-[calc(100%-12rem)] flex-wrap @max-[30rem]:hidden gap-x-3 gap-y-1 rounded-lg border bg-popover px-2 py-1 text-xs text-muted-foreground">
+        {(
+          [
+            ["root", "Tenant"],
+            ["scoped", "In a tenant"],
+            ["global", "In none"],
+            ["built_in", "Built-in"],
+            ["generated", "Generated"],
+          ] as const
+        ).map(([kind, label]) => (
+          <li key={kind} className="flex items-center gap-1.5">
+            <span
+              className={cn("size-2.5 rounded-sm bg-current", TONES[kind])}
+            />
+            {label}
+          </li>
+        ))}
+        <li>┄ added by Proton</li>
+      </ul>
+      <div className="absolute right-2 bottom-2 flex items-center gap-1 rounded-lg border bg-popover p-1">
         <Button size="sm" variant="ghost" onClick={() => setMoved(null)}>
           Fit
         </Button>
@@ -299,25 +320,6 @@ export function Graph({
           <Plus />
         </Button>
       </div>
-      <ul className="absolute bottom-2 left-2 flex flex-wrap gap-3 rounded-lg border bg-popover px-2 py-1 text-xs text-muted-foreground">
-        {(
-          [
-            ["root", "Tenant"],
-            ["scoped", "In a tenant"],
-            ["global", "In none"],
-            ["built_in", "Built-in"],
-            ["generated", "Generated"],
-          ] as const
-        ).map(([kind, label]) => (
-          <li key={kind} className="flex items-center gap-1.5">
-            <span
-              className={cn("size-2.5 rounded-sm bg-current", TONES[kind])}
-            />
-            {label}
-          </li>
-        ))}
-        <li>┄ added by Proton</li>
-      </ul>
       {children}
     </div>
   );

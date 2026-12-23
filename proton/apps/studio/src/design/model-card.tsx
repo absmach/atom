@@ -19,7 +19,7 @@ export function Card({
   return (
     <section
       aria-label={title}
-      className="absolute top-2 right-2 grid max-h-[calc(100%-1rem)] w-96 max-w-[calc(100%-1rem)] gap-4 overflow-y-auto rounded-lg border bg-popover p-4 text-sm shadow-lg"
+      className="absolute top-2 right-2 grid max-h-[calc(100%-4rem)] w-96 max-w-[calc(100%-1rem)] gap-4 overflow-y-auto rounded-lg border bg-popover p-4 text-sm shadow-lg @max-[54rem]:top-14 @max-[54rem]:max-h-[calc(100%-7rem)]"
     >
       <header className="flex items-start justify-between gap-2">
         <div>

@@ -1,15 +1,27 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { MovePane, Pane, PaneKeeperContext, type PaneView } from "./pane";
+import { Pane, PaneButtons, PaneKeeperContext, type PaneView } from "./pane";
 
 afterEach(cleanup);
 
-function show(view: PaneView = {}, side: "left" | "right" = "left") {
+function show(
+  view: PaneView = {},
+  side: "left" | "right" = "left",
+  onHide?: () => void,
+) {
   const keep = vi.fn();
   render(
     <PaneKeeperContext value={{ load: () => view, keep }}>
-      <Pane name="a" label="A" side={side} width={240} least={180} most={600}>
-        <MovePane />
+      <Pane
+        name="a"
+        label="A"
+        side={side}
+        width={240}
+        least={180}
+        most={600}
+        onHide={onHide}
+      >
+        <PaneButtons />
       </Pane>
     </PaneKeeperContext>,
   );
@@ -47,4 +59,14 @@ it("moves to the other side, with its width", () => {
   fireEvent.keyDown(edge, { key: "ArrowLeft" });
   expect(keep).toHaveBeenLastCalledWith("a", { width: 320, side: "right" });
   screen.getByRole("button", { name: "Move to the left" });
+});
+
+it("is hidden from its corner, where the page can show it again", () => {
+  show();
+  expect(screen.queryByRole("button", { name: "Hide A" })).toBeNull();
+  cleanup();
+  const hide = vi.fn();
+  show({}, "right", hide);
+  fireEvent.click(screen.getByRole("button", { name: "Hide A" }));
+  expect(hide).toHaveBeenCalledOnce();
 });

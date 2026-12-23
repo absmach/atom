@@ -13,6 +13,9 @@ export type View = {
   role?: string;
   /** Where the canvas's board was, by role. */
   boards?: Record<string, { x: number; y: number; zoom: number }>;
+  /** Whether Design shows the files, and what it says of all models. */
+  source?: boolean;
+  overview?: boolean;
   /** How the panes were left, by name. */
   panes?: Record<string, PaneView>;
 };

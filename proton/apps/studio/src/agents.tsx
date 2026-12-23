@@ -1,6 +1,6 @@
 import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
-import { MovePane, Pane } from "@atom/ui/pane";
+import { Pane, PaneButtons } from "@atom/ui/pane";
 import {
   Select,
   SelectContent,
@@ -19,8 +19,16 @@ import { atWork, bareTitle, TerminalView } from "./terminal";
 
 /** The agents at work on the project, each in a terminal of its own. */
 export function AgentPane() {
+  const { setPane } = useAgents();
   return (
-    <Pane name="agents" label="Agents" side="right" width={560} least={320}>
+    <Pane
+      name="agents"
+      label="Agents"
+      side="right"
+      width={560}
+      least={320}
+      onHide={() => setPane(false)}
+    >
       <Terminals />
     </Pane>
   );
@@ -69,73 +77,77 @@ function Terminals() {
   return (
     <>
       {open.length > 0 ? (
-        <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b px-2">
-          {open.map((t) => {
-            const title = titles[t.id] ?? "";
-            const label = data.agents.find((a) => a.kind === t.kind)?.label;
-            const on = !choosing && t === current;
-            return (
-              <span
-                key={t.id}
-                className={cn(
-                  "flex max-w-56 items-center rounded-md text-sm",
-                  on ? "bg-tint text-link" : "hover:bg-muted",
-                )}
-              >
-                <button
-                  type="button"
-                  aria-pressed={on}
-                  className="flex min-w-0 items-center gap-1.5 py-1 pl-2"
-                  onClick={() => {
-                    setShown(t.id);
-                    setStarting(false);
-                  }}
+        <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
+          <div className="flex min-w-0 grow items-center gap-1 overflow-x-auto">
+            {open.map((t) => {
+              const title = titles[t.id] ?? "";
+              const label = data.agents.find((a) => a.kind === t.kind)?.label;
+              const on = !choosing && t === current;
+              return (
+                <span
+                  key={t.id}
+                  className={cn(
+                    "flex max-w-56 items-center rounded-md text-sm",
+                    on ? "bg-tint text-link" : "hover:bg-muted",
+                  )}
                 >
-                  {atWork(title) ? (
-                    <span
-                      role="img"
-                      aria-label="At work"
-                      className="size-2 shrink-0 animate-pulse rounded-full bg-amber-500"
-                    />
-                  ) : null}
-                  <span className="truncate">{bareTitle(title) || label}</span>
-                </button>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`Pop out ${label}`}
-                  title="In a window of its own"
-                  onClick={() => popped.open(t.id)}
-                >
-                  <ExternalLink />
-                </Button>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`Stop ${label}`}
-                  onClick={() => stop.mutate(t.id)}
-                >
-                  <X />
-                </Button>
-              </span>
-            );
-          })}
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Start another agent"
-            onClick={() => setStarting(true)}
-          >
-            <Plus />
-          </Button>
-          <MovePane className="ml-auto" />
+                  <button
+                    type="button"
+                    aria-pressed={on}
+                    className="flex min-w-0 items-center gap-1.5 py-1 pl-2"
+                    onClick={() => {
+                      setShown(t.id);
+                      setStarting(false);
+                    }}
+                  >
+                    {atWork(title) ? (
+                      <span
+                        role="img"
+                        aria-label="At work"
+                        className="size-2 shrink-0 animate-pulse rounded-full bg-amber-500"
+                      />
+                    ) : null}
+                    <span className="truncate">
+                      {bareTitle(title) || label}
+                    </span>
+                  </button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={`Pop out ${label}`}
+                    title="In a window of its own"
+                    onClick={() => popped.open(t.id)}
+                  >
+                    <ExternalLink />
+                  </Button>
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    aria-label={`Stop ${label}`}
+                    onClick={() => stop.mutate(t.id)}
+                  >
+                    <X />
+                  </Button>
+                </span>
+              );
+            })}
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Start another agent"
+              onClick={() => setStarting(true)}
+            >
+              <Plus />
+            </Button>
+          </div>
+          <PaneButtons />
         </div>
       ) : null}
       {choosing ? (
         <div className="grid gap-3 p-4">
           <div className="flex items-center justify-between">
             <h2 className="font-semibold">Start an agent</h2>
-            {open.length === 0 ? <MovePane /> : null}
+            {open.length === 0 ? <PaneButtons /> : null}
           </div>
           <p className="text-sm text-muted-foreground">
             It works in the project's folder, with Proton's tools for this run

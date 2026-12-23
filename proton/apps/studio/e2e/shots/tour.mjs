@@ -57,8 +57,8 @@ export const reading = {
     await open(page, "/");
     await tab("Design").waitFor();
     await button(page, "Source").waitFor();
-    if (!(await page.getByText("No problems").isVisible()))
-      await button(page, "Source").click();
+    const source = page.getByRole("complementary", { name: "Source" });
+    if (!(await source.isVisible())) await button(page, "Source").click();
     await page.waitForTimeout(2500);
     await shot("studio", [
       top(tab("Design")),
@@ -180,7 +180,10 @@ export const changing = {
   async problem({ page, shot, read, write }) {
     const schema = read("schema/app.cedarschema");
     await open(page, "/");
-    await button(page, "Source").click();
+    // Hidden in one page, it is hidden in the next.
+    const source = page.getByRole("complementary", { name: "Source" });
+    await button(page, "Source").waitFor();
+    if (!(await source.isVisible())) await button(page, "Source").click();
     write(
       "schema/app.cedarschema",
       schema.replace("customer: Human", "customer: Humn"),
