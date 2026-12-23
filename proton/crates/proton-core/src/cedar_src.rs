@@ -340,6 +340,9 @@ pub(crate) fn schema_table(
                         let ways = split(&v, ',').into_iter().map(Value::String).collect();
                         body.insert("logins".into(), Value::Array(ways));
                     }
+                    "global" if !builtin => {
+                        body.insert("global".into(), Value::Boolean(true));
+                    }
                     "external" if !builtin => {
                         body.insert("external".into(), Value::Boolean(true));
                     }
@@ -356,7 +359,7 @@ pub(crate) fn schema_table(
                             "P0109",
                             format!("unknown annotation `@{other}` on an entity"),
                         )
-                        .help("entities take @tenant, @table, @indexes, @unique, @check, @no_overlap, @materialize, @principal, @login, @external, @soft_delete, @skip_<property> and @doc"),
+                        .help("entities take @tenant, @table, @indexes, @unique, @check, @no_overlap, @materialize, @principal, @login, @global, @external, @soft_delete, @skip_<property> and @doc"),
                     ),
                 }
             }

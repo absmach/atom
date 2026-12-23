@@ -291,7 +291,7 @@ mod tests {
             r#"permit (principal, action == Action::"read", resource is Doc) when { resource.until > context.now };"#,
         );
         assert_eq!(timed, ["P0122"]);
-        let global = codes("@tenant\nentity Org { name: String, member: Role };\n@materialize\nentity Tag { name: String };", r#"permit (principal, action == Action::"read", resource is Tag);"#);
+        let global = codes("@tenant\nentity Org { name: String, member: Role };\n@materialize @global\nentity Tag { name: String };", r#"permit (principal, action == Action::"read", resource is Tag);"#);
         assert_eq!(global, ["P0120"]);
     }
 }

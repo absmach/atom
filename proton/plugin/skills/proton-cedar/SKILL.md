@@ -107,7 +107,8 @@ rules with deep paths; not for rules that read `context.now` or the clock),
 
 **Tenant scope.** A model lives inside a tenant when it has `in [Tenant]`, a
 required reference to the tenant, or a required reference to a model that
-does; otherwise it is global. Proton adds the tenant column where it is
+does. A model of yours outside the tenant must say `@global`: then its rules
+alone keep its records from other tenants. Proton adds the tenant column where it is
 missing (named after the tenant: `workspace`, `org`), and policies may read
 it (`resource.org.viewer`).
 

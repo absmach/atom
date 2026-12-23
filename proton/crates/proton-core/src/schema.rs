@@ -193,6 +193,11 @@ pub struct Model {
     pub searches: Vec<String>,
     /// `@materialize`: who may read each record is kept in an access table.
     pub materialize: bool,
+    /// `@global`: its records are in no tenant, and whoever the rules allow
+    /// reaches them from every one. A model that is so without saying it is
+    /// refused: see [`Resolver::say_global`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub global: bool,
     /// `@external`: the table belongs to the runtime (Atom's `entities`,
     /// `tenants`); Proton reads it but never creates or migrates it.
     pub external: bool,
@@ -808,6 +813,7 @@ impl Resolver {
         }
         self.resolve_many();
         self.resolve_scopes();
+        self.say_global();
         self.resolve_parents();
         self.add_grants();
         self.check_roles();
@@ -1050,6 +1056,7 @@ impl Resolver {
             reverses: IndexMap::new(),
             searches: Vec::new(),
             materialize: false,
+            global: false,
             external: false,
             soft_delete: None,
             logins: Vec::new(),
@@ -1107,6 +1114,7 @@ impl Resolver {
                     ),
                 },
                 "scoped" => scoped = v.as_bool().unwrap_or(false),
+                "global" => model.global = v.as_bool().unwrap_or(false),
                 // Parent types for now; `resolve_parents` turns them into the
                 // fields that hold them.
                 "parents" => model.parents = string_list(v).unwrap_or_default(),
@@ -1177,7 +1185,7 @@ impl Resolver {
                 other => self.diags.push(
                     err("P0116", format!("unknown model key `{other}`"))
                         .at(path)
-                        .help("expected table, fields, indexes, materialize, verify or scoped"),
+                        .help("expected table, fields, indexes, materialize, verify, scoped or global"),
                 ),
             }
         }
@@ -2266,6 +2274,34 @@ impl Resolver {
         }
     }
 
+    /// A model of the project that is in no tenant says `@global`, and no other
+    /// does: nothing keeps its records from the people of any tenant but its
+    /// rules, and a reference left optional is enough to get there.
+    fn say_global(&mut self) {
+        let Some(tenant) = self.tenant.clone() else {
+            return;
+        };
+        for m in self.models.values() {
+            let own = m.origin == Origin::Project && m.name != crate::atom::PLATFORM_MODEL;
+            let global = m.scope == Scope::Global;
+            if !own || global == m.global {
+                continue;
+            }
+            let (says, help) = match global {
+                true => (
+                    format!("{} is in no {tenant}: its rules alone keep it from other tenants", m.name),
+                    format!("write `entity {} in [{tenant}]`, or `@global` above it if every tenant shares it", m.name),
+                ),
+                false => (
+                    format!("{} is `@global`, but its records are in a {tenant}", m.name),
+                    "take `@global` off, or take out what puts it in a tenant: `in`, or a reference that is not optional".into(),
+                ),
+            };
+            self.diags
+                .push(err("P0188", says).at(m.name.clone()).help(help));
+        }
+    }
+
     /// The tenant's time zone, an IANA name such as `Europe/Belgrade`: what
     /// `context.weekday`, `hour` and `minute` are in. Without one, UTC.
     fn tenant_time_zone(&mut self) {
@@ -2566,6 +2602,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         reverses: IndexMap::new(),
         searches: Vec::new(),
         materialize: false,
+        global: false,
         external: false,
         soft_delete: None,
         logins: Vec::new(),
@@ -2646,7 +2683,7 @@ mod tests {
         let tenant = "@tenant entity Shop { name: String, admin: Role };";
         let models = "entity Paper in [Shop] { shop?: Shop, title: String };
                       entity Bin in [Shop] { title: String };
-                      entity Notice { shop?: Shop, title: String };";
+                      @global entity Notice { shop?: Shop, title: String };";
         let rules = r#"permit (principal, action == Action::"read", resource is Paper);"#;
         for runtime in [Runtime::Proton, Runtime::Atom] {
             let one = [
@@ -2670,6 +2707,32 @@ mod tests {
             // Only a reference, and an optional one: not inside the tenant.
             assert_eq!(scopes[1][2].0, Scope::Global);
         }
+    }
+
+    /// What is in no tenant is so because someone wrote it.
+    #[test]
+    fn a_model_in_no_tenant_says_so() {
+        let found = |models: &str| -> Vec<(&str, String)> {
+            let text = format!("@tenant entity Shop {{ name: String, admin: Role }};\n{models}");
+            let c = compile(&src(&text));
+            let of = |d: &Diagnostic| (d.code, d.path.clone().unwrap_or_default());
+            c.diagnostics.iter().map(of).collect()
+        };
+        let notice = [("P0188", "Notice".to_string())];
+        assert_eq!(found("entity Notice { title: String };"), notice);
+        // An optional reference does not put it in the tenant.
+        assert_eq!(found("entity Notice { shop?: Shop };"), notice);
+        assert_eq!(found("@global entity Notice { shop?: Shop };"), []);
+        assert_eq!(found("@global entity Notice { shop: Shop };"), notice);
+        assert_eq!(found("@global entity Notice in [Shop];"), notice);
+        // Built-in people are in no tenant, and so is what joins them.
+        assert_eq!(
+            found("entity User; entity Page { shop: Shop, by: User };"),
+            []
+        );
+        // Without a tenant there is none to be outside of.
+        let c = compile(&src("entity Notice { title: String };"));
+        assert!(c.diagnostics.is_empty(), "{:?}", c.diagnostics);
     }
 
     #[test]

@@ -13,7 +13,7 @@ const TYPES = words(
 );
 const SPECIAL = words("principal resource context");
 const ANNOTATIONS = words(
-  "tenant principal unique length default includes indexes materialize soft_delete table column through type pattern search grant grants login id as always never actions",
+  "tenant principal unique length default includes indexes materialize global soft_delete table column through type pattern search grant grants login id as always never actions",
 );
 
 function word(w: string) {

@@ -113,6 +113,7 @@ The models are plain Cedar with a few annotations for storage:
 | `@search`, `@search("unless sealed")` | a text field | what `search` in a list looks through, unless that Bool field is true; on PostgreSQL with an index (the `pg_trgm` extension) |
 | `@indexes("a, b; c")` | an entity | indexes |
 | `@soft_delete` | an entity | rows are marked deleted, and filtered out |
+| `@global` | an entity | its records are in no tenant; a model outside the tenant that does not say so is refused |
 | `@external` | an entity | a table Proton reads but does not create |
 | `@principal`, `@login` | an entity | a caller kind of the app, and how it signs in |
 

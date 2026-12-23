@@ -41,7 +41,7 @@ entity Business in [Marketplace] {
 | In the schema | Becomes |
 |---|---|
 | `entity Business` | A table `business` with an `id` |
-| `in [Marketplace]` | The record lives inside a tenant. Nobody reaches it from another one |
+| `in [Marketplace]` | The record lives inside a tenant. Nobody reaches it from another one. A model without a tenant needs `@global` |
 | `marketplace: Marketplace` | A foreign key to the parent |
 | `owner: Human` | A foreign key to a person. `Human` is built in |
 | `description?` | A column that may be `NULL` |
