@@ -120,6 +120,83 @@ describe("the board", () => {
     expect(await show({ picture: null })).toBe(9);
   });
 
+  it("shows pictures from afar, and live those that have none", async () => {
+    const b = board(40);
+    b.loading = 20;
+    b.tiles = b.tiles.map((t, i) => ({
+      ...t,
+      picture: i < 5 ? null : "data:,",
+      dated: true,
+    }));
+    b.look({ x: 0, y: 0, zoom: 0.05 });
+    await wait(300);
+    await frames();
+    expect(b.distant).toBe(true);
+    expect([...live(b)].map((f) => f.title).sort()).toEqual(
+      [0, 1, 2, 3, 4].map((i) => `Screen ${i}`),
+    );
+    // Told of again, a picture stays the one that is drawn.
+    const picture = () =>
+      b.shadowRoot?.querySelector('[data-key="s9"] .picture');
+    const was = picture();
+    b.tiles = b.tiles.map((t) => ({ ...t, alert: "1 problem" }));
+    expect(picture()).toBe(was);
+  });
+
+  it("asks one live page at a time for its picture, and not while it moves", async () => {
+    const b = board(2);
+    b.pictures = true;
+    b.tiles = b.tiles.map((t) => ({ ...t, version: "1" }));
+    const got: unknown[] = [];
+    b.addEventListener("pictured", (e) => got.push((e as CustomEvent).detail));
+    await wait(300);
+    const asked: { key: string; id: number | null }[] = [];
+    for (const f of live(b)) {
+      const key = f.title === "Screen 0" ? "s0" : "s1";
+      Object.defineProperty(f, "contentWindow", {
+        value: {
+          postMessage: (m: { type: string; id: number | null }) => {
+            if (m.type === "picture") asked.push({ key, id: m.id });
+          },
+        },
+      });
+      f.dispatchEvent(new Event("load"));
+    }
+    const say = (key: string, id: unknown, picture: string | null) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: {
+            ...{ atom: "canvas", v: VERSION, token: "t0k3n" },
+            ...{ type: "pictured", id, picture },
+          },
+          source: [...live(b)].find((f) => f.title.endsWith(key.slice(1)))
+            ?.contentWindow,
+        }),
+      );
+    await wait(500);
+    expect(asked.length).toBe(1);
+    const [{ key, id }] = asked;
+    b.zoom(1.1);
+    await frames(1);
+    expect(asked.at(-1)).toEqual({ key, id: null });
+    say(key, id, "data:,late");
+    expect(got).toEqual([]);
+    await wait(900);
+    expect(asked.length).toBe(3);
+    say(key, asked[2].id, "data:,x");
+    expect(got).toEqual([{ key, version: "1", picture: "data:,x" }]);
+    b.tiles = b.tiles.map((t) =>
+      t.key === key ? { ...t, picture: "data:,x" } : t,
+    );
+    // The other can give none: it is asked once.
+    await wait(500);
+    expect(asked.length).toBe(4);
+    expect(asked[3].key).not.toBe(key);
+    say(asked[3].key, asked[3].id, null);
+    await wait(500);
+    expect(asked.length).toBe(4);
+  });
+
   it("shows a page until the one that takes its place is drawn", async () => {
     const b = board(1);
     await wait(300);

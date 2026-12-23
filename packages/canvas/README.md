@@ -108,6 +108,12 @@ the `capacity` (4) nearest the middle are live, the picked one among them; the
 others show theirs. Say `dated` when the app changed since: such a screen, and
 one without a picture, is live too, up to `most` (12).
 
+With `board.pictures = true` the board takes those pictures itself. Give
+`start` the `picture` of `page/picture.js`, and each live screen without one,
+or with a `dated` one, is asked for it when nothing moves. The event `pictured`
+gives `{ key, version, picture }`, with the `version` its tile had, for the host
+to keep and to put on the tile. What was typed in fields is left out.
+
 A screen's page that has to load again, as Vite asks when a file has more in it
 than components, or that gets another `src`, stays in view until the new one is
 drawn behind it. For another tool than Vite, give `start` a `reloads` as in

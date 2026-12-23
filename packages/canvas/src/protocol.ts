@@ -98,6 +98,8 @@ export type Drafted =
   | { kind: "move"; to: string; where: Where };
 
 export type ToPage =
+  /** Take a picture of the page; none stops one that is being taken. */
+  | { type: "picture"; id: number | null }
   /** Whose board it is. A page loaded `behind` the one it is to replace says
    * when it is `drawn`: `parts` is how many elements that one had. */
   | { type: "hello"; behind?: { parts?: number; scroll?: [number, number] } }
@@ -179,6 +181,8 @@ export type FromPage =
   | { type: "typing"; on: boolean }
   /** Which drafts have nothing here to be shown on. */
   | { type: "drafted"; missing: string[] }
+  /** The picture asked for, as a `data:` address, or that there can be none. */
+  | { type: "pictured"; id: number; picture: string | null }
   /** The page would load again, and waits to be replaced instead. */
   | { type: "stale"; path: string; parts: number; scroll: [number, number] }
   /** The page looks as it will, for a board that shows it only then. */

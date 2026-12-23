@@ -188,6 +188,47 @@ const reloads = async (t) => {
   }
 };
 
+/** What a live page gives as its picture is what is on it, but for what
+ * someone typed. */
+const pictures = async (t) => {
+  await t.home.locator("#first").evaluate((el) => {
+    el.insertAdjacentHTML("afterend", '<input id="typed" />');
+    document.getElementById("typed").value = "a secret";
+  });
+  const at = await t.home.locator("#card").evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const { backgroundColor } = getComputedStyle(el);
+    return { x: r.right - 12, y: r.y + r.height / 2, backgroundColor };
+  });
+  const [size, rgb] = await t.page.evaluate(async ({ x, y }) => {
+    const board = document.querySelector("atom-canvas");
+    const picture = await new Promise((done) => {
+      board.addEventListener("pictured", ({ detail }) => {
+        if (detail.key === "home") done(detail.picture);
+      });
+      board.pictures = true;
+      board.tiles = [...board.tiles];
+    });
+    board.pictures = false;
+    const image = new Image();
+    image.src = picture;
+    await image.decode();
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const pen = canvas.getContext("2d");
+    pen.drawImage(image, 0, 0);
+    const k = image.width / board.size[0];
+    const dot = pen.getImageData(x * k, y * k, 1, 1).data;
+    return [[image.width, image.height], [...dot].slice(0, 3)];
+  }, at);
+  assert.deepEqual(size, [640, 448]);
+  const wanted = at.backgroundColor.match(/\d+/g).slice(0, 3).map(Number);
+  for (const [i, c] of rgb.entries())
+    assert(Math.abs(c - wanted[i]) < 6, `${rgb} is not ${wanted}`);
+  await t.home.locator("#typed").evaluate((el) => el.remove());
+};
+
 const line = (text, has) => text.split("\n").findIndex((l) => l.includes(has));
 
 /** The theme's `name`, which `sel` has as its background: tried on every
@@ -244,6 +285,7 @@ const themed = (name, sel, value) => async (t) => {
 
 await on("plain", [
   ["a page that loads again is not seen to", reloads],
+  ["a live page gives its picture", pictures],
   [
     "a value of the theme is tried on every screen, written and undone",
     themed("--soft", "#card", "#0000ff"),

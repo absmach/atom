@@ -17,6 +17,9 @@
 //   reloads  when the page is about to load again (`vite.js`)
 //     (asked) => void                 calls `asked`, and loads it once what
 //                                     that returns is done
+//   picture  takes a picture of the page (`picture.js`)
+//     (still) => Promise<string>      a `data:` address, or null; stops once
+//                                     `still()` says no
 //   drafts   shows what no source says yet (`drafts.js`), for a host that keeps
 //            drafts over a build. It needs `origins` to have `mark(el, at)`,
 //            to give what a draft adds a place, or none for null
@@ -47,7 +50,7 @@ export const attributes = (name = "data-at") => ({
  * served by, with its `data-token`. */
 export function start(
   script,
-  { origins = attributes(), updates, reloads, drafts } = {},
+  { origins = attributes(), updates, reloads, drafts, picture } = {},
 ) {
   const token = script?.dataset.token;
   if (window.parent === window || !token) return;
@@ -56,6 +59,8 @@ export function start(
   let picking = false;
   let hovered = null;
   let pins = [];
+  /** The picture that is being taken. */
+  let wanted = null;
   const box = document.createElement("div");
   box.setAttribute("aria-hidden", "true");
   box.style.cssText =
@@ -487,6 +492,15 @@ export function start(
         document.documentElement.style.cursor = picking ? "crosshair" : "";
         if (!picking) show(null);
         break;
+      case "picture": {
+        wanted = m.id;
+        if (m.id === null) break;
+        const still = () => wanted === m.id;
+        Promise.resolve(picture?.(still) ?? null)
+          .catch(() => null)
+          .then((is) => still() && say("pictured", { id: m.id, picture: is }));
+        break;
+      }
       case "pins":
         pins = Array.isArray(m.pins) ? m.pins : [];
         place();

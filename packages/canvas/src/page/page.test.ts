@@ -6,11 +6,12 @@ import { afterEach, describe, expect, it } from "vitest";
 import core from "./core.js?raw";
 import hand from "./hand.js?raw";
 import index from "./index.js?raw";
+import picture from "./picture.js?raw";
 import react from "./react.js?raw";
 import vite from "./vite.js?raw";
 
 /** All its files as one script: it is run in the frame as it is. */
-const HALF = [vite, react, hand, core, index]
+const HALF = [vite, react, picture, hand, core, index]
   .map((s) => s.replace(/^import .*$/gm, "").replace(/^export /gm, ""))
   // Nothing serves Vite's client here.
   .map((s) => s.replace(/import\(.*\)/, "Promise.reject()"))

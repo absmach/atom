@@ -32,6 +32,8 @@ export type Tile = {
   picture?: string | null;
   /** The app changed since: rather live, when there is room. */
   dated?: boolean;
+  /** How it is now, in the host's own words: `pictured` gives them back. */
+  version?: string;
 };
 
 /** Whether its picture is as good as the page, to look at. */
@@ -51,6 +53,8 @@ type Live = {
   seen: number;
   /** It is out of date: what is to be loaded in its place, and as what. */
   stale?: { src: string; parts?: number; scroll?: [number, number] };
+  /** Its page can give no picture. */
+  plain?: boolean;
   /** The page loading behind it, what that said, and whether it is drawn. */
   next?: { frame: HTMLIFrameElement; told?: Ready; drawn?: boolean };
 };
@@ -111,6 +115,9 @@ export class AtomCanvas extends HTMLElement {
   capacity = 4;
   /** How many are, where they have none. */
   most = 12;
+  /** Whether live pages without a picture, or with an old one, are asked for
+   * theirs: `pictured` tells of each, for the host to keep and to give. */
+  pictures = false;
   /** How many load at the same time. */
   loading = 3;
 
@@ -141,6 +148,9 @@ export class AtomCanvas extends HTMLElement {
   /** Where a press on a screen that was not live yet goes once it is. */
   #pressed: { key: string; x: number; y: number } | null = null;
   #typing: string | null = null;
+  /** The page that is asked for its picture, and as which. */
+  #asked: { id: number; key: string; tile: Tile; late: number } | null = null;
+  #quiet = 0;
   /** The screen that is pressed or dragged on. */
   #held: string | null = null;
   /** The theme's values that every page shows and no source has yet. */
@@ -178,6 +188,8 @@ export class AtomCanvas extends HTMLElement {
   disconnectedCallback() {
     removeEventListener("message", this.#heard);
     cancelAnimationFrame(this.#frame);
+    clearTimeout(this.#asked?.late);
+    clearTimeout(this.#quiet);
   }
 
   get tiles() {
@@ -217,6 +229,7 @@ export class AtomCanvas extends HTMLElement {
     if (!tiles.some((t) => t.key === this.#selected)) this.#selected = null;
     if (!this.#fitted && this.#size.width) this.fit();
     this.#paint();
+    this.#picture();
   }
 
   get mode() {
@@ -505,7 +518,10 @@ export class AtomCanvas extends HTMLElement {
       head.append(small);
     }
     const screen = node.querySelector(".screen") as HTMLElement;
-    screen.querySelector(".picture, .none")?.remove();
+    const had = screen.querySelector(".picture, .none");
+    // The same one again would be read anew, and be blank meanwhile.
+    if (t.picture && had?.getAttribute("src") === t.picture) return;
+    had?.remove();
     const still = t.picture
       ? Object.assign(document.createElement("img"), {
           className: "picture",
@@ -523,6 +539,7 @@ export class AtomCanvas extends HTMLElement {
     const live = this.#live.get(key);
     // What was picked on it goes with it.
     if (live) this.#emit("selected", { key, element: null });
+    if (key === this.#asked?.key) this.#later();
     live?.frame.remove();
     live?.next?.frame.remove();
     this.#nodes.get(key)?.removeAttribute("data-live");
@@ -531,6 +548,7 @@ export class AtomCanvas extends HTMLElement {
 
   /** Count the frames while it moves, and how long each took. */
   #measure() {
+    this.#later();
     this.#moving = performance.now();
     if (this.#watch) return;
     this.removeAttribute("data-sharp");
@@ -582,7 +600,7 @@ export class AtomCanvas extends HTMLElement {
   }
 
   /** Whether screens are too small to be worth live pages, and show their
-   * pictures; unless all are live anyway. */
+   * pictures, old ones too; unless all are live anyway. */
   get distant() {
     return (
       this.#view.zoom * this.size[0] <= 160 && this.#tiles.length > this.most
@@ -617,7 +635,9 @@ export class AtomCanvas extends HTMLElement {
         return { t, shown, far: t.key === this.#selected ? -1 : far };
       })
       .filter((c) => c.shown || c.t.key === this.#selected)
-      .filter((c) => !this.distant || c.t.key === this.#selected)
+      .filter(
+        (c) => !this.distant || !c.t.picture || c.t.key === this.#selected,
+      )
       .sort((a, b) => a.far - b.far)
       .filter((c, i) => i < this.capacity || !pictured(c.t))
       .slice(0, this.most);
@@ -672,6 +692,56 @@ export class AtomCanvas extends HTMLElement {
       const t = this.#tiles.find((t) => t.key === key);
       if (t && live.stale) live.next = { frame: this.#load(t, live.stale.src) };
     }
+  }
+
+  /** Ask one page after another for its picture, once nothing moved for a
+   * while: they share a thread with whoever works on one. */
+  #picture(quiet = 400) {
+    if (!this.pictures || this.#quiet) return;
+    this.#quiet = window.setTimeout(() => {
+      this.#quiet = 0;
+      if (this.#asked || document.hidden) return;
+      if (this.#typing || this.#held) return this.#picture();
+      const tile = this.#tiles.find((t) => {
+        const live = this.#live.get(t.key);
+        return live?.ready && !live.plain && !live.stale && !live.next
+          ? !pictured(t)
+          : false;
+      });
+      if (!tile) return;
+      const id = performance.now();
+      const late = window.setTimeout(() => this.#answered(id, null), 8000);
+      this.#asked = { id, key: tile.key, tile, late };
+      this.say({ type: "picture", id }, tile.key);
+    }, quiet);
+  }
+
+  #answered(id: number, picture: string | null) {
+    const asked = this.#asked;
+    if (asked?.id !== id) return;
+    clearTimeout(asked.late);
+    this.#asked = null;
+    const live = this.#live.get(asked.key);
+    if (live && !picture) live.plain = true;
+    if (picture)
+      this.#emit("pictured", {
+        key: asked.key,
+        version: asked.tile.version,
+        picture,
+      });
+    this.#picture(100);
+  }
+
+  /** The board moves, or the page goes: not now. */
+  #later() {
+    if (this.#asked) {
+      clearTimeout(this.#asked.late);
+      this.say({ type: "picture", id: null }, this.#asked.key);
+      this.#asked = null;
+    }
+    clearTimeout(this.#quiet);
+    this.#quiet = 0;
+    this.#picture();
   }
 
   #seen(key: string) {
@@ -731,6 +801,8 @@ export class AtomCanvas extends HTMLElement {
     live.frame.remove();
     live.frame = frame;
     live.next = undefined;
+    live.plain = false;
+    if (key === this.#asked?.key) this.#later();
     if (told) this.#greet(key, told);
     this.#paint();
   }
@@ -752,6 +824,7 @@ export class AtomCanvas extends HTMLElement {
       this.#sendPins();
     }
     this.#dress(live.frame);
+    this.#picture();
     if (this.#mode === "edit") this.#hands(key);
     this.#emit("ready", {
       key,
@@ -805,6 +878,9 @@ export class AtomCanvas extends HTMLElement {
     switch (m.type) {
       case "ready":
         this.#greet(key, m);
+        break;
+      case "pictured":
+        if (key === this.#asked?.key) this.#answered(m.id, m.picture);
         break;
       case "cursor":
         this.style.setProperty("--cursor", m.cursor);
