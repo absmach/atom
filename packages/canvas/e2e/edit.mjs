@@ -127,6 +127,67 @@ async function on(app, tests) {
   }
 }
 
+/** A file that also exports a function that is no component: Vite cannot put a
+ * change to it in the page, which it loads again. Nobody is to see that. */
+const reloads = async (t) => {
+  const more = `${t.first.app}\nexport const wide = () => 3;\n`;
+  const file = join(t.root, "src/App.tsx");
+  const top = () =>
+    t.page.evaluate(() => {
+      const root = document.querySelector("atom-canvas").shadowRoot;
+      const all = root.querySelectorAll('iframe[title="Home"]');
+      globalThis.shown ??= [];
+      const last = all[all.length - 1];
+      if (globalThis.shown.at(-1)?.frame !== last)
+        globalThis.shown.push({ frame: last, at: Date.now() });
+      return globalThis.shown.map((s) => s.at);
+    });
+  const swapped = async (n) => {
+    for (let i = 0; i < 400 && (await top()).length < n; i++)
+      await t.page.waitForTimeout(10);
+    const all = await top();
+    assert(all.length >= n, "another page takes its place");
+    return all.at(-1);
+  };
+  await t.page.addInitScript(() => {
+    if (window === window.top) return;
+    window.seen = [];
+    const look = () => {
+      const text = document.getElementById("root")?.innerText ?? "";
+      if (window.seen.at(-1)?.text !== text)
+        window.seen.push({ text, at: Date.now() });
+      if (!window.seen.over) requestAnimationFrame(look);
+    };
+    look();
+  });
+  await top();
+  try {
+    writeFileSync(file, more);
+    await swapped(2);
+    await t.home.locator("#first").waitFor();
+    await t.pick("#first");
+    await t.page.evaluate(() => globalThis.editor.words("Else", "First words"));
+    await t.idle();
+    const at = await swapped(3);
+    await t.page.waitForTimeout(300);
+    const seen = await t.home.locator("#root").evaluate(() => window.seen);
+    const from = seen.findLastIndex((s) => s.at <= at);
+    for (const s of seen.slice(Math.max(0, from)))
+      assert(s.text.includes("Else"), `it showed ${JSON.stringify(s.text)}`);
+    assert.equal((await t.state()).element?.text, "Else", "picked still");
+    await t.page.evaluate(() => globalThis.editor.undo());
+    await t.idle();
+    assert.equal(t.src("App.tsx"), more);
+  } finally {
+    writeFileSync(file, t.first.app);
+    await t.page.waitForTimeout(1500);
+    for (const f of t.page.frames())
+      await f.evaluate(() => {
+        if (window.seen) window.seen.over = true;
+      });
+  }
+};
+
 const line = (text, has) => text.split("\n").findIndex((l) => l.includes(has));
 
 /** The theme's `name`, which `sel` has as its background: tried on every
@@ -182,6 +243,7 @@ const themed = (name, sel, value) => async (t) => {
 };
 
 await on("plain", [
+  ["a page that loads again is not seen to", reloads],
   [
     "a value of the theme is tried on every screen, written and undone",
     themed("--soft", "#card", "#0000ff"),

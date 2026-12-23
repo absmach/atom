@@ -44,7 +44,12 @@ type Live = {
   ready: boolean;
   /** When it was last in view. */
   seen: number;
+  /** It is out of date: what is to be loaded in its place, and as what. */
+  stale?: { src: string; parts?: number; scroll?: [number, number] };
+  /** The page loading behind it, what that said, and whether it is drawn. */
+  next?: { frame: HTMLIFrameElement; told?: Ready; drawn?: boolean };
 };
+type Ready = Extract<FromPage, { type: "ready" }>;
 
 const GAP = 160;
 const HEAD = 40;
@@ -128,6 +133,8 @@ export class AtomCanvas extends HTMLElement {
   /** Where a press on a screen that was not live yet goes once it is. */
   #pressed: { key: string; x: number; y: number } | null = null;
   #typing: string | null = null;
+  /** The screen that is pressed or dragged on. */
+  #held: string | null = null;
   /** The theme's values that every page shows and no source has yet. */
   #theme: Record<string, string> = {};
   /** What lies over every page; null where the source is written. */
@@ -192,7 +199,11 @@ export class AtomCanvas extends HTMLElement {
     }
     for (const t of tiles) {
       const was = old.get(t.key);
-      if (was && was.src !== t.src) this.#drop(t.key);
+      const live = this.#live.get(t.key);
+      if (was && was.src !== t.src) {
+        if (t.src && live?.ready) this.#outdate(live, { src: t.src });
+        else this.#drop(t.key);
+      }
       this.#node(t);
     }
     if (!tiles.some((t) => t.key === this.#selected)) this.#selected = null;
@@ -246,7 +257,7 @@ export class AtomCanvas extends HTMLElement {
   /** Say something to the selected screen's page. */
   say(message: ToPage, key = this.#selected) {
     const live = key ? this.#live.get(key) : undefined;
-    if (!live?.ready || !live.frame.contentWindow) return;
+    if (!live?.ready) return;
     // WebKit lets no page of another origin take the keyboard by itself: it is
     // handed over, and comes back when there is nothing to type in.
     if (
@@ -254,10 +265,13 @@ export class AtomCanvas extends HTMLElement {
       (message.type === "point" && message.kind === "double")
     )
       live.frame.focus();
-    const origin = live.frame.src ? new URL(live.frame.src).origin : "*";
-    live.frame.contentWindow.postMessage(
+    this.#post(live.frame, message);
+  }
+
+  #post(frame: HTMLIFrameElement, message: ToPage) {
+    frame.contentWindow?.postMessage(
       { atom: "canvas", v: VERSION, token: this.token, ...message },
-      origin,
+      frame.src ? new URL(frame.src).origin : "*",
     );
   }
 
@@ -502,6 +516,7 @@ export class AtomCanvas extends HTMLElement {
     // What was picked on it goes with it.
     if (live) this.#emit("selected", { key, element: null });
     live?.frame.remove();
+    live?.next?.frame.remove();
     this.#nodes.get(key)?.removeAttribute("data-live");
     this.#live.delete(key);
   }
@@ -613,7 +628,9 @@ export class AtomCanvas extends HTMLElement {
     for (const [key] of this.#live) {
       if (!this.#tiles.some((t) => t.key === key && t.src)) this.#drop(key);
     }
-    const loading = [...this.#live.values()].filter((l) => !l.ready).length;
+    const loading = [...this.#live.values()].filter(
+      (l) => !l.ready || (l.next && !l.next.drawn),
+    ).length;
     let room = this.loading - loading;
     for (const { t } of wanted) {
       if (room <= 0) break;
@@ -628,28 +645,115 @@ export class AtomCanvas extends HTMLElement {
         this.#drop(old[0]);
       }
       room--;
-      const frame = document.createElement("iframe");
-      frame.title = t.title;
-      frame.setAttribute(
-        "sandbox",
-        "allow-scripts allow-same-origin allow-forms allow-popups",
-      );
-      const live: Live = { frame, ready: false, seen: now };
-      frame.addEventListener("load", () => {
+      const frame = this.#load(t, t.src);
+      this.#live.set(t.key, { frame, ready: false, seen: now });
+    }
+    // Those out of date load again, what is looked at first.
+    const order = wanted.map((c) => c.t.key);
+    const first = (key: string) => (order.indexOf(key) + 1 || 1e9) - 1;
+    const stale = [...this.#live]
+      .filter(([, l]) => l.stale && !l.next)
+      .sort(([a], [b]) => first(a) - first(b));
+    for (const [key, live] of stale.slice(0, Math.max(0, room))) {
+      const t = this.#tiles.find((t) => t.key === key);
+      if (t && live.stale) live.next = { frame: this.#load(t, live.stale.src) };
+    }
+  }
+
+  /** A page of a screen, under what the screen has. */
+  #load(t: Tile, src: string) {
+    const frame = document.createElement("iframe");
+    frame.title = t.title;
+    frame.setAttribute(
+      "sandbox",
+      "allow-scripts allow-same-origin allow-forms allow-popups",
+    );
+    frame.addEventListener("load", () => {
+      const live = this.#live.get(t.key);
+      if (live?.next?.frame === frame) {
+        const { parts, scroll } = live.stale ?? {};
+        live.stale = undefined;
+        this.#post(frame, { type: "hello", behind: { parts, scroll } });
+        // One that never says so is still newer than what is shown.
+        setTimeout(() => this.#replace(t.key, frame), 5000);
+      } else if (live?.frame === frame) {
         live.ready = true;
         this.#nodes.get(t.key)?.setAttribute("data-live", "");
         this.say({ type: "hello" }, t.key);
         this.#paint();
-      });
-      frame.src = t.src;
-      this.#live.set(t.key, live);
-      this.#nodes.get(t.key)?.querySelector(".screen")?.prepend(frame);
+      }
+    });
+    frame.src = src;
+    this.#nodes.get(t.key)?.querySelector(".screen")?.prepend(frame);
+    return frame;
+  }
+
+  /** Have another page in a screen's place, and show this one until then. */
+  #outdate(live: Live, by: NonNullable<Live["stale"]>) {
+    live.next?.frame.remove();
+    live.next = undefined;
+    live.stale = by;
+    this.#paint();
+  }
+
+  /** The page behind a screen is drawn: it takes its place, though not from
+   * under a hand. */
+  #replace(key: string, frame: HTMLIFrameElement) {
+    const live = this.#live.get(key);
+    if (live?.next?.frame !== frame) return;
+    live.next.drawn = true;
+    this.#swap(key);
+  }
+
+  #swap(key: string) {
+    const live = this.#live.get(key);
+    if (!live?.next?.drawn || key === this.#typing || key === this.#held)
+      return;
+    const { frame, told } = live.next;
+    live.frame.remove();
+    live.frame = frame;
+    live.next = undefined;
+    if (told) this.#greet(key, told);
+    this.#paint();
+  }
+
+  /** What every page shows that its source does not say. */
+  #dress(frame: HTMLIFrameElement) {
+    if (this.#drafts)
+      this.#post(frame, { type: "drafts", drafts: this.#drafts });
+    if (Object.keys(this.#theme).length)
+      this.#post(frame, { type: "theme", values: this.#theme });
+  }
+
+  /** A page answered, or took another's place. */
+  #greet(key: string, m: Ready) {
+    const live = this.#live.get(key);
+    if (!live) return;
+    if (key === this.#selected) {
+      this.#tell("pick", { on: this.#mode === "point" });
+      this.#sendPins();
+    }
+    this.#dress(live.frame);
+    if (this.#mode === "edit") this.#hands(key);
+    this.#emit("ready", {
+      key,
+      path: m.path,
+      marks: m.marks,
+      colours: m.colours,
+    });
+    if (this.#pressed?.key === key) {
+      const { x, y } = this.#pressed;
+      this.#pressed = null;
+      this.say({ type: "point", kind: "down", x, y }, key);
+      this.say({ type: "point", kind: "up", x, y }, key);
     }
   }
 
   #which(source: MessageEventSource | null) {
     for (const [key, live] of this.#live)
-      if (live.frame.contentWindow === source) return key;
+      for (const frame of [live.frame, live.next?.frame])
+        if (frame && frame.contentWindow === source)
+          return { key, live, frame };
     return null;
   }
 
@@ -658,37 +762,31 @@ export class AtomCanvas extends HTMLElement {
       | (FromPage & { atom?: string; token?: string; v?: number })
       | null;
     if (m?.atom !== "canvas" || m.token !== this.token) return;
-    const key = this.#which(e.source);
-    if (!key) return;
+    const from = this.#which(e.source);
+    if (!from) return;
+    const { key, live, frame } = from;
     // A page of another version would half work: say so, and hear no more.
     if (m.v !== VERSION) {
       if (m.type === "ready")
         this.#emit("outdated", { key, page: m.v ?? null, board: VERSION });
       return;
     }
+    if (m.type === "stale") {
+      const to = new URL(m.path, frame.src);
+      if (to.origin !== new URL(frame.src).origin) return;
+      this.#outdate(live, { src: to.href, parts: m.parts, scroll: m.scroll });
+      return;
+    }
+    if (live.next?.frame === frame) {
+      if (m.type === "ready") {
+        live.next.told = m;
+        this.#dress(frame);
+      } else if (m.type === "drawn") this.#replace(key, frame);
+      return;
+    }
     switch (m.type) {
       case "ready":
-        if (key === this.#selected) {
-          this.#tell("pick", { on: this.#mode === "point" });
-          this.#sendPins();
-        }
-        if (this.#drafts)
-          this.say({ type: "drafts", drafts: this.#drafts }, key);
-        if (this.#mode === "edit") this.#hands(key);
-        if (Object.keys(this.#theme).length)
-          this.say({ type: "theme", values: this.#theme }, key);
-        this.#emit("ready", {
-          key,
-          path: m.path,
-          marks: m.marks,
-          colours: m.colours,
-        });
-        if (this.#pressed?.key === key) {
-          const { x, y } = this.#pressed;
-          this.#pressed = null;
-          this.say({ type: "point", kind: "down", x, y }, key);
-          this.say({ type: "point", kind: "up", x, y }, key);
-        }
+        this.#greet(key, m);
         break;
       case "cursor":
         this.style.setProperty("--cursor", m.cursor);
@@ -696,10 +794,10 @@ export class AtomCanvas extends HTMLElement {
       case "typing": {
         this.#typing = m.on ? key : null;
         this.#nodes.get(key)?.toggleAttribute("data-typing", m.on);
-        const frame = this.#live.get(key)?.frame;
         if (!m.on) this.focus({ preventScroll: true });
-        else if (this.shadowRoot?.activeElement !== frame) frame?.focus();
+        else if (this.shadowRoot?.activeElement !== frame) frame.focus();
         this.#emit("typing", { key, on: m.on });
+        this.#swap(key);
         break;
       }
       case "unused":
@@ -731,13 +829,12 @@ export class AtomCanvas extends HTMLElement {
         break;
       case "wheel": {
         // From the page's place to the board's.
-        const frame = this.#live.get(key)?.frame.getBoundingClientRect();
+        const page = frame.getBoundingClientRect();
         const box = this.getBoundingClientRect();
-        if (!frame) break;
-        const k = frame.width / this.size[0];
+        const k = page.width / this.size[0];
         const at = {
-          x: frame.left + m.x * k - box.left,
-          y: frame.top + m.y * k - box.top,
+          x: page.left + m.x * k - box.left,
+          y: page.top + m.y * k - box.top,
         };
         this.zoom(Math.exp(-m.dy / (m.lines ? 20 : 300)), at);
         break;
@@ -861,6 +958,7 @@ export class AtomCanvas extends HTMLElement {
         this.setPointerCapture(e.pointerId);
         if (this.#live.get(key)?.ready) {
           hand = { key, id: e.pointerId };
+          this.#held = key;
           this.say({ type: "point", kind: "down", ...at }, key);
         } else this.#pressed = { key, ...at };
         return;
@@ -898,6 +996,8 @@ export class AtomCanvas extends HTMLElement {
         this.say({ type: "point", kind: "move", ...at, alt: e.altKey }, key);
       next = null;
       this.say({ type: "point", kind, ...at }, key);
+      this.#held = null;
+      this.#swap(key);
       return true;
     };
     this.addEventListener("pointercancel", (e) => {

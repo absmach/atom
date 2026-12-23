@@ -6,7 +6,7 @@
 
 import { start } from "./core.js";
 import { react } from "./react.js";
-import { vite } from "./vite.js";
+import { reloads, vite } from "./vite.js";
 
 const script = document.querySelector("script[data-atom-canvas]");
-start(script, { origins: react(script?.dataset), updates: vite });
+start(script, { origins: react(script?.dataset), updates: vite, reloads });

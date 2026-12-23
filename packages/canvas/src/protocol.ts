@@ -98,7 +98,9 @@ export type Drafted =
   | { kind: "move"; to: string; where: Where };
 
 export type ToPage =
-  | { type: "hello" }
+  /** Whose board it is. A page loaded `behind` the one it is to replace says
+   * when it is `drawn`: `parts` is how many elements that one had. */
+  | { type: "hello"; behind?: { parts?: number; scroll?: [number, number] } }
   | { type: "pick"; on: boolean }
   | { type: "pins"; pins: Pin[] }
   | { type: "show"; at: string | null; selector: string }
@@ -177,6 +179,10 @@ export type FromPage =
   | { type: "typing"; on: boolean }
   /** Which drafts have nothing here to be shown on. */
   | { type: "drafted"; missing: string[] }
+  /** The page would load again, and waits to be replaced instead. */
+  | { type: "stale"; path: string; parts: number; scroll: [number, number] }
+  /** The page looks as it will, for a board that shows it only then. */
+  | { type: "drawn" }
   /** The page shows what was written. */
   | { type: "settled" }
   /** Scrolling the page had no use for. */
@@ -184,7 +190,7 @@ export type FromPage =
   /** A pinch on the page, where the page has it. */
   | { type: "wheel"; x: number; y: number; dy: number; lines: boolean };
 
-export const VERSION = 4;
+export const VERSION = 5;
 
 /** `values` but for `names`. */
 export const without = (values: Record<string, string>, names: string[]) =>

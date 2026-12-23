@@ -635,6 +635,8 @@ export function hands(page) {
       });
   };
   const settled = () => {
+    // The one that takes its place shows what was written.
+    if (page.left()) return;
     settling = null;
     writing = false;
     const { at, keep } = target;
@@ -763,6 +765,7 @@ export function hands(page) {
       case "find": {
         const el = page.all(m.at)[0];
         if (el) select(el);
+        else if (!selected) tell();
         break;
       }
       case "type":

@@ -101,6 +101,13 @@ To write them, go through the list with `change` and `shape` of
 `ask` is for what cannot be changed by hand: the canvas gives the element and
 the wish in words, and the product hands them to an agent.
 
+### A page that loads again
+
+A screen's page that has to load again, as Vite asks when a file has more in it
+than components, or that gets another `src`, stays in view until the new one is
+drawn behind it. For another tool than Vite, give `start` a `reloads` as in
+`page/vite.js`.
+
 ## Try and test it
 
 - `node e2e/serve.mjs plain` (or `tailwind`) prints the address of a board with

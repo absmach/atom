@@ -14,6 +14,9 @@
 //   updates  when a change of the source is in the page (`vite.js`)
 //     (changed) => Promise<boolean>   calls `changed` each time; false when it
 //                                     cannot tell, and the page is watched
+//   reloads  when the page is about to load again (`vite.js`)
+//     (asked) => void                 calls `asked`, and loads it once what
+//                                     that returns is done
 //   drafts   shows what no source says yet (`drafts.js`), for a host that keeps
 //            drafts over a build. It needs `origins` to have `mark(el, at)`,
 //            to give what a draft adds a place, or none for null
@@ -23,7 +26,7 @@
 
 import { hands } from "./hand.js";
 
-const VERSION = 4;
+const VERSION = 5;
 
 /** Places from an attribute that the server or the compiler gave each element:
  * all that a page needs of any framework. */
@@ -44,7 +47,7 @@ export const attributes = (name = "data-at") => ({
  * served by, with its `data-token`. */
 export function start(
   script,
-  { origins = attributes(), updates, drafts } = {},
+  { origins = attributes(), updates, reloads, drafts } = {},
 ) {
   const token = script?.dataset.token;
   if (window.parent === window || !token) return;
@@ -64,6 +67,46 @@ export function start(
       { atom: "canvas", v: VERSION, token, type, ...more },
       parent,
     );
+
+  // A page that has to load again would be blank meanwhile. It stays as it is,
+  // and the board puts a new one in its place once that is drawn.
+  let left = false;
+  reloads?.(() => {
+    if (!parent) return undefined;
+    left = true;
+    say("stale", {
+      path: location.pathname + location.search + location.hash,
+      parts: document.body.getElementsByTagName("*").length,
+      scroll: [scrollX, scrollY],
+    });
+    return new Promise(() => {});
+  });
+
+  /** Say when the page is drawn: quiet, and with about as much on it as the
+   * one before; or quiet for longer, as it may well have less now. */
+  const drawn = ({ parts = Number.POSITIVE_INFINITY, scroll = [0, 0] }) => {
+    const began = performance.now();
+    let last = began;
+    const watch = new MutationObserver(() => {
+      last = performance.now();
+    });
+    watch.observe(document.body, {
+      subtree: true,
+      childList: true,
+      characterData: true,
+    });
+    const look = async () => {
+      const now = performance.now();
+      const has = document.body.getElementsByTagName("*").length;
+      if (now - last < (has >= parts * 0.8 ? 100 : 400) && now - began < 4000)
+        return setTimeout(look, 40);
+      watch.disconnect();
+      await document.fonts?.ready;
+      if (scroll[0] || scroll[1]) scrollTo(scroll[0], scroll[1]);
+      requestAnimationFrame(() => requestAnimationFrame(() => say("drawn")));
+    };
+    look();
+  };
 
   /** The element a person means by `el`: the nearest that is written
    * somewhere, and a drawing as one. */
@@ -410,6 +453,7 @@ export function start(
     untry,
     forget: () => tried.clear(),
     drafted: () => !!over?.on(),
+    left: () => left,
   });
   const over = drafts?.({
     all,
@@ -435,6 +479,7 @@ export function start(
           version: VERSION,
           colours: colours(),
         });
+        if (m.behind) drawn(m.behind);
         break;
       case "pick":
         picking = !!m.on;

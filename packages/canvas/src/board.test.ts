@@ -101,6 +101,54 @@ describe("the board", () => {
     expect(live(b).length).toBe(2);
   });
 
+  it("shows a page until the one that takes its place is drawn", async () => {
+    const b = board(1);
+    await wait(300);
+    const old = live(b)[0];
+    old.dispatchEvent(new Event("load"));
+    const say = (from: HTMLIFrameElement, m: object) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { atom: "canvas", v: VERSION, token: "t0k3n", ...m },
+          source: from.contentWindow,
+        }),
+      );
+    const stale = { type: "stale", parts: 9, scroll: [0, 40] };
+    // Not to another site.
+    say(old, { ...stale, path: "//evil.test/" });
+    await frames();
+    expect([...live(b)]).toEqual([old]);
+    say(old, { ...stale, path: "/s0?tab=2" });
+    await wait(300);
+    // Once, however often the board moves meanwhile.
+    b.look({ x: 5, y: 5, zoom: 0.5 });
+    await wait(300);
+    await frames();
+    expect(live(b).length).toBe(2);
+    const [next, shown] = live(b);
+    expect(shown).toBe(old);
+    expect(next.src).toBe("http://127.0.0.1:4100/s0?tab=2");
+    const told: unknown[] = [];
+    Object.defineProperty(next, "contentWindow", {
+      value: { postMessage: (m: unknown) => told.push(m) },
+    });
+    next.dispatchEvent(new Event("load"));
+    expect(told).toContainEqual(
+      expect.objectContaining({
+        type: "hello",
+        behind: { parts: 9, scroll: [0, 40] },
+      }),
+    );
+    const ready: unknown[] = [];
+    b.addEventListener("ready", (e) => ready.push((e as CustomEvent).detail));
+    say(next, { type: "ready", path: "/s0", marks: true });
+    expect(live(b).length).toBe(2);
+    expect(ready).toEqual([]);
+    say(next, { type: "drawn" });
+    expect([...live(b)]).toEqual([next]);
+    expect(ready.length).toBe(1);
+  });
+
   it("keeps the picked screen live, wherever the board is", async () => {
     const b = board(40);
     b.capacity = 3;

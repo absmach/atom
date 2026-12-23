@@ -1,8 +1,15 @@
 /** Tells of each change that Vite put in the page, by its own client. */
-export const vite = (changed) =>
+export const vite = (changed) => on("vite:afterUpdate", changed);
+
+/** Tells that Vite cannot put a change in the page and loads it again, which
+ * it does once what `asked` returns is done. */
+export const reloads = (asked) => on("vite:beforeFullReload", asked);
+
+const on = (event, heard) =>
   import(/* @vite-ignore */ `${location.origin}/@vite/client`)
     .then((client) => {
-      client.createHotContext("/@atom-canvas").on("vite:afterUpdate", changed);
+      // Vite forgets what one of the same name listened to.
+      client.createHotContext(`/@atom-canvas/${event}`).on(event, heard);
       return true;
     })
     .catch(() => false);

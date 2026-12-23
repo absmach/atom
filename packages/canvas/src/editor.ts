@@ -161,8 +161,11 @@ export class Editor extends EventTarget {
       if (Object.keys(d.colours ?? {}).length)
         this.#set({ colours: d.colours });
       // The page was loaded again, with what was written.
-      if (d.key === this.#picked?.tile || d.key === this.state.tile)
-        this.#settled?.(false);
+      if (d.key !== this.#picked?.tile && d.key !== this.state.tile) return;
+      if (this.#settled) return this.#settled(false);
+      // Or with what someone else wrote.
+      const at = this.#picked?.marks[0]?.at;
+      if (at) this.#board.say({ type: "find", at }, d.key);
     });
     board.addEventListener("keydown", (e) => this.#key(e), {
       capture: true,
