@@ -247,6 +247,47 @@ fn walk(
     Ok((pages, count.unwrap_or_default()))
 }
 
+/// The ids `q` gives in its order, asked at once: the list without a sort,
+/// with one put around it. The pages of `q` have to give the same.
+fn sorted(
+    db: &mut dyn Db,
+    schema: &Schema,
+    q: &ListQuery,
+    roles: &std::collections::BTreeSet<String>,
+    member: bool,
+    caller: &[(String, V)],
+) -> Result<Option<Vec<V>>> {
+    let Some(sort) = &q.sort else {
+        return Ok(None);
+    };
+    let whole = ListQuery {
+        sort: None,
+        limit: Some(list::MAX_LIMIT),
+        ..q.clone()
+    };
+    let d = db.dialect();
+    let l = list::list_using(
+        schema,
+        &whole,
+        Some(roles),
+        Some(member),
+        d,
+        Strategy::Plain,
+    )
+    .map_err(anyhow::Error::msg)?;
+    let mut params = caller.to_vec();
+    params.extend(l.params.iter().map(|(n, v)| (n.clone(), from_value(v))));
+    let (by, dir) = (ident(&sort.field), if sort.desc { " DESC" } else { "" });
+    let rows = db.rows(
+        &format!(
+            "SELECT o.id FROM (\n{}\n) o ORDER BY (o.{by}) IS NULL, o.{by}{dir}, o.id{dir}",
+            l.sql
+        ),
+        &params,
+    )?;
+    Ok(Some(rows.into_iter().filter_map(|mut r| r.pop()).collect()))
+}
+
 /// How many requests were compared, how many of them the strategies run
 /// differently (the rest fall back to the same SQL), and those whose results
 /// differ.
@@ -348,6 +389,14 @@ pub fn differences(db: &mut dyn Db, schema: &Schema, suite: &Suite) -> Result<Co
                         candidates: b,
                     })
                 };
+                if let Some(right) = sorted(db, schema, q, &roles, req.member, &params)? {
+                    let paged: Vec<V> = (plain.0.iter().flatten())
+                        .filter_map(|row| row.first().cloned())
+                        .collect();
+                    if paged != right {
+                        diff("order".into(), format!("{paged:?}"), format!("{right:?}"));
+                    }
+                }
                 if plain.1 != cand.1 {
                     diff(
                         "total".into(),
@@ -576,5 +625,161 @@ mod tests {
         assert!(stmt.query(params).unwrap().next().unwrap().is_none());
         let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
         assert!(steps < 5000, "{steps} steps for a caller with no grants");
+    }
+
+    /// Pages of a sort by a field that may be empty, with an index on it and
+    /// without: wherever a page ends, they are in the order of one query.
+    #[test]
+    fn a_sort_by_an_optional_field_keeps_its_order_over_pages() {
+        for index in ["", "@indexes(\"shop, due\")"] {
+            let source = |name: &str, text: String| proton_core::Source {
+                name: name.into(),
+                text,
+            };
+            let c = proton_core::schema::compile(&[
+                source(
+                    "schema/app.cedarschema",
+                    format!(
+                        "@tenant entity Shop {{ name: String, member: Role }};\nentity User;\n{index}\nentity Doc in [Shop] {{ shop: Shop, owner: User, due?: Long }};"
+                    ),
+                ),
+                source(
+                    "schema/access.cedar",
+                    "permit (principal, action == Action::\"read\", resource is Doc) when { resource.owner == principal };".into(),
+                ),
+            ]);
+            let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+            let mut sb = Sandbox::with_tables(&loose_ddl(&schema, Dialect::Sqlite)).unwrap();
+            // Twelve of the caller's: five without a value, and others twice.
+            sb.conn
+                .execute_batch(
+                    "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 14)
+                     INSERT INTO doc (id, shop_id, owner_id, due)
+                     SELECT i, 1, CASE WHEN i > 12 THEN 11 ELSE 10 END,
+                            CASE WHEN i % 5 IN (0, 3) OR i = 1 THEN NULL ELSE i % 4 END FROM n;",
+                )
+                .unwrap();
+            let roles = std::collections::BTreeSet::from(["member".to_string()]);
+            let caller = vec![
+                ("caller".to_string(), V::Int(10)),
+                ("caller_kind".to_string(), V::Text("user".into())),
+                ("tenant".to_string(), V::Int(1)),
+                ("now".to_string(), V::Int(0)),
+            ];
+            for (desc, limit) in [false, true]
+                .into_iter()
+                .flat_map(|d| (1..=13).map(move |l| (d, l)))
+            {
+                let q = ListQuery {
+                    model: "Doc".into(),
+                    limit: Some(limit),
+                    sort: Some(Sort {
+                        field: "due".into(),
+                        desc,
+                    }),
+                    ..Default::default()
+                };
+                let right = sorted(&mut sb, &schema, &q, &roles, true, &caller)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(right.len(), 12);
+                for strategy in [Strategy::Plain, Strategy::Candidates] {
+                    let (pages, _) =
+                        walk(&mut sb, &schema, &q, &roles, true, &caller, strategy).unwrap();
+                    let paged: Vec<V> = pages.concat().iter().map(|r| r[0].clone()).collect();
+                    assert_eq!(
+                        paged, right,
+                        "{index} {strategy:?} desc {desc}, {limit} a page"
+                    );
+                }
+            }
+        }
+    }
+
+    /// On 100,000 records, the first page of a sorted list and one half way
+    /// down are read off an index, not sorted: PostgreSQL's plan says so,
+    /// however busy the machine. `ROWS` asks for more, and prints the times.
+    #[test]
+    #[ignore = "needs Docker, or PROTON_TEST_PG with a Postgres address"]
+    fn a_sorted_list_reads_an_index() {
+        let c = proton_core::schema::compile(&[
+            proton_core::Source {
+                name: "schema/app.cedarschema".into(),
+                text: "@tenant entity Shop { name: String, member: Role };
+                    entity User;
+                    @indexes(\"shop, name; shop, due\")
+                    entity Doc in [Shop] { shop: Shop, name: String, due?: Long };"
+                    .into(),
+            },
+            proton_core::Source {
+                name: "schema/access.cedar".into(),
+                text: "permit (principal, action == Action::\"read\", resource is Doc)
+                    when { principal in resource.shop.member };"
+                    .into(),
+            },
+        ]);
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let rows = std::env::var("ROWS").map_or(100_000, |n| n.parse::<i64>().expect("a number"));
+        let url = crate::pg::local_url().unwrap();
+        let mut sb =
+            crate::pg::PgSandbox::new(Some(&url), &loose_ddl(&schema, Dialect::Postgres)).unwrap();
+        sb.batch(&format!(
+            "INSERT INTO doc (id, shop_id, name, due)
+             SELECT i, 1, 'n' || lpad((i * 7919 % {rows})::text, 9, '0'),
+                    CASE WHEN i % 3 = 0 THEN NULL ELSE i * 31 % {rows} END
+             FROM generate_series(1::bigint, {rows}) i;
+             CREATE INDEX ON doc (shop_id, name);
+             CREATE INDEX ON doc (shop_id, due);
+             ANALYZE doc;"
+        ))
+        .unwrap();
+        let roles = std::collections::BTreeSet::from(["member".to_string()]);
+        let half = Value::Text(format!("n{:09}", rows / 2));
+        let after = |sort: Option<Value>| {
+            Some(Cursor {
+                sort,
+                id: Value::Int(rows / 2),
+            })
+        };
+        for (field, after) in [
+            ("name", None),
+            ("name", after(Some(half))),
+            ("due", None),
+            ("due", after(Some(Value::Int(rows / 2)))),
+            ("due", after(None)),
+        ] {
+            for desc in [false, true] {
+                let q = ListQuery {
+                    model: "Doc".into(),
+                    limit: Some(50),
+                    after: after.clone(),
+                    sort: Some(Sort {
+                        field: field.into(),
+                        desc,
+                    }),
+                    ..Default::default()
+                };
+                let l = list::list(&schema, &q, Some(&roles), Dialect::Postgres).unwrap();
+                let sql =
+                    list::inline(&l.sql, &l.params, Dialect::Postgres).replace(":tenant", "1");
+                let plan = sb
+                    .rows(&format!("EXPLAIN (ANALYZE, TIMING OFF) {sql}"), &[])
+                    .unwrap();
+                let plan: Vec<String> = plan.iter().map(|r| format!("{:?}", r[0])).collect();
+                let read = plan.iter().filter_map(|line| {
+                    let actual = line.split("(actual rows=").nth(1)?;
+                    actual.split(['.', ' ']).next()?.parse::<i64>().ok()
+                });
+                assert!(
+                    read.max().is_some_and(|most| most < 1_000),
+                    "{field} desc {desc} after {after:?}\n{}",
+                    plan.join("\n")
+                );
+                println!(
+                    "{field} desc {desc} after {after:?}: {}",
+                    plan.last().unwrap()
+                );
+            }
+        }
     }
 }

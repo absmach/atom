@@ -186,6 +186,12 @@ It names the indexes that the rules lean on and the schema does not declare,
 with the reason for each. In Studio, **Data → Index advice** also asks the
 database how it would run each list.
 
+A list that is sorted wants an index too, on the tenant and the field it is
+sorted by: `@indexes("marketplace, startsAt")`. With it, any page of a million
+records takes less than a millisecond. Without it, the database sorts them all
+for every page. `proton advise` cannot name these: it knows your rules, not your
+screens.
+
 1. Load as many rows as you expect. `[[generate]]` in a [seed file](/guide/seeds)
    makes them.
 2. Look at the plan for a caller who sees little and for one who sees much.

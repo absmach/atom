@@ -77,6 +77,17 @@ fn tenant_field(m: &Model) -> Option<String> {
     }
 }
 
+/// Whether an index holds the records of a tenant in the order of `field`: a
+/// list sorted by it is read in that order then, in place of sorting them all.
+pub fn orders(m: &Model, field: &str) -> bool {
+    let tenant = tenant_field(m);
+    existing(m).iter().any(|ix| {
+        let mut fields = ix.iter();
+        (tenant.is_none() || fields.next() == tenant.as_ref())
+            && fields.next().is_some_and(|f| f == field)
+    })
+}
+
 /// Every index the read rules would use and the schema lacks.
 pub fn advise(schema: &Schema) -> Vec<Advice> {
     let mut out: Vec<Advice> = Vec::new();

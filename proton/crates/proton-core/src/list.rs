@@ -762,6 +762,9 @@ pub fn list_using(
         wh.extend(found.conds);
     }
 
+    // What a sort by an optional field that an index holds is read in: the
+    // records with a value, then those without (see [`Part`]).
+    let mut parts = None;
     let (order, cursor) = match &q.sort {
         // No field, and the order there is without a sort.
         Some(s) if s.field == "id" => {
@@ -774,7 +777,7 @@ pub fn list_using(
         }
         Some(s) => {
             let field = column_of(m, &s.field)?;
-            let (expr, _) = guarded(
+            let (expr, masked) = guarded(
                 schema,
                 m,
                 &s.field,
@@ -785,8 +788,42 @@ pub fn list_using(
             );
             let (dir, cmp) = if s.desc { (" DESC", "<") } else { ("", ">") };
             // Unreadable (NULL) values sort last, in either direction.
-            let order = format!("({expr}) IS NULL, {expr}{dir}, t.id{dir}");
+            // A column that always has a value needs no such test, and an
+            // index on it then gives the order.
+            let always = !masked && !field.optional;
+            let order = match always {
+                true => format!("{expr}{dir}, t.id{dir}"),
+                false => format!("({expr}) IS NULL, {expr}{dir}, t.id{dir}"),
+            };
+            if !masked && field.optional && crate::advise::orders(m, &s.field) {
+                let after = |on: String, cursor: Option<String>| match cursor {
+                    Some(c) => vec![on, c],
+                    None => vec![on],
+                };
+                let some = |cursor| Part {
+                    conds: after(format!("{expr} IS NOT NULL"), cursor),
+                    order: format!("{expr}{dir}, t.id{dir}"),
+                };
+                let none = |cursor| Part {
+                    conds: after(format!("{expr} IS NULL"), cursor),
+                    order: format!("t.id{dir}"),
+                };
+                parts = Some(match q.after.as_ref().map(|c| &c.sort) {
+                    None => vec![some(None), none(None)],
+                    Some(Some(_)) => vec![
+                        some(Some(format!(
+                            "({expr}, t.id) {cmp} (:after_sort, :after_id)"
+                        ))),
+                        none(None),
+                    ],
+                    Some(None) => vec![none(Some(format!("t.id {cmp} :after_id")))],
+                });
+            }
             let cursor = q.after.as_ref().map(|c| match &c.sort {
+                Some(v) if always => {
+                    params.push(("after_sort".into(), v.clone()));
+                    format!("({expr}, t.id) {cmp} (:after_sort, :after_id)")
+                }
                 Some(v) => {
                     params.push(("after_sort".into(), v.clone()));
                     format!("(({expr}) IS NULL OR {expr} {cmp} :after_sort OR ({expr} = :after_sort AND t.id {cmp} :after_id))")
@@ -877,27 +914,42 @@ pub fn list_using(
             )
         }
     };
-    if let Some(c) = cursor {
+    if cursor.is_some() {
         params.push((
             "after_id".into(),
             q.after.as_ref().map_or(Value::Int(0), |a| a.id.clone()),
         ));
-        ways.iter_mut().for_each(|(_, wh)| wh.push(c.clone()));
     }
+    let parts = parts.unwrap_or_else(|| {
+        vec![Part {
+            conds: cursor.into_iter().collect(),
+            order,
+        }]
+    });
+    // Each way through each part: as many of them fill the page as it takes.
+    let ways: Vec<(String, Vec<String>, &str)> = ways
+        .iter()
+        .flat_map(|(when, wh)| {
+            parts.iter().map(move |p| {
+                let wh = wh.iter().chain(&p.conds).cloned().collect();
+                (when.clone(), wh, p.order.as_str())
+            })
+        })
+        .collect();
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let select = cols
         .iter()
         .map(|c| c.0.clone())
         .collect::<Vec<_>>()
         .join(",\n  ");
-    let page = |wh: &[String], limit: &str| {
+    let page = |wh: &[String], order: &str, limit: &str| {
         format!(
             "SELECT {select}\nFROM {table} t{joins}\nWHERE {}\nORDER BY {order}\nLIMIT {limit}",
             conds(wh)
         )
     };
     let sql = match ways.as_slice() {
-        [(_, wh)] => page(wh, &limit.to_string()),
+        [(_, wh, order)] => page(wh, order, &limit.to_string()),
         // Each way is checked outside its limited page: a database does not
         // move a condition into a subquery with a limit, so a way that does
         // not apply is skipped whole (a condition inside would still have
@@ -906,9 +958,13 @@ pub fn list_using(
             let each: Vec<String> = ways
                 .iter()
                 .enumerate()
-                .map(|(i, (when, wh))| match d {
+                .map(|(i, (when, wh, order))| match d {
+                    _ if when.is_empty() => {
+                        let page = page(wh, order, &limit.to_string());
+                        format!("SELECT * FROM (\n{page}\n) way{i}")
+                    }
                     Dialect::Postgres => {
-                        let page = page(wh, &limit.to_string());
+                        let page = page(wh, order, &limit.to_string());
                         format!("SELECT * FROM (\n{page}\n) way{i} WHERE {when}")
                     }
                     // SQLite runs a subquery whatever the condition outside
@@ -917,7 +973,7 @@ pub fn list_using(
                     // copy of the condition would be counted again.
                     Dialect::Sqlite => {
                         let n = format!("CASE WHEN {when} THEN {limit} ELSE 0 END");
-                        format!("SELECT * FROM (\n{}\n) way{i}", page(wh, &n))
+                        format!("SELECT * FROM (\n{}\n) way{i}", page(wh, order, &n))
                     }
                 })
                 .collect();
@@ -932,8 +988,13 @@ pub fn list_using(
                 }
                 None => "x.\"id\"".into(),
             };
+            // Both parts may fill the page.
+            let limit = match parts.len() {
+                1 => String::new(),
+                _ => format!("\nLIMIT {limit}"),
+            };
             format!(
-                "{with}SELECT * FROM ({}) x\nORDER BY {outer}",
+                "{with}SELECT * FROM ({}) x\nORDER BY {outer}{limit}",
                 each.join("\nUNION ALL\n")
             )
         }
@@ -946,6 +1007,12 @@ pub fn list_using(
         compared,
         reached,
     })
+}
+
+/// A part of a sorted list, in an order that an index gives.
+struct Part {
+    conds: Vec<String>,
+    order: String,
 }
 
 /// When a list reads the tenant in order: the request-wide conditions of
@@ -1258,18 +1325,16 @@ mod tests {
             Dialect::Sqlite,
         )
         .unwrap();
+        // The order of an index on it: a name is always there.
         assert!(
-            l.sql.contains(
-                "t.\"name\" > :after_sort OR (t.\"name\" = :after_sort AND t.id > :after_id)"
-            ),
+            l.sql
+                .contains("(t.\"name\", t.id) > (:after_sort, :after_id)")
+                && l.sql.contains("ORDER BY t.\"name\", t.id"),
             "{}",
             l.sql
         );
         let inlined = inline(&l.sql, &l.params, Dialect::Sqlite);
-        assert!(
-            inlined.contains("> 'Launch'") && inlined.contains("t.id > 100"),
-            "{inlined}"
-        );
+        assert!(inlined.contains("> ('Launch', 100)"), "{inlined}");
         assert!(inlined.contains(":tenant"), "caller parameters stay");
     }
 }
