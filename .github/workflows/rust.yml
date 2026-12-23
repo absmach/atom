@@ -385,7 +385,7 @@ jobs:
         run: |
           docker build --target release -t atom:first-hour . &
           image=$!
-          (cd proton && cargo build --locked -p proton-cli)
+          (cd proton && cargo build --locked -p proton-cli -p proton-server)
           wait "$image"
 
       - name: Deploy, sign in, share a record
