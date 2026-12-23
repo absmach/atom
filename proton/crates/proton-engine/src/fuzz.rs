@@ -65,18 +65,41 @@ pub struct Outcome {
     pub lists_rewritten_found: usize,
     /// Those whose rows or totals differ.
     pub list_mismatches: Vec<crate::equivalence::ListDiff>,
+    /// Statements that write, run.
+    pub writes: usize,
+    /// Of those, the ones that wrote.
+    pub writes_made: usize,
+    /// Writes refused before any statement: a value its field does not take, or
+    /// a record of Atom's own.
+    pub writes_refused: usize,
+    /// Some rule allows a write, so that none made says nothing.
+    pub writable: bool,
+    /// Those that wrote what the rules do not allow, or did not write what they
+    /// do.
+    pub write_mismatches: Vec<crate::writes::WriteDiff>,
 }
 
 impl Outcome {
-    /// Whether nothing differs: no decision, and no list either.
+    /// Whether nothing differs: no decision, no list and no write.
     pub fn passed(&self) -> bool {
-        self.mismatches.is_empty() && self.list_mismatches.is_empty()
+        self.mismatches.is_empty()
+            && self.list_mismatches.is_empty()
+            && self.write_mismatches.is_empty()
     }
 
-    /// Whether agreeing says nothing: no decision allows, or no list compared
-    /// has a row.
+    /// Whether agreeing says nothing: no decision allows, no write wrote, or no
+    /// list compared has a row.
     pub fn empty(&self) -> bool {
-        self.allowed == 0 || (self.lists > 0 && self.lists_found == 0)
+        self.allowed == 0
+            || (self.writable && self.writes_made == 0)
+            || (self.lists > 0 && self.lists_found == 0)
+    }
+
+    fn wrote(&mut self, w: crate::writes::Written) {
+        self.writes = w.run;
+        self.writes_made = w.made;
+        self.writes_refused = w.refused;
+        self.write_mismatches = w.differ;
     }
 
     fn compared(&mut self, seed: u64, lists: crate::equivalence::Compared) {
@@ -614,6 +637,11 @@ pub fn run(
         out.lists_rewritten += one.lists_rewritten;
         out.lists_rewritten_found += one.lists_rewritten_found;
         out.list_mismatches.extend(one.list_mismatches);
+        out.writes += one.writes;
+        out.writable |= one.writable;
+        out.writes_made += one.writes_made;
+        out.writes_refused += one.writes_refused;
+        out.write_mismatches.extend(one.write_mismatches);
     }
     Ok(out)
 }
@@ -632,6 +660,7 @@ fn world(schema: &Schema, seed: u64, lists: bool, pg: Option<Option<&str>>) -> R
                     crate::equivalence::differences(&mut sb, schema, &suite)?,
                 );
             }
+            out.wrote(crate::writes::compare(&mut sb, schema, &suite, seed)?);
             sb.run(schema, &suite)?
         }
         Some(url) => {
@@ -644,9 +673,15 @@ fn world(schema: &Schema, seed: u64, lists: bool, pg: Option<Option<&str>>) -> R
                     crate::equivalence::differences(&mut sb, schema, &suite)?,
                 );
             }
+            out.wrote(crate::writes::compare(&mut sb, schema, &suite, seed)?);
             sb.run(schema, &suite)?
         }
     };
+    let written = [Action::Create, Action::Update, Action::Delete];
+    out.writable = schema.models.values().any(|m| {
+        let mut rules = written.iter().filter_map(|a| m.access.action(*a));
+        !proton_core::write::atoms_own(schema, m) && rules.any(|r| r.allow.is_some())
+    });
     out.decisions = results.len();
     out.allowed = results.iter().filter(|r| r.eval_allowed).count();
     let cedar = cases::run(schema, &suite);
@@ -719,7 +754,7 @@ fn in_reach(schema: &Schema, suite: &Suite, c: &Case) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// What the compiler takes for global is caught by what the records say.
@@ -814,7 +849,7 @@ mod tests {
 
     /// Apps for what the examples do not have: records six models deep,
     /// teams in teams, folders in a set of folders and in a project, and sums.
-    const SMALL: [(&str, &str, &str); 7] = [
+    pub(crate) const SMALL: [(&str, &str, &str); 8] = [
         (
             "chain",
             r#"@tenant entity Org { name: String, admin: Role };
@@ -880,6 +915,23 @@ mod tests {
                permit (principal, action == Action::"delete", resource is Doc)
                when { resource.readers.contains(resource.owner) && resource.origin == resource.org };"#,
         ),
+        // Every kind of write, each allowed to some and refused to others.
+        (
+            "notes",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               entity Folder in [Org] { org: Org, owner: User };
+               entity Note in [Folder] {
+                 org: Org, folder: Folder, owner: User, open: Bool,
+                 @revision version: Long, @once seal?: String, readers: Set<User>,
+               };"#,
+            r#"permit (principal, action in [Action::"create", Action::"update", Action::"update.folder", Action::"delete"], resource is Note)
+               when { resource.folder.owner == principal };
+               permit (principal, action in [Action::"read", Action::"update"], resource is Note)
+               when { resource.owner == principal };
+               permit (principal, action in [Action::"update.owner", Action::"update.readers"], resource is Note)
+               when { resource.owner == principal && resource.open };"#,
+        ),
         (
             "deleted",
             r#"@tenant entity Org { name: String, admin: Role };
@@ -896,7 +948,7 @@ mod tests {
         ),
     ];
 
-    fn small(app: &str) -> Schema {
+    pub(crate) fn small(app: &str) -> Schema {
         let (_, schema, policies) = SMALL.iter().find(|(n, ..)| *n == app).unwrap();
         let of = |name: &str, text: &str| proton_core::Source {
             name: name.into(),
@@ -932,6 +984,11 @@ mod tests {
                     assert!(out.unjudged < out.decisions / 2, "{app}: {}", out.unjudged);
                     let nests = ["teams", "units", "folders"].contains(&app);
                     assert_eq!(out.unjudged > 0, nests, "{app}: rings");
+                    assert!(
+                        out.write_mismatches.is_empty(),
+                        "{app}: {:#?}",
+                        out.write_mismatches.first()
+                    );
                     assert!(
                         out.mismatches.is_empty(),
                         "{app}: {} differ, first {:#?}",

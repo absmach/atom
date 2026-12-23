@@ -525,6 +525,7 @@ fields shared with external services because writes can include private data.
 | Cedar validates every policy against the schema | every compile |
 | Fixtures through Cedar, the evaluator and the generated SQL agree: the SQL decides while the app runs, and Cedar is what it is held to | `proton test --sql`, Studio's Tests |
 | The same on random records, and that nothing allowed is outside the tenant of the request, by the records themselves | `proton fuzz` |
+| The statements that create, change and delete, and those that change a set, write exactly the record the rules allow | `proton fuzz` |
 | Built-in properties (no self-granted access, no hidden read) and declared ones, proved for every record and caller | `proton prove`, Studio's Proofs |
 | Who may do what, per role and without one, the app's own actions included | `proton matrix`, Studio's Matrix |
 | Access gained or lost between two versions | `proton diff` |

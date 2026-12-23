@@ -13,11 +13,14 @@ use proton_core::contract::{AccessContext, Caller, Plan};
 use proton_core::eval::{Ent, Evaluator, Record, Request, Val, World};
 use proton_core::list::Value;
 use proton_core::policy::{Action, FieldAction};
-use proton_core::schema::{FieldType, Model};
-use proton_core::write;
+use proton_core::schema::{Field, FieldType, Lit, Model, Stamp};
+use proton_core::write::{self, Values};
 use proton_core::Schema;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The id the evaluator knows a new record by.
+const NEW: i64 = 1_000_000;
 
 /// What the writes of one world came to.
 #[derive(Default)]
@@ -30,6 +33,9 @@ pub struct Written {
     /// number beyond its limit, a record of Atom's own.
     pub refused: usize,
     pub differ: Vec<WriteDiff>,
+    /// By kind (`update`, `put`): how many were made, how many not, and how
+    /// many undone for what they left.
+    pub kinds: BTreeMap<String, [usize; 3]>,
 }
 
 /// A write the rules and the statement do not agree on.
@@ -86,11 +92,15 @@ pub fn compare(db: &mut dyn Db, schema: &Schema, suite: &Suite, seed: u64) -> Re
                 continue;
             };
             for id in records.keys() {
-                let mut tries = vec![on.delete(m, *id)];
+                let mut tries = vec![on.update(m, *id), on.delete(m, *id)];
                 tries.extend(on.member(m, *id));
                 for t in tries {
                     on.run(t, &mut out, seed, caller)?;
                 }
+            }
+            for _ in 0..2 {
+                let t = on.create(m);
+                on.run(t, &mut out, seed, caller)?;
             }
         }
     }
@@ -156,6 +166,72 @@ impl On<'_> {
         (Some(at + i64::from(stale)), !stale)
     }
 
+    /// Up to two fields of `m`, with what some record of the world has there.
+    fn drawn(&mut self, m: &Model) -> Vec<(String, Option<Val>)> {
+        let records = &self.world.records[&m.name];
+        let donors: Vec<&Record> = records.values().collect();
+        let tenant = self.schema.tenant_field(m);
+        let fields: Vec<&Field> = (m.fields.values())
+            .filter(|f| !f.implicit && f.stamp.is_none() && Some(f.name.as_str()) != tenant)
+            .filter(|f| !matches!(f.ty, FieldType::Many { .. } | FieldType::Roles))
+            .filter(|f| !write::kept(self.schema, m, f))
+            .collect();
+        let mut out: Vec<(String, Option<Val>)> = Vec::new();
+        for _ in 0..self.rng.below(3) {
+            let (Some(f), Some(donor)) = (self.rng.pick(&fields), self.rng.pick(&donors)) else {
+                break;
+            };
+            let v = donor.get(&f.name).cloned();
+            if (v.is_some() || f.optional) && out.iter().all(|(name, _)| *name != f.name) {
+                out.push((f.name.clone(), v));
+            }
+        }
+        out
+    }
+
+    fn update(&mut self, m: &Model, id: i64) -> Try {
+        let rec = &self.world.records[&m.name][&id];
+        let changes = self.drawn(m);
+        let (read, current) = self.read_before(m, rec);
+        let values = self.values(&changes);
+        let filled = |f: &String| m.fields[f].once && rec.contains_key(f);
+        let allowed = self.may(self.world, m, Action::Update, id)
+            && (changes.iter()).all(|(f, _)| self.may_set(self.world, m, f, id) && !filled(f))
+            && !self.managed(m, rec)
+            && current;
+        let (d, record) = (self.db.dialect(), Value::Int(id));
+        let then = allowed.then(|| {
+            let mut after = self.world.clone();
+            let mut rec = rec.clone();
+            for (f, v) in &changes {
+                match v {
+                    Some(v) => rec.insert(f.clone(), v.clone()),
+                    None => rec.remove(f),
+                };
+            }
+            stamp(m, &mut rec, Stamp::Updated, self.req.now);
+            after.insert(&m.name, id, rec);
+            // Moved into another record, the rule of that field holds there too.
+            let moved = changes.iter().filter(|(f, v)| {
+                v.is_some()
+                    && matches!(&m.fields[f].ty, FieldType::Ref { target }
+                        if self.schema.models[target].principal.is_none())
+            });
+            let holds = self.may(&after, m, Action::Update, id)
+                && moved.fold(true, |all, (f, _)| all && self.may_set(&after, m, f, id));
+            let check =
+                write::update_result_plan(self.schema, &m.name, &record, &values, &self.ctx, d);
+            (check, holds)
+        });
+        Try {
+            what: format!("update {}#{id} {changes:?}, at {read:?}", m.name),
+            id: Some(id),
+            plan: write::update_plan(self.schema, &m.name, &record, &values, read, &self.ctx, d),
+            allowed,
+            then,
+        }
+    }
+
     fn delete(&mut self, m: &Model, id: i64) -> Try {
         let (read, current) = self.read_before(m, &self.world.records[&m.name][&id]);
         let (d, record) = (self.db.dialect(), Value::Int(id));
@@ -203,12 +279,87 @@ impl On<'_> {
         })
     }
 
+    /// A new record like one of the world, of any tenant, or without saying
+    /// which.
+    fn create(&mut self, m: &Model) -> Try {
+        let donors: Vec<&Record> = self.world.records[&m.name].values().collect();
+        let tenant = self.schema.tenant_field(m);
+        let left_out = self.rng.chance(50);
+        let donor = self.rng.pick(&donors).copied().cloned().unwrap_or_default();
+        let given: Vec<(String, Option<Val>)> = donor
+            .into_iter()
+            .filter(|(f, _)| !(left_out && Some(f.as_str()) == tenant))
+            .filter(|(f, _)| m.fields.get(f).is_some_and(|f| self.given(m, f)))
+            .map(|(f, v)| (f, Some(v)))
+            .collect();
+        // What the statement adds: the request's tenant, defaults and times.
+        let mut rec: Record = (given.iter().cloned())
+            .filter_map(|(f, v)| Some((f, v?)))
+            .collect();
+        let to_tenant = tenant.filter(|f| {
+            matches!(&m.fields[*f].ty, FieldType::Ref { target }
+                if Some(target) == self.schema.tenant.as_ref())
+        });
+        if let (Some(f), Some(t)) = (to_tenant, self.req.tenant) {
+            rec.entry(f.to_string()).or_insert(Val::Int(t));
+        }
+        for f in m.fields.values() {
+            let Some(default) = &f.default else { continue };
+            rec.entry(f.name.clone()).or_insert(match default {
+                Lit::Bool(b) => Val::Bool(*b),
+                Lit::Int(i) => Val::Int(*i),
+                Lit::Str(s) => Val::Str(s.clone()),
+            });
+        }
+        stamp(m, &mut rec, Stamp::Created, self.req.now);
+        stamp(m, &mut rec, Stamp::Updated, self.req.now);
+        let mut after = self.world.clone();
+        after.insert(&m.name, NEW, rec);
+        let mut values = self.values(&given);
+        if self.schema.runtime == proton_core::schema::Runtime::Proton {
+            values.insert("id".into(), Some(Value::Int(NEW)));
+        }
+        let (ctx, d) = (&self.ctx, self.db.dialect());
+        Try {
+            what: format!("create {} {given:?}", m.name),
+            id: None,
+            plan: write::create_plan(self.schema, &m.name, &values, ctx, d),
+            allowed: self.may(&after, m, Action::Create, NEW),
+            then: None,
+        }
+    }
+
+    /// Whether a client gives `f` for a new record.
+    fn given(&self, m: &Model, f: &Field) -> bool {
+        f.stamp.is_none()
+            && !matches!(f.ty, FieldType::Many { .. } | FieldType::Roles)
+            && !write::kept(self.schema, m, f)
+    }
+
+    fn values(&self, of: &[(String, Option<Val>)]) -> Values {
+        let value = |v: &Val| match v {
+            Val::Bool(b) => Some(Value::Bool(*b)),
+            Val::Int(i) => Some(Value::Int(*i)),
+            Val::Str(s) => Some(Value::Text(s.clone())),
+            Val::Ent(e) => {
+                let kind = self.schema.models[&e.model].principal.as_ref()?;
+                Some(Value::Text(format!("{}:{}", kind.as_str(), e.id)))
+            }
+            _ => None,
+        };
+        (of.iter())
+            .map(|(f, v)| (f.clone(), v.as_ref().and_then(value)))
+            .collect()
+    }
+
     fn run(&mut self, t: Try, out: &mut Written, seed: u64, caller: &str) -> Result<()> {
         let Ok(plan) = t.plan else {
             out.refused += 1;
             return Ok(());
         };
         out.run += 1;
+        let kind = t.what.split(' ').next().unwrap_or_default().to_string();
+        let kind = out.kinds.entry(kind).or_default();
         self.db.rows("BEGIN", &[])?;
         let mut written = self.wrote(&plan, t.id)?;
         let (mut rules, mut query) = (t.allowed, plan.sql);
@@ -216,7 +367,9 @@ impl On<'_> {
             let check = check.map_err(anyhow::Error::msg)?;
             written = self.wrote(&check, t.id)?;
             (rules, query) = (holds, check.sql);
+            kind[2] += usize::from(!written);
         }
+        kind[usize::from(!written)] += 1;
         self.db.rows("ROLLBACK", &[])?;
         out.made += usize::from(written);
         if written != rules {
@@ -242,5 +395,44 @@ impl On<'_> {
         }
         ensure!(rows.len() < 2, "wrote {} rows\n{}", rows.len(), plan.sql);
         Ok(!rows.is_empty())
+    }
+}
+
+/// Set the times of `m` that a write sets.
+fn stamp(m: &Model, rec: &mut Record, which: Stamp, now: i64) {
+    for f in m.fields.values().filter(|f| f.stamp == Some(which)) {
+        rec.insert(f.name.clone(), Val::Int(now));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fuzz::{suite, tests::small};
+    use crate::sandbox::{loose_ddl, Sandbox};
+    use proton_core::sql::Dialect;
+
+    /// Of every kind some are made and some are not, and some updates are
+    /// undone for where they put the record.
+    #[test]
+    fn every_kind_of_write_is_tried_both_ways() {
+        let schema = small("notes");
+        let mut kinds: BTreeMap<String, [usize; 3]> = BTreeMap::new();
+        for seed in 0..12 {
+            let suite = suite(&schema, seed);
+            let mut sb = Sandbox::with_tables(&loose_ddl(&schema, Dialect::Sqlite)).unwrap();
+            sb.load(&schema, &suite).unwrap();
+            let out = compare(&mut sb, &schema, &suite, seed).unwrap();
+            assert!(out.differ.is_empty(), "{:#?}", out.differ.first());
+            for (kind, n) in out.kinds {
+                let all = kinds.entry(kind).or_default();
+                (0..3).for_each(|i| all[i] += n[i]);
+            }
+        }
+        for kind in ["create", "update", "delete", "put", "take"] {
+            let [made, not, _] = kinds[kind];
+            assert!(made > 0 && not > 0, "{kind}: {kinds:?}");
+        }
+        assert!(kinds["update"][2] > 0, "{kinds:?}");
     }
 }

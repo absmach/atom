@@ -1275,11 +1275,24 @@ fn run(cli: Cli) -> Result<bool> {
                     out.lists_rewritten_found,
                     out.list_mismatches.len()
                 );
+                for w in out.write_mismatches.iter().take(10) {
+                    println!(
+                        "write differs (seed {}): {} in tenant {:?}, {}: rules {}, SQL {}\n  {}",
+                        w.seed, w.caller, w.tenant, w.what, w.rules, w.written, w.query
+                    );
+                }
+                println!(
+                    "{} writes ({} made; {} more refused beforehand), {} differ",
+                    out.writes,
+                    out.writes_made,
+                    out.writes_refused,
+                    out.write_mismatches.len()
+                );
                 if out.unjudged > 0 {
                     println!("{} decisions without Cedar, which takes no records in one another in a ring", out.unjudged);
                 }
                 if out.empty() {
-                    println!("nothing was allowed, or no list had a row: agreeing on that says nothing; try more worlds or lists");
+                    println!("nothing was allowed or written, or no list had a row: agreeing on that says nothing; try more worlds or lists");
                 }
             }
             Ok(out.passed() && !out.empty())
