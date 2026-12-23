@@ -7,9 +7,11 @@ use crate::diag::Diagnostic;
 use crate::eval::{Decision, Ent, Evaluator, Request, Val, World};
 use crate::policy::{self, fold, Action, FieldAction, Pred, Target};
 use crate::schema::{FieldType, Model, Schema};
-use crate::smt::{identity_fields, target_label, Decoded, Encoder, Roles, SatResult, Solver};
+use crate::smt::{
+    identity_fields, target_label, Decoded, Encoder, Roles, SatResult, SmtVal, Solver,
+};
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 use std::time::Instant;
 
@@ -218,7 +220,21 @@ impl<'a> Verifier<'a> {
         }
     }
 
-    fn models(&self) -> impl Iterator<Item = &'a Model> {
+    /// What the solver found for a formula of `enc` that is no check of this
+    /// module, as an example: the records, and `target` decided on them.
+    pub fn example(
+        &self,
+        enc: &Encoder,
+        found: &BTreeMap<String, SmtVal>,
+        target: &Target,
+        expect: bool,
+    ) -> Counterexample {
+        let decoded = enc.decode(self.schema, found, Roles::Held);
+        let claim = claim(&target_label(target), target.clone(), expect);
+        self.replay(decoded, &[claim], None)
+    }
+
+    pub fn models(&self) -> impl Iterator<Item = &'a Model> {
         self.schema.models.values().filter(|m| !m.access.is_empty())
     }
 

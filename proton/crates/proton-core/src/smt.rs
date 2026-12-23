@@ -98,6 +98,21 @@ pub struct Root {
     over: Vec<String>,
 }
 
+impl Root {
+    /// The record itself.
+    pub fn node(&self) -> usize {
+        self.node
+    }
+}
+
+/// A field of a record: its value, whether it has one (always, without), and
+/// of which kind the caller it names is.
+pub struct Cell {
+    pub node: usize,
+    pub set: Option<String>,
+    pub kind: Option<String>,
+}
+
 /// Roles namespace: `role` for the caller's roles, `role2` for a subset of
 /// them (used by the self-grant property), or none at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -302,7 +317,7 @@ impl Encoder {
 
     /// Who passes a tenant's guard: a member, or a caller holding a platform
     /// role the rules name.
-    fn admitted(&mut self, schema: &Schema) -> String {
+    pub fn admitted(&mut self, schema: &Schema) -> String {
         let mut any = vec![q("member")];
         for r in schema.platform_roles() {
             any.push(self.platform_role(&r));
@@ -371,7 +386,75 @@ impl Encoder {
         self.push(key, sym, sort, Some(func), args, info)
     }
 
-    fn sym(&self, n: usize) -> String {
+    /// A free truth value of the request or the record, by name.
+    pub fn flag(&mut self, name: &str) -> String {
+        self.var(name, Sort::Bool);
+        q(name)
+    }
+
+    /// Who asks.
+    pub fn caller(&mut self) -> usize {
+        self.var("caller", Sort::Int)
+    }
+
+    /// That the request has no tenant, where some record may be outside any.
+    pub fn no_tenant(&self) -> Option<String> {
+        let key = ("var:no_tenant".to_string(), Vec::new());
+        self.index.contains_key(&key).then(|| q("no_tenant"))
+    }
+
+    /// The model whose record `n` is.
+    pub fn model_of(&self, n: usize) -> Option<&str> {
+        self.ent_model.get(&n).map(String::as_str)
+    }
+
+    /// Field `field` of the record `owner`, a `model`, for who reads the
+    /// record in another way than by a rule.
+    pub fn cell(&mut self, schema: &Schema, model: &str, owner: usize, field: &str) -> Cell {
+        let name = self.nodes[owner].sym.clone();
+        let (node, set, kind) = self.field(schema, model, owner, &name, field, false);
+        Cell {
+            node,
+            set: set.map(|s| self.sym(s)),
+            kind: kind.map(|k| self.sym(k)),
+        }
+    }
+
+    /// Whether `elem` is in the set `field` of the record `owner`, a `model`.
+    pub fn holds(&mut self, model: &str, owner: usize, field: &str, elem: usize) -> String {
+        let name = self.nodes[owner].sym.clone();
+        self.member(model, owner, &name, field, elem, false)
+    }
+
+    fn member(
+        &mut self,
+        model: &str,
+        owner: usize,
+        owner_name: &str,
+        field: &str,
+        elem: usize,
+        over: bool,
+    ) -> String {
+        let tick = if over { "'" } else { "" };
+        let elem_name = self.nodes[elem].sym.clone();
+        let n = self.app(
+            format!("{model}.{field}∋{tick}"),
+            vec![elem, owner],
+            format!("({elem_name} in {owner_name}{tick}.{field})"),
+            Sort::Bool,
+            Info::In {
+                model: model.to_string(),
+                field: field.to_string(),
+                owner,
+                elem,
+                over,
+            },
+        );
+        self.sym(n)
+    }
+
+    /// The symbol of a value.
+    pub fn sym(&self, n: usize) -> String {
         q(&self.nodes[n].sym)
     }
 
@@ -882,7 +965,6 @@ impl Encoder {
                     (o.id_node, m.expect("model"), name)
                 };
                 let over = root.over == coll.0;
-                let tick = if over { "'" } else { "" };
                 let FieldType::Many { target, .. } = &schema.models[&owner_model].fields[last].ty
                 else {
                     return "false".into();
@@ -892,21 +974,7 @@ impl Encoder {
                         d.push(format!("(= {ek} {})", schema.kind_code(k.as_str())));
                     }
                 }
-                let elem_name = self.nodes[e.id_node].sym.clone();
-                let n = self.app(
-                    format!("{owner_model}.{last}∋{tick}"),
-                    vec![e.id_node, owner],
-                    format!("({elem_name} in {owner_name}{tick}.{last})"),
-                    Sort::Bool,
-                    Info::In {
-                        model: owner_model.clone(),
-                        field: last.clone(),
-                        owner,
-                        elem: e.id_node,
-                        over,
-                    },
-                );
-                d.push(self.sym(n));
+                d.push(self.member(&owner_model, owner, &owner_name, last, e.id_node, over));
                 and(d)
             }
         }

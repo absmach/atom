@@ -934,14 +934,7 @@ pub fn pred_on(
     match p {
         Pred::True => "1 = 1".into(),
         Pred::False => "1 = 0".into(),
-        p => Lower {
-            schema,
-            roles,
-            d,
-            n: 0,
-            reads_grants: false,
-        }
-        .pred(&p, m, alias),
+        p => Lower::new(schema, roles, d).pred(&p, m, alias),
     }
 }
 
@@ -969,67 +962,33 @@ pub(crate) fn row_filter(
     d: Dialect,
     alias: &str,
 ) -> RowFilter {
-    let t = alias;
-    let m = &schema.models[model];
-    let mut l = Lower {
-        schema,
-        roles,
-        d,
-        n: 0,
-        reads_grants: false,
-    };
-    let mut parts = Vec::new();
-    if let Some(c) = &m.soft_delete {
-        parts.push(format!("{t}.{} IS NULL", ident(c)));
-    }
-    match &m.scope {
-        Scope::Global => {}
-        Scope::TenantRoot => parts.push(format!("{t}.id = :tenant")),
-        Scope::Tenant { field } => parts.push(tenant_match(
-            schema,
-            m,
-            &format!("{t}.{}", ident(&m.fields[field].column)),
-        )),
-    }
-    let rules = match target {
-        Target::Action(a) => vec![m.access.action(*a)],
-        Target::Custom(n) => vec![m.access.custom(n)],
-        Target::Field(f, fa) => vec![m.access.action(fa.as_action()), m.access.field(f, *fa)],
-    };
-    for (i, r) in rules.into_iter().enumerate() {
-        match r {
-            None if i == 0 => parts.push("1 = 0".into()),
-            None => {}
-            Some(r) => {
-                let folded = |p: &Pred| match roles {
-                    Some(rs) => crate::policy::fold(p, rs),
-                    None => p.clone(),
-                };
-                match r.allow.as_ref().map(folded) {
-                    Some(Pred::True) => {}
-                    Some(p) => parts.push(l.pred(&p, m, t)),
-                    None => parts.push("1 = 0".into()),
-                }
-                match r.deny.as_ref().map(folded) {
-                    None | Some(Pred::False) => {}
-                    Some(p) => parts.push(format!("NOT ({})", l.pred(&p, m, t))),
-                }
-            }
-        }
-    }
-    let sql = if parts.is_empty() {
-        "1 = 1".into()
-    } else {
-        parts
-            .into_iter()
-            .map(|p| format!("({p})"))
-            .collect::<Vec<_>>()
-            .join("\n  AND ")
-    };
+    let mut l = Lower::new(schema, roles, d);
     RowFilter {
-        sql,
+        sql: l.row(&schema.models[model], target, alias),
         reads_grants: l.reads_grants,
     }
+}
+
+/// The condition for `target` on a record of `model`, aliased `t`, as
+/// [`filter`] writes it but for its grant lookups: the `n`th is the parameter
+/// `:granted_n`, and stands for the templates returned at `n`. For who checks
+/// the SQL against the rule. `None` for a field without a rule of its own, read
+/// where the record is.
+pub fn filter_apart(
+    schema: &Schema,
+    model: &str,
+    target: &Target,
+    roles: &BTreeSet<String>,
+    d: Dialect,
+) -> Option<(String, Vec<Vec<String>>)> {
+    let mut l = Lower::new(schema, Some(roles), d);
+    l.apart = Some(Vec::new());
+    let m = &schema.models[model];
+    let sql = match target {
+        Target::Field(f, crate::policy::FieldAction::Read) => l.field(m, f, "t")?,
+        _ => l.row(m, target, "t"),
+    };
+    Some((sql, l.apart.unwrap_or_default()))
 }
 
 /// The field's own read rule over `alias` (the record rule is not
@@ -1042,38 +1001,7 @@ pub fn field_guard(
     d: Dialect,
     alias: &str,
 ) -> Option<String> {
-    let m = &schema.models[model];
-    let r = m.access.field(field, crate::policy::FieldAction::Read)?;
-    let mut l = Lower {
-        schema,
-        roles,
-        d,
-        n: 0,
-        reads_grants: false,
-    };
-    let folded = |p: &Pred| match roles {
-        Some(rs) => crate::policy::fold(p, rs),
-        None => p.clone(),
-    };
-    let mut parts = Vec::new();
-    match r.allow.as_ref().map(folded) {
-        Some(Pred::True) => {}
-        Some(p) => parts.push(l.pred(&p, m, alias)),
-        None => parts.push("1 = 0".into()),
-    }
-    match r.deny.as_ref().map(folded) {
-        None | Some(Pred::False) => {}
-        Some(p) => parts.push(format!("NOT ({})", l.pred(&p, m, alias))),
-    }
-    Some(if parts.is_empty() {
-        "1 = 1".into()
-    } else {
-        parts
-            .iter()
-            .map(|p| format!("({p})"))
-            .collect::<Vec<_>>()
-            .join(" AND ")
-    })
+    Lower::new(schema, roles, d).field(&schema.models[model], field, alias)
 }
 
 /// Where the records a read rule lets through can be found without reading
@@ -1107,13 +1035,7 @@ pub(crate) fn read_paths(
     if matches!(allow, Pred::True | Pred::False) {
         return None;
     }
-    let mut l = Lower {
-        schema,
-        roles,
-        d,
-        n: 0,
-        reads_grants: false,
-    };
+    let mut l = Lower::new(schema, roles, d);
     // Each source is a term of one compound `SELECT`, which SQLite caps at
     // 500: past a budget, the rule's records are read in order instead.
     l.paths(&allow, m).filter(|p| p.sources.len() <= SOURCES)
@@ -1236,6 +1158,9 @@ struct GrantWay {
 
 struct Lower<'a> {
     reads_grants: bool,
+    /// The templates of each grant lookup, when a parameter stands for it
+    /// (see [`filter_apart`]).
+    apart: Option<Vec<Vec<String>>>,
     schema: &'a Schema,
     roles: Option<&'a BTreeSet<String>>,
     d: Dialect,
@@ -1250,6 +1175,95 @@ struct Sv {
 }
 
 impl<'s> Lower<'s> {
+    fn new(schema: &'s Schema, roles: Option<&'s BTreeSet<String>>, d: Dialect) -> Self {
+        Lower {
+            schema,
+            roles,
+            d,
+            n: 0,
+            reads_grants: false,
+            apart: None,
+        }
+    }
+
+    /// The whole condition for `target` on a record of `m`.
+    fn row(&mut self, m: &Model, target: &Target, t: &str) -> String {
+        let (schema, roles) = (self.schema, self.roles);
+        let mut parts = Vec::new();
+        if let Some(c) = &m.soft_delete {
+            parts.push(format!("{t}.{} IS NULL", ident(c)));
+        }
+        match &m.scope {
+            Scope::Global => {}
+            Scope::TenantRoot => parts.push(format!("{t}.id = :tenant")),
+            Scope::Tenant { field } => parts.push(tenant_match(
+                schema,
+                m,
+                &format!("{t}.{}", ident(&m.fields[field].column)),
+            )),
+        }
+        let rules = match target {
+            Target::Action(a) => vec![m.access.action(*a)],
+            Target::Custom(n) => vec![m.access.custom(n)],
+            Target::Field(f, fa) => vec![m.access.action(fa.as_action()), m.access.field(f, *fa)],
+        };
+        for (i, r) in rules.into_iter().enumerate() {
+            match r {
+                None if i == 0 => parts.push("1 = 0".into()),
+                None => {}
+                Some(r) => {
+                    let folded = |p: &Pred| match roles {
+                        Some(rs) => crate::policy::fold(p, rs),
+                        None => p.clone(),
+                    };
+                    match r.allow.as_ref().map(folded) {
+                        Some(Pred::True) => {}
+                        Some(p) => parts.push(self.pred(&p, m, t)),
+                        None => parts.push("1 = 0".into()),
+                    }
+                    match r.deny.as_ref().map(folded) {
+                        None | Some(Pred::False) => {}
+                        Some(p) => parts.push(format!("NOT ({})", self.pred(&p, m, t))),
+                    }
+                }
+            }
+        }
+        if parts.is_empty() {
+            return "1 = 1".into();
+        }
+        let parts: Vec<String> = parts.into_iter().map(|p| format!("({p})")).collect();
+        parts.join("\n  AND ")
+    }
+
+    /// Field `field`'s own read rule, where it has one.
+    fn field(&mut self, m: &Model, field: &str, alias: &str) -> Option<String> {
+        let roles = self.roles;
+        let r = m.access.field(field, crate::policy::FieldAction::Read)?;
+        let folded = |p: &Pred| match roles {
+            Some(rs) => crate::policy::fold(p, rs),
+            None => p.clone(),
+        };
+        let mut parts = Vec::new();
+        match r.allow.as_ref().map(folded) {
+            Some(Pred::True) => {}
+            Some(p) => parts.push(self.pred(&p, m, alias)),
+            None => parts.push("1 = 0".into()),
+        }
+        match r.deny.as_ref().map(folded) {
+            None | Some(Pred::False) => {}
+            Some(p) => parts.push(format!("NOT ({})", self.pred(&p, m, alias))),
+        }
+        Some(if parts.is_empty() {
+            "1 = 1".into()
+        } else {
+            parts
+                .iter()
+                .map(|p| format!("({p})"))
+                .collect::<Vec<_>>()
+                .join(" AND ")
+        })
+    }
+
     fn alias(&mut self) -> String {
         self.n += 1;
         format!("a{}", self.n)
@@ -1726,6 +1740,10 @@ impl<'s> Lower<'s> {
     /// way to the record is an index lookup rather than a lookup per row.
     fn granted(&mut self, grants: &[&str], m: &Model, t: &str) -> String {
         self.reads_grants = true;
+        if let Some(asked) = &mut self.apart {
+            asked.push(grants.iter().map(|g| g.to_string()).collect());
+            return format!(":granted_{}", asked.len() - 1);
+        }
         let ways: Vec<String> = self
             .grant_ways(grants, m, t)
             .into_iter()
