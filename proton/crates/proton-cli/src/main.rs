@@ -200,6 +200,10 @@ enum Cmd {
         /// How many worlds to draw.
         #[arg(long, default_value_t = 20)]
         worlds: usize,
+        /// In how many of them every list is compared too, page by page: this
+        /// takes most of the time.
+        #[arg(long, default_value_t = 1)]
+        lists: usize,
         /// The first world's seed; a reported difference names its seed.
         #[arg(long, default_value_t = 1)]
         seed: u64,
@@ -1137,6 +1141,7 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Fuzz {
             dir,
             worlds,
+            lists,
             seed,
             pg,
             pg_url,
@@ -1145,7 +1150,7 @@ fn run(cli: Cli) -> Result<bool> {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
             let target = (pg || pg_url.is_some()).then_some(pg_url.as_deref());
-            let out = proton_engine::fuzz::run(schema, worlds, worlds, seed, target)?;
+            let out = proton_engine::fuzz::run(schema, worlds, lists, seed, target)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
@@ -1162,18 +1167,22 @@ fn run(cli: Cli) -> Result<bool> {
                     );
                 }
                 println!(
-                    "{} worlds, {} decisions ({} allowed), {} differ; {} lists ({} rewritten, {} of them listing something), {} differ",
+                    "{} worlds, {} decisions ({} allowed), {} differ; {} lists ({} with rows; {} rewritten, {} with rows), {} differ",
                     out.worlds,
                     out.decisions,
                     out.allowed,
                     out.mismatches.len(),
                     out.lists,
+                    out.lists_found,
                     out.lists_rewritten,
                     out.lists_rewritten_found,
                     out.list_mismatches.len()
                 );
+                if out.empty() {
+                    println!("nothing was allowed, or no list had a row: agreeing on that says nothing; try more worlds or lists");
+                }
             }
-            Ok(out.passed())
+            Ok(out.passed() && !out.empty())
         }
         Cmd::Prove {
             dir,

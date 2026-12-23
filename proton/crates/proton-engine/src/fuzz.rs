@@ -12,7 +12,7 @@ use proton_core::schema::{self, FieldType, Model, Scalar, Schema, Scope};
 use proton_core::sql::Dialect;
 use proton_core::verify;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Records drawn per model, and tenants.
 const RECORDS: i64 = 3;
@@ -46,7 +46,9 @@ pub struct Outcome {
     pub mismatches: Vec<Mismatch>,
     /// List requests run by both strategies ([`crate::equivalence`]).
     pub lists: usize,
-    /// Of those, the ones the strategies run differently.
+    /// Of those, the ones that list something.
+    pub lists_found: usize,
+    /// Of all, the ones the strategies run differently.
     pub lists_rewritten: usize,
     /// Of those, the ones that list something.
     pub lists_rewritten_found: usize,
@@ -60,8 +62,15 @@ impl Outcome {
         self.mismatches.is_empty() && self.list_mismatches.is_empty()
     }
 
+    /// Whether agreeing says nothing: no decision allows, or no list compared
+    /// has a row.
+    pub fn empty(&self) -> bool {
+        self.allowed == 0 || (self.lists > 0 && self.lists_found == 0)
+    }
+
     fn compared(&mut self, seed: u64, lists: crate::equivalence::Compared) {
         self.lists = lists.requests;
+        self.lists_found = lists.found;
         self.lists_rewritten = lists.rewritten;
         self.lists_rewritten_found = lists.rewritten_found;
         self.list_mismatches = lists.differ;
@@ -130,6 +139,58 @@ fn tenant_field(m: &Model) -> Option<&str> {
         Scope::Tenant { field } => Some(field),
         _ => None,
     }
+}
+
+/// A template that lets someone read a record, and that record or one that it
+/// is in. `reads` has the templates of each model.
+fn reading(
+    schema: &Schema,
+    world: &World,
+    reads: &[(&str, String)],
+    types: &[String],
+    rng: &mut Rng,
+) -> Option<(String, Ent)> {
+    let (model, template) = rng.pick(reads)?;
+    let ids: Vec<i64> = world.records.get(*model)?.keys().copied().collect();
+    let mut on = Ent {
+        model: model.to_string(),
+        id: *rng.pick(&ids)?,
+    };
+    while rng.chance(40) {
+        let m = &schema.models[&on.model];
+        let above = m.parents.iter().filter_map(|f| {
+            let value = world.get(&on)?.get(f)?;
+            match (&m.fields[f].ty, value) {
+                (FieldType::Ref { target }, Val::Int(id)) => Some(vec![Ent {
+                    model: target.clone(),
+                    id: *id,
+                }]),
+                (FieldType::Many { .. }, Val::List(all)) => Some(all.clone()),
+                _ => None,
+            }
+        });
+        match rng.pick(&above.flatten().collect::<Vec<_>>()) {
+            Some(up) => on = up.clone(),
+            None => break,
+        }
+    }
+    types.contains(&on.model).then(|| (template.clone(), on))
+}
+
+/// Who has a membership in `tenant`.
+fn members(schema: &Schema, world: &World, tenant: Option<i64>) -> Vec<Ent> {
+    let Some(mm) = schema.models.values().find(|m| m.membership) else {
+        return Vec::new();
+    };
+    let of = tenant.map(Val::Int);
+    let rows = world.records.get(&mm.name).into_iter().flatten();
+    rows.filter(|(_, r)| tenant_field(mm).and_then(|f| r.get(f)) == of.as_ref())
+        .flat_map(|(_, r)| r.values())
+        .filter_map(|v| match v {
+            Val::Ent(p) => Some(p.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Draw world `seed`, with a case for every caller, tenant, record and action.
@@ -343,7 +404,33 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
             })
         })
         .collect();
+    let mut reads: Vec<(&str, String)> = Vec::new();
+    for m in &models {
+        let mut by = BTreeSet::new();
+        for p in m.access.action(Action::Read).iter().flat_map(|r| &r.allow) {
+            p.templates(&mut by);
+        }
+        reads.extend(by.into_iter().map(|t| (m.name.as_str(), t)));
+    }
     for _ in 0..if templates.is_empty() { 0 } else { GRANTS } {
+        // One in two lets a member read a record. Drawn blind, few would, and
+        // lists that find nothing agree on nothing.
+        if rng.chance(50) {
+            let aimed = reading(schema, &world, &reads, &types, &mut rng);
+            if let Some((template, resource)) = aimed {
+                let tenant = home[&(resource.model.clone(), resource.id)];
+                if let Some(p) = rng.pick(&members(schema, &world, tenant)) {
+                    world.grants.push(Grant {
+                        grant: Some(template),
+                        role: None,
+                        principal: p.clone(),
+                        resource,
+                        expires: None,
+                    });
+                    continue;
+                }
+            }
+        }
         let to = match rng.chance(40) && !groups.is_empty() {
             true => &groups,
             false => &principals,
@@ -471,6 +558,7 @@ pub fn run(
         out.allowed += one.allowed;
         out.mismatches.extend(one.mismatches);
         out.lists += one.lists;
+        out.lists_found += one.lists_found;
         out.lists_rewritten += one.lists_rewritten;
         out.lists_rewritten_found += one.lists_rewritten_found;
         out.list_mismatches.extend(one.list_mismatches);
@@ -551,6 +639,19 @@ mod tests {
         assert!(!out.passed());
     }
 
+    /// Nor does a run count that compared refusals and empty lists only.
+    #[test]
+    fn agreeing_on_nothing_is_no_result() {
+        let mut out = Outcome::default();
+        assert!(out.empty());
+        out.allowed = 1;
+        assert!(!out.empty());
+        out.lists = 4;
+        assert!(out.empty());
+        out.lists_found = 1;
+        assert!(!out.empty());
+    }
+
     /// The evaluator and the generated SQL agree on random worlds of every
     /// example app, and the worlds allow something; both list strategies
     /// return the same.
@@ -569,7 +670,7 @@ mod tests {
             let p = proton_core::project::load(&examples.join(app)).unwrap();
             let schema = p.schema.unwrap();
             let out = super::run(&schema, 2, 2, 7, None).unwrap();
-            assert!(out.allowed > 0, "{app}: no world allows anything");
+            assert!(!out.empty(), "{app}: agreed on nothing");
             assert!(
                 out.mismatches.is_empty(),
                 "{app}: {:?}",
@@ -678,7 +779,7 @@ mod tests {
                         out.lists_rewritten_found,
                         t.elapsed()
                     );
-                    assert!(out.allowed > 0, "{app}: no world allows anything");
+                    assert!(!out.empty(), "{app}: agreed on nothing");
                     assert!(
                         out.mismatches.is_empty(),
                         "{app}: {} differ, first {:#?}",

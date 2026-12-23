@@ -278,6 +278,19 @@ jobs:
       - name: Tests that need Docker or a browser
         run: cargo test --locked --workspace -- --ignored --skip bench_
 
+      # Random records in every shipped app: the rules as the evaluator reads
+      # them, and as the generated SQL does. Other seeds in each run; a
+      # difference names the one that repeats it.
+      - name: Fuzz the shipped apps on SQLite and PostgreSQL
+        run: |
+          cargo build --locked -p proton-cli
+          for app in ../crates/atom-app/project ../examples/magistrala ../examples/proton-app \
+            examples/device-fleets examples/fleet examples/grants examples/projects examples/projects-fixed; do
+            echo "== $app"
+            target/debug/proton fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"
+            target/debug/proton fuzz "$app" --worlds 4 --lists 0 --seed "$GITHUB_RUN_NUMBER" --pg
+          done
+
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
         with:
           package_json_file: package.json

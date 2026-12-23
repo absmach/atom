@@ -380,6 +380,18 @@ impl Pred {
             _ => {}
         }
     }
+
+    /// The grant templates it asks about.
+    pub fn templates(&self, out: &mut BTreeSet<String>) {
+        match self {
+            Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| a.templates(out)),
+            Pred::Not { arg } => arg.templates(out),
+            Pred::Granted { grant } => {
+                out.insert(grant.clone());
+            }
+            _ => {}
+        }
+    }
 }
 
 impl Term {

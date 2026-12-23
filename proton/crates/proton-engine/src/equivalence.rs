@@ -112,6 +112,9 @@ fn columns(m: &Model) -> Vec<&str> {
         .collect()
 }
 
+/// The page sizes tried on the whole list, the largest last.
+const SIZES: [u32; 4] = [1, 2, 3, list::MAX_LIMIT];
+
 /// The requests tried on `m`: page sizes, each sort each way, and filters
 /// on up to two values of each column found in `db`.
 fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
@@ -120,7 +123,7 @@ fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
         limit: Some(limit),
         ..Default::default()
     };
-    let mut out: Vec<ListQuery> = [1, 2, 3, list::MAX_LIMIT].into_iter().map(base).collect();
+    let mut out: Vec<ListQuery> = SIZES.into_iter().map(base).collect();
     for f in columns(m) {
         // Words the records have, over every field that is searched.
         if m.searched().any(|s| s.name == m.fields[f].name) {
@@ -250,6 +253,8 @@ fn walk(
 #[derive(Debug, Default, Serialize)]
 pub struct Compared {
     pub requests: usize,
+    /// Requests that list something.
+    pub found: usize,
     pub rewritten: usize,
     /// Rewritten requests that list something: agreeing on nothing is easy.
     pub rewritten_found: usize,
@@ -294,7 +299,23 @@ pub fn differences(db: &mut dyn Db, schema: &Schema, suite: &Suite) -> Result<Co
         ];
         params.extend(req.clock.params().map(|(n, v)| (n, V::Int(v))));
         for (m, qs) in models.iter().zip(&asked) {
-            for q in qs {
+            // Filters and sorts only take away or reorder what the whole list
+            // has: where that is empty, the page sizes say it all.
+            let whole = &qs[SIZES.len() - 1];
+            let some = walk(
+                db,
+                schema,
+                whole,
+                &roles,
+                req.member,
+                &params,
+                Strategy::Plain,
+            )?;
+            let tried = match some.0.iter().any(|page| !page.is_empty()) {
+                true => qs.len(),
+                false => SIZES.len(),
+            };
+            for q in &qs[..tried] {
                 compared.requests += 1;
                 let text = |s| {
                     list::list_using(schema, q, Some(&roles), Some(req.member), db.dialect(), s)
@@ -311,12 +332,10 @@ pub fn differences(db: &mut dyn Db, schema: &Schema, suite: &Suite) -> Result<Co
                     &params,
                     Strategy::Candidates,
                 )?;
-                if rewritten {
-                    compared.rewritten += 1;
-                    if plain.0.iter().any(|p| !p.is_empty()) {
-                        compared.rewritten_found += 1;
-                    }
-                }
+                let found = plain.0.iter().any(|p| !p.is_empty());
+                compared.found += usize::from(found);
+                compared.rewritten += usize::from(rewritten);
+                compared.rewritten_found += usize::from(rewritten && found);
                 let mut diff = |what: String, a: String, b: String| {
                     out.push(ListDiff {
                         seed: 0,
