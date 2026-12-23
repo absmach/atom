@@ -165,7 +165,7 @@ when { principal == resource.device };
 
 ## What the proofs check
 
-Built in, for every model: `tenant_isolation`, `writes_imply_reads` (who can
+Built in, for every model: `writes_imply_reads` (who can
 update or delete can read), `no_self_grant` (writing `owner`, `members`, an
 assignee cannot give the writer access their roles would not),
 `no_dead_rules`, and `no_hidden_read` (a field with a `read.<field>` rule

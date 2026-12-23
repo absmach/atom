@@ -6,7 +6,7 @@ use crate::cedar::{CedarDecision, Engine};
 use crate::diag::Diagnostic;
 use crate::eval::{Decision, Evaluator, Request, World};
 use crate::policy::{self, fold, Action, FieldAction, Pred, Target};
-use crate::schema::{Model, Schema, Scope};
+use crate::schema::{Model, Schema};
 use crate::smt::{identity_fields, target_label, Decoded, Encoder, Roles, SatResult, Solver};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -244,9 +244,6 @@ impl<'a> Verifier<'a> {
                     out.push(Ok(q));
                 }
             };
-            for q in self.tenant_isolation(m) {
-                push(q, &mut out);
-            }
             for q in self.writes_imply_reads(m) {
                 push(q, &mut out);
             }
@@ -261,48 +258,6 @@ impl<'a> Verifier<'a> {
             }
         }
         self.run_all(out, None)
-    }
-
-    fn tenant_isolation(&self, m: &Model) -> Vec<Query> {
-        if m.scope == Scope::Global {
-            return Vec::new();
-        }
-        let mut enc = Encoder::new(self.schema);
-        let r = enc.root(&m.name, "r");
-        let mut any = Vec::new();
-        for a in Self::actions(m) {
-            any.push(enc.allowed(self.schema, &r, &Target::Action(a), Roles::Held));
-        }
-        // And the app's own actions: a publish reaches no other tenant either.
-        for n in &m.actions {
-            any.push(enc.allowed(self.schema, &r, &Target::Custom(n.clone()), Roles::Held));
-        }
-        let inside = enc.guard(self.schema, &r);
-        let goal = format!("(and (or false {}) (not {inside}))", any.join(" "));
-        vec![Query {
-            id: format!("builtin.tenant_isolation.{}", m.name),
-            group: "builtin",
-            property: "tenant_isolation".into(),
-            model: m.name.clone(),
-            title: {
-                let platform = self.schema.platform_roles();
-                match platform.is_empty() {
-                    true => format!("{} is only reachable inside its tenant, by members", m.name),
-                    false => format!(
-                        "{} is only reachable inside its tenant, by members and the platform roles {}",
-                        m.name,
-                        platform.into_iter().collect::<Vec<_>>().join(", ")
-                    ),
-                }
-            },
-            holds_if_unsat: true,
-            pass_msg: "no action is allowed on a record outside the caller's tenant".into(),
-            fail_msg: "an action is allowed outside the caller's tenant".into(),
-            claims: vec![],
-            script: enc.script(&goal),
-            enc,
-            ns: Roles::Held,
-        }]
     }
 
     fn writes_imply_reads(&self, m: &Model) -> Vec<Query> {

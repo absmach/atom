@@ -26,7 +26,6 @@ proton prove
 
 | Name | The question | An example of a mistake |
 |---|---|---|
-| `tenant_isolation` | Can anyone reach a record of another tenant, or without being a member? | A rule that forgets where the record lives |
 | `writes_imply_reads` | Can anyone change or delete what they cannot read? | `permit` for `delete` with no condition |
 | `no_self_grant` | Can someone who may edit give themselves access that outlives their role? | Editors may set `owner`, and owners read |
 | `no_hidden_read` | Does a hidden field show through who sees the record? | A list of patients that depends on a private flag |
@@ -119,5 +118,8 @@ A counterexample is a possible case, not something that happened.
 
 - The roles and memberships in the database are right.
 - Requests go through Atom, or through the same generated SQL.
+- A request stays in its tenant. No rule can change that, so there is nothing to
+  prove about your rules: Proton adds the condition to every query, and its own
+  tests run each kind of query against records of another tenant.
 - Text and sets are treated in a simpler way than in a database. A property
   that turns on the details of a text belongs in a test.

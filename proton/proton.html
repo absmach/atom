@@ -602,7 +602,6 @@ ORDER BY d.name LIMIT 50</pre>
 <script>
 {
 const props=[
-['tenant_isolation','no action reaches a record outside the caller\'s tenant, or reaches it as a non-member'],
 ['writes_imply_reads','whoever can update or delete a record can read it'],
 ['no_self_grant','writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles'],
 ['no_dead_rules','every allow rule can grant something, and every deny rule takes something away'],
@@ -711,7 +710,7 @@ const mods=[
 ['Object groups','A scope in the engine, organized as a tree','Gone from the kernel. An app that needs them models them in Cedar.'],
 ['Resources and profiles','Generic store: JSONB attributes, JSON Schema profiles (#112)','Gone. Each model gets a generated table with typed columns, keys and indexes.'],
 ['Authorization engine','Actions, permission blocks, roles, direct policies, conditions, explain, grant expansion: about 18.9k lines','Gone. Cedar policies, proton-core\'s evaluator and plans, and Proton\'s explain.'],
-['Guardrails','About 1.2k lines of hand-written checks when roles and groups are assigned','Gone where Proton\'s proofs cover the same case (`no_self_grant`, `tenant_isolation`). Checked rule by rule, not assumed.'],
+['Guardrails','About 1.2k lines of hand-written checks when roles and groups are assigned','Gone where Proton\'s proofs cover the same case (`no_self_grant`). Checked rule by rule, not assumed.'],
 ['Scoped access tokens','A ceiling made of permission blocks','A set of `Model:action` scopes, applied inside the plans. A scope can only narrow access, so every proof still holds.'],
 ['PKI, certificates, EST','Always compiled; issuance gated by the engine','Cargo feature `pki`, on by default. Issuance is a Cedar action on the built-in entity models.'],
 ['Broker auth','Topic grammar to tenant and object; decided by the engine','Cargo feature. The grammar maps a topic to a tenant, a model and a record; publish and subscribe are actions the app declares, decided by `decide`.'],

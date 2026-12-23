@@ -963,7 +963,6 @@ or the clock cannot be stored and are refused.
 
 | Property | Holds when |
 |---|---|
-| `tenant_isolation` | no action reaches a record outside the caller's tenant, or reaches it as a non-member |
 | `writes_imply_reads` | whoever can update or delete a record can read it |
 | `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles |
 | `no_dead_rules` | every allow rule can grant something, and every deny rule takes something away |

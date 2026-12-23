@@ -1192,6 +1192,318 @@ mod tests {
         assert_eq!(made.unwrap_err(), says);
     }
 
+    /// No plan that Atom sends gives or changes a record of another tenant, or
+    /// one of the caller's tenant where the caller is no member: in random
+    /// worlds of every shipped app, by callers who hold every role, for every
+    /// action. The rules cannot say this, so no proof of them can fail for it.
+    #[test]
+    fn no_plan_reaches_a_record_of_another_tenant() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        std::thread::scope(|s| {
+            for app in [
+                "crates/atom-app/project",
+                "examples/magistrala",
+                "examples/proton-app",
+                "proton/examples/device-fleets",
+                "proton/examples/fleet",
+                "proton/examples/grants",
+                "proton/examples/projects",
+                "proton/examples/projects-fixed",
+            ] {
+                let dir = root.join(app);
+                s.spawn(move || {
+                    let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
+                    let (reached, refused) = isolated(&schema, app);
+                    eprintln!("{app}: {reached} plans reached a record, {refused} refused one");
+                    assert!(reached > 0 && refused > 0, "{app}: {reached}, {refused}");
+                });
+            }
+        });
+    }
+
+    /// Ask every plan about each record of a world, in each tenant. How many
+    /// returned a record the request may reach, and how many were asked for
+    /// one that it may not and returned nothing.
+    fn isolated(schema: &Schema, app: &str) -> (usize, usize) {
+        use proton_core::contract::{self, AccessContext, Caller, Plan};
+        use proton_core::list::{ListQuery, Value, MAX_LIMIT};
+        use proton_core::schema::Scope;
+        use proton_core::write::{self, Values};
+        let d = Dialect::Sqlite;
+        let suite = crate::fuzz::suite(schema, 1);
+        let sb = Sandbox::loose(schema).unwrap();
+        sb.load(schema, &suite).unwrap();
+        // The ids a plan returns, in its first column, and what it changed.
+        let run = |plan: &Plan| -> (Vec<i64>, u64) {
+            let params = plan.binds.iter().map(|b| match &b.value {
+                Some(Value::Int(i)) => Sq::Integer(*i),
+                Some(Value::Text(t)) => Sq::Text(t.clone()),
+                Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
+                None => Sq::Null,
+            });
+            let before = sb.conn.total_changes();
+            sb.conn.execute_batch("SAVEPOINT w").unwrap();
+            let ids = {
+                let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
+                let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
+                    Ok(match r.get::<_, Sq>(0)? {
+                        Sq::Integer(i) => i,
+                        _ => -1,
+                    })
+                });
+                rows.unwrap().map(Result::unwrap).collect()
+            };
+            let changed = sb.conn.total_changes() - before;
+            sb.conn.execute_batch("ROLLBACK TO w; RELEASE w").unwrap();
+            (ids, changed)
+        };
+        let models: Vec<&proton_core::schema::Model> = schema
+            .models
+            .values()
+            .filter(|m| m.scope != Scope::Global && !m.join && !m.materialize)
+            .filter(|m| suite.world.records.contains_key(&m.name))
+            .collect();
+        // The tenant a record is in.
+        let home = |m: &proton_core::schema::Model, id: i64| match &m.scope {
+            Scope::TenantRoot => Some(id),
+            Scope::Tenant { field } => match suite.world.records[&m.name][&id].get(field) {
+                Some(Val::Int(t)) => Some(*t),
+                _ => None,
+            },
+            Scope::Global => unreachable!("left out"),
+        };
+        // A record's own values, as a client sends them.
+        let values = |m: &proton_core::schema::Model, id: i64| -> Values {
+            let given = suite.world.records[&m.name][&id].iter();
+            let given = given.filter(|(f, _)| m.fields[*f].stamp.is_none());
+            given
+                .filter_map(|(f, v)| {
+                    let v = match v {
+                        Val::Int(i) => Value::Int(*i),
+                        Val::Bool(b) => Value::Bool(*b),
+                        Val::Str(s) => Value::Text(s.clone()),
+                        Val::Ent(e) => {
+                            let kind = schema.models[&e.model].principal.as_ref()?;
+                            Value::Text(format!("{}:{}", kind.as_str(), e.id))
+                        }
+                        _ => return None,
+                    };
+                    Some((f.clone(), Some(v)))
+                })
+                .collect()
+        };
+        // The sets of roles that members hold.
+        let held: Vec<BTreeSet<String>> = schema
+            .models
+            .values()
+            .filter(|m| m.membership)
+            .flat_map(|m| {
+                suite
+                    .world
+                    .records
+                    .get(&m.name)
+                    .into_iter()
+                    .flat_map(|r| r.values())
+            })
+            .filter_map(|r| match r.get("roles") {
+                Some(Val::Roles(roles)) => Some(roles.iter().cloned().collect()),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let platform = schema.platform_roles();
+        // A member with every role, one of no tenant's, and one of the platform's.
+        let mut standings = vec![(true, BTreeSet::new()), (false, BTreeSet::new())];
+        if !platform.is_empty() {
+            standings.push((false, platform));
+        }
+        let callers = schema.models.values().filter_map(|m| {
+            let kind = m.principal.as_ref()?.as_str().to_string();
+            let id = *suite.world.records.get(&m.name)?.keys().next()?;
+            Some((kind, id))
+        });
+        let (mut reached, mut refused) = (0, 0);
+        for (kind, caller) in callers {
+            for tenant in [Some(1), Some(2), None] {
+                for (member, platform_roles) in &standings {
+                    let ctx = AccessContext {
+                        caller: Caller {
+                            kind: kind.clone(),
+                            id: Value::Int(caller),
+                        },
+                        tenant: tenant.map(Value::Int),
+                        member: *member,
+                        roles: schema.roles.iter().cloned().collect(),
+                        scopes: None,
+                        scoped_records: Vec::new(),
+                        now: suite.now,
+                        clock: Default::default(),
+                        platform_roles: platform_roles.clone(),
+                        context: Default::default(),
+                    };
+                    let who = format!(
+                        "{app}: {kind}:{caller} in {tenant:?}, member {member}, {platform_roles:?}"
+                    );
+                    let admitted = tenant.is_none() || *member || !platform_roles.is_empty();
+                    for m in &models {
+                        let within = |id: i64| admitted && home(m, id) == tenant;
+                        let mut see = |plan: Result<Plan, String>, of: Option<i64>, what: &str| {
+                            // What the model does not have is no plan.
+                            let Ok(plan) = plan else { return };
+                            let (ids, changed) = run(&plan);
+                            let on = |id: i64| of.unwrap_or(id);
+                            for id in &ids {
+                                assert!(
+                                    within(on(*id)),
+                                    "{who}: {what} gave {} {}\n{}",
+                                    m.name,
+                                    on(*id),
+                                    plan.sql
+                                );
+                            }
+                            if let Some(id) = of.filter(|id| !within(*id)) {
+                                assert_eq!(
+                                    changed, 0,
+                                    "{who}: {what} changed {} {id}\n{}",
+                                    m.name, plan.sql
+                                );
+                                refused += 1;
+                            }
+                            reached += usize::from(!ids.is_empty());
+                        };
+                        let targets = || {
+                            let own = m.actions.iter().cloned().map(Target::Custom);
+                            Action::ALL.map(Target::Action).into_iter().chain(own)
+                        };
+                        let q = ListQuery {
+                            model: m.name.clone(),
+                            limit: Some(MAX_LIMIT),
+                            ..Default::default()
+                        };
+                        for by in [
+                            proton_core::list::Strategy::Plain,
+                            proton_core::list::Strategy::Candidates,
+                        ] {
+                            see(
+                                contract::list_plan_using(schema, &q, &ctx, d, by),
+                                None,
+                                "list",
+                            );
+                            let listed = contract::list_plan_using(schema, &q, &ctx, d, by);
+                            let counted = contract::count_plan_using(schema, &q, &ctx, d, by);
+                            if let (Ok(listed), Ok(counted)) = (listed, counted) {
+                                let n = run(&listed).0.len() as i64;
+                                assert_eq!(run(&counted).0, [n], "{who}: count of {}", m.name);
+                            }
+                        }
+                        let survey =
+                            contract::ids_plan(schema, &[&m.name], std::slice::from_ref(&ctx), d);
+                        see(
+                            survey.and_then(|p| p.ok_or_else(String::new)),
+                            None,
+                            "survey",
+                        );
+                        see(
+                            contract::table_plan(schema, &m.name, &ctx, d),
+                            None,
+                            "explorer",
+                        );
+                        for t in targets() {
+                            see(
+                                contract::allowed_plan(schema, &m.name, &t, &ctx, None, 100, d),
+                                None,
+                                "allowed",
+                            );
+                        }
+                        for &id in suite.world.records[&m.name].keys() {
+                            let v = Value::Int(id);
+                            for t in targets() {
+                                see(
+                                    contract::check_target_plan(schema, &m.name, &v, &t, &ctx, d),
+                                    Some(id),
+                                    "check",
+                                );
+                            }
+                            see(
+                                write::update_plan(schema, &m.name, &v, &Values::new(), &ctx, d),
+                                Some(id),
+                                "update",
+                            );
+                            see(
+                                write::update_result_plan(
+                                    schema,
+                                    &m.name,
+                                    &v,
+                                    &Values::new(),
+                                    &ctx,
+                                    d,
+                                ),
+                                Some(id),
+                                "update result",
+                            );
+                            if let (true, Some(tenant)) = (admitted, &ctx.tenant) {
+                                for t in targets() {
+                                    let who = contract::holders_plan(
+                                        schema, &m.name, &v, &t, tenant, &held, None, 100,
+                                        suite.now, &ctx.clock, d,
+                                    );
+                                    see(who, Some(id), "holders");
+                                }
+                            }
+                            // A new record with what this one has: in its tenant.
+                            let mut like = values(m, id);
+                            if schema.runtime == proton_core::Runtime::Proton {
+                                like.insert("id".into(), Some(Value::Int(900_000)));
+                            }
+                            see(
+                                write::create_plan(schema, &m.name, &like, &ctx, d),
+                                Some(id),
+                                "create",
+                            );
+                            see(
+                                write::delete_plan(schema, &m.name, &v, &ctx, d),
+                                Some(id),
+                                "delete",
+                            );
+                            for f in m.fields.values() {
+                                let proton_core::schema::FieldType::Many { target, .. } = &f.ty
+                                else {
+                                    continue;
+                                };
+                                for to in suite
+                                    .world
+                                    .records
+                                    .get(target)
+                                    .into_iter()
+                                    .flat_map(|r| r.keys())
+                                {
+                                    for add in [true, false] {
+                                        see(
+                                            write::member_plan(
+                                                schema,
+                                                &m.name,
+                                                &v,
+                                                &f.name,
+                                                &Value::Int(*to),
+                                                add,
+                                                &ctx,
+                                                d,
+                                            ),
+                                            Some(id),
+                                            "set",
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        (reached, refused)
+    }
+
     /// Grants as rows of the grants table: the SQL agrees with the evaluator
     /// on every case and every list of the grants example.
     #[test]

@@ -264,7 +264,8 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
             for f in m
                 .fields
                 .values()
-                .filter(|f| !f.implicit && (f.stamp.is_none() || marks(f)))
+                .filter(|f| !f.implicit || Some(f.name.as_str()) == tenant_field(m))
+                .filter(|f| f.stamp.is_none() || marks(f))
             {
                 if Some(f.name.as_str()) == tenant_field(m) {
                     // Some records of a model whose tenant is optional are

@@ -85,7 +85,7 @@ flowchart LR
 | Schema IR: models, fields, relations, tenant scope, roles | tables and migrations; the GraphQL, REST and MCP types; SDK bindings for functions |
 | Cedar schema and policies, validated | deciding single requests (`Engine::decide`), with the deciding policy named |
 | Policy IR, folded per caller and lowered to SQL | row filters on every list, search and subscription; the rule inside every `UPDATE` and `DELETE` |
-| proofs, semantic diff, test results | the build gate: tenant isolation, no self-granted access and declared properties must hold; new access needs a person's approval |
+| proofs, semantic diff, test results | the build gate: no self-granted access and declared properties must hold; new access needs a person's approval |
 
 **What Atom owns.** Everything with I/O or a process: connections, the
 repository that runs Proton's SQL, the gateway, sessions and tokens, the WASM
@@ -325,7 +325,7 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | V1 | Encode the Policy IR and the Schema IR facts it depends on (types, relations, tenant paths, role inheritance, membership) as SMT-LIB 2 in a decidable fragment (section 5) | P0 |
 | V2 | `prove`: check every property in `access.props.cedar` and every built-in property; result per property is proved, refuted or unknown, with solver, time and assumptions | P0 |
 | V3 | Counterexamples are decoded into a caller, records, field values and an action in the project's own terms, replayed through the evaluator, and can be saved to `access.tests.toml` with one command | P0 |
-| V4 | Built-in properties, proved for every schema with no setup: **tenant isolation**, **no self-granted access**, **writes imply reads**, **field rules hold** for every action that returns or changes the field, **no dead rules**, **no shadowed rules** (section 4.4) | P0 (first four), P1 (last two) |
+| V4 | Built-in properties, proved for every schema with no setup: **no self-granted access**, **writes imply reads**, **field rules hold** for every action that returns or changes the field, **no dead rules**, **no shadowed rules** (section 4.4) | P0 (first four), P1 (last two) |
 | V5 | **Semantic diff** between two rule sets: for each action and field, is `new ∧ ¬old` satisfiable (access gained) or `old ∧ ¬new` (lost)? Each gain is reported with its condition and an example. Exit code fails when access widens without approval | P0 |
 | V6 | Approvals: a committed `access.approved.cedar` lists accepted widenings by property-level description; the diff passes when every gain is covered | P1 |
 | V7 | Timeouts are configurable per property; unknown is never success | P0 |
@@ -483,7 +483,6 @@ touched field's update rule holds, and (P1) the update rule holds for
 
 | Property | Formula (must be valid) |
 |---|---|
-| Tenant isolation | `∀p, a, r. allowed(p, a, r) ⇒ roles(p, tenant(r)) ≠ ∅` for tenant-scoped `M`, and every relation followed by a rule stays inside `tenant(r)` (V10 makes the second structural) |
 | No self-granted access | `∀p, r, f, v. allowed(p, update f, r) ⇒ ∀a. allowed(p, a, r[f ↦ v]) ⇒ allowed(p, a, r)`: writing a field never gives the writer an action they did not already have |
 | Writes imply reads | `∀p, r. allowed(p, update, r) ∨ allowed(p, delete, r) ⇒ allowed(p, read, r)` |
 | Field rules hold | for each field rule, every generated statement that returns or changes the field is guarded by it (checked on the statement IR), and relation loads apply the target model's rules |

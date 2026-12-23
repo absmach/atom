@@ -370,6 +370,11 @@ pub fn create_plan(
             None if f.optional => {
                 values.insert(f.name.clone(), None);
             }
+            // In a request with none, no record has the tenant that the
+            // schema gives this one: the rule refuses it.
+            None if tenant_field == Some(f.name.as_str()) && f.implicit => {
+                values.insert(f.name.clone(), None);
+            }
             None if f.implicit => {}
             None => return Err(format!("{model_name}.{} is required", f.name)),
         }
