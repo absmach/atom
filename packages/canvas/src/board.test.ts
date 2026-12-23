@@ -127,6 +127,32 @@ describe("the board", () => {
     expect(said).toBe(0);
   });
 
+  it("tells the pages the zoom it came to, however it came there", async () => {
+    const b = board(3);
+    b.mode = "edit";
+    await wait(300);
+    const frame = live(b)[0] as HTMLIFrameElement;
+    const told: number[] = [];
+    Object.defineProperty(frame, "contentWindow", {
+      value: {
+        postMessage(m: { type: string; zoom?: number }) {
+          if (m.type === "edit") told.push(m.zoom ?? 0);
+        },
+      },
+    });
+    frame.dispatchEvent(new Event("load"));
+    for (const go of [
+      () => b.look({ x: 0, y: 0, zoom: 0.5 }),
+      () => b.fit("s0"),
+      () => b.zoom(0.5),
+    ]) {
+      told.length = 0;
+      go();
+      await wait(220);
+      expect(told.at(-1)).toBeCloseTo(b.view.zoom);
+    }
+  });
+
   it("takes nothing from a page that does not know its token, or is not its own", async () => {
     const b = board(1);
     await wait(300);

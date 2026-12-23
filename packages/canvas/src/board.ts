@@ -346,6 +346,7 @@ export class AtomCanvas extends HTMLElement {
     if (still || !this.isConnected) {
       this.#view = to;
       this.#draw();
+      this.#handles();
       return;
     }
     const start = performance.now();
@@ -358,6 +359,7 @@ export class AtomCanvas extends HTMLElement {
       this.#view = { zoom, x: at(from.x, to.x), y: at(from.y, to.y) };
       this.#draw();
       if (t < 1) this.#gliding = requestAnimationFrame(step);
+      else this.#handles();
     };
     this.#gliding = requestAnimationFrame(step);
   }
@@ -379,9 +381,7 @@ export class AtomCanvas extends HTMLElement {
     this.#zoomed = window.setTimeout(() => {
       this.removeAttribute("data-zooming");
       this.#paint();
-      // Handles in the pages keep their size.
-      if (this.#mode === "edit")
-        for (const key of this.#live.keys()) this.#hands(key);
+      this.#handles();
     }, 160);
     this.#draw();
   }
@@ -402,6 +402,13 @@ export class AtomCanvas extends HTMLElement {
     this.#fitted = true;
     this.#view = { ...view, zoom: Math.min(2, Math.max(0.03, view.zoom)) };
     this.#draw();
+    this.#handles();
+  }
+
+  /** Handles in the pages keep their size, at whatever zoom it came to. */
+  #handles() {
+    if (this.#mode === "edit")
+      for (const key of this.#live.keys()) this.#hands(key);
   }
 
   #emit(type: string, detail: unknown) {
