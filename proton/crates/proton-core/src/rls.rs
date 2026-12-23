@@ -21,12 +21,16 @@
 //!
 //! Policies bind the application's role, not the owner: apply this as the
 //! owner (the migration role) and connect the application as another role.
+//!
+//! That is for a project on Proton alone. For an app on Atom see [`atom`].
 
 use crate::list::substitute;
 use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Model, Schema, Scope};
 use crate::sql::{self, ident, kind_column, Dialect};
 use std::fmt::Write as _;
+
+pub mod atom;
 
 fn action_name(a: Action) -> &'static str {
     a.as_str()

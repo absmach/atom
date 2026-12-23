@@ -122,6 +122,20 @@ pub(crate) fn param_name(name: &str) -> String {
         .collect()
 }
 
+/// A model's columns in PostgreSQL, each with its type.
+pub(crate) fn typed_columns(schema: &Schema, m: &Model) -> Vec<(String, String)> {
+    let columns = build(schema, m, Dialect::Postgres).0.columns;
+    (columns.into_iter())
+        .map(|(name, definition)| {
+            let rest = definition
+                .strip_prefix(&ident(&name))
+                .or(definition.strip_prefix(&name));
+            let ty = rest.and_then(|r| r.split_whitespace().next());
+            (name, ty.unwrap_or("text").to_string())
+        })
+        .collect()
+}
+
 /// Column holding the kind of a principal reference.
 pub fn kind_column(column: &str) -> String {
     format!("{}_kind", column.trim_end_matches("_id"))
