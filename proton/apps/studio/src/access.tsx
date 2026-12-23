@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@atom/ui/dropdown-menu";
 import { FlaskConical } from "lucide-react";
+import { Changes } from "./access-changes";
 import { Proofs, Roles } from "./access-rules";
 import { Tests } from "./access-tests";
 import { ProjectDatabase } from "./data";
@@ -21,9 +22,10 @@ const VIEWS = {
   roles: { label: "Roles", View: Roles },
   proofs: { label: "Proofs", View: Proofs },
   tests: { label: "Tests", View: Tests },
+  changes: { label: "Changes", View: Changes },
 };
 
-/** Who may do what: asked, listed, proved and tested. */
+/** Who may do what: asked, listed, proved, tested, and what changed. */
 export function AccessTab({ project }: { project: Project }) {
   const { View } = useView(VIEWS);
   return (

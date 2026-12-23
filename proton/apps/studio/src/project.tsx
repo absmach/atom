@@ -60,6 +60,7 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
     "state",
     "data",
     "rules",
+    "review",
     "ui",
     "next",
   ],
@@ -76,6 +77,7 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
     "next",
   ],
   run: ["run"],
+  review: ["review", "next"],
   terminals: ["terminals"],
 };
 /**

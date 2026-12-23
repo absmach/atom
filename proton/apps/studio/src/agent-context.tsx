@@ -12,7 +12,7 @@ export type Terminals = {
 /** What an agent is asked for. The server finds the words. */
 export type Task =
   | { task: "said"; text: string }
-  | { task: "seed" | "squash" | "drift" | "indexes" }
+  | { task: "seed" | "squash" | "drift" | "indexes" | "put_back" }
   | { task: "build_ui" | "fix_ui" | "name_theme" | "set_fonts" | "new_app" }
   | { task: "more_rows"; model: string }
   | { task: "about_table"; table: string; question: number }

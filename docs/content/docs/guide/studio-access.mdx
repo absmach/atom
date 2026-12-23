@@ -3,7 +3,8 @@ title: See who may do what
 description: Ask about one person and one record, compare roles, read proofs and write tests.
 ---
 
-**Access** answers the same question in four ways, from one case to all of them.
+**Access** answers the same question in four ways, from one case to all of them,
+and says what changed.
 
 | View | Question | Based on |
 |---|---|---|
@@ -11,6 +12,7 @@ description: Ask about one person and one record, compare roles, read proofs and
 | **Roles** | What may a provider do at all? | The rules |
 | **Proofs** | Can anyone ever break this? | Every possible request |
 | **Tests** | Does it still answer as we agreed? | The records in `access.tests.toml` |
+| **Changes** | Who may do more than I agreed to? | Every possible request, before and after |
 
 ## Playground
 
@@ -52,8 +54,7 @@ out from the rules, without any data.
 | **No** | Never |
 | **When** | Only if the condition below it holds |
 
-The last column is someone in the tenant who holds no role. It is headed
-`member`, or **no role** when the app has a role called `member`. Fields
+The last column, **no role**, is someone in the tenant who holds none. Fields
 are listed only where the answer differs from the record's. The checkbox above
 the table shows the others too.
 
@@ -98,3 +99,23 @@ Below the tests is a table of every record in the test data. Choose **Who** and
 **Working in**, then an answer, to see why. From there, keep it as a test, or
 say that it should be the other way: the test then fails until the rule is
 right.
+
+## Changes
+
+What became wider since you last agreed to who may do what, whoever changed it:
+an agent, or you by hand. A test or a property that is gone counts too, as it
+checks less. The **Next** line leads here once the agent has stopped.
+
+| Button | What it does |
+|---|---|
+| **Accept** | The app as it is now is what later changes are compared with |
+| **Have the agent put it back** | Asks the agent to take back what you did not accept, and to keep the rest |
+
+Each line opens on an example: a request that is allowed now and was not
+before. What the project says when Studio first opens it counts as accepted,
+and so does a new app once the agent has built it: read **Roles** and
+**Proofs** then. `proton deploy` writes nothing while something waits here.
+
+> **Note** This finds mistakes. It does not stop an agent that means harm: it
+> runs as you, and could change what is compared, which is in
+> `.proton/accepted/`.

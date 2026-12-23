@@ -139,7 +139,7 @@ type Asked = {
   roles: string[];
   member: boolean;
 };
-type Finding = {
+export type Finding = {
   id: string;
   model: string;
   title: string;
@@ -320,6 +320,36 @@ function FindingRow({
       </div>
     );
   }
+  return (
+    <WithExample
+      about={about}
+      example={example}
+      actions={
+        <>
+          {fix}
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => copy(f.smt, "Copied, for Z3 or another solver")}
+          >
+            <Copy /> Copy the solver's question
+          </Button>
+        </>
+      }
+    />
+  );
+}
+
+/** A line that opens on a request it is true of. */
+export function WithExample({
+  about,
+  example,
+  actions,
+}: {
+  about: React.ReactNode;
+  example: NonNullable<Finding["counterexample"]>;
+  actions?: React.ReactNode;
+}) {
   const { req, world, after } = example.decoded;
   return (
     <details className="group">
@@ -357,16 +387,7 @@ function FindingRow({
             The solver and Cedar do not agree on this example.
           </p>
         )}
-        <div className="flex gap-2">
-          {fix}
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => copy(f.smt, "Copied, for Z3 or another solver")}
-          >
-            <Copy /> Copy the solver's question
-          </Button>
-        </div>
+        {actions ? <div className="flex gap-2">{actions}</div> : null}
       </div>
     </details>
   );

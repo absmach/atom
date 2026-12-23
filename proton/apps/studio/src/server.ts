@@ -87,6 +87,7 @@ export type News = {
     | "run"
     | "terminals"
     | "notes"
+    | "review"
     | "made"
     | "all";
   more: unknown;

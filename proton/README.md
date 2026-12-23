@@ -435,6 +435,11 @@ what it left is checked at the end either way. Access counts the app's own
 actions as it does the four, and whatever a new model or a new field allows is
 wider than before.
 
+Studio compares in the same way for agents in its terminals and for changes by
+hand, with what a person last accepted: a copy in `.proton/accepted/`, made when
+Studio first opens the project and moved by **Accept** in Access under Changes,
+by `proton agent accept` and by `proton deploy --accept-wider`.
+
 Before the agent starts, every file of the project is kept, apart from `.git`,
 `.proton`, `node_modules`, `target` and other folders that tools fill. `undo`
 puts them back, newest turn first, and refuses when a file changed since
@@ -881,7 +886,8 @@ cd deploy && docker compose up -d --build
 ```
 
 It writes nothing while the PostgreSQL migrations are missing, behind the
-model or an open draft. `.env` holds the deployment's secrets, made the first
+model or an open draft, nor while someone may do more than a person last
+accepted on this machine (`--accept-wider` accepts it). `.env` holds the deployment's secrets, made the first
 time and kept after, and `.gitignore` keeps it out of git. The UI is on port
 8000 (`WEB_PORT`); Atom's console and API are on `127.0.0.1:8080`
 (`CONSOLE_PORT`) only. An app without a UI of its own, or that skips it, is

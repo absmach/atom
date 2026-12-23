@@ -62,7 +62,16 @@ printf '\\033]0;⠋ building\\007'
 until [ -e .proton/finished ]; do sleep 0.2; done
 printf '\\033]0;✳ built\\007'
 fi
-exec cat;;
+while IFS= read -r line; do
+echo "$line"
+# Told to, it lets everyone read every review.
+if [ "$line" = widen ]; then
+printf '\\033]0;⠋ widening\\007'
+echo 'permit (principal, action == Action::"read", resource is Review);' > schema/widened.cedar
+sleep 2
+printf '\\033]0;✳ widened\\007'
+fi
+done;;
 esac
 `;
 mkdirSync(agents);
@@ -257,6 +266,41 @@ try {
       () => false,
     );
   check("closing its window brings it back to the pane", home);
+
+  // What an agent widens waits for the person, in every window.
+  const [other] = await Promise.all([
+    page.context().waitForEvent("page"),
+    page.evaluate(() => {
+      open("/access?view=changes");
+    }),
+  ]);
+  const same = other.getByText(/^Nobody may do more than you accepted/);
+  await same.waitFor({ timeout: 30_000 });
+  await pane.locator("textarea").first().focus();
+  await page.keyboard.type("widen\n");
+  const shows = (what) =>
+    what.waitFor({ timeout: 30_000 }).then(
+      () => true,
+      () => false,
+    );
+  const wider = /access to Review widened/i;
+  check(
+    "access that an agent widened is what comes next",
+    await shows(page.getByText(wider).first()),
+  );
+  await page.getByRole("link", { name: "Review", exact: true }).click();
+  check(
+    "the change is shown with an example",
+    (await shows(page.locator("main").getByText(wider))) &&
+      (await page.getByText("Example", { exact: true }).isVisible()),
+  );
+  await other.locator("main").getByText(wider).waitFor({ timeout: 30_000 });
+  await page.getByRole("button", { name: "Accept", exact: true }).click();
+  check(
+    "accepting it clears it in every window",
+    (await shows(same)) && (await shows(page.getByText(/^Nobody may do more/))),
+  );
+  await other.close();
   await pane.getByRole("button", { name: /^Stop/ }).click();
   await page.getByRole("button", { name: "Agents", exact: true }).click();
 
