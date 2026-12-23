@@ -387,8 +387,29 @@ enum DbCmd {
     },
 }
 
+/// What `println!` panics with when whoever read the output went away.
+fn closed_pipe(panic: &(dyn std::any::Any + Send)) -> bool {
+    panic
+        .downcast_ref::<String>()
+        .is_some_and(|m| m.starts_with("failed printing to stdout") && m.contains("Broken pipe"))
+}
+
 fn main() -> ExitCode {
-    match run(Cli::parse()) {
+    let say = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if !closed_pipe(info.payload()) {
+            say(info);
+        }
+    }));
+    // `proton sql app | head`: it ends there, and still cleans up behind it,
+    // such as the database a test started.
+    let done = std::panic::catch_unwind(|| run(Cli::parse())).unwrap_or_else(|panic| {
+        if closed_pipe(&*panic) {
+            std::process::exit(141);
+        }
+        std::panic::resume_unwind(panic)
+    });
+    match done {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(e) => {
