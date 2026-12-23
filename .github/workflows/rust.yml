@@ -299,6 +299,8 @@ jobs:
             echo "== $app"
             target/debug/proton fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"
             target/debug/proton fuzz "$app" --worlds 4 --lists 0 --seed "$GITHUB_RUN_NUMBER" --pg
+            # Its own test records, also through row-level security.
+            if [ -f "$app/access.tests.toml" ]; then target/debug/proton test "$app" --pg; fi
           done
 
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10

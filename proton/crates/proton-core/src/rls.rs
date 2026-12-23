@@ -156,6 +156,21 @@ pub(crate) fn membership_columns(m: &Model) -> Option<(String, String, String, O
     ))
 }
 
+/// The script for the project's runtime: on Atom, for the login `to`.
+pub fn script_for(schema: &Schema, to: Option<&str>) -> Result<String, String> {
+    use crate::schema::Runtime;
+    match (schema.runtime, to) {
+        (Runtime::Atom, Some(to)) => Ok(atom::script(schema, to)),
+        (Runtime::Atom, None) => {
+            Err("name the database login that reads: proton rls --to <login>".into())
+        }
+        (Runtime::Proton, None) => Ok(script(schema)),
+        (Runtime::Proton, Some(_)) => {
+            Err("only the script for an app on Atom names a login: leave `to` out".into())
+        }
+    }
+}
+
 /// The whole script: functions, policies, triggers and views.
 pub fn script(schema: &Schema) -> String {
     let mut s =

@@ -15,6 +15,7 @@ use proton_core::cases::{self, Suite};
 use proton_core::schema::FieldType;
 use proton_core::sql::{ident, Dialect};
 use proton_core::Schema;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -598,6 +599,168 @@ impl PgSandbox {
 }
 
 impl PgSandbox {
+    /// On Atom: what a login of its own reads through the row-level security
+    /// script, as every caller in every tenant of the cases and as nobody,
+    /// against the evaluator: which records, and which of their fields that
+    /// some may not read. Returns how many records were asked about and what
+    /// differs.
+    pub fn rls_atom(&mut self, schema: &Schema, suite: &Suite) -> Result<(usize, Vec<String>)> {
+        use proton_core::policy::{Action, FieldAction};
+        use proton_core::rls::atom;
+        use proton_core::schema::FieldType;
+        // The script's schema is one per database, and sandboxes share one.
+        let place = format!("{}_rls", self.schema);
+        let login = format!("{}_login", self.schema);
+        let script = atom::script(schema, &login).replace(atom::SCHEMA, &place);
+        self.client.batch_execute(&format!(
+            "CREATE TABLE platform_roles (principal_id UUID, role TEXT); CREATE ROLE {login} NOLOGIN;"
+        ))?;
+        // Twice: it takes the place of what it made before.
+        for _ in 0..2 {
+            self.client
+                .batch_execute(&script)
+                .context("applying the row-level security script")?;
+        }
+        self.client.batch_execute(&format!(
+            "CREATE OR REPLACE FUNCTION {place}.now() RETURNS bigint LANGUAGE sql STABLE AS $$ SELECT {}::bigint $$;",
+            suite.now
+        ))?;
+        let mut who: Vec<_> = (suite.cases.iter())
+            .map(|c| {
+                let platform = c.platform_roles.iter().cloned().collect::<BTreeSet<_>>();
+                (Some(c.caller.clone()), c.tenant, platform)
+            })
+            .collect();
+        // Every caller in every tenant, a member there or not, and nobody.
+        let world = &suite.world.records;
+        let ids = |m: &str| world.get(m).into_iter().flat_map(|r| r.keys().copied());
+        let tenants: Vec<Option<i64>> = (schema.tenant.iter())
+            .flat_map(|t| ids(t).map(Some))
+            .chain([None])
+            .collect();
+        for m in schema.principal_models() {
+            let prefix = m.principal.as_ref().map_or("user", |k| k.as_str());
+            for n in ids(&m.name) {
+                let caller = Some(format!("{prefix}:{n}"));
+                who.extend(
+                    tenants
+                        .iter()
+                        .map(|t| (caller.clone(), *t, BTreeSet::new())),
+                );
+            }
+        }
+        who.extend(tenants.iter().map(|t| (None, *t, BTreeSet::new())));
+        who.sort();
+        who.dedup();
+        let (mut ran, mut wrong) = (0, Vec::new());
+        for (caller, tenant, platform) in who {
+            let request = caller.as_ref().and_then(|c| {
+                let r = proton_core::cases::request(schema, &suite.world, c, tenant, suite.now)?;
+                Some(proton_core::eval::Request {
+                    platform_roles: platform.iter().cloned().collect(),
+                    ..r
+                })
+            });
+            let ev = (request.as_ref())
+                .map(|r| proton_core::eval::Evaluator::new(schema, &suite.world, r));
+            let id = |n: Option<i64>| n.map(uuid_of).unwrap_or_default();
+            let me = id(request.as_ref().map(|r| r.caller.id));
+            let roles: String = (platform.iter())
+                .map(|r| {
+                    format!(
+                        "INSERT INTO platform_roles VALUES ('{me}', {});",
+                        lit(&V::Text(r.clone()))
+                    )
+                })
+                .collect();
+            for (model, records) in &suite.world.records {
+                let m = &schema.models[model];
+                let t = ident(&m.table);
+                let hidden: Vec<_> = (m.access.fields.iter())
+                    .filter(|(_, rules)| rules.contains_key(&FieldAction::Read))
+                    .map(|(f, _)| &m.fields[f])
+                    .filter(|f| !matches!(f.ty, FieldType::Many { .. }))
+                    .collect();
+                let set: Vec<String> = (hidden.iter())
+                    .map(|f| format!("{} IS NOT NULL", ident(&f.column)))
+                    .collect();
+                let set = format!("ARRAY[{}]::boolean[]", set.join(", "));
+                let mut tx = self.client.transaction()?;
+                // The table's own policy is tried on every model, also where
+                // the login is sent to the view.
+                tx.batch_execute(&format!("{roles} GRANT SELECT (id) ON {t} TO {login};"))?;
+                let real: BTreeMap<String, Vec<bool>> = (tx
+                    .query(&format!("SELECT id::text, {set} FROM {t}"), &[])?
+                    .iter())
+                .map(|r| (r.get(0), r.get(1)))
+                .collect();
+                let whole: bool = tx
+                    .query_one(
+                        "SELECT has_table_privilege($1::text::name, $2::text, 'SELECT')",
+                        &[&login, &t],
+                    )?
+                    .get(0);
+                tx.batch_execute(&format!(
+                    "SET LOCAL ROLE {login}; SELECT set_config('atom.caller', '{me}', true), set_config('atom.tenant', '{}', true);",
+                    id(tenant)
+                ))?;
+                let from = if whole {
+                    t.clone()
+                } else {
+                    format!("{place}.{t}")
+                };
+                let by_policy: BTreeSet<String> =
+                    (tx.query(&format!("SELECT id::text FROM {t}"), &[])?.iter())
+                        .map(|r| r.get(0))
+                        .collect();
+                let seen: BTreeMap<String, Vec<bool>> = (tx
+                    .query(&format!("SELECT id::text, {set} FROM {from}"), &[])
+                    .with_context(|| format!("reading {from}"))?
+                    .iter())
+                .map(|r| (r.get(0), r.get(1)))
+                .collect();
+                tx.rollback()?;
+                for n in records.keys() {
+                    ran += 1;
+                    let row = uuid_of(*n);
+                    let who = caller.as_deref().unwrap_or("nobody");
+                    let allowed =
+                        (ev.as_ref()).is_some_and(|e| e.decide(model, Action::Read, *n).allowed);
+                    if by_policy.contains(&row) != allowed || seen.contains_key(&row) != allowed {
+                        wrong.push(format!(
+                            "{who} in tenant {tenant:?}: {model}#{n}: the evaluator {}, the table shows it: {}, the login's view: {}",
+                            if allowed { "allows" } else { "denies" },
+                            by_policy.contains(&row),
+                            seen.contains_key(&row),
+                        ));
+                        continue;
+                    }
+                    let (Some(got), Some(is), Some(e)) = (seen.get(&row), real.get(&row), &ev)
+                    else {
+                        continue;
+                    };
+                    for (i, f) in hidden.iter().enumerate() {
+                        let may = e
+                            .decide_field(model, &f.name, FieldAction::Read, *n)
+                            .allowed;
+                        if got[i] != (is[i] && may) {
+                            wrong.push(format!(
+                                "{who} in tenant {tenant:?}: {model}#{n}.{}: the evaluator {}, the login {} it",
+                                f.name,
+                                if may { "allows" } else { "denies" },
+                                if got[i] { "sees" } else { "does not see" }
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        self.client.batch_execute(&format!(
+            "DROP SCHEMA {place} CASCADE; DROP OWNED BY {login}; DROP ROLE {login};"
+        ))?;
+        Ok((ran, wrong))
+    }
+
     /// Build the access tables of the `@materialize` models and compare
     /// each with the evaluator, for every caller and tenant of the cases.
     /// Returns how many lists were compared and the ones that differ.

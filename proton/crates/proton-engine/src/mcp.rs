@@ -138,7 +138,8 @@ fn tools() -> Value {
               "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
             "required": ["model"] } },
         { "name": "advise", "description": "Index advice: the indexes the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each. `has` names an index already on the compared field alone, which may be enough.", "inputSchema": only_dir },
-        { "name": "rls", "description": "The Postgres row-level security script for the project: a policy per table and action from the access rules, field rules as a trigger and a view, membership and roles read from the membership table. The application sets proton.caller, proton.caller_kind and proton.tenant.", "inputSchema": only_dir },
+        { "name": "rls", "description": "The Postgres row-level security script for the project. On Atom: what one other database login (a reporting tool's) may read, as the caller and in the tenant it names in atom.caller and atom.tenant. On Proton alone: a policy per table and action, field rules as a trigger and a view; the application sets proton.caller, proton.caller_kind and proton.tenant.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "to": { "type": "string", "description": "On Atom, and required there: the database login that reads" } } } },
         { "name": "materialize", "description": "The access tables of the @materialize models (who may read each record, kept by triggers on the tables the read rule reads), with a first refresh, for the given dialect.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "dialect": { "type": "string", "enum": ["postgres", "sqlite"] } } } },
         { "name": "ui_check", "description": "Check ui/screens.toml, the planned screens of the app's own UI, against the models and the access rules.", "inputSchema": only_dir },
@@ -342,7 +343,8 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         }
         "rls" => {
             let p = load(root, args, "dir")?;
-            Ok(json!({ "script": proton_core::rls::script(schema(&p)?) }))
+            let script = proton_core::rls::script_for(schema(&p)?, args["to"].as_str());
+            Ok(json!({ "script": script.map_err(anyhow::Error::msg)? }))
         }
         "materialize" => {
             let p = load(root, args, "dir")?;

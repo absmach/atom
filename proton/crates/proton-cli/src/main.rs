@@ -294,12 +294,15 @@ enum Cmd {
         #[arg(long, default_value = "postgres")]
         dialect: String,
     },
-    /// Print the Postgres row-level security script: a policy per table and
-    /// action, the field rules as a trigger and a view, membership and roles
-    /// read from the membership table.
+    /// Print the Postgres row-level security script. On Atom: what one other
+    /// database login may read, as the caller it names. On Proton alone: a
+    /// policy per table and action, the field rules as a trigger and a view.
     Rls {
         #[arg(default_value = ".")]
         dir: PathBuf,
+        /// On Atom: the database login that reads, such as `reporting`.
+        #[arg(long, value_name = "LOGIN")]
+        to: Option<String>,
     },
     /// The indexes the row filters and list queries lean on that the schema
     /// does not declare yet, with the reason for each.
@@ -1149,9 +1152,10 @@ fn run(cli: Cli) -> Result<bool> {
             }
             Ok(true)
         }
-        Cmd::Rls { dir } => {
+        Cmd::Rls { dir, to } => {
             let p = load(&dir)?;
-            println!("{}", proton_core::rls::script(schema_of(&p)?));
+            let script = proton_core::rls::script_for(schema_of(&p)?, to.as_deref());
+            println!("{}", script.map_err(anyhow::Error::msg)?);
             Ok(true)
         }
         Cmd::Advise { dir, json } => {
@@ -1500,14 +1504,12 @@ fn run(cli: Cli) -> Result<bool> {
                     sb.load(schema, suite)?;
                     let rows = sb.run(schema, suite)?;
                     lists.extend(sb.list_cases(schema, suite)?);
-                    // Row-level security is Proton's own runtime's; on Atom
-                    // the rules are in the statements Atom runs.
-                    let own = schema.runtime == proton_core::schema::Runtime::Proton;
-                    let (n, mut wrong) = if own {
-                        rls = sb.rls(schema, suite)?;
-                        sb.rls_sweep(schema, suite)?
-                    } else {
-                        (0, Vec::new())
+                    let (n, mut wrong) = match schema.runtime {
+                        proton_core::schema::Runtime::Proton => {
+                            rls = sb.rls(schema, suite)?;
+                            sb.rls_sweep(schema, suite)?
+                        }
+                        proton_core::schema::Runtime::Atom => sb.rls_atom(schema, suite)?,
                     };
                     let (tables, stale) = sb.materialized(schema, suite)?;
                     if tables > 0 && stale.is_empty() && !json {
@@ -1518,7 +1520,7 @@ fn run(cli: Cli) -> Result<bool> {
                         for w in &wrong {
                             println!("\x1b[31m✗ {w}\x1b[0m");
                         }
-                        if wrong.is_empty() && own {
+                        if wrong.is_empty() {
                             println!("row-level security agrees with the evaluator on all {n} requests of the sweep");
                         }
                     }
