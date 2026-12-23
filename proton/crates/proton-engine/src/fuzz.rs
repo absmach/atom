@@ -1,11 +1,12 @@
 //! Differential fuzzing: random worlds drawn from the schema, in which every
-//! caller asks every action of every record, decided by the evaluator and by
+//! caller asks every action of every record, decided by Cedar's own engine on
+//! the policies as written, by the evaluator (what the proofs are about) and by
 //! the generated SQL. A world is one a database could hold: a
 //! reference stays in the record's tenant where a key keeps it there. A difference is a translation bug, given
 //! with the seed that draws its world again.
 
 use anyhow::Result;
-use proton_core::cases::{Case, Suite};
+use proton_core::cases::{self, Case, Suite};
 use proton_core::eval::{Ent, Grant, Record, Val, World};
 use proton_core::policy::{Action, FieldAction};
 use proton_core::schema::{self, FieldType, Model, Scalar, Schema, Scope};
@@ -21,7 +22,8 @@ const TENANTS: i64 = 2;
 const GRANTS: usize = 12;
 const NOW: i64 = 1_700_000_000;
 
-/// One decision the evaluator and the SQL make differently.
+/// One decision that Cedar, the evaluator and the SQL do not all make alike, or
+/// that lets a caller out of the request's tenant ([`in_reach`]).
 #[derive(Debug, Serialize)]
 pub struct Mismatch {
     pub seed: u64,
@@ -30,8 +32,14 @@ pub struct Mismatch {
     pub model: String,
     pub id: i64,
     pub action: String,
+    /// None where Cedar does not take the records.
+    pub cedar: Option<bool>,
+    /// What Cedar could not evaluate.
+    pub errors: Vec<String>,
     pub evaluator: bool,
     pub sql: bool,
+    /// The SQL allows what is not in the request's tenant.
+    pub out_of_tenant: bool,
     pub query: String,
 }
 
@@ -43,6 +51,9 @@ pub struct Outcome {
     /// Decisions the evaluator allows: worlds that deny everything would
     /// agree for nothing.
     pub allowed: usize,
+    /// Decisions only the evaluator and the SQL made: some records of the
+    /// world are in one another in a ring, which Cedar does not take.
+    pub unjudged: usize,
     pub mismatches: Vec<Mismatch>,
     /// List requests run by both strategies ([`crate::equivalence`]).
     pub lists: usize,
@@ -234,9 +245,11 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
             Scope::TenantRoot => 1..=TENANTS,
             _ => (10 * (i as i64 + 1) + 1)..=(10 * (i as i64 + 1) + RECORDS),
         };
-        for id in ids {
+        for (n, id) in (0..).zip(ids) {
             let t = match m.scope {
                 Scope::TenantRoot => Some(id),
+                // One in each tenant first, for the references that need one.
+                Scope::Tenant { .. } if n < TENANTS => Some(1 + n),
                 Scope::Tenant { .. } => Some(1 + rng.below(TENANTS as usize) as i64),
                 Scope::Global => None,
             };
@@ -261,6 +274,15 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
     // keeps it there, any record otherwise.
     let named = |m: &Model, f: &schema::Field, target: &str, t: Option<i64>| {
         in_tenant(target, t.filter(|_| schema.tied_by_key(m, f).is_some()))
+    };
+    // Folders in folders: in most worlds each is in earlier ones only. In the
+    // others they may form rings, which a database can hold and SQL has to
+    // end, but Cedar does not take.
+    let rings = seed % 4 == 3;
+    let above = |m: &Model, f: &schema::Field, target: &str, id: i64, all: Vec<i64>| {
+        let nests = target == m.name && m.parents.contains(&f.name);
+        let fits = |o: &i64| rings || !nests || *o < id;
+        all.into_iter().filter(fits).collect::<Vec<_>>()
     };
     let mut world = World::default();
     for m in &models {
@@ -313,10 +335,12 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                     FieldType::Enum { values, .. } => {
                         Val::Str(rng.pick(values).cloned().unwrap_or_default())
                     }
-                    FieldType::Ref { target } => match rng.pick(&named(m, f, target, *t)) {
-                        Some(id) => Val::Int(*id),
-                        None => continue,
-                    },
+                    FieldType::Ref { target } => {
+                        match rng.pick(&above(m, f, target, *id, named(m, f, target, *t))) {
+                            Some(id) => Val::Int(*id),
+                            None => continue,
+                        }
+                    }
                     FieldType::PrincipalRef => match rng.pick(&principals) {
                         Some(p) => Val::Ent(p.clone()),
                         None => continue,
@@ -333,6 +357,7 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                             .values()
                             .find(|j| j.column == *target_column)
                             .map(|j| named(&schema.models[through], j, target, *t))
+                            .map(|all| above(m, f, target, *id, all))
                             .unwrap_or_default()
                             .into_iter()
                             .filter(|_| rng.chance(40))
@@ -578,6 +603,7 @@ pub fn run(
         out.worlds += 1;
         out.decisions += one.decisions;
         out.allowed += one.allowed;
+        out.unjudged += one.unjudged;
         out.mismatches.extend(one.mismatches);
         out.lists += one.lists;
         out.lists_found += one.lists_found;
@@ -619,29 +645,97 @@ fn world(schema: &Schema, seed: u64, lists: bool, pg: Option<Option<&str>>) -> R
     };
     out.decisions = results.len();
     out.allowed = results.iter().filter(|r| r.eval_allowed).count();
-    for r in results
-        .into_iter()
-        .filter(|r| r.sql_allowed != r.eval_allowed)
-    {
+    let cedar = cases::run(schema, &suite);
+    for r in results {
         let c = &suite.cases[r.index];
+        let judge = &cedar[r.index].cedar;
+        let cedar = judge.judged().then_some(judge.allowed);
+        out.unjudged += usize::from(cedar.is_none());
+        let out_of_tenant = r.sql_allowed && !in_reach(schema, &suite, c);
+        if r.sql_allowed == r.eval_allowed
+            && cedar.is_none_or(|c| c == r.sql_allowed)
+            && !out_of_tenant
+        {
+            continue;
+        }
         out.mismatches.push(Mismatch {
             seed,
             caller: c.caller.clone(),
             tenant: c.tenant,
             model: c.model.clone(),
             id: c.id,
-            action: proton_core::smt::target_label(&proton_core::cases::target(c)),
+            action: proton_core::smt::target_label(&cases::target(c)),
+            cedar,
+            errors: judge.errors.clone(),
             evaluator: r.eval_allowed,
             sql: r.sql_allowed,
+            out_of_tenant,
             query: r.sql,
         });
     }
     Ok(out)
 }
 
+/// Whether the record of `c` may be reached in its request at all: it is in the
+/// request's tenant, and the caller is a member of it or holds a platform role
+/// that a rule names. Cedar, the evaluator, the SQL and the proofs all go by
+/// what the compiler found to be a model's tenant, so none of them would notice
+/// a model it lost. This goes by the record: one that names a tenant is in it,
+/// unless its model says `@global`.
+fn in_reach(schema: &Schema, suite: &Suite, c: &Case) -> bool {
+    let (m, rec) = (
+        &schema.models[&c.model],
+        suite.world.records[&c.model].get(&c.id),
+    );
+    let Some(tenant) = schema.tenant.as_ref().filter(|_| !m.global) else {
+        return true;
+    };
+    let named: Vec<i64> = if m.name == *tenant {
+        vec![c.id]
+    } else {
+        let to_tenant =
+            |f: &&schema::Field| matches!(&f.ty, FieldType::Ref { target } if target == tenant);
+        let fields: Vec<_> = m.fields.values().filter(to_tenant).collect();
+        if fields.is_empty() {
+            return true;
+        }
+        let value = |f: &&schema::Field| match rec?.get(&f.name)? {
+            Val::Int(id) => Some(*id),
+            _ => None,
+        };
+        fields.iter().filter_map(value).collect()
+    };
+    let Some(asked) = c.tenant else {
+        return named.is_empty();
+    };
+    let member = cases::request(schema, &suite.world, &c.caller, c.tenant, suite.now)
+        .is_some_and(|r| r.member);
+    let held = |r: &String| c.platform_roles.contains(r);
+    named.contains(&asked) && (member || schema.platform_roles().iter().any(held))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the compiler takes for global is caught by what the records say.
+    /// The evaluator, the SQL and Cedar agree on such a schema.
+    #[test]
+    fn a_model_that_lost_its_tenant_is_found() {
+        let mut schema = small("people");
+        assert!(super::run(&schema, 5, 0, 7, None).unwrap().passed());
+        schema.models["Doc"].scope = Scope::Global;
+        let out = super::run(&schema, 5, 0, 7, None).unwrap();
+        assert!(!out.passed());
+        assert!(out.mismatches.iter().all(|m| m.model == "Doc"
+            && m.out_of_tenant
+            && m.sql
+            && m.evaluator
+            && m.cedar == Some(true)));
+        // Meant to be so, it is nothing to report.
+        schema.models["Doc"].global = true;
+        assert!(super::run(&schema, 5, 0, 7, None).unwrap().passed());
+    }
 
     /// A list that differs fails a run as a decision does.
     #[test]
@@ -830,6 +924,10 @@ mod tests {
                         t.elapsed()
                     );
                     assert!(!out.empty(), "{app}: agreed on nothing");
+                    // Cedar decides in the worlds without rings, and only there.
+                    assert!(out.unjudged < out.decisions / 2, "{app}: {}", out.unjudged);
+                    let nests = ["teams", "units", "folders"].contains(&app);
+                    assert_eq!(out.unjudged > 0, nests, "{app}: rings");
                     assert!(
                         out.mismatches.is_empty(),
                         "{app}: {} differ, first {:#?}",
@@ -857,6 +955,27 @@ mod tests {
     fn random_worlds_of_small_apps_decide_alike_on_postgres() {
         let url = std::env::var("PROTON_TEST_PG").ok();
         small_worlds(Some(url.as_deref()), 12, 1);
+    }
+
+    /// Every field that a table holds as `NOT NULL` has a value: without one
+    /// Cedar cannot read the rule, and SQL reads it as false.
+    #[test]
+    fn worlds_leave_out_no_required_field() {
+        for (app, ..) in SMALL {
+            let schema = small(app);
+            for seed in 0..40 {
+                for (model, records) in suite(&schema, seed).world.records {
+                    let fields = schema.models[&model].fields.values();
+                    for f in fields.filter(|f| !f.optional && !f.implicit && f.stamp.is_none()) {
+                        assert!(
+                            records.values().all(|r| r.contains_key(&f.name)),
+                            "{app}, seed {seed}: {model}.{}",
+                            f.name
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// The worlds hold what the database lets in, and no more: a person of

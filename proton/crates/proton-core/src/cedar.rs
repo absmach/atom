@@ -1225,8 +1225,17 @@ pub struct CedarDecision {
     /// Policies that decided, as `id` and source path.
     pub reasons: Vec<String>,
     pub errors: Vec<String>,
-    /// False when Proton's tenant and membership check denied first.
+    /// False when Proton's tenant and membership check denied first, or when
+    /// Cedar could not take the request ([`CedarDecision::judged`]).
     pub reached_cedar: bool,
+}
+
+impl CedarDecision {
+    /// Whether this is a decision: Cedar takes no records that are in one
+    /// another in a ring, and then says nothing of any request.
+    pub fn judged(&self) -> bool {
+        self.reached_cedar || self.errors.is_empty()
+    }
 }
 
 impl Engine {
@@ -1418,7 +1427,7 @@ impl Decider<'_> {
             allowed: false,
             reasons: vec![],
             errors: vec![e],
-            reached_cedar: true,
+            reached_cedar: false,
         })
     }
 }

@@ -160,7 +160,7 @@ pub fn finding(f: &Finding, smt: bool, verbose: bool) {
             }
             for s in &cx.steps {
                 let cedar = match &s.cedar {
-                    Some(c) if !c.reached_cedar => "tenant guard".to_string(),
+                    Some(c) if !c.reached_cedar && c.judged() => "tenant guard".to_string(),
                     Some(c) if !c.errors.is_empty() => format!("error: {}", c.errors.join("; ")),
                     Some(c) if c.reasons.is_empty() => "no policy".to_string(),
                     Some(c) => c.reasons.join(", "),
@@ -290,6 +290,9 @@ pub fn cases(rs: &[CaseResult], verbose: bool) {
 /// One line saying how Cedar decided.
 pub fn cedar_line(c: &proton_core::cedar::CedarDecision) -> String {
     let verdict = if c.allowed { "allow" } else { "deny" };
+    if !c.judged() {
+        return format!("cedar: no decision ({})", c.errors.join("; "));
+    }
     if !c.reached_cedar {
         return format!("cedar: {verdict} (tenant or membership check failed first)");
     }

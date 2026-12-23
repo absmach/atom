@@ -194,7 +194,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Draw random worlds from the schema and compare the evaluator with the
+    /// Draw random worlds from the schema and compare Cedar, the evaluator and the
     /// generated SQL on every caller, record and action (SQLite, or Postgres
     /// with --pg).
     Fuzz {
@@ -1240,9 +1240,22 @@ fn run(cli: Cli) -> Result<bool> {
             } else {
                 for m in out.mismatches.iter().take(10) {
                     println!(
-                        "differs (seed {}): {} in tenant {:?}, {} on {}#{}: evaluator {}, SQL {}\n  {}",
-                        m.seed, m.caller, m.tenant, m.action, m.model, m.id, m.evaluator, m.sql, m.query
+                        "differs (seed {}): {} in tenant {:?}, {} on {}#{}: Cedar {}, evaluator {}, SQL {}{}\n  {}",
+                        m.seed,
+                        m.caller,
+                        m.tenant,
+                        m.action,
+                        m.model,
+                        m.id,
+                        m.cedar.map_or("none".into(), |c| c.to_string()),
+                        m.evaluator,
+                        m.sql,
+                        if m.out_of_tenant { ", outside the tenant of the request" } else { "" },
+                        m.query
                     );
+                    for e in &m.errors {
+                        println!("  Cedar: {e}");
+                    }
                 }
                 for d in out.list_mismatches.iter().take(10) {
                     println!(
@@ -1262,6 +1275,9 @@ fn run(cli: Cli) -> Result<bool> {
                     out.lists_rewritten_found,
                     out.list_mismatches.len()
                 );
+                if out.unjudged > 0 {
+                    println!("{} decisions without Cedar, which takes no records in one another in a ring", out.unjudged);
+                }
                 if out.empty() {
                     println!("nothing was allowed, or no list had a row: agreeing on that says nothing; try more worlds or lists");
                 }
