@@ -142,10 +142,10 @@ pub fn constraint(m: &Model) -> Option<String> {
     })
 }
 
-/// The name, quoted, of a constraint that [`constraint`] made.
+/// The name, quoted, of a constraint the app gives by an annotation.
 pub(crate) fn named(constraint: &str) -> Option<&str> {
-    let rest = constraint.strip_prefix("CONSTRAINT ")?;
-    Some(&rest[..rest.find(" CHECK (")?])
+    let rest = constraint.strip_prefix("CONSTRAINT \"")?;
+    Some(&constraint["CONSTRAINT ".len()..][..rest.find('"')? + 2])
 }
 
 #[cfg(test)]

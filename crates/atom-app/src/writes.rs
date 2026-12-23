@@ -59,8 +59,8 @@ fn takes(f: &Field) -> String {
 }
 
 impl App {
-    /// A write of `values` to `model` that failed as `e`: where a CHECK of
-    /// the database refused it, which field's, and what the field takes.
+    /// A write of `values` to `model` that failed as `e`: where a rule of its
+    /// table refused it, what the rule or the field takes.
     pub(crate) fn refused_value(&self, model: &str, values: &Values, e: ListError) -> ListError {
         let ListError::Database(sqlx::Error::Database(db)) = &e else {
             return e;
@@ -68,6 +68,12 @@ impl App {
         let Some(m) = self.schema().models.get(model) else {
             return e;
         };
+        // PostgreSQL's exclusion constraint, or SQLite's trigger that says so.
+        let overlap = proton_core::overlap::name(m);
+        if m.no_overlap.is_some() && (db.constraint() == Some(&overlap) || db.message() == overlap)
+        {
+            return ListError::Taken;
+        }
         if db.kind() != sqlx::error::ErrorKind::CheckViolation {
             return e;
         }

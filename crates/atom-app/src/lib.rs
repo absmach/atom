@@ -210,6 +210,9 @@ pub enum ListError {
     /// The field takes a value `@once`, and has one.
     #[error("`{0}` is set once, and it is set already")]
     Set(String),
+    /// Another record holds the time: which is not said.
+    #[error("this time is taken")]
+    Taken,
     #[error("`{0}` is not an id")]
     NotAnId(String),
     #[error("run the list: {0}")]

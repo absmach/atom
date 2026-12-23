@@ -69,6 +69,24 @@ impl App {
         })
     }
 
+    /// Wait for others who write a record that may overlap with this one, for
+    /// a model that lets none (see [`proton_core::write::queue_plan`]).
+    async fn queue(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        model: &str,
+        id: Option<&Value>,
+        values: &Values,
+        ctx: &proton_core::contract::AccessContext,
+    ) -> Result<(), ListError> {
+        let d = crate::dialect(tx.kind());
+        let plan = proton_core::write::queue_plan(self.schema(), model, id, values, ctx, d);
+        if let Some(plan) = plan.map_err(ListError::Plan)? {
+            crate::run(tx, &plan, "queue_sql").await?;
+        }
+        Ok(())
+    }
+
     /// Whether the plan wrote anything.
     async fn written(
         stage: &'static str,
@@ -192,6 +210,7 @@ impl App {
             crate::dialect(db.kind()),
         )
         .map_err(ListError::Plan)?;
+        self.queue(&mut tx, model, None, values, &ctx).await?;
         let rows = crate::run_returning_id(&mut tx, &plan)
             .await
             .map_err(|e| self.refused_value(model, values, e))?;
@@ -228,8 +247,11 @@ impl App {
         let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
         let id = Value::Text(of.id.to_string());
         let (s, d) = (self.schema(), crate::dialect(db.kind()));
-        let plan = update_plan(s, of.model, &id, values, of.expected, &ctx, d);
-        if !Self::written("update_sql", &mut tx, plan).await? {
+        let plan =
+            update_plan(s, of.model, &id, values, of.expected, &ctx, d).map_err(ListError::Plan)?;
+        self.queue(&mut tx, of.model, Some(&id), values, &ctx)
+            .await?;
+        if !Self::written("update_sql", &mut tx, Ok(plan)).await? {
             let what = Changing::Fields(values);
             return self.refused(&mut tx, of, what, &ctx).await;
         }

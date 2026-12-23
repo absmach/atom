@@ -473,6 +473,57 @@ pub fn create_plan(
     finish(&text, &params, ctx, d)
 }
 
+/// Wait for the others who write a record of `model` with the same fields that
+/// its `@no_overlap` compares: a new one, or record `id`. To run before the
+/// write, in its transaction. The constraint alone keeps two from having the
+/// same time, but PostgreSQL adds each row before it looks at the others: many
+/// at once would each wait for the rest, and all be undone. `None` where there
+/// is nothing to wait for; SQLite's writers take turns already.
+pub fn queue_plan(
+    schema: &Schema,
+    model_name: &str,
+    id: Option<&Value>,
+    values: &Values,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Option<Plan>, String> {
+    let m = model(schema, model_name)?;
+    let Some(of) = m.no_overlap.as_ref().filter(|_| d == Dialect::Postgres) else {
+        return Ok(None);
+    };
+    if id.is_some() && !values.keys().any(|f| of.reads(f)) {
+        return Ok(None);
+    }
+    let same = (values.iter()).filter(|(f, _)| of.same.contains(f));
+    let same: Values = same.map(|(f, v)| (f.clone(), v.clone())).collect();
+    let mut params = BTreeMap::new();
+    let given = assignments(schema, m, &same, &mut params)?;
+    let mut key = vec![sql::text(&m.table)];
+    for f in &of.same {
+        let c = &m.fields[f].column;
+        let value = match given.iter().find(|(given, _)| given == c) {
+            Some((_, value)) => value.clone(),
+            None if id.is_some() => format!("t.{}", ident(c)),
+            None => continue,
+        };
+        key.push(format!("CAST({value} AS TEXT)"));
+    }
+    let from = match id {
+        Some(id) => {
+            params.extend([record(id)]);
+            format!(" FROM {} t WHERE t.id = :record", ident(&m.table))
+        }
+        None => String::new(),
+    };
+    let text = format!(
+        "SELECT pg_advisory_xact_lock(hashtextextended(concat_ws('/', {}), 0)){from}",
+        key.join(", ")
+    );
+    let mut plan = finish(&text, &params, ctx, d)?;
+    plan.columns = Vec::new();
+    Ok(Some(plan))
+}
+
 /// Update record `id` of `model` with `values`, where the caller's update
 /// rule and the update rule of every field written hold on it, and it is still
 /// at the `expected` revision (see [`unmoved`]). An empty `values` changes

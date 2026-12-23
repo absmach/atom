@@ -17,6 +17,10 @@ entity Note in [Tenant] {
 entity Memo in [Tenant] { tenant: Tenant, title: String, @once doneAt?: Long, @once doneBy?: Human };
 @check("startsAt < endsAt && seats > 0")
 entity Slot in [Tenant] { tenant: Tenant, startsAt: Long, endsAt: Long, seats: Long };
+@check("startsAt < endsAt") @no_overlap("room, startsAt, endsAt unless cancelledAt")
+entity Stay in [Tenant] {
+  tenant: Tenant, room: String, startsAt: Long, endsAt: Long, @once cancelledAt?: Long,
+};
 "#;
 
 const RULES: &str = r#"
@@ -29,6 +33,8 @@ when { !resource.secret };
 permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Memo)
 when { principal in resource.tenant.admin };
 permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Slot)
+when { principal in resource.tenant.member };
+permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Stay)
 when { principal in resource.tenant.member };
 "#;
 
@@ -323,4 +329,88 @@ async fn a_field_that_is_set_once_keeps_its_first_value() {
         body["error"].as_str().unwrap().contains("set once"),
         "{body}"
     );
+}
+
+/// A stay in `room` from `start` to `end`, as Ben books it.
+async fn book(n: &Notes, tenant: Uuid, room: &str, start: i64, end: i64) -> (StatusCode, Value) {
+    let values = json!({ "room": room, "startsAt": start, "endsAt": end });
+    let body = json!({ "tenant_id": tenant, "model": "Stay", "values": values });
+    post(&n.w, &n.ben, "/app/create", body).await
+}
+
+#[tokio::test]
+#[ignore]
+async fn no_two_hold_the_same_time() {
+    let n = Notes::new(false).await;
+    let (status, first) = book(&n, n.acme, "red", 10, 20).await;
+    assert_eq!(status, StatusCode::CREATED, "{first}");
+    let taken = json!({ "error": "this time is taken", "code": "CONFLICT" });
+    for (start, end) in [(10, 20), (5, 11), (19, 30), (12, 13), (1, 99)] {
+        let answer = book(&n, n.acme, "red", start, end).await;
+        assert_eq!(
+            answer,
+            (StatusCode::CONFLICT, taken.clone()),
+            "{start} to {end}"
+        );
+    }
+    // One that begins as another ends, another room, and another tenant.
+    let (status, second) = book(&n, n.acme, "red", 20, 30).await;
+    assert_eq!(status, StatusCode::CREATED, "{second}");
+    assert_eq!(
+        book(&n, n.acme, "blue", 10, 20).await.0,
+        StatusCode::CREATED
+    );
+    let other = n.w.tenant("Other").await;
+    n.w.join(other, n.ben_id, "member").await;
+    assert_eq!(book(&n, other, "red", 10, 20).await.0, StatusCode::CREATED);
+
+    // Nor can one be moved there, until the other gives it up.
+    let update = |id: &Value, values: Value| {
+        let body = json!({ "tenant_id": n.acme, "model": "Stay", "id": id, "values": values });
+        post(&n.w, &n.ben, "/app/update", body)
+    };
+    let answer = update(&second["id"], json!({ "startsAt": 15 })).await;
+    assert_eq!(answer, (StatusCode::CONFLICT, taken));
+    assert_eq!(
+        update(&second["id"], json!({ "endsAt": 40 })).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        update(&first["id"], json!({ "cancelledAt": 1 })).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        update(&second["id"], json!({ "startsAt": 15 })).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(book(&n, n.acme, "red", 10, 15).await.0, StatusCode::CREATED);
+}
+
+#[tokio::test]
+#[ignore]
+async fn of_fifty_who_want_the_same_time_one_has_it() {
+    let n = Notes::new(false).await;
+    let all = (0..50).map(|i| book(&n, n.acme, "green", 100 + i % 7, 200 + i % 5));
+    let answers = futures_util::future::join_all(all).await;
+    let how_many = |status| answers.iter().filter(|(s, _)| *s == status).count();
+    let counts = (
+        how_many(StatusCode::CREATED),
+        how_many(StatusCode::CONFLICT),
+    );
+    assert_eq!(counts, (1, 49), "{answers:?}");
+
+    // So for those who move there at once, from rooms of their own.
+    let mut moved = Vec::new();
+    for i in 0..20 {
+        let (status, made) = book(&n, n.acme, &format!("own {i}"), 100, 200).await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        moved.push(json!({ "tenant_id": n.acme, "model": "Stay", "id": made["id"], "values": { "room": "grey" } }));
+    }
+    let all = moved
+        .into_iter()
+        .map(|body| post(&n.w, &n.ben, "/app/update", body));
+    let answers = futures_util::future::join_all(all).await;
+    let how_many = |status| answers.iter().filter(|(s, _)| *s == status).count();
+    let counts = (how_many(StatusCode::OK), how_many(StatusCode::CONFLICT));
+    assert_eq!(counts, (1, 19), "{answers:?}");
 }
