@@ -93,7 +93,7 @@ describe("the canvas's half in a page", () => {
     expect(await f.next("ready")).toBeNull();
     f.tell({ type: "hello" });
     const ready = await f.next("ready");
-    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 3 });
+    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 4 });
     const no = { type: "try", key: "x", at: "src/app.tsx:3:4", text: "no" };
     // Not from the page that framed it: its own scripts, say.
     f.from(f.win, BOARD)(no);

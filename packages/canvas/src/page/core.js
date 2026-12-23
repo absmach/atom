@@ -14,13 +14,16 @@
 //   updates  when a change of the source is in the page (`vite.js`)
 //     (changed) => Promise<boolean>   calls `changed` each time; false when it
 //                                     cannot tell, and the page is watched
+//   drafts   shows what no source says yet (`drafts.js`), for a host that keeps
+//            drafts over a build. It needs `origins` to have `mark(el, at)`,
+//            to give what a draft adds a place, or none for null
 //
 // A place is a string that only `origins` and who writes the source know the
 // meaning of.
 
 import { hands } from "./hand.js";
 
-const VERSION = 3;
+const VERSION = 4;
 
 /** Places from an attribute that the server or the compiler gave each element:
  * all that a page needs of any framework. */
@@ -39,7 +42,10 @@ export const attributes = (name = "data-at") => ({
 
 /** Answer the board that framed this page. `script` is the element it was
  * served by, with its `data-token`. */
-export function start(script, { origins = attributes(), updates } = {}) {
+export function start(
+  script,
+  { origins = attributes(), updates, drafts } = {},
+) {
   const token = script?.dataset.token;
   if (window.parent === window || !token) return;
   const { marked, marksOf, all, together } = origins;
@@ -403,6 +409,15 @@ export function start(script, { origins = attributes(), updates } = {}) {
     tryText,
     untry,
     forget: () => tried.clear(),
+    drafted: () => !!over?.on(),
+  });
+  const over = drafts?.({
+    all,
+    mark: origins.mark,
+    wordsOf,
+    say,
+    busy: () => tried.size > 0 || hand.busy(),
+    changed: () => hand.redrawn(),
   });
 
   addEventListener("message", (e) => {
@@ -442,6 +457,12 @@ export function start(script, { origins = attributes(), updates } = {}) {
         break;
       case "untry":
         untry();
+        break;
+      case "drafts":
+        // What was tried on it is among them now, or was refused.
+        untry();
+        over?.show(m.drafts ?? []);
+        hand.redrawn();
         break;
       case "theme":
         tryTheme(m.values ?? {});

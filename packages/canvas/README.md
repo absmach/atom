@@ -62,6 +62,26 @@ theme's variables, and `editor.theme(values, was)` has the source write them,
 as one more step to undo. A rule that holds only at times, on small screens or
 in the dark, keeps its own.
 
+### Drafts over a finished build
+
+A host may show a build, which nothing changes until someone says so, and keep
+what people do as drafts. Then its `Source` answers `edit`, `undo` and `redo`
+with `drafts`: all there are now, in their order (`Draft` in `protocol.ts`).
+The board shows them on every screen that has the element, and again on a page
+that loads later. When someone else changed them, set `board.drafts`. The
+page's half needs the part that shows them:
+
+```js
+import { drafts } from "/canvas/drafts.js";
+start(script, { origins: attributes("data-source"), drafts });
+```
+
+What a draft adds is at the place `#` and its id, so that a later one can
+change it. The board's event `drafted` says which found nothing on a screen.
+To write them, go through the list with `change` and `shape` of
+`jsx/edit.js`, and take each place through `remap` of the changes before:
+`e2e/drafts.mjs` does all of it.
+
 `ask` is for what cannot be changed by hand: the canvas gives the element and
 the wish in words, and the product hands them to an agent.
 
@@ -69,5 +89,6 @@ the wish in words, and the product hands them to an agent.
 
 - `node e2e/serve.mjs plain` (or `tailwind`) prints the address of a board with
   an app to change.
-- `pnpm e2e` tests it in a browser: `edit.mjs` on React, and `templates.mjs` on
-  pages that a server draws, with a `Source` of its own.
+- `pnpm e2e` tests it in a browser: `edit.mjs` on React, `templates.mjs` on
+  pages that a server draws, with a `Source` of its own, and `drafts.mjs` on a
+  finished build that two windows keep drafts over.

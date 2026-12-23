@@ -634,26 +634,31 @@ export function hands(page) {
         told = can;
       });
   };
+  const settled = () => {
+    settling = null;
+    writing = false;
+    const { at, keep } = target;
+    if (keep) page.forget();
+    else page.untry();
+    if (at) selected = nearest(at) ?? selected;
+    else if (at === null) selected = null;
+    if (selected && !selected.isConnected) refind();
+    tell();
+    say("settled");
+    for (const m of held.splice(0)) hear(m);
+  };
   const settle = (m) => {
     target = m;
     // Another element was picked meanwhile: that one, then.
     if (settling) return;
+    // Drafts lie on the page by now, and no source changed.
+    if (page.drafted()) return settled();
     let quiet = 0;
     const done = () => {
       clearTimeout(last);
       clearTimeout(quiet);
       changes.disconnect();
-      settling = null;
-      writing = false;
-      const { at, keep } = target;
-      if (keep) page.forget();
-      else page.untry();
-      if (at) selected = nearest(at) ?? selected;
-      else if (at === null) selected = null;
-      if (selected && !selected.isConnected) refind();
-      tell();
-      say("settled");
-      for (const m of held.splice(0)) hear(m);
+      settled();
     };
     // A framework draws a moment after it has the change: when it is quiet.
     const soon = () => {
@@ -786,5 +791,13 @@ export function hands(page) {
         ? selected
         : null,
     hear,
+    /** Whether something is being done to it right now. */
+    busy: () => !!(gesture || typing),
+    /** The page was changed under what is picked. */
+    redrawn: () => {
+      if (!on || !selected || writing || gesture || typing) return;
+      if (selected.isConnected) tell();
+      else refind();
+    },
   };
 }

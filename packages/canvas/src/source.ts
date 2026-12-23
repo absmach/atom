@@ -9,7 +9,7 @@
  */
 
 import type { Look } from "./looks";
-import type { Mark, Where } from "./protocol";
+import type { Draft, Element, Mark, Where } from "./protocol";
 
 /** What can be put beside an element, or in it. */
 export const PIECES = ["text", "heading", "button", "box"] as const;
@@ -37,8 +37,9 @@ export type Refused = { refused: string };
 /** An element that was picked. `marks` are kept true as the source is
  * written; the object stays the same for as long as it is picked. Others
  * write it too: where a mark may be of another element by now, the source
- * refuses. */
-export type Target = { marks: Mark[] };
+ * refuses. `element` is what the page said of it as it was picked, for a host
+ * that keeps more of an element than its place. */
+export type Target = { marks: Mark[]; element?: Element };
 
 /** Why each cannot be done; null where it can. */
 export type Can = {
@@ -53,7 +54,14 @@ export type Can = {
 };
 
 /** What was written, and how many changes can be undone and done again. */
-export type Kept = { file: string; undoable: number; redoable: number };
+export type Kept = {
+  file: string;
+  undoable: number;
+  redoable: number;
+  /** Where nothing is written yet: all that is to be shown over the pages now,
+   * which stay as they were built. Their places stay too. */
+  drafts?: Draft[];
+};
 
 export type Written = Kept & {
   /** Where the element is now; null when it is gone. */

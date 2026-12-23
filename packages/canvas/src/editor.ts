@@ -391,6 +391,7 @@ export class Editor extends EventTarget {
       redoable: out.redoable,
       said: `${DONE[job.intent.kind]} in ${out.file}`,
     });
+    if (out.drafts) this.#board.drafts = out.drafts;
     await this.#shown(tile, job.picked, out.at, out.tried);
     return null;
   }
@@ -508,6 +509,7 @@ export class Editor extends EventTarget {
           said,
         });
         const at = (way === "undo" ? step?.from : step?.to) ?? null;
+        if (kept.drafts) this.#board.drafts = kept.drafts;
         if (tile) {
           await this.#shown(tile, picked, at, false);
         }

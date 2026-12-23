@@ -6,6 +6,8 @@ import type { AtomCanvas, Element } from "./board";
 import { Editor, type Options } from "./editor";
 import { versionOf } from "./jsx/edit.js";
 import { type Files, JsxSource, Stale } from "./jsx/source";
+import type { Draft } from "./protocol";
+import type { Source } from "./source";
 
 const FILE = `export const A = () => (
   <main>
@@ -20,6 +22,7 @@ class Page extends EventTarget {
   selected = "home";
   said: { type: string; at?: string | null }[] = [];
   theme: Record<string, string> = {};
+  drafts: Draft[] = [];
   themed(names: string[]) {
     for (const name of names) delete this.theme[name];
   }
@@ -380,5 +383,48 @@ describe("the editor", () => {
     t.editor.ask();
     expect(asked).toEqual(["p: Remove it (true)"]);
     expect(t.editor.state.refused).toBeNull();
+  });
+});
+
+describe("a source that keeps drafts", () => {
+  it("has the board show them before it waits for the page", async () => {
+    const page = new Page();
+    let list: Draft[] = [];
+    const kept = () => ({
+      file: "the draft",
+      undoable: list.length,
+      redoable: 0,
+      drafts: list,
+    });
+    const source: Source = {
+      learn: async () => ({ can: {} as never, excerpt: null }),
+      edit: async ({ marks }, intent) => {
+        if (intent.kind !== "words") return { refused: "only words" };
+        list = [...list, { id: "1", at: marks[0].at, change: intent }];
+        return { ...kept(), at: marks[0].at, tried: true, forward: (m) => m };
+      },
+      left: () => true,
+      copy: async () => ({ refused: "not here" }),
+      undo: async () => {
+        list = [];
+        return kept();
+      },
+      redo: async () => kept(),
+    };
+    const editor = new Editor(page as unknown as AtomCanvas, source);
+    open.push(editor);
+    page.tell("selected", { element: element("a", "h1", "One") });
+    let shown: Draft[] = [];
+    const say = page.say.bind(page);
+    page.say = (m) => {
+      if (m.type === "written") shown = page.drafts;
+      say(m);
+    };
+    editor.words("Two");
+    await editor.idle();
+    expect(shown.map((d) => d.at)).toEqual(["a"]);
+    editor.undo();
+    await editor.idle();
+    expect(shown).toEqual([]);
   });
 });

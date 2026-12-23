@@ -8,6 +8,7 @@
  */
 
 import {
+  type Draft,
   type Element,
   type FromPage,
   type Pin,
@@ -129,6 +130,8 @@ export class AtomCanvas extends HTMLElement {
   #typing: string | null = null;
   /** The theme's values that every page shows and no source has yet. */
   #theme: Record<string, string> = {};
+  /** What lies over every page; null where the source is written. */
+  #drafts: Draft[] | null = null;
 
   constructor() {
     super();
@@ -275,6 +278,19 @@ export class AtomCanvas extends HTMLElement {
     this.#theme = without(this.#theme, names);
     for (const key of this.#live.keys())
       this.say({ type: "themed", names }, key);
+  }
+
+  /** Show these over the pages, each where its element is, and no others: for
+   * a host that keeps drafts over a build, also when someone else changed
+   * them. A page's half needs `drafts` for it: see `page/drafts.js`. */
+  get drafts() {
+    return this.#drafts ?? [];
+  }
+
+  set drafts(drafts: Draft[]) {
+    this.#drafts = drafts;
+    for (const key of this.#live.keys())
+      this.say({ type: "drafts", drafts }, key);
   }
 
   /** Whether a screen's elements are changed by hand, and at what zoom. */
@@ -656,6 +672,8 @@ export class AtomCanvas extends HTMLElement {
           this.#tell("pick", { on: this.#mode === "point" });
           this.#sendPins();
         }
+        if (this.#drafts)
+          this.say({ type: "drafts", drafts: this.#drafts }, key);
         if (this.#mode === "edit") this.#hands(key);
         if (Object.keys(this.#theme).length)
           this.say({ type: "theme", values: this.#theme }, key);
@@ -696,6 +714,7 @@ export class AtomCanvas extends HTMLElement {
       case "dropped":
       case "retyped":
       case "settled":
+      case "drafted":
         this.#emit(m.type, { ...m, key });
         break;
       case "picked":

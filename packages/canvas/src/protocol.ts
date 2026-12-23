@@ -140,6 +140,8 @@ export type ToPage =
   | { type: "theme"; values: Record<string, string> }
   /** Of these, what was tried is in the source: nothing to put back. */
   | { type: "themed"; names: string[] }
+  /** Show these over the page, in this order, and no others. */
+  | { type: "drafts"; drafts: Draft[] }
   /** The source is about to change. */
   | { type: "writing" }
   /** It did not, after all. */
@@ -173,6 +175,8 @@ export type FromPage =
   | { type: "dropped"; marks: Mark[]; where: Where; behind?: boolean }
   | { type: "retyped"; text: string; was: string }
   | { type: "typing"; on: boolean }
+  /** Which drafts have nothing here to be shown on. */
+  | { type: "drafted"; missing: string[] }
   /** The page shows what was written. */
   | { type: "settled" }
   /** Scrolling the page had no use for. */
@@ -180,7 +184,7 @@ export type FromPage =
   /** A pinch on the page, where the page has it. */
   | { type: "wheel"; x: number; y: number; dy: number; lines: boolean };
 
-export const VERSION = 3;
+export const VERSION = 4;
 
 /** `values` but for `names`. */
 export const without = (values: Record<string, string>, names: string[]) =>
