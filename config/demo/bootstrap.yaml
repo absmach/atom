@@ -30,9 +30,6 @@ entities:
   - id: 00000000-0000-0000-0000-000000000001
     kind: human
     name: admin
-    attributes:
-      role: admin
-      system: true
     credentials:
       - kind: password
         secret: "12345678"
