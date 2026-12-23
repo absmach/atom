@@ -367,6 +367,41 @@ jobs:
           path: ${{ runner.temp }}/desktop-bench.json
           if-no-files-found: ignore
 
+  # What someone new does first, on a machine that has nothing of Atom's: the
+  # image is built here, so it is the one of this commit.
+  first-hour:
+    name: The first hour
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang mold pkg-config libz3-dev libssl-dev
+
+      - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: proton
+
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24.15.0
+
+      - name: Build Atom's image and Proton
+        run: |
+          docker build --target release -t atom:first-hour . &
+          image=$!
+          (cd proton && cargo build --locked -p proton-cli)
+          wait "$image"
+
+      - name: Deploy, sign in, share a record
+        env:
+          ATOM_IMAGE: atom:first-hour
+        run: node scripts/first-hour.mjs
+
   # Proton builds and passes its tests on macOS too; the release builds the
   # app there. Z3 is Homebrew's, found through pkg-config.
   proton-macos:
