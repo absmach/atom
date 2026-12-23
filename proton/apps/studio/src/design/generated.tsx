@@ -52,7 +52,7 @@ export function GeneratedSql({ project }: { project: Project }) {
   const models = [...new Set(data?.filters.map((f) => f.model))];
   const model = models.find((m) => m === chosen) ?? models[0];
   return (
-    <div className="grid max-w-5xl content-start gap-4 overflow-y-auto p-5">
+    <div className="grid max-w-5xl grid-cols-1 content-start gap-4 overflow-y-auto p-5">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Choice
           label="Model"

@@ -52,16 +52,20 @@ export function Roles() {
   /** A field that says nothing its record does not, for any role. */
   const repeats = (of: Cell[], cells: Cell[]) => {
     const [action, field] = of[0].target.split(" .");
+    const record = cells.filter((r) => r.target === action);
     return (
       !!field &&
-      of.every((c) => {
-        const record = cells.find(
-          (r) => r.target === action && r.role === c.role,
-        );
-        return c.kind === record?.kind && c.condition === record.condition;
-      })
+      of.every(
+        (c, i) =>
+          c.kind === record[i]?.kind && c.condition === record[i].condition,
+      )
     );
   };
+  // The last answers for whoever holds no role. It is called "member", which
+  // an app may also call a role of its own.
+  const columns = data.roles.map((r, i) =>
+    i > data.roles.indexOf(r) ? "no role" : r,
+  );
   const models = Map.groupBy(data.cells, (c) => c.model);
   return (
     <div className="grid gap-3">
@@ -78,8 +82,8 @@ export function Roles() {
           <TableHeader>
             <TableRow>
               <TableHead>May</TableHead>
-              {data.roles.map((r) => (
-                <TableHead key={r}>{r}</TableHead>
+              {columns.map((c) => (
+                <TableHead key={c}>{c}</TableHead>
               ))}
             </TableRow>
           </TableHeader>
@@ -96,9 +100,9 @@ export function Roles() {
                   .map(([target, of]) => (
                     <TableRow key={target}>
                       <TableCell>{target}</TableCell>
-                      {data.roles.map((r) => (
-                        <TableCell key={r} className="align-top">
-                          <MatrixCell cell={of.find((c) => c.role === r)} />
+                      {columns.map((c, i) => (
+                        <TableCell key={c} className="align-top">
+                          <MatrixCell cell={of[i]} />
                         </TableCell>
                       ))}
                     </TableRow>

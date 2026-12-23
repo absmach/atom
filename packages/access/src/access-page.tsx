@@ -293,7 +293,7 @@ function ActionAnswer({ answer }: { answer: Answer }) {
     <li>
       <details className="group">
         <summary className="flex cursor-pointer flex-wrap items-baseline gap-x-4 gap-y-1 px-4 py-3">
-          <span className="w-24 font-medium">{answer.action}</span>
+          <span className="w-32 font-medium">{answer.action}</span>
           <Mark yes={answer.allowed} />
           <span className="min-w-0 grow basis-64 text-sm text-muted-foreground">
             {why}
