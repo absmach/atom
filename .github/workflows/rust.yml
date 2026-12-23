@@ -313,15 +313,11 @@ jobs:
           cache: pnpm
           cache-dependency-path: pnpm-lock.yaml
 
-      - name: Studio in a browser
+      - name: Build Studio's page
         working-directory: .
         run: |
           pnpm install --frozen-lockfile
           pnpm --fail-if-no-match --filter atom-studio-web build
-          (cd proton && cargo build --locked -p proton-cli -p proton-server)
-          (cd proton/apps/studio && pnpm exec playwright-core install --with-deps chromium-headless-shell)
-          E2E_SHOTS="$RUNNER_TEMP" pnpm --filter atom-studio-web e2e \
-            "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
 
       # The board, the editor and the annotations are shared with other
       # products, which take the package from here.
@@ -330,30 +326,6 @@ jobs:
         run: |
           (cd packages/canvas && pnpm exec playwright-core install --with-deps chromium-headless-shell)
           pnpm --fail-if-no-match --filter @atom/canvas e2e
-
-      - name: Keep the page where Studio's test stopped
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: studio-e2e
-          path: ${{ runner.temp }}/studio-e2e-failed.png
-          if-no-files-found: ignore
-
-      # Studio's memory, threads, idle CPU and speed, each within the budget of
-      # e2e/bench-budget.json. Without an Atom here, the run is not measured.
-      - name: Studio's footprint and speed within budget
-        working-directory: .
-        run: |
-          BENCH_OUT="$RUNNER_TEMP/studio-bench.json" pnpm --filter atom-studio-web bench \
-            "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
-
-      - name: Keep Studio's numbers
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: studio-bench
-          path: ${{ runner.temp }}/studio-bench.json
-          if-no-files-found: ignore
 
       # Studio's own window, driven through tauri-driver and WebKitWebDriver
       # on a virtual screen: it opens on the project, each tab shows itself, a
@@ -419,6 +391,48 @@ jobs:
         env:
           ATOM_IMAGE: atom:first-hour
         run: node proton/conformance/run.mjs
+
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          package_json_file: package.json
+
+      # Studio runs the example app, so on the Atom of this commit: the
+      # published image may not know what the app uses.
+      - name: Studio in a browser
+        env:
+          ATOM_IMAGE: atom:first-hour
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --fail-if-no-match --filter atom-studio-web build
+          (cd proton && cargo build --locked -p proton-cli -p proton-server)
+          (cd proton/apps/studio && pnpm exec playwright-core install --with-deps chromium-headless-shell)
+          E2E_SHOTS="$RUNNER_TEMP" pnpm --filter atom-studio-web e2e \
+            "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
+
+      - name: Keep the page where Studio's test stopped
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-e2e
+          path: ${{ runner.temp }}/studio-e2e-failed.png
+          if-no-files-found: ignore
+
+      # Studio's memory, threads, idle CPU and speed, each within the budget of
+      # e2e/bench-budget.json.
+      - name: Studio's footprint and speed within budget
+        env:
+          ATOM_IMAGE: atom:first-hour
+        run: |
+          BENCH_OUT="$RUNNER_TEMP/studio-bench.json" pnpm --filter atom-studio-web bench \
+            "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
+
+      - name: Keep Studio's numbers
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: studio-bench
+          path: ${{ runner.temp }}/studio-bench.json
+          if-no-files-found: ignore
 
   # Proton builds and passes its tests on macOS too; the release builds the
   # app there. Z3 is Homebrew's, found through pkg-config.

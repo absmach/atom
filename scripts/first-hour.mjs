@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -20,6 +20,8 @@ const port = process.env.ATOM_PORT ?? "18099";
 const atom = `http://127.0.0.1:${port}`;
 
 const project = mkdtempSync(join(tmpdir(), "first-hour-"));
+// The image has a user of its own, who has to read it.
+chmodSync(project, 0o755);
 const run = (program, args, cwd = project) =>
   execFileSync(program, args, {
     cwd,
