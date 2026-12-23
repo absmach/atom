@@ -1103,7 +1103,8 @@ impl Config {
     pub fn from_env() -> Result<Self> {
         let public_base_url = std::env::var("ATOM_PUBLIC_BASE_URL")
             .unwrap_or_else(|_| "http://localhost:8080".into());
-        let ui_auth_callback = public_url(&public_base_url, "/auth/callback");
+        // The console's pages, which `ui/routes.tsx` has.
+        let ui_auth_callback = public_url(&public_base_url, "/console/auth/callback");
         let signing_keys = signing_keys_from_env()?;
         let grpc_tls = grpc_tls_from_env()?;
         let broker_auth = broker_auth_from_env()?;
@@ -1199,11 +1200,11 @@ impl Config {
             email_verification_redirect: std::env::var("ATOM_EMAIL_VERIFICATION_REDIRECT")
                 .unwrap_or_else(|_| public_url(&public_base_url, "/auth/email/verify")),
             password_reset_redirect: std::env::var("ATOM_PASSWORD_RESET_REDIRECT")
-                .unwrap_or_else(|_| public_url(&public_base_url, "/reset-password")),
+                .unwrap_or_else(|_| public_url(&public_base_url, "/console/reset-password")),
             email_change_redirect: std::env::var("ATOM_EMAIL_CHANGE_REDIRECT")
-                .unwrap_or_else(|_| public_url(&public_base_url, "/confirm-email-change")),
+                .unwrap_or_else(|_| public_url(&public_base_url, "/console/confirm-email-change")),
             invitation_redirect: std::env::var("ATOM_INVITATION_REDIRECT")
-                .unwrap_or_else(|_| public_url(&public_base_url, "/invitations/accept")),
+                .unwrap_or_else(|_| public_url(&public_base_url, "/console/invitations/accept")),
             oauth_success_redirect: std::env::var("ATOM_OAUTH_SUCCESS_REDIRECT")
                 .unwrap_or_else(|_| ui_auth_callback.clone()),
             oauth_error_redirect: std::env::var("ATOM_OAUTH_ERROR_REDIRECT")
@@ -2367,12 +2368,12 @@ mod tests {
     #[test]
     fn public_url_joins_base_and_ui_paths() {
         assert_eq!(
-            public_url("http://localhost:8080/", "/auth/callback"),
-            "http://localhost:8080/auth/callback"
+            public_url("http://localhost:8080/", "/console/auth/callback"),
+            "http://localhost:8080/console/auth/callback"
         );
         assert_eq!(
-            public_url("https://atom.example", "/invitations/accept"),
-            "https://atom.example/invitations/accept"
+            public_url("https://atom.example", "/console/invitations/accept"),
+            "https://atom.example/console/invitations/accept"
         );
     }
 

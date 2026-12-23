@@ -66,7 +66,10 @@ Register `${ATOM_PUBLIC_BASE_URL}/auth/oauth/google/callback`,
 `${ATOM_PUBLIC_BASE_URL}/auth/oauth/github/callback` and
 `${ATOM_PUBLIC_BASE_URL}/auth/oauth/apple/callback` with the corresponding
 provider. Set `ATOM_OAUTH_SUCCESS_REDIRECT` and `ATOM_OAUTH_ERROR_REDIRECT` to the
-frontend callback. For Atomic both are its public `/auth/callback` URL.
+frontend callback. Left out, both are the console's, `/console/auth/callback`,
+and so are the pages that the emails about passwords, addresses and invitations
+link to. An app with pages of its own names them: `ATOM_PASSWORD_RESET_REDIRECT`,
+`ATOM_EMAIL_CHANGE_REDIRECT`, `ATOM_INVITATION_REDIRECT`.
 
 Google uses OIDC discovery, PKCE and nonce verification. GitHub uses its OAuth
 code exchange with PKCE, then reads the authenticated numeric user ID and a

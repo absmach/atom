@@ -37,6 +37,8 @@ End-to-end tests, in a browser and against the console of a running Atom:
 ```bash
 cd ui
 ATOM_CONSOLE_URL=http://127.0.0.1:8080/console ATOM_ADMIN_SECRET=... pnpm e2e
+# With ATOM_SMTP_PORT, the tests take the emails of an Atom that was started with
+# that port, ATOM_SMTP_HOST=127.0.0.1 and ATOM_SMTP_TLS=none.
 ```
 
 Without `ATOM_ADMIN_SECRET` they use the password of a `proton run`.

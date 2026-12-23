@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Navigate } from "react-router";
 import { AuthCard } from "@/components/auth/auth-card";
 import { LoginForm } from "@/components/auth/login-form";
-import { afterSignIn } from "@/lib/auth/after-sign-in";
+import { ProviderButtons } from "@/components/auth/provider-buttons";
+import { afterSignIn, withNext } from "@/lib/auth/after-sign-in";
 import { prefillFrom } from "@/lib/auth/prefill";
 import { registrationQuery } from "@/lib/auth/registration";
 import { openSession } from "@/lib/auth/session";
@@ -34,6 +35,10 @@ export default function LoginPage() {
           Forgot your password?
         </Link>
       </p>
+      <ProviderButtons
+        providers={registration.data?.providers ?? []}
+        next={afterSignIn(search.get("next"))}
+      />
       {registration.data ? (
         <p className="mt-6 text-center text-sm text-muted-foreground">
           {registration.data.enabled ? (
@@ -41,7 +46,7 @@ export default function LoginPage() {
               New to Atom?{" "}
               <Link
                 className="font-medium text-link hover:underline"
-                href="/register"
+                href={withNext("/register", search.get("next"))}
               >
                 Create account
               </Link>

@@ -34,7 +34,14 @@ const signupSchema = z
 
 type SignupValues = z.infer<typeof signupSchema>;
 
-export function SignupForm({ signInAtOnce }: { signInAtOnce: boolean }) {
+export function SignupForm({
+  signInAtOnce,
+  signIn,
+}: {
+  signInAtOnce: boolean;
+  /** The page to sign in on afterwards. */
+  signIn: string;
+}) {
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
   const form = useForm<SignupValues>({
     resolver: zodResolver(signupSchema),
@@ -74,7 +81,7 @@ export function SignupForm({ signInAtOnce }: { signInAtOnce: boolean }) {
           </AlertDescription>
         </Alert>
         <Button asChild className="w-full">
-          <Link href="/login">Back to sign in</Link>
+          <Link href={signIn}>Back to sign in</Link>
         </Button>
       </div>
     );

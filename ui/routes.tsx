@@ -36,6 +36,21 @@ export const routes: RouteObject[] = [
         "New Password",
         () => import("@/pages/reset-password"),
       ),
+      page(
+        "confirm-email-change",
+        "Confirm Email",
+        () => import("@/pages/confirm-email-change"),
+      ),
+      page(
+        "invitations/accept",
+        "Invitation",
+        () => import("@/pages/accept-invitation"),
+      ),
+      page(
+        "auth/callback",
+        "Sign In",
+        () => import("@/pages/provider-sign-in"),
+      ),
       {
         Component: Console,
         children: [

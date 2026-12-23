@@ -101,6 +101,10 @@ export async function resetPassword(token: string, password: string) {
   await sendForSession("/auth/password/reset", { token, password });
 }
 
+export async function confirmEmailChange(token: string) {
+  await sendForSession("/auth/email/change/confirm", { token });
+}
+
 /** `POST body`, without a session to renew. */
 export async function sendForSession(path: string, body: object) {
   const response = await ask(path, {
