@@ -90,6 +90,8 @@ names its model, otherwise one is generated). Not supported: records,
 `@indexes("a; b, c")` (`;` between indexes, `,` between field names),
 `@unique("note, name")` (no two records in the tenant share these values,
 among live ones; `;` between sets, as in `@indexes`),
+`@check("startsAt < endsAt && seats > 0")` (every row has it so, whoever
+writes it: numbers only, joined by `&&`; it holds while a field is empty),
 `@search("tags.name, owner.name")` (a list's `search` also looks in the
 text of related records, through references, sets and `@reverse`, in the
 ones the caller may read; one word may match here, another there; on

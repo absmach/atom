@@ -768,6 +768,7 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
             cons.push(r#"CHECK (("group_type" IS NULL) = ("group_id" IS NULL))"#.into());
         }
     }
+    cons.extend(crate::row_check::constraint(m));
     let table = Table {
         name: m.table.clone(),
         columns: cols,
@@ -827,7 +828,7 @@ fn index_name(table: &str, cols: &[&str]) -> String {
     short(format!("{table}_{}_ix", cols.join("_")))
 }
 
-fn short(name: String) -> String {
+pub(crate) fn short(name: String) -> String {
     const LONGEST: usize = 63;
     if name.len() <= LONGEST {
         return name;

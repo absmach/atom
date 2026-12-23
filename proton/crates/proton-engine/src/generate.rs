@@ -5,6 +5,7 @@
 
 use proton_core::cases::{self, Suite};
 use proton_core::eval::{Ent, Grant, Record, Val};
+use proton_core::row_check::Side;
 use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, Scope, GRANT};
 use proton_core::sql;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -436,6 +437,25 @@ impl<'a> Generator<'a> {
             let v = self.value(plan, f, fill, tenant, &rec, numbered, &mut draw, dice)?;
             if let Some(v) = v {
                 rec.insert(f.name.clone(), v);
+            }
+        }
+        // Mending one may undo another: as many rounds as there are.
+        for c in (0..m.checks.len()).flat_map(|_| &m.checks) {
+            let Some(Val::Int(left)) = rec.get(&c.left).cloned() else {
+                continue;
+            };
+            let right = match &c.right {
+                Side::Number(n) => Some(*n),
+                Side::Field(f) => match rec.get(f) {
+                    Some(Val::Int(n)) => Some(*n),
+                    _ => None,
+                },
+            };
+            let Some(right) = right else { continue };
+            let (l, r) = c.mend(left, right);
+            rec.insert(c.left.clone(), Val::Int(l));
+            if let Side::Field(f) = &c.right {
+                rec.insert(f.clone(), Val::Int(r));
             }
         }
         match self.keys(m, &rec).iter().any(|k| self.taken.contains(k)) {
@@ -1132,6 +1152,8 @@ mod tests {
           shop: Shop, order: Order, number: Long, answers?: Note,
           @length("5,40") text: String,
         };
+        @check("opens < closes && seats >= 2")
+        entity Slot in [Shop] { shop: Shop, opens: Long, closes: Long, seats: Long };
         @unique("human") entity Profile in [Shop] { shop: Shop, human: Human, email: String };"#;
 
     const PEOPLE: &str = r#"
@@ -1196,9 +1218,21 @@ mod tests {
             model = "Profile"
             each = "human"
             count = 1
+            [[generate]]
+            model = "Slot"
+            count = 50
+            fields = { opens = { from = 1, to = 9 }, closes = { from = 1, to = 9 }, seats = { from = 0, to = 5 } }
             "#;
         let suite = run(&s, &text).unwrap();
         let w = &suite.world.records;
+        // A `@check` holds on what is made up.
+        assert_eq!(w["Slot"].len(), 50);
+        for t in w["Slot"].values() {
+            assert!(
+                int(t, "opens") < int(t, "closes") && int(t, "seats") >= 2,
+                "{t:?}"
+            );
+        }
         assert_eq!((w["Tag"].len(), w["Order"].len()), (8, 200));
         let clerk = |shop: i64, who: i64| {
             w["Membership"].values().any(|m| {

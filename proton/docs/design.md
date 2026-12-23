@@ -204,6 +204,7 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 | `@includes("a, b")` | role attribute | this role includes roles `a` and `b` |
 | `@table("...")`, `@indexes("a; b, c")` | entity | table name, indexes (`;` between indexes) |
 | `@unique("a, b; c, d")` | entity | records unique by these fields together, within the tenant (`;` between sets) |
+| `@check("a < b && c > 0")` | entity | a table constraint: number fields against each other or a number, joined by `&&` |
 | `@search("tags.name, ...")` | entity | a list's search also looks in this text of related records, the ones the caller may read |
 | `@skip_<property>("reason")` | entity | switch a built-in property off for this model |
 | `@type("...")` | `Long`: `int`, `bigint`, `money`, `timestamp`, `date`, `duration`; `String`: `text`, `uuid`, `json` | storage type |
@@ -885,7 +886,7 @@ reading `context.now` or the clock are refused).
 **Migrations.** `proton migrate` writes the difference between the tables
 of the last migration (`migrations/<dialect>/schema.json`) and the tables
 the schema gives now as the next SQL file: new tables, columns and indexes
-as statements, losses and table rebuilds as `-- review:` comments. The files
+as statements, SQLite's table rebuilds marked `-- review:`, losses as comments. The files
 are the developer's to edit; Proton records a checksum of what it wrote to
 mark edited files, and the sandboxes create tables from the files when they
 exist. Row filters are not migrations: they are generated from the Policy IR

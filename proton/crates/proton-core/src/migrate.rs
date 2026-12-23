@@ -12,6 +12,7 @@
 //! can be told apart. Row filters are never part of a migration: they are
 //! what the proofs are about, and stay generated.
 
+use crate::row_check::named;
 use crate::sql::{ident, Dialect, Table, TRIGRAMS, TRIGRAMS_EXTENSION};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -132,7 +133,7 @@ fn takes_every_row(o: &Table, t: &Table, looser: &[&String]) -> bool {
         .all(|c| c.strip_prefix("FOREIGN KEY (").is_none_or(empty));
     kept && keys
         && o.columns.iter().all(|(c, _)| is(t, c))
-        && o.constraints.iter().all(|c| t.constraints.contains(c))
+        && (o.constraints.iter()).all(|c| t.constraints.contains(c) || named(c).is_some())
 }
 
 /// SQLite's way to change a table: a new one with the new definition, the
@@ -212,6 +213,8 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
         let worked_out = t.columns.iter().filter(|(c, def)| {
             def.contains(" DEFAULT (") && !o.columns.iter().any(|(oc, _)| oc == c)
         });
+        let freed = (o.constraints.iter()).filter(|c| !t.constraints.contains(c));
+        why.extend(freed.filter_map(|c| Some(format!("{} no longer holds", named(c)?))));
         why.extend(worked_out.map(|(c, _)| format!("{} gets a value in every row", ident(c))));
         if d == Dialect::Sqlite && !why.is_empty() && takes_every_row(o, t, &looser) {
             out.push(review(
@@ -258,6 +261,15 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                 ));
             }
         }
+        // A condition of the app's own has a name, and goes by it: before one
+        // that takes its place.
+        for con in &o.constraints {
+            if let (Dialect::Postgres, false, Some(con)) =
+                (d, t.constraints.contains(con), named(con))
+            {
+                out.push(run(format!("ALTER TABLE {name} DROP CONSTRAINT {con};")));
+            }
+        }
         for con in &t.constraints {
             if !o.constraints.contains(con) {
                 match d {
@@ -275,7 +287,8 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
             }
         }
         for con in &o.constraints {
-            if !t.constraints.contains(con) {
+            let done = d == Dialect::Postgres && named(con).is_some();
+            if !t.constraints.contains(con) && !done {
                 out.push(review(
                     format!("constraint dropped from {name}"),
                     con.clone(),

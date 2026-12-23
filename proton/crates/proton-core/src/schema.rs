@@ -8,6 +8,7 @@ use crate::cedar::{self, CedarText};
 use crate::cedar_src;
 use crate::diag::{closest, Diagnostic};
 use crate::policy::{Access, RawRule};
+use crate::row_check::Condition;
 use indexmap::IndexMap;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -174,6 +175,9 @@ pub struct Model {
     /// `@unique("note, name")`: no two records share these fields' values.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub uniques: Vec<Vec<String>>,
+    /// `@check("startsAt < endsAt")`: what holds on every row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<Condition>,
     /// `@reverse("note") tags: Set<NoteTag>`: the records of a model whose
     /// reference names this one. No column: lists follow them.
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
@@ -1018,6 +1022,7 @@ impl Resolver {
             fields: IndexMap::new(),
             indexes: Vec::new(),
             uniques: Vec::new(),
+            checks: Vec::new(),
             reverses: IndexMap::new(),
             searches: Vec::new(),
             materialize: false,
@@ -1095,6 +1100,10 @@ impl Resolver {
                     }
                 }
                 "actions" => model.actions = string_list(v).unwrap_or_default(),
+                "check" => match crate::row_check::parse(v.as_str().unwrap_or_default()) {
+                    Ok(all) => model.checks = all,
+                    Err(e) => self.diags.push(err("P0185", e).at(format!("{path}.check"))),
+                },
                 k @ ("indexes" | "uniques") => match v.as_array() {
                     Some(list) => {
                         for ix in list {
@@ -1717,6 +1726,10 @@ impl Resolver {
                         );
                     }
                 }
+            }
+            for wrong in m.checks.iter().filter_map(|c| c.wrong(m)) {
+                self.diags
+                    .push(err("P0185", wrong).at(format!("model.{}.check", m.name)));
             }
             for set in &m.uniques {
                 for col in set {
@@ -2486,6 +2499,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         fields,
         indexes: vec![vec![src.to_string(), dst.to_string()]],
         uniques: Vec::new(),
+        checks: Vec::new(),
         reverses: IndexMap::new(),
         searches: Vec::new(),
         materialize: false,

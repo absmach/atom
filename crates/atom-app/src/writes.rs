@@ -73,6 +73,11 @@ impl App {
         }
         // PostgreSQL names the constraint (`note_title_check1`), SQLite
         // quotes the condition (`length("title") BETWEEN 1 AND 200`).
+        let own = proton_core::row_check::name(m);
+        if db.constraint() == Some(&own) || db.message().ends_with(&format!(": {own}")) {
+            let all: Vec<String> = m.checks.iter().map(|c| format!("`{c}`")).collect();
+            return ListError::Plan(format!("{model} must have {}", all.join(" and ")));
+        }
         let name = db.constraint().unwrap_or_default();
         let name = name.trim_end_matches(|c: char| c.is_ascii_digit());
         let field = values.keys().filter_map(|v| m.fields.get(v)).find(|f| {

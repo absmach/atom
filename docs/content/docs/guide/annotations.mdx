@@ -27,6 +27,7 @@ entity Booking in [Marketplace, Business] {
 | `@table("orders")` | Names the table |
 | `@indexes("customer; shop, customer")` | Two indexes. `;` separates indexes, `,` the fields of one |
 | `@unique("shop, slug")` | The pair is unique. Two shops can use the same slug |
+| `@check("startsAt < endsAt && seats > 0")` | Every row has it so, whoever writes it. Compares two number fields, or a field and a number |
 | `@soft_delete("deletedAt")` | Deleting marks the row in that column and hides it. Rules can read it as [a field](/guide/models#deletion) |
 | `@materialize` | Keeps who may read each record in a table. Not available on Atom yet |
 | `@external` | Another component creates the table, as Atom does for files |
@@ -58,6 +59,9 @@ members covers admins. The included role gives nothing back.
 | `@type("uuid")`, `@type("json")` | `String` | Stored as such |
 | `@column("unit_price")` | Any | Names the column. Cedar keeps the field's name |
 
+> **Note** A `@check` on an optional field holds while that field is empty, as
+> always in SQL.
+
 > **Note** PostgreSQL checks a `@pattern` in the table too. SQLite has no
 > regular expressions, so there only writes through Atom are checked.
 
@@ -78,6 +82,7 @@ members covers admins. The included role gives nothing back.
 | `@default("confirmed") status` | `DEFAULT 'confirmed'` |
 | `@unique booking` | `UNIQUE ("marketplace_id", "booking_id")` |
 | `@indexes("business, startsAt")` | `CREATE INDEX "booking_business_id_starts_at_ix" ON "booking" ("business_id", "starts_at")` |
+| `@check("startsAt < endsAt")` | `CONSTRAINT "booking_check" CHECK ("starts_at" < "ends_at")` |
 | `@on_delete("cascade")` | `ON DELETE CASCADE` |
 
 In a model that belongs to a tenant, `@unique` is per tenant.

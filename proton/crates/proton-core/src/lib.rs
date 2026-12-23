@@ -19,6 +19,7 @@ pub mod migrate;
 pub mod policy;
 pub mod project;
 pub mod rls;
+pub mod row_check;
 pub mod schema;
 pub mod screens;
 pub mod smt;

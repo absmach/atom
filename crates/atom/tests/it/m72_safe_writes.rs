@@ -15,6 +15,8 @@ entity Note in [Tenant] {
   tenant: Tenant, @revision version: Long, title: String, secret: Bool, readers: Set<Human>,
 };
 entity Memo in [Tenant] { tenant: Tenant, title: String };
+@check("startsAt < endsAt && seats > 0")
+entity Slot in [Tenant] { tenant: Tenant, startsAt: Long, endsAt: Long, seats: Long };
 "#;
 
 const RULES: &str = r#"
@@ -26,6 +28,8 @@ permit (principal, action == Action::"read.version", resource is Note)
 when { !resource.secret };
 permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Memo)
 when { principal in resource.tenant.admin };
+permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Slot)
+when { principal in resource.tenant.member };
 "#;
 
 /// Atom's database with these tests' app: Atom's own project, its migrations,
@@ -226,4 +230,32 @@ async fn the_revision_is_asked_for_where_it_is_kept() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     let (status, body) = post(&n.w, &n.ada, "/app/update", update(None)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_row_that_breaks_a_check_is_refused_in_words() {
+    let n = Notes::new(false).await;
+    let slot = |values: Value| json!({ "tenant_id": n.acme, "model": "Slot", "values": values });
+    let says = "Slot must have `startsAt < endsAt` and `seats > 0`";
+    for wrong in [
+        json!({ "startsAt": 5, "endsAt": 5, "seats": 1 }),
+        json!({ "startsAt": 1, "endsAt": 5, "seats": 0 }),
+    ] {
+        let (status, body) = post(&n.w, &n.ben, "/app/create", slot(wrong)).await;
+        assert_eq!(
+            (status, &body["error"]),
+            (StatusCode::BAD_REQUEST, &json!(says))
+        );
+    }
+    let right = slot(json!({ "startsAt": 1, "endsAt": 5, "seats": 1 }));
+    let (status, made) = post(&n.w, &n.ben, "/app/create", right).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let mut later = slot(json!({ "startsAt": 6 }));
+    later["id"] = made["id"].clone();
+    let (status, body) = post(&n.w, &n.ben, "/app/update", later).await;
+    assert_eq!(
+        (status, &body["error"]),
+        (StatusCode::BAD_REQUEST, &json!(says))
+    );
 }
