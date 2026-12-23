@@ -236,6 +236,54 @@ fn hidden_fields_do_not_decide_reads() {
     assert_eq!(f.status, Status::Proved, "{}", f.message);
 }
 
+/// Changing, deleting and the app's own actions are not left to everyone in
+/// the tenant: a rule without a condition is found, one that asks for a role,
+/// an owner or a grant is not, and neither is one that says it means it.
+#[test]
+fn an_action_open_to_every_member_is_found() {
+    let found = |skip: &str, rules: &str| {
+        let models = format!(
+            r#"
+            @tenant
+            entity Org {{ name: String, admin: Role }};
+            entity User;
+            {skip} entity Note in [Org] {{ org: Org, owner: User, body: String }};
+            action "send" appliesTo {{ principal: [User], resource: [Note] }};
+            "#
+        );
+        let z3 = Z3::default();
+        let all = Verifier::new(&schema(&models, rules), &z3).builtins();
+        let mine = all.into_iter().filter(|f| f.property == "open_to_members");
+        mine.map(|f| (f.id.rsplit('.').next().unwrap().to_string(), f.status))
+            .collect::<Vec<_>>()
+    };
+    let every = |status| {
+        ["update", "delete", "send"]
+            .map(|a| (a.to_string(), status))
+            .to_vec()
+    };
+    let rule = |when: &str| {
+        format!(
+            r#"permit (principal, action in [Action::"read", Action::"update", Action::"delete", Action::"send"], resource is Note) {when};"#
+        )
+    };
+    assert_eq!(found("", &rule("")), every(Status::Refuted));
+    // Every caller here is a user, so this is no condition either.
+    let anyone = rule("when { principal is User }");
+    assert_eq!(found("", &anyone), every(Status::Refuted));
+    for when in [
+        "when { principal in resource.org.admin }",
+        "when { resource.owner == principal }",
+        r#"when { resource.body == "open" }"#,
+    ] {
+        assert_eq!(found("", &rule(when)), every(Status::Proved), "{when}");
+    }
+    let granted = r#"@grant("writer") permit (principal in ?principal, action in [Action::"read", Action::"update", Action::"delete", Action::"send"], resource is Note in ?resource);"#;
+    assert_eq!(found("", granted), every(Status::Proved));
+    let means_it = r#"@skip_open_to_members("a shared board")"#;
+    assert_eq!(found(means_it, &rule("")), every(Status::Skipped));
+}
+
 #[test]
 fn grants_example_proves_everything() {
     let fs = prove(&example("grants"));

@@ -26,7 +26,8 @@ proton prove
 
 | Name | The question | An example of a mistake |
 |---|---|---|
-| `writes_imply_reads` | Can anyone change or delete what they cannot read? | `permit` for `delete` with no condition |
+| `writes_imply_reads` | Can anyone change or delete what they cannot read? | A person may delete a record they are not shown |
+| `open_to_members` | Can every member, without a role or a grant, change or delete every record, or do your own actions to it? | `permit` for `delete` with no condition |
 | `no_self_grant` | Can someone who may edit give themselves access that outlives their role? | Editors may set `owner`, and owners read |
 | `no_hidden_read` | Does a hidden field show through who sees the record? | A list of patients that depends on a private flag |
 | `no_dead_rules` | Is there a rule that never does anything? | A `permit` that a `forbid` always beats |

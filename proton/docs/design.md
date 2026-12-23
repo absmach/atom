@@ -484,6 +484,7 @@ touched field's update rule holds, and (P1) the update rule holds for
 | Property | Formula (must be valid) |
 |---|---|
 | No self-granted access | `∀p, r, f, v. allowed(p, update f, r) ⇒ ∀a. allowed(p, a, r[f ↦ v]) ⇒ allowed(p, a, r)`: writing a field never gives the writer an action they did not already have |
+| Not open to members | for update, delete and the app's own actions: `∃p, r. member(p) ∧ roles(p) = ∅ ∧ grants(p) = ∅ ∧ ¬allowed(p, a, r)` |
 | Writes imply reads | `∀p, r. allowed(p, update, r) ∨ allowed(p, delete, r) ⇒ allowed(p, read, r)` |
 | Field rules hold | for each field rule, every generated statement that returns or changes the field is guarded by it (checked on the statement IR), and relation loads apply the target model's rules |
 | No dead rules | each allow and deny is satisfiable: `∃p, r. allow_M,a(p, r)` |

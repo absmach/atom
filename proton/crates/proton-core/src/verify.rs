@@ -247,6 +247,9 @@ impl<'a> Verifier<'a> {
             for q in self.writes_imply_reads(m) {
                 push(q, &mut out);
             }
+            for q in self.open_to_members(m) {
+                push(q, &mut out);
+            }
             for q in self.no_self_grant(m) {
                 push(q, &mut out);
             }
@@ -293,6 +296,48 @@ impl<'a> Verifier<'a> {
             });
         }
         out
+    }
+
+    /// Whether a plain member, without a role or a grant, may change or delete
+    /// every record, or do the app's own action to it. Refuted when no member
+    /// and record exist that are refused, so there is no example to show.
+    fn open_to_members(&self, m: &Model) -> Vec<Query> {
+        let own = m.actions.iter().cloned().map(Target::Custom);
+        let targets = [Action::Update, Action::Delete].map(Target::Action);
+        let ruled = |t: &Target| m.access.rule(t).is_some();
+        let asked = targets.into_iter().chain(own).filter(ruled);
+        asked
+            .map(|t| {
+                let label = target_label(&t);
+                let mut enc = Encoder::new(self.schema);
+                let r = enc.root(&m.name, "r");
+                let allowed = enc.allowed(self.schema, &r, &t, Roles::Held);
+                let parts = [
+                    enc.exact_roles(&BTreeSet::new(), true),
+                    enc.guard(self.schema, &r),
+                    enc.no_grants(),
+                    format!("(not {allowed})"),
+                ];
+                Query {
+                    id: format!("builtin.open_to_members.{}.{label}", m.name),
+                    group: "builtin",
+                    property: "open_to_members".into(),
+                    model: m.name.clone(),
+                    title: format!("not every member can {label} every {}", m.name),
+                    holds_if_unsat: false,
+                    pass_msg: "a member with no role is refused on some record (example attached)"
+                        .into(),
+                    fail_msg: format!(
+                        "every member can {label} every {}, with no role and no grant",
+                        m.name
+                    ),
+                    claims: vec![claim(&label, t, false)],
+                    script: enc.script(&format!("(and {})", parts.join(" "))),
+                    enc,
+                    ns: Roles::Held,
+                }
+            })
+            .collect()
     }
 
     fn no_self_grant(&self, m: &Model) -> Vec<Query> {

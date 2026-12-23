@@ -964,6 +964,7 @@ or the clock cannot be stored and are refused.
 | Property | Holds when |
 |---|---|
 | `writes_imply_reads` | whoever can update or delete a record can read it |
+| `open_to_members` | a member with no role and no grant is refused some record, for update, delete and each action of the app's own |
 | `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles |
 | `no_dead_rules` | every allow rule can grant something, and every deny rule takes something away |
 | `no_hidden_read` | a field the caller may not read never decides whether they can read its record, so listing reveals nothing about it |

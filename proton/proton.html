@@ -603,6 +603,7 @@ ORDER BY d.name LIMIT 50</pre>
 {
 const props=[
 ['writes_imply_reads','whoever can update or delete a record can read it'],
+['open_to_members','a member with no role and no grant cannot change or delete every record, nor do the app\'s own actions to it'],
 ['no_self_grant','writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles'],
 ['no_dead_rules','every allow rule can grant something, and every deny rule takes something away'],
 ['no_hidden_read','a field the caller may not read never decides whether they can read its record, so a list reveals nothing about it']];
