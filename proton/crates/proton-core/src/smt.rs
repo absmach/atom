@@ -88,21 +88,23 @@ struct Node {
 }
 
 /// A record the formula talks about: the root `r`, or `r'` which is `r`
-/// with one field replaced.
+/// with one field replaced, or with one of a record it leads to.
 #[derive(Clone, Debug)]
 pub struct Root {
     node: usize,
     model: String,
     name: String,
-    over: Option<String>,
+    /// The path to the replaced field; empty for none.
+    over: Vec<String>,
 }
 
 /// Roles namespace: `role` for the caller's roles, `role2` for a subset of
-/// them (used by the self-grant property).
+/// them (used by the self-grant property), or none at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Roles {
     Held,
     Subset,
+    None,
 }
 
 impl Roles {
@@ -110,6 +112,7 @@ impl Roles {
         match self {
             Roles::Held => "role",
             Roles::Subset => "role2",
+            Roles::None => "none",
         }
     }
 }
@@ -145,9 +148,9 @@ pub struct Encoder {
     kind_names: Vec<String>,
     /// Model each node holds an id of, for entity-valued nodes.
     ent_model: HashMap<usize, String>,
-    /// Grant variables: template, record node, the parent field a write
-    /// replaced (if any), and the variable.
-    grants: Vec<(String, usize, Option<String>, String)>,
+    /// Grant variables: template, record node, the path to the parent field a
+    /// write replaced (if any), and the variable.
+    grants: Vec<(String, usize, Vec<String>, String)>,
     /// Whether the held roles are those given directly, each schema's rules
     /// reading a role through its own `@includes`: to compare two schemas
     /// whose roles include others differently.
@@ -398,18 +401,63 @@ impl Encoder {
             node,
             model: model.to_string(),
             name: name.to_string(),
-            over: None,
+            over: Vec::new(),
         }
     }
 
     /// `r` with `field` replaced by an arbitrary value.
     pub fn overridden(&self, r: &Root, field: &str) -> Root {
+        self.overridden_at(r, vec![field.to_string()])
+    }
+
+    /// `r` with the field at the end of `path` replaced: its own, or one of
+    /// the record its references lead to.
+    pub fn overridden_at(&self, r: &Root, path: Vec<String>) -> Root {
         Root {
             node: r.node,
             model: r.model.clone(),
             name: format!("{}'", r.name),
-            over: Some(field.to_string()),
+            over: path,
         }
+    }
+
+    /// The record that the references `path` lead to from `r`, and that they
+    /// are all set. `r` itself for none.
+    pub fn along(&mut self, schema: &Schema, r: &Root, path: &[String]) -> (Root, String) {
+        let (mut at, mut set) = (r.clone(), Vec::new());
+        for f in path {
+            let FieldType::Ref { target } = &schema.models[&at.model].fields[f].ty else {
+                return (at, "false".into());
+            };
+            let (v, is_set, _) = self.field(schema, &at.model, at.node, &at.name, f, false);
+            set.extend(is_set.map(|s| self.sym(s)));
+            at = Root {
+                node: v,
+                model: target.clone(),
+                name: self.nodes[v].sym.clone(),
+                over: Vec::new(),
+            };
+        }
+        (at, and(set))
+    }
+
+    /// A grant that reaches `parent` reaches `r`, which is in it by `path`,
+    /// also after a write that moved `parent`. To call once both are in the
+    /// formula.
+    pub fn grants_reach_down(&mut self, parent: &Root, r: &Root, path: &[String]) {
+        let mut found = Vec::new();
+        for (grant, node, moved, above) in self.grants.iter().filter(|g| g.1 == parent.node) {
+            let through: Vec<String> = match moved.is_empty() {
+                true => Vec::new(),
+                false => path.iter().chain(moved).cloned().collect(),
+            };
+            let below = self
+                .grants
+                .iter()
+                .find(|g| g.0 == *grant && g.1 == r.node && g.2 == through && *node != r.node);
+            found.extend(below.map(|g| format!("(=> {} {})", q(above), q(&g.3))));
+        }
+        self.axioms.extend(found);
     }
 
     /// Read field `f` of entity node `owner` (of `model`). Returns the value
@@ -558,7 +606,7 @@ impl Encoder {
         let mut owner_name = root.name.clone();
         let mut defined = Vec::new();
         for (i, seg) in path.iter().enumerate() {
-            let over = i == 0 && root.over.as_deref() == Some(seg.as_str());
+            let over = root.over == path[..=i];
             let (v, set, kind) = self.field(schema, &model, owner, &owner_name, seg, over);
             if let Some(s) = set {
                 defined.push(self.sym(s));
@@ -736,14 +784,14 @@ impl Encoder {
             // record to another parent.
             Pred::Granted { grant } => {
                 let m = &schema.models[&root.model];
-                let moved = root
-                    .over
-                    .clone()
-                    .filter(|f| crate::cedar::parent_fields(schema, m).any(|p| p == f));
+                let moved = match crate::cedar::is_way_up(schema, m, &root.over) {
+                    true => root.over.clone(),
+                    false => Vec::new(),
+                };
                 let base = root.name.trim_end_matches('\'');
-                let name = match &moved {
-                    None => format!("granted.{grant}.{base}"),
-                    Some(f) => format!("granted.{grant}.{base}.after.{f}"),
+                let name = match moved.is_empty() {
+                    true => format!("granted.{grant}.{base}"),
+                    false => format!("granted.{grant}.{base}.after.{}", moved.join(".")),
                 };
                 self.var(&name, Sort::Bool);
                 // Grants live in a tenant: a request with none holds none.
@@ -762,6 +810,7 @@ impl Encoder {
                 }
                 q(&name)
             }
+            Pred::HasRole { .. } | Pred::PlatformRole { .. } if ns == Roles::None => "false".into(),
             Pred::HasRole { role } if self.direct && ns == Roles::Held => {
                 // Held as given, or through a role that includes it here.
                 let mut by = vec![self.role(ns, role)];
@@ -841,7 +890,7 @@ impl Encoder {
                     let name = self.nodes[o.id_node].sym.clone();
                     (o.id_node, m.expect("model"), name)
                 };
-                let over = prefix.is_empty() && root.over.as_deref() == Some(last.as_str());
+                let over = root.over == coll.0;
                 let tick = if over { "'" } else { "" };
                 let FieldType::Many { target, .. } = &schema.models[&owner_model].fields[last].ty
                 else {
@@ -957,7 +1006,13 @@ impl Encoder {
         and(parts)
     }
 
-    fn rule(&mut self, schema: &Schema, root: &Root, r: &crate::policy::Rule, ns: Roles) -> String {
+    pub fn rule(
+        &mut self,
+        schema: &Schema,
+        root: &Root,
+        r: &crate::policy::Rule,
+        ns: Roles,
+    ) -> String {
         let allow = match &r.allow {
             Some(p) => self.pred(schema, root, p, ns),
             None => "false".into(),
@@ -1323,13 +1378,28 @@ impl Encoder {
                 model: model.clone(),
                 id: int(*node),
             };
-            let resource = match moved {
+            let resource = match moved.split_last() {
                 None => Some(record),
-                Some(f) => {
-                    let FieldType::Ref { target } = &schema.models[model].fields[f].ty else {
-                        continue;
-                    };
+                Some((f, up)) => {
                     let w = after.get_or_insert_with(|| world.clone());
+                    // The record that moved: this one, or one it is in.
+                    let mut record = record;
+                    for step in up {
+                        let of = schema.models[&record.model].fields.get(step).map(|f| &f.ty);
+                        if let (Some(FieldType::Ref { target }), Some(Val::Int(id))) =
+                            (of, w.get(&record).and_then(|r| r.get(step)))
+                        {
+                            record = Ent {
+                                model: target.clone(),
+                                id: *id,
+                            };
+                        }
+                    }
+                    let (target, set) = match &schema.models[&record.model].fields[f].ty {
+                        FieldType::Ref { target } => (target, false),
+                        FieldType::Many { target, .. } => (target, true),
+                        _ => continue,
+                    };
                     // Rules that never read the field leave its new value
                     // open: any parent other than those in the example.
                     let parents = w.records.entry(target.clone()).or_default();
@@ -1341,9 +1411,20 @@ impl Encoder {
                         .entry(record.id)
                         .or_default()
                         .entry(f.clone())
-                        .or_insert(Val::Int(fresh));
+                        .or_insert(match set {
+                            true => Val::List(Vec::new()),
+                            false => Val::Int(fresh),
+                        });
                     let id = match moved_to {
                         Val::Int(id) => Some(*id),
+                        // Into one more.
+                        Val::List(all) => {
+                            all.push(Ent {
+                                model: target.clone(),
+                                id: fresh,
+                            });
+                            Some(fresh)
+                        }
                         _ => None,
                     };
                     id.map(|id| {

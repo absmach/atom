@@ -349,10 +349,17 @@ impl Pred {
 
     /// First field of every path the predicate reads.
     pub fn fields(&self, out: &mut BTreeSet<String>) {
-        fn term(t: &Term, out: &mut BTreeSet<String>) {
+        let mut paths = BTreeSet::new();
+        self.paths(&mut paths);
+        out.extend(paths.into_iter().map(|p| p[0].clone()));
+    }
+
+    /// Every path from the record that it reads, in full.
+    pub fn paths(&self, out: &mut BTreeSet<Vec<String>>) {
+        fn term(t: &Term, out: &mut BTreeSet<Vec<String>>) {
             match t {
                 Term::Field { path } => {
-                    out.insert(path.0[0].clone());
+                    out.insert(path.0.clone());
                 }
                 Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => {
                     term(lhs, out);
@@ -362,23 +369,30 @@ impl Pred {
             }
         }
         match self {
-            Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| a.fields(out)),
-            Pred::Not { arg } => arg.fields(out),
+            Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| a.paths(out)),
+            Pred::Not { arg } => arg.paths(out),
             Pred::Cmp { lhs, rhs, .. } => {
                 term(lhs, out);
                 term(rhs, out);
             }
             Pred::In { elem, coll } => {
                 term(elem, out);
-                out.insert(coll.0[0].clone());
+                out.insert(coll.0.clone());
             }
             Pred::InList { term: t, .. } => term(t, out),
             Pred::Fits { sums } => sums.iter().for_each(|t| term(t, out)),
             Pred::IsSet { path } => {
-                out.insert(path.0[0].clone());
+                out.insert(path.0.clone());
             }
             _ => {}
         }
+    }
+
+    /// Whether a grant can decide it.
+    pub fn granted(&self) -> bool {
+        let mut any = BTreeSet::new();
+        self.templates(&mut any);
+        !any.is_empty()
     }
 
     /// The grant templates it asks about.

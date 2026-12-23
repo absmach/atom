@@ -170,30 +170,6 @@ fn watched(schema: &Schema, m: &Model) -> Vec<String> {
             }
         }
     }
-    fn pred(schema: &Schema, m: &Model, p: &Pred, out: &mut Vec<String>) {
-        let term = |t: &Term, out: &mut Vec<String>| {
-            if let Term::Field { path: ps } = t {
-                path(schema, m, &ps.0, out);
-            }
-        };
-        match p {
-            Pred::And { args } | Pred::Or { args } => {
-                args.iter().for_each(|a| pred(schema, m, a, out))
-            }
-            Pred::Not { arg } => pred(schema, m, arg, out),
-            Pred::Cmp { lhs, rhs, .. } => {
-                term(lhs, out);
-                term(rhs, out);
-            }
-            Pred::InList { term: t, .. } => term(t, out),
-            Pred::IsSet { path: ps } => path(schema, m, &ps.0, out),
-            Pred::In { elem, coll } => {
-                term(elem, out);
-                path(schema, m, &coll.0, out);
-            }
-            _ => {}
-        }
-    }
     let mut out = vec![m.table.clone()];
     out.extend(
         schema
@@ -204,7 +180,9 @@ fn watched(schema: &Schema, m: &Model) -> Vec<String> {
     );
     if let Some(r) = m.access.action(Action::Read) {
         for p in r.allow.iter().chain(r.deny.iter()) {
-            pred(schema, m, p, &mut out);
+            let mut read = Default::default();
+            p.paths(&mut read);
+            read.iter().for_each(|segs| path(schema, m, segs, &mut out));
         }
     }
     out.sort();
@@ -271,6 +249,32 @@ mod tests {
             },
         ]);
         c.diagnostics.iter().map(|d| d.code).collect()
+    }
+
+    /// Every table that the read rule looks at makes the stored access anew,
+    /// one that it reads only to add up a number too.
+    #[test]
+    fn follows_every_table_the_rule_reads() {
+        let source = |name: &str, text: &str| Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = compile(&[
+            source(
+                "t.cedarschema",
+                "@tenant entity Org { name: String, member: Role };
+                 entity Plan { org: Org, room: Long };
+                 @materialize entity Doc { org: Org, plan: Plan, size: Long };",
+            ),
+            source(
+                "t.cedar",
+                r#"permit (principal, action == Action::"read", resource is Doc)
+                   when { principal in resource.org.member && resource.size + resource.plan.room > 5 };"#,
+            ),
+        ]);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let watched = super::watched(&s, &s.models["Doc"]);
+        assert!(watched.contains(&"plan".to_string()), "{watched:?}");
     }
 
     #[test]

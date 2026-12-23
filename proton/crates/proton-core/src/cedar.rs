@@ -1445,6 +1445,37 @@ pub(crate) fn parent_fields<'a>(schema: &'a Schema, m: &'a Model) -> impl Iterat
         .into_iter()
 }
 
+/// Every path from a record of `m` to what it is in, over other models: to
+/// its group, to the group's project, and so on.
+pub(crate) fn ways_up(schema: &Schema, m: &Model, out: &mut BTreeSet<Vec<String>>) {
+    let mut stack = vec![(m, Vec::new())];
+    while let Some((at, path)) = stack.pop() {
+        for f in parent_fields(schema, at) {
+            let mut up: Vec<String> = path.clone();
+            up.push(f.to_string());
+            if let FieldType::Ref { target } = &at.fields[f].ty {
+                if *target != at.name {
+                    stack.push((&schema.models[target], up.clone()));
+                }
+            }
+            out.insert(up);
+        }
+    }
+}
+
+/// Whether each step of `path` leads from a record of `m` to one it is in.
+pub(crate) fn is_way_up(schema: &Schema, m: &Model, path: &[String]) -> bool {
+    let mut at = Some(m);
+    path.iter().all(|step| {
+        let Some(m) = at else { return false };
+        at = match m.fields.get(step).map(|f| &f.ty) {
+            Some(FieldType::Ref { target }) => schema.models.get(target),
+            _ => None,
+        };
+        parent_fields(schema, m).any(|p| p == step)
+    })
+}
+
 fn entity_ref(ty: &str, id: impl ToString) -> Value {
     json!({ "__entity": { "type": ty, "id": id.to_string() } })
 }
