@@ -207,8 +207,13 @@ async function open() {
       return [b.x + b.width / 2, b.y + b.height * dy];
     },
     pick: async (sel) => {
+      const at = await t.home.locator(sel).first().getAttribute("data-source");
       await page.mouse.click(...(await t.mid(sel)));
-      await page.waitForFunction(() => globalThis.editor.state.element);
+      // Another one may be picked until then.
+      await page.waitForFunction(
+        (at) => globalThis.editor.state.element?.at === at,
+        at,
+      );
       await t.idle();
     },
     idle: async () => {
@@ -317,8 +322,9 @@ try {
   await b.page.mouse.click(
     ...(await copy.boundingBox().then((r) => [r.x + 8, r.y + r.height / 2])),
   );
+  // The copy was picked until then, at `#id`; its part is at `#id/`.
   await b.page.waitForFunction(() =>
-    globalThis.editor.state.element?.at.startsWith("#"),
+    /^#\d+\//.test(globalThis.editor.state.element?.at),
   );
   await b.run("words", "Of the copy");
   assert.equal(await copy.textContent(), "Of the copy");
