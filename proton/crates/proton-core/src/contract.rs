@@ -10,7 +10,7 @@
 //! anyone else, and running it needs no other check.
 
 use crate::list::{self, ListQuery, Strategy, Value};
-use crate::policy::{Action, Target};
+use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Scalar, Schema};
 use crate::sql::{self, Dialect};
 use serde::{Deserialize, Serialize};
@@ -749,6 +749,64 @@ pub fn allowed_plan(
         columns: vec![PlanColumn {
             name: "id".into(),
             model: model.into(),
+            field: "id".into(),
+            ty: ColumnType::Id,
+            masked: false,
+        }],
+    })
+}
+
+/// Who is in set `field` of record `id` of `model`, for a caller who may read
+/// the record and the field, as a plan: their ids, in order, `limit` at most,
+/// after id `after`. No row means that the caller may not; an empty set is one
+/// row with no id.
+#[allow(clippy::too_many_arguments)]
+pub fn members_plan(
+    schema: &Schema,
+    model: &str,
+    id: &Value,
+    field: &str,
+    ctx: &AccessContext,
+    after: Option<&Value>,
+    limit: u32,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let read = Target::Field(field.into(), FieldAction::Read);
+    known(schema, model, &read)?;
+    let m = &schema.models[model];
+    let FieldType::Many {
+        target,
+        through,
+        self_column,
+        target_column,
+    } = &m.fields[field].ty
+    else {
+        return Err(format!("{model}.{field} is not a set"));
+    };
+    let next = after.map_or(String::new(), |_| {
+        format!(" AND j.{} > :after_id", sql::ident(target_column))
+    });
+    let text = format!(
+        "SELECT DISTINCT j.{member} AS id FROM {} t LEFT JOIN {} j ON j.{} = t.id{next} \
+         WHERE t.id = :record AND ({}) AND ({}) ORDER BY j.{member} LIMIT {limit}",
+        sql::ident(&m.table),
+        sql::ident(&schema.models[through].table),
+        sql::ident(self_column),
+        allowed(schema, m, &Target::Action(Action::Read), ctx, d),
+        allowed(schema, m, &read, ctx, d),
+        member = sql::ident(target_column),
+    );
+    let (sql, binds) = bind(&text, d, |name| match (name, after) {
+        ("after_id", Some(after)) => request_bind(ctx, name, after, name),
+        _ => request_bind(ctx, "record", id, name),
+    })?;
+    Ok(Plan {
+        dialect: d,
+        sql,
+        binds,
+        columns: vec![PlanColumn {
+            name: "id".into(),
+            model: target.clone(),
             field: "id".into(),
             ty: ColumnType::Id,
             masked: false,

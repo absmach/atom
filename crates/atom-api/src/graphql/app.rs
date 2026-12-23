@@ -55,6 +55,19 @@ impl AppQuery {
             .map_err(gql_error)
     }
 
+    async fn app_list_members(
+        &self,
+        ctx: &Context<'_>,
+        input: Json<app::MembersQuery>,
+    ) -> Result<Json<Value>> {
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        app::list_members(state, &auth, input.0)
+            .await
+            .map(Json)
+            .map_err(gql_error)
+    }
+
     async fn app_check(
         &self,
         ctx: &Context<'_>,

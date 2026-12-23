@@ -567,6 +567,27 @@ const TOOLS: &[Tool] = &[
         wrap_input: true,
     },
     Tool {
+        name: "app_list_members",
+        title: "App list members",
+        description: "List the ids in a set field of a record, a page at a time. For what they are, call app_list on the set's target with an id filter with op in.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id."),
+                "field": {"type":"string","description":"One of the model's sets in app_models."},
+                "after": uuid("Last member id."),
+                "limit": {"type":"integer","minimum":1}
+                }),
+                &["model", "id", "field"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppListMembers($input: JSON!) { appListMembers(input: $input) }",
+        field: "appListMembers",
+        wrap_input: true,
+    },
+    Tool {
         name: "app_members",
         title: "App members",
         description: "Add a member to a set field or remove it with remove=true.",

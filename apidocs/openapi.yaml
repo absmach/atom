@@ -521,6 +521,41 @@ paths:
           $ref: "#/components/responses/ServiceUnavailable"
 
   /app/members:
+    get:
+      tags: [Apps]
+      operationId: appListMembers
+      summary: Who is in a set field of a record
+      description: >
+        The ids in the set, in order, a page at a time (`limit`, default 100,
+        at most 500; `next` is the `after` of the next page). For whoever may
+        read the record and the field. `GET /app/models` names each model's
+        `sets`; list the set's `target` with an `id` filter to read its
+        members.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: tenant_id, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: model, in: query, required: true, schema: { type: string } }
+        - { name: id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: field, in: query, required: true, schema: { type: string } }
+        - { name: after, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 500 } }
+      responses:
+        "200":
+          description: The members
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { type: object, properties: { id: { type: string, format: uuid } } }
+                  next: { type: string, format: uuid, nullable: true }
+        "400": { description: "An unknown model or field, or one that is no set" }
+        "403": { description: "The caller may not read the record or the field, or there is no such record" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
     post:
       tags: [Apps]
       operationId: appMembers

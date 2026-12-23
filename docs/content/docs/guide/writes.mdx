@@ -89,6 +89,18 @@ A set such as the readers of a note is changed one at a time, with
 
 Add `"remove": true` to take someone out. The answer is that of an update.
 
+`GET /app/members?tenant_id=…&model=Note&id=…&field=readers` returns the ids in
+the set to whoever may read the record and the field:
+
+```json
+{"items": [{"id": "…"}, {"id": "…"}], "next": null}
+```
+
+A page has up to `limit` of them, 100 if you do not say. Send `next` as `after`
+for the page that follows. To show names, [list](/guide/queries) the model that
+the set holds, with `{"field": "id", "op": "in", "values": […]}`. Its own rules
+decide what you see of each. `GET /app/models` names the sets of each model.
+
 <details>
 <summary>The same with GraphQL and MCP</summary>
 

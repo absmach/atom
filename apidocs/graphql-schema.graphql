@@ -765,6 +765,7 @@ type QueryRoot {
 	appList(input: JSON!): JSON!
 	appListGrants(input: JSON!): JSON!
 	appHolders(input: JSON!): JSON!
+	appListMembers(input: JSON!): JSON!
 	appCheck(input: JSON!): JSON!
 	appExplain(input: JSON!): JSON!
 	appAccess(input: JSON!): JSON!

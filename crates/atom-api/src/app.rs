@@ -626,6 +626,44 @@ pub struct MemberRequest {
     remove: bool,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MembersQuery {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    model: String,
+    id: Uuid,
+    /// A set field of the model: `publishers`.
+    field: String,
+    #[serde(default)]
+    after: Option<Uuid>,
+    #[serde(default)]
+    limit: Option<u32>,
+}
+
+/// `GET /app/members?model=…&id=…&field=…`: who is in a set field of a record,
+/// a page at a time, for whoever may read the record and the field; `next` is
+/// the `after` of the next page. Their ids alone, as a reference has them: what
+/// more the caller may read of them, a list tells.
+pub async fn list_members(
+    state: &AppState,
+    auth: &AuthContext,
+    q: MembersQuery,
+) -> Result<Value, AppError> {
+    callout(state, auth, "appListMembers", || json!({"input": &q})).await?;
+    let tenant = tenant_of(auth, q.tenant_id, Some(&q.model))?;
+    let limit = q.limit.unwrap_or(100).clamp(1, 500);
+    let (db, who) = (state.pool(), who(auth)?);
+    let ids = app()?
+        .members(db, who, tenant, &q.model, q.id, &q.field, q.after, limit)
+        .await
+        .map_err(list_error)?
+        .ok_or(AppError::Forbidden)?;
+    let next = ids.last().filter(|_| ids.len() == limit as usize);
+    let items: Vec<_> = ids.iter().map(|id| json!({ "id": id })).collect();
+    Ok(json!({ "items": items, "next": next }))
+}
+
 /// `POST /app/members`: add a member to a set field of a record (connect a
 /// device to a channel), or remove it, where the caller's rules allow it.
 pub async fn members(

@@ -211,7 +211,7 @@ fn on_pages(plan: &Screens, rules: &Rules, s: &mut String) {
                 if x.actions.contains_key(field) {
                     lines.push(format!(
                         "- `{}` offers `{field}`: add a {target} to the {}'s `{field}` by name, and take one out, \
-                         with `POST /atom/app/members`.",
+                         with `POST /atom/app/members`. `GET /atom/app/members` has who is in it.",
                         x.id, x.model
                     ));
                 }

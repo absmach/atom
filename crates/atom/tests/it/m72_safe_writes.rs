@@ -28,6 +28,8 @@ permit (principal, action == Action::"read", resource is Note)
 when { principal in resource.tenant.member };
 permit (principal, action == Action::"read.version", resource is Note)
 when { !resource.secret };
+permit (principal, action == Action::"read.readers", resource is Note)
+when { !resource.secret };
 permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Memo)
 when { principal in resource.tenant.admin };
 permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Slot)
@@ -156,6 +158,99 @@ async fn a_change_of_a_set_and_a_delete_count_too() {
     let gone = |revision| n.write(&n.ada, "/app/delete", Some(revision), json!({}));
     assert_eq!(gone(1).await.0, StatusCode::CONFLICT);
     assert_eq!(gone(2).await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+#[ignore]
+async fn who_is_in_a_set_is_told_to_whoever_reads_it() {
+    let n = Notes::new(false).await;
+    let (_, stranger) = n.w.person("sam").await;
+    let of = |more: &str| {
+        let (acme, note) = (n.acme, n.note.as_str().unwrap());
+        format!("/app/members?tenant_id={acme}&model=Note&id={note}&field=readers{more}")
+    };
+    let get = |token: &str, path: String| {
+        let token = token.to_string();
+        let w = &n.w;
+        async move { w.send(Method::GET, &path, &token, None).await }
+    };
+    let none = json!({ "items": [], "next": null });
+    assert_eq!(get(&n.ben, of("")).await, (StatusCode::OK, none.clone()));
+
+    let mut readers = vec![n.ben_id];
+    for name in ["eva", "gus"] {
+        readers.push(n.w.person(name).await.0);
+    }
+    for (revision, reader) in (1..).zip(&readers) {
+        let add = json!({ "field": "readers", "member": reader });
+        let (status, body) = n.write(&n.ada, "/app/members", Some(revision), add).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    readers.sort();
+    let items = |ids: &[Uuid]| ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>();
+    let all = json!({ "items": items(&readers), "next": null });
+    assert_eq!(get(&n.ben, of("")).await, (StatusCode::OK, all.clone()));
+    let (_, page) = get(&n.ben, of("&limit=2")).await;
+    let first = json!({ "items": items(&readers[..2]), "next": readers[1] });
+    assert_eq!(page, first);
+    let (_, page) = get(&n.ben, of(&format!("&limit=2&after={}", readers[1]))).await;
+    assert_eq!(page, json!({ "items": items(&readers[2..]), "next": null }));
+    let (_, page) = get(&n.ben, of(&format!("&after={}", readers[2]))).await;
+    assert_eq!(page, none);
+    let query = "query($input: JSON!) { appListMembers(input: $input) }";
+    let input = json!({ "tenant_id": n.acme, "model": "Note", "id": n.note, "field": "readers" });
+    let body = json!({ "query": query, "variables": { "input": input } });
+    let (_, answer) = post(&n.w, &n.ben, "/graphql", body).await;
+    assert_eq!(answer["data"]["appListMembers"], all, "{answer}");
+
+    // Nobody else learns of it, nor whether there is such a note.
+    let (status, _) = get(&stranger, of("")).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let missing = of("").replace(n.note.as_str().unwrap(), &Uuid::new_v4().to_string());
+    assert_eq!(get(&n.ada, missing).await.0, StatusCode::FORBIDDEN);
+    let title = of("").replace("readers", "title");
+    assert_eq!(get(&n.ada, title).await.0, StatusCode::BAD_REQUEST);
+    // A note that is read, with a set that is not.
+    let hide = json!({ "values": { "secret": true } });
+    let (status, body) = n.write(&n.ada, "/app/update", Some(4), hide).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(n.read().await["title"], "a");
+    assert_eq!(get(&n.ada, of("")).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_revision_says_nothing_of_a_deleted_record_or_to_an_ended_session() {
+    let n = Notes::new(false).await;
+    let (status, _) = post(&n.w, &n.ada, "/auth/logout", json!({})).await;
+    assert!(status.is_success(), "{status}");
+    let (status, body) = n.title(&n.ada, Some(1), "b").await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{body}");
+    assert!(body.get("revision").is_none(), "{body}");
+    let (_, page) = post(
+        &n.w,
+        &n.ben,
+        "/app/list",
+        json!({ "tenant_id": n.acme, "model": "Note" }),
+    )
+    .await;
+    assert_eq!(page["items"][0]["title"], "a", "{page}");
+
+    let n = Notes::new(false).await;
+    let delete = n.write(&n.ada, "/app/delete", Some(1), json!({}));
+    assert_eq!(delete.await.0, StatusCode::NO_CONTENT);
+    let reader = json!({ "field": "readers", "member": n.ben_id });
+    for revision in [1, 2] {
+        for (path, more) in [
+            ("/app/update", json!({ "values": { "title": "b" } })),
+            ("/app/members", reader.clone()),
+            ("/app/delete", json!({})),
+        ] {
+            let (status, body) = n.write(&n.ada, path, Some(revision), more).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {body}");
+            assert!(body.get("revision").is_none(), "{path}: {body}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -27,6 +27,16 @@ pub struct ModelInfo {
     pub grants: std::collections::BTreeSet<String>,
     /// The fields a list returns, in its order.
     pub fields: Vec<FieldInfo>,
+    /// The fields that hold many records, read and changed on their own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<SetInfo>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct SetInfo {
+    pub name: String,
+    /// The model of its members.
+    pub target: String,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -83,6 +93,15 @@ impl App {
                 atoms_own: proton_core::write::atoms_own(self.schema(), m),
                 in_tenant: m.scope != Scope::Global,
                 grants: proton_core::atom::templates_on(self.schema(), &m.name),
+                sets: (m.fields.values())
+                    .filter_map(|f| match &f.ty {
+                        FieldType::Many { target, .. } => Some(SetInfo {
+                            name: f.name.clone(),
+                            target: target.clone(),
+                        }),
+                        _ => None,
+                    })
+                    .collect(),
                 fields: m
                     .fields
                     .values()
@@ -97,7 +116,7 @@ impl App {
                             }
                             FieldType::PrincipalRef => ("principal".to_string(), None, vec![]),
                             FieldType::Roles => ("roles".to_string(), None, vec![]),
-                            // Kept in a table of its own; a list leaves it out.
+                            // Kept in a table of its own: see `sets`.
                             FieldType::Many { .. } => return None,
                         };
                         Some(FieldInfo {
@@ -156,6 +175,10 @@ mod tests {
         assert_eq!(name.kind, "text");
         assert!(name.required && !name.kept && !group.required);
         assert!(field("publishers").is_none(), "a list leaves sets out");
+        let sets: Vec<_> = (channel.sets.iter())
+            .map(|s| (s.name.as_str(), s.target.as_str()))
+            .collect();
+        assert_eq!(sets, [("publishers", "Device"), ("subscribers", "Device")]);
         // A grant on a group reaches what is in it; one on a rule, no channel.
         let grants = |name: &str| &model(name).expect("a model").grants;
         assert!(channel.grants.contains("channel_publisher"));

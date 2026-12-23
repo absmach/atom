@@ -137,6 +137,14 @@ pub async fn delete(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn list_members(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(q): Query<app::MembersQuery>,
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(app::list_members(&state, &auth, q).await?))
+}
+
 pub async fn members(
     State(state): State<AppState>,
     auth: AuthContext,

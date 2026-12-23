@@ -5,6 +5,7 @@
 use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, Scope, GRANT};
 use proton_core::screens::Rules;
 use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The models a UI meets: those with screens, and what they refer to.
 fn models<'a>(schema: &'a Schema, rules: &Rules) -> Vec<&'a Model> {
@@ -292,7 +293,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
         }
     });
     if let Some(paths) = d["paths"].as_object_mut() {
-        paths.extend(sets(schema, rules, &made));
+        paths.extend(sets(schema, rules, &made, &read));
         paths.extend(sharing(schema, rules));
     }
     d
@@ -300,12 +301,14 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
 
 /// Adding to a record's sets and taking from them, as a project's members.
 /// Answered as an update is, with `made`.
-fn sets(schema: &Schema, rules: &Rules, made: &Value) -> Map<String, Value> {
+fn sets(schema: &Schema, rules: &Rules, made: &Value, revision: &Value) -> Map<String, Value> {
     let mut shapes = Vec::new();
+    let mut of = BTreeMap::<&str, BTreeSet<&str>>::new();
     for m in schema.models.values().filter(|m| rules.has_screens(m)) {
         for (field, target) in rules.sets(m) {
             let uuid =
                 |says: String| json!({ "type": "string", "format": "uuid", "description": says });
+            of.entry(&m.name).or_default().insert(field);
             let mut p = Map::new();
             p.insert(
                 "tenant_id".into(),
@@ -322,8 +325,14 @@ fn sets(schema: &Schema, rules: &Rules, made: &Value) -> Map<String, Value> {
                 "remove".into(),
                 json!({ "type": "boolean", "default": false }),
             );
-            let needed = ["model", "id", "field", "member"].map(String::from);
-            shapes.push(object(p, needed.to_vec()));
+            let mut needed = ["model", "id", "field", "member"]
+                .map(String::from)
+                .to_vec();
+            if m.revision().is_some() {
+                p.insert("expected_revision".into(), revision.clone());
+                needed.push("expected_revision".into());
+            }
+            shapes.push(object(p, needed));
         }
     }
     let mut out = Map::new();
@@ -335,8 +344,37 @@ fn sets(schema: &Schema, rules: &Rules, made: &Value) -> Map<String, Value> {
             Some(json!({ "oneOf": shapes })),
             Some(("200", made.clone())),
         );
-        change["responses"]["409"] = refused("It is in the set already");
-        out.insert("/app/members".into(), json!({ "post": change }));
+        change["responses"]["409"] =
+            refused("It is in the set already, or the record moved on from `expected_revision`");
+        let uuid = json!({ "type": "string", "format": "uuid" });
+        let page = json!({ "type": "object", "required": ["items"], "properties": {
+            "items": { "type": "array", "items": { "type": "object", "required": ["id"], "properties": { "id": uuid } } },
+            "next": { "type": ["string", "null"], "format": "uuid" } } });
+        let says = "The ids in a set of a record, a page at a time. For their names, \
+            list the model the set holds with a filter on `id`, `in` these";
+        let mut members = operation("members", says, None, Some(("200", page)));
+        let query = |name: &str, required: bool, schema: Value| json!({ "name": name, "in": "query", "required": required, "schema": schema });
+        let fields: BTreeSet<_> = of.values().flatten().collect();
+        members["parameters"] = json!([
+            query("tenant_id", false, uuid.clone()),
+            query(
+                "model",
+                true,
+                json!({ "type": "string", "enum": of.keys().collect::<Vec<_>>() })
+            ),
+            query("id", true, uuid.clone()),
+            query("field", true, json!({ "type": "string", "enum": fields })),
+            query("after", false, uuid),
+            query(
+                "limit",
+                false,
+                json!({ "type": "integer", "minimum": 1, "maximum": 500 })
+            ),
+        ]);
+        out.insert(
+            "/app/members".into(),
+            json!({ "get": members, "post": change }),
+        );
     }
     out
 }
@@ -496,7 +534,7 @@ mod tests {
                 "schema/app.cedarschema",
                 r#"@tenant entity Shop { name: String, admin: Role };
                    entity Order { shop: Shop, owner: User, title: String, note?: String };
-                   entity Page { shop: Shop, @revision version: Long, title: String };"#,
+                   entity Page { shop: Shop, @revision version: Long, title: String, readers: Set<User> };"#,
             ),
             source(
                 "schema/app.cedar",
@@ -524,6 +562,15 @@ mod tests {
             json!(["model", "values", "id", "expected_revision"])
         );
         assert!(of("PageUpdate")["properties"].get("version").is_none());
+        // A set is read by its field, and changed one at a time.
+        let change = &body("/app/members")["oneOf"][0];
+        assert_eq!(
+            change["required"],
+            json!(["model", "id", "field", "member", "expected_revision"])
+        );
+        let asked = &d["paths"]["/app/members"]["get"]["parameters"];
+        assert_eq!(asked[1]["schema"]["enum"], json!(["Page"]));
+        assert_eq!(asked[3]["schema"]["enum"], json!(["readers"]));
         assert_eq!(body("/app/delete")["required"], json!(["model", "id"]));
         // What is read may be hidden.
         let title = &of("Order")["properties"]["title"]["type"];

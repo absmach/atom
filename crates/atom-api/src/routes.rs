@@ -113,7 +113,10 @@ pub fn create_router(state: AppState) -> Router {
         .route("/app/create", post(crate::rest::app::create))
         .route("/app/update", post(crate::rest::app::update))
         .route("/app/delete", post(crate::rest::app::delete))
-        .route("/app/members", post(crate::rest::app::members))
+        .route(
+            "/app/members",
+            get(crate::rest::app::list_members).post(crate::rest::app::members),
+        )
         .route(
             "/app/grants",
             get(crate::rest::app::list_grants).post(crate::rest::app::create_grant),

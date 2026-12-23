@@ -4,6 +4,7 @@
 use atom_core::db::{Database, DbTransaction};
 use proton_core::access::{self, Access};
 use proton_core::explore::{self, Sight};
+use proton_core::list::Value;
 use uuid::Uuid;
 
 use crate::{App, ListError, Who};
@@ -42,5 +43,44 @@ impl App {
             DbTransaction::Sqlite(tx) => crate::sqlite::survey(tx, sql, columns).await?,
         };
         Ok(survey.answer(held))
+    }
+
+    /// Who is in set `field` of record `id` of `model`, by id, `limit` at
+    /// most, after `after`. `None` when `who` may not read the record or the
+    /// field, or there is no such record.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn members(
+        &self,
+        db: &Database,
+        who: Who,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+        field: &str,
+        after: Option<Uuid>,
+        limit: u32,
+    ) -> Result<Option<Vec<Uuid>>, ListError> {
+        let mut tx = db.read_snapshot().await?;
+        let ctx = crate::context(&mut tx, self.schema(), who, tenant).await?;
+        let text = |u: Uuid| Value::Text(u.to_string());
+        let plan = proton_core::contract::members_plan(
+            self.schema(),
+            model,
+            &text(id),
+            field,
+            &ctx,
+            after.map(text).as_ref(),
+            limit,
+            crate::dialect(db.kind()),
+        )
+        .map_err(ListError::Plan)?;
+        let rows = crate::run(&mut tx, &plan, "members_sql").await?;
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        let ids = rows
+            .iter()
+            .filter_map(|r| r.get("id")?.as_str()?.parse().ok());
+        Ok(Some(ids.collect()))
     }
 }
