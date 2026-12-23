@@ -83,7 +83,7 @@ flow with pages of its own. When you work on Studio, keep that possible:
   `@atom/canvas` is. The React packages are for Studio and the console.
 - Do not build anything for a hosted product before it is asked for.
 
-The [shared core plan](product-docs/roadmap/SHARED-CORE-PLAN.md#what-a-hosted-product-cannot-use-yet)
+The [roadmap](product-docs/roadmap/MASTER-PLAN.md#what-a-hosted-product-cannot-use-yet)
 lists what falls short of this today.
 
 1. Start from a new project and a natural-language description of the app,

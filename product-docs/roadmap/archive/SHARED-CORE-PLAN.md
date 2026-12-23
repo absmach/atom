@@ -1,5 +1,7 @@
 # Shared core: Atom, Studio, and later Atomic
 
+> Historical document, finished. See the [current roadmap](../MASTER-PLAN.md) for priorities and what is left.
+
 21 December 2026 · starts from `ac63060` on `v2`
 
 **Goal.** Atom and Studio use the same policy engine, database explorer,

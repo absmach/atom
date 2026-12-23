@@ -1,9 +1,9 @@
 # Atom v2 roadmap
 
-This is the active plan for Atom and Proton, updated 21 December 2026.
-For shipping behavior see the [product guide](../../docs/content/docs/index.mdx).
-M72–M77 are planned work. The order below describes dependencies and priority,
-without promising delivery dates.
+This is the active plan for Atom and Proton, updated 23 December 2026, and
+the one place that says what is done and what is next. For shipping behavior
+see the [product guide](../../docs/content/docs/index.mdx). The order below
+describes dependencies and priority, without promising delivery dates.
 
 An app author should be able to define records, relationships and access
 rules together, then ship a working app without writing a second copy of
@@ -15,30 +15,69 @@ The [Supabase comparison](research/atom-vs-supabase-v2.md) explains where
 developers still need more flexibility and proposes ways to test the design.
 Its experiments are separate from the agreed milestones.
 
-The [shared core plan](SHARED-CORE-PLAN.md) runs beside these milestones: one
-policy engine, database explorer, access playground and set of UI parts for
-Atom and Atom Studio.
+## Status
 
-## Priorities
-
-| Priority | Milestone | What a developer can do when it ships |
+| Milestone | What a developer can do when it ships | State |
 | --- | --- | --- |
-| P0 · First | [M72](#m72--conditional-writes-and-invariants) | Edit the revision they saw and trust the database to reject invalid records. |
-| P0 · Next | [M73](#m73--transactional-application-operations) | Make several authorized changes together and safely retry after a lost response. |
-| P1 · Data | [M74](#m74--complete-the-application-data-api) | Fetch one record, select related fields, compute summaries and write bounded batches. |
-| P1 · Clients | [M75](#m75--typed-apis-and-clients) | Build against the app's actual models and catch mistakes before sending a request. |
-| P1 · Release | [M76](#m76--deployment-and-recovery) | Preview a release on existing data, deploy it and rehearse recovery. |
-| P2 · Delegation | [M77](#m77--delegated-agents) | Give an agent limited authority for a task and trace who authorized each action. |
+| [M72](#m72--conditional-writes-and-invariants) · Safe writes | Edit the revision they saw and trust the database to reject invalid records. | Done, 23 December 2026 |
+| [M73](#m73--transactional-application-operations) · Transactions | Make several authorized changes together and safely retry after a lost response. | Not started. Overlapping bookings are refused already |
+| [M74](#m74--complete-the-application-data-api) · Data API | Fetch one record, select related fields, compute summaries and write bounded batches. | Not started |
+| [M75](#m75--typed-apis-and-clients) · Clients | Build against the app's actual models and catch mistakes before sending a request. | Not started. OpenAPI exists for generated UIs |
+| [M76](#m76--deployment-and-recovery) · Release | Preview a release on existing data, deploy it and rehearse recovery. | Partly: `proton deploy` refuses missing requirements and wider access that nobody accepted |
+| [M77](#m77--delegated-agents) · Delegation | Give an agent limited authority for a task and trace who authorized each action. | Partly: agents have identities, and tokens can be scoped to an app's own actions |
 
-**Start here.** Capture the ordinary update baseline. Write a failing
-two-editor test on both backends. Decide how a schema opts into revision
-checks, then implement the SQL guard and shared API contract. Demonstrate
-one complete edit from a typed client before generalizing the SDK.
+Two plans beside the milestones are finished and archived: the
+[shared core](archive/SHARED-CORE-PLAN.md) of Atom and Atom Studio, and the
+[hardening](archive/HARDENING-PLAN.md) of both, which M72 was part of.
+
+### Next
+
+1. The small leftovers below.
+2. The first part of M74: read one record by its id, and who is in a set field.
+   Every app needs both, and they are small.
+3. M73, led by one real case: publishing moves the active version and records the
+   deployment in one transaction.
+4. The rest of M74, then M75 on an API that has settled.
+5. M76 and M77 when an app needs them.
 
 Correctness and performance regressions block the affected milestone.
 Existing deployment and credential defects take priority over new features.
-In particular, reconcile the Compose demo bootstrap with v2 before restoring
-it as a first-run path. Exercise a clean deployment and sign-in in CI.
+
+### Small leftovers
+
+- The console cannot show or change who is in a set field: no call returns them.
+- The console has no page to ask for another email address.
+- Two pictures of the guide show an older Studio: `access-roles` and `ui-look`.
+- `m28_amqp_mtls_local_principal` runs only by hand: it needs a FluxMQ broker with
+  certificates.
+- M72's exit test names a deleted row and a revoked token. No test sends a revision
+  in those two cases.
+- One app template end to end on v2, built through `proton agent run`.
+
+### Waiting for a decision
+
+- **Limits on sharing.** Whether someone who may share a record can be limited in
+  which grants they give out. Proposed: an optional `grant_access` action that sees
+  the template. Open: must an app declare it, at least where owners share their own
+  records?
+- **Callers who are not signed in.** Whether an app may have them at all.
+- **Studio's canvas.** Drafts that are written to the source after a pause.
+
+### Left until something needs it
+
+- Update rules that compare the old value with the new one. `@once` covers the case
+  at hand.
+- Cedar's validation time grows with models × rules: 3.1 s for 400 models. Return to
+  it when a project has more than 200.
+- Comparing access for a change in CI, against a git revision.
+- [What a hosted product cannot use yet](#what-a-hosted-product-cannot-use-yet).
+
+### How to keep this file
+
+Status, leftovers and decisions are written here and nowhere else. A milestone large
+enough for steps of its own gets one plan file in this directory, linked from its
+row, with a log at the end. When it is done, copy what is left to the lists above
+and move the file to `archive/`.
 
 ## What already exists
 
@@ -52,20 +91,10 @@ store, permission blocks and AppSpec proposal are retired.
 
 ## M72 · Conditional writes and invariants
 
-Atom already checks an update against the original and resulting record.
-It can retry a concurrent write using a new snapshot. That still leaves a
-client unable to say which revision it edited.
-
-- Let the app opt a model into runtime-managed revisions. Specify which
-  changes advance the revision, including membership edits. Keep client
-  values and wall-clock timestamps out of revision generation.
-- Carry the expected revision through update and delete into the authorized
-  SQL statement. Preserve it on every retry. A conflict must reveal nothing
-  about a record the caller cannot access.
-- Start with row constraints that both databases can enforce, such as a
-  positive quantity or a start time before an end time. Generate migrations
-  and diagnose existing invalid rows before deployment. Cedar still decides
-  who may change a valid record.
+**Done.** `@revision` with `expected_revision`, conditions on a row (`@check`),
+fields set once (`@once`) and times that do not overlap (`@no_overlap`), on both
+databases. See [writes](../../docs/content/docs/guide/writes.mdx) and
+[models](../../docs/content/docs/guide/models.mdx#revisions).
 
 **Exit test.** Two editors submit changes to the same revision. Exactly one
 commits. The other gets a conflict and creates no success event. Repeat with
@@ -153,7 +182,7 @@ denied writes, restricted lists, changed inputs, expired approval, credential
 rotation, revocation and cross-tenant attempts through MCP using each agent's
 own credentials. Verify attribution and recheck authority at execution.
 
-## Work that starts with M72 and continues throughout
+## Work that continues throughout
 
 - **Correctness.** Run affected operations on PostgreSQL and SQLite through
   REST, GraphQL and MCP. Compare decisions with the evaluator where applicable.
@@ -210,6 +239,22 @@ Commerce, CMS, industrial automation and cloud provisioning remain example
 apps. Keep their models and processes outside the runtime. Revisit a hosted
 function language, live schema swaps or materialized access only when a
 concrete workload demonstrates the need.
+
+## What a hosted product cannot use yet
+
+A hosted product, multi-user and in the cloud, is to offer Studio's flow with pages
+of its own. Found on 22 December 2026, and left until one needs it:
+
+- **A model for questions.** `proton_harness::question::ask` takes none, and
+  `fast` picks a small one for Claude Code alone. A turn takes one
+  (`proton agent run --model`).
+- **Going on when an agent stops.** Making the database and starting the app is
+  in `proton-server/src/made.rs`, and looks at Studio's own terminals.
+- **Several people on one new app.** Its state is one file in the project,
+  without an author or a revision: the last to write wins.
+- **The pages of the flow.** The steps of a new app, the look, and the canvas's
+  search and Annotate bar are React in `proton/apps/studio`.
+- **People.** `proton-server` knows one token and one project.
 
 ## Planning history
 
