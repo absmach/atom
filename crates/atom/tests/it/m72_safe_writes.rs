@@ -1,6 +1,7 @@
 //! Writes that two callers make at once, on an app of these tests' own: of two
 //! who change what they both read, one is told. On PostgreSQL and SQLite.
 
+use atom::db::Database;
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -378,4 +379,41 @@ async fn of_fifty_who_want_the_same_time_one_has_it() {
     let how_many = |status| answers.iter().filter(|(s, _)| *s == status).count();
     let counts = (how_many(StatusCode::OK), how_many(StatusCode::CONFLICT));
     assert_eq!(counts, (1, 19), "{answers:?}");
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_booking_waits_for_its_own_tenant_only() {
+    let n = Notes::new(false).await;
+    let Database::Postgres(pool) = n.w.state.pool() else {
+        return;
+    };
+    let other = n.w.tenant("Other").await;
+    n.w.join(other, n.ben_id, "member").await;
+    let (status, made) = book(&n, n.acme, "red", 10, 20).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let later = json!({ "tenant_id": n.acme, "model": "Stay", "id": made["id"], "values": { "endsAt": 25 } });
+
+    // As if somebody were booking Acme's red room, and not done yet.
+    let mut busy = pool.begin().await.expect("begin");
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended(concat_ws('/', 'stay', $1, 'red'), 0))",
+    )
+    .bind(n.acme.to_string())
+    .execute(&mut *busy)
+    .await
+    .expect("the lock");
+    let soon = std::time::Duration::from_secs(1);
+    let waits = tokio::time::timeout(soon, book(&n, n.acme, "red", 30, 40)).await;
+    assert!(waits.is_err(), "a new one did not wait: {waits:?}");
+    let change = post(&n.w, &n.ben, "/app/update", later.clone());
+    let waits = tokio::time::timeout(soon, change).await;
+    assert!(waits.is_err(), "a change did not wait: {waits:?}");
+    for (tenant, room) in [(other, "red"), (n.acme, "blue")] {
+        let booked = tokio::time::timeout(soon * 10, book(&n, tenant, room, 30, 40)).await;
+        assert_eq!(booked.expect("no wait").0, StatusCode::CREATED, "{room}");
+    }
+    busy.commit().await.expect("done");
+    let (status, body) = post(&n.w, &n.ben, "/app/update", later).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

@@ -478,7 +478,8 @@ pub fn create_plan(
 /// write, in its transaction. The constraint alone keeps two from having the
 /// same time, but PostgreSQL adds each row before it looks at the others: many
 /// at once would each wait for the rest, and all be undone. `None` where there
-/// is nothing to wait for; SQLite's writers take turns already.
+/// is nothing to wait for; SQLite's writers take turns already. Those of other
+/// tenants never overlap, and are not waited for.
 pub fn queue_plan(
     schema: &Schema,
     model_name: &str,
@@ -494,16 +495,20 @@ pub fn queue_plan(
     if id.is_some() && !values.keys().any(|f| of.reads(f)) {
         return Ok(None);
     }
-    let same = (values.iter()).filter(|(f, _)| of.same.contains(f));
+    let tenant = schema.tenant_field(m);
+    let mut compared: Vec<&str> = tenant.into_iter().collect();
+    compared.extend((of.same.iter().map(String::as_str)).filter(|f| Some(*f) != tenant));
+    let same = (values.iter()).filter(|(f, _)| compared.contains(&f.as_str()));
     let same: Values = same.map(|(f, v)| (f.clone(), v.clone())).collect();
     let mut params = BTreeMap::new();
     let given = assignments(schema, m, &same, &mut params)?;
     let mut key = vec![sql::text(&m.table)];
-    for f in &of.same {
+    for f in compared {
         let c = &m.fields[f].column;
         let value = match given.iter().find(|(given, _)| given == c) {
             Some((_, value)) => value.clone(),
             None if id.is_some() => format!("t.{}", ident(c)),
+            None if Some(f) == tenant => ":tenant".into(),
             None => continue,
         };
         key.push(format!("CAST({value} AS TEXT)"));
