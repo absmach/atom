@@ -156,6 +156,9 @@ enum Cmd {
         /// endpoints, check (ATOM_APP_WITHOUT).
         #[arg(long, value_delimiter = ',')]
         without: Vec<String>,
+        /// Accept the access that is wider than what a person last agreed to.
+        #[arg(long)]
+        accept_wider: bool,
     },
     /// Have a coding agent work on the project without a window, check what it
     /// did, and undo it.
@@ -577,6 +580,7 @@ fn agent(cmd: AgentCmd) -> Result<bool> {
             let store = store(dir)?;
             let turn = store.accept(last(&store)?.id)?;
             println!("accepted turn {}", turn.id);
+            accept_reviewed(store.dir(), &turn.held)?;
             Ok(true)
         }
         AgentCmd::Recover {
@@ -655,6 +659,55 @@ fn agent(cmd: AgentCmd) -> Result<bool> {
             Ok(true)
         }
     }
+}
+
+/// Whether a person agreed to who may do what in `dir`, or does so now.
+fn agreed(dir: &Path, accept: bool) -> Result<bool> {
+    use proton_engine::review;
+    let Some(now) = review::review(dir)? else {
+        println!(
+            "who may do what was not compared: nobody accepted a state of this project on this \
+             machine, in Studio or with `proton agent accept`"
+        );
+        return Ok(true);
+    };
+    if now.held.is_empty() {
+        return Ok(true);
+    }
+    for h in &now.held {
+        println!("  {}", h.text);
+    }
+    if accept {
+        review::accept(dir, Some(&now.id))?;
+        println!("accepted");
+        return Ok(true);
+    }
+    println!(
+        "Nothing was written: nobody accepted this yet. Do so in Studio's Access under Changes, \
+         or with --accept-wider."
+    );
+    Ok(false)
+}
+
+/// Studio and `proton deploy` compare with what a person accepted last: that
+/// is the project as it is now, unless something else is new in it than what
+/// they just agreed to.
+fn accept_reviewed(dir: &Path, agreed: &[String]) -> Result<()> {
+    use proton_engine::review;
+    let Some(now) = review::review(dir)? else {
+        return review::accept(dir, None);
+    };
+    let more: Vec<_> = (now.held.iter())
+        .filter(|h| !agreed.contains(&h.text))
+        .collect();
+    if more.is_empty() {
+        return review::accept(dir, Some(&now.id));
+    }
+    println!("Not from this turn, and still to be accepted, in Studio's Access under Changes:");
+    for h in more {
+        println!("  {}", h.text);
+    }
+    Ok(())
 }
 
 /// Wait for Ctrl-C, or to be asked to end.
@@ -918,7 +971,11 @@ fn run(cli: Cli) -> Result<bool> {
             out,
             ui_out,
             without,
+            accept_wider,
         } => {
+            if !agreed(&dir, accept_wider)? {
+                return Ok(false);
+            }
             let out = out.unwrap_or_else(|| dir.join("deploy"));
             let w = proton_engine::deploy::write(&dir, &out, &ui_out, &without)?;
             for f in &w.wrote {

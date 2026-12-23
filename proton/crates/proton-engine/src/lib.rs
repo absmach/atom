@@ -26,6 +26,7 @@ pub mod more;
 pub mod pg;
 pub mod report;
 pub mod reset;
+pub mod review;
 pub mod run;
 pub mod sandbox;
 pub mod seeds;
