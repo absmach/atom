@@ -239,10 +239,13 @@ COMMIT;
 > **Warning** The login chooses the caller, so it can read what any caller may
 > read. Give it to a program you trust to name the right one, not to a person.
 > Give it no other rights: `GRANT SELECT ON ALL TABLES` would show it the hidden
-> fields and the tables Atom keeps passwords' hashes in.
+> fields and the tables Atom keeps passwords' hashes in. The script is refused
+> while the login has any, also by a role it is in. A right given later is not
+> seen until the script is applied again.
 
 Apply the script again after every deploy that changes a model or a rule: until
-then the login reads by the old rules. `DROP SCHEMA atom_rls CASCADE` undoes it,
+then the login reads by the old rules. A database has one such login: applied for
+another, the script takes the first one's access away. `DROP SCHEMA atom_rls CASCADE` undoes it,
 and leaves the login without access.
 
 `proton test --pg` tries it on your test records: every caller, in every tenant, on

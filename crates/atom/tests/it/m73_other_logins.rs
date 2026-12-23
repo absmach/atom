@@ -187,22 +187,59 @@ async fn another_login_reads_what_the_caller_it_names_may_read() {
         .await
         .expect("migrate");
 
+    // On a connection of its own: a refused script leaves its transaction open.
+    let refused = |login: String| async move {
+        let mut conn = pool.acquire().await.expect("a connection");
+        let script = proton_core::rls::atom::script(app.schema(), &login);
+        let answer = sqlx::raw_sql(&script).execute(&mut *conn).await;
+        conn.close().await.expect("close it");
+        answer.err().map(|e| e.to_string()).unwrap_or_default()
+    };
+
+    // Rights it has from elsewhere would show it the secret, or Atom's own.
+    let group = format!("{LOGIN}_other");
+    for (right, to, on) in [
+        ("SELECT", &group, "board"),
+        ("SELECT (secret)", &group, "board"),
+        ("SELECT", &group, "credentials"),
+        ("SELECT", &group, "principal_info"),
+        ("TRUNCATE", &group, "pin"),
+        ("SELECT", &"PUBLIC".to_string(), "board"),
+        ("SELECT", &LOGIN.to_string(), "credentials"),
+    ] {
+        for how in ["INHERIT TRUE", "INHERIT FALSE"] {
+            run(format!(
+                "GRANT {group} TO {LOGIN} WITH {how}; GRANT {right} ON {on} TO {to};"
+            ))
+            .await
+            .expect("grant");
+            let said = refused(LOGIN.into()).await;
+            assert!(
+                said.contains(&format!("other rights to: {on}")),
+                "{right} on {on} to {to}, {how}: {said}"
+            );
+            run(format!("REVOKE {right} ON {on} FROM {to};"))
+                .await
+                .expect("revoke");
+        }
+    }
+    // What it may read anyway is no matter, and a refusal changed nothing.
+    assert_eq!(ask(pool, Some(ada), Some(acme), "", BOARDS).await, ada_sees);
+    run(format!("GRANT SELECT ON pin TO {group};"))
+        .await
+        .expect("grant");
+    assert_eq!(refused(LOGIN.into()).await, "");
+
     // The tables' owner would pass all of it.
     let owner: String = sqlx::query_scalar("SELECT current_user::text")
         .fetch_one(pool)
         .await
         .expect("user");
-    // On a connection of its own: a refused script leaves its transaction open.
-    let mut conn = pool.acquire().await.expect("a connection");
-    let refused = sqlx::raw_sql(&proton_core::rls::atom::script(app.schema(), &owner))
-        .execute(&mut *conn)
-        .await;
-    conn.close().await.expect("close it");
-    let refused = refused.expect_err("the owner").to_string();
-    assert!(refused.contains("passes row-level security"), "{refused}");
+    let said = refused(owner).await;
+    assert!(said.contains("passes row-level security"), "{said}");
 
     run(format!(
-        "DROP SCHEMA atom_rls CASCADE; DROP OWNED BY {LOGIN}; DROP ROLE {LOGIN}; DROP ROLE {LOGIN}_other;"
+        "DROP SCHEMA atom_rls CASCADE; DROP OWNED BY {LOGIN}; DROP OWNED BY {LOGIN}_other; DROP ROLE {LOGIN}; DROP ROLE {LOGIN}_other;"
     ))
     .await
     .expect("undo");

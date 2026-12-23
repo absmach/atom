@@ -951,7 +951,9 @@ other database login, such as a reporting tool's, read what the caller it names
 in `atom.caller` and `atom.tenant` may read; membership, roles, platform roles
 and whether the caller is active come from Atom's tables. Everything is in the
 schema `atom_rls`, made anew each time; a model with field read rules is read
-there, with the hidden fields NULL. It is for reading only.
+there, with the hidden fields NULL. It is for reading only. The script refuses a
+login that has rights to those tables from elsewhere, and a database has one such
+login.
 
 **Row-level security on Proton alone** (`proton rls`, Postgres). The same rules enforced by
 the database on every query, including joins and reports Proton did not
