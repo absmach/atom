@@ -4,11 +4,12 @@
  * show each change before it is written; a `Source` writes it.
  */
 
-import type { AtomCanvas, Element, Mark, Where } from "./board";
+import type { AtomCanvas, Element, FromPage, Mark, Where } from "./board";
 import { inWords, type Look } from "./looks";
 import { without } from "./protocol";
 import type {
   Can,
+  Change,
   Excerpt,
   Intent,
   Kept,
@@ -27,6 +28,8 @@ export type Options = {
 export type State = {
   tile: string | null;
   element: Element | null;
+  /** Others picked with it: a change of it is made to them too. */
+  also: Element[];
   can: Can | null;
   /** The element's piece of source. */
   excerpt: Excerpt | null;
@@ -51,7 +54,8 @@ type Step =
 
 /** An element that was picked, its places kept true as it is written. */
 type Picked = Target & { tile: string; element: Element };
-type Job = { picked: Picked; intent: Intent };
+/** One change of all that were picked: the first is the one picked first. */
+type Job = { picked: Picked[]; intent: Intent };
 
 const DONE: Record<Intent["kind"], string> = {
   words: "Changed its text",
@@ -95,12 +99,17 @@ function asWish(intent: Intent): string {
  * another. An element's changes wait for the page; the theme's wait this. */
 const apart = () => new Promise<void>((r) => setTimeout(r, 100));
 
+const ALONE = "it is done to one element at a time";
+/** What can be done to several. */
+const MANY = new Set<Intent["kind"]>(["look", "duplicate", "remove", "move"]);
+
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export class Editor extends EventTarget {
   state: State = {
     tile: null,
     element: null,
+    also: [],
     can: null,
     excerpt: null,
     colours: {},
@@ -116,6 +125,9 @@ export class Editor extends EventTarget {
   #source: Source;
   #options: Options;
   #picked: Picked | null = null;
+  /** The others, and how many of them are before it in the page. */
+  #also: Picked[] = [];
+  #nth = 0;
   #jobs = new Set<Job>();
   #tail: Promise<unknown> = Promise.resolve();
   /** What is written and not shown yet: places the page tells are from before
@@ -141,17 +153,14 @@ export class Editor extends EventTarget {
       board.addEventListener(type, (e) => f((e as CustomEvent).detail), {
         signal: this.#off.signal,
       });
-    on<{ element: Element | null; behind?: boolean }>("selected", (d) =>
-      this.#pick(d.key, d.element, d.behind),
+    on<Extract<FromPage, { type: "selected" }>>("selected", (d) =>
+      this.#pick(d.key, d),
     );
     on<{ style: Record<string, string> }>("resized", (d) => this.look(d.style));
-    on<{ marks: Mark[]; where: Where; behind?: boolean }>("dropped", (d) =>
-      this.#do({
-        kind: "move",
-        to: d.behind ? this.#forward(d.marks) : d.marks,
-        where: d.where,
-      }),
-    );
+    on<{ marks: Mark[]; where: Where; behind?: boolean }>("dropped", (d) => {
+      const to = d.behind ? this.#forward(d.marks) : d.marks;
+      this.#do({ kind: "move", to, where: d.where });
+    });
     on<{ text: string; was: string }>("retyped", (d) =>
       this.words(d.text, d.was),
     );
@@ -189,22 +198,41 @@ export class Editor extends EventTarget {
     return this.#ahead?.(marks) ?? [];
   }
 
-  #pick(tile: string, element: Element | null, behind = false) {
+  #pick(
+    tile: string,
+    {
+      element,
+      also = [],
+      nth = 0,
+      behind = false,
+    }: Pick<
+      Extract<FromPage, { type: "selected" }>,
+      "element" | "also" | "nth" | "behind"
+    >,
+  ) {
     // One screen says it has none as another is picked on.
     if (!element && this.#picked && this.#picked.tile !== tile) return;
     const was = this.#picked;
     if (!element) {
       this.#picked = null;
-      this.#set({ tile, element, can: null, excerpt: null, refused: null });
+      this.#also = [];
+      this.#set({
+        tile,
+        element,
+        also: [],
+        can: null,
+        excerpt: null,
+        refused: null,
+      });
       if (this.#settled)
         this.#board.say({ type: "written", keep: this.#keeps }, tile);
       return;
     }
-    const picked: Picked = {
+    const [picked, ...others] = [element, ...also].map((element) => ({
       tile,
       element,
       marks: behind ? this.#forward(element.marks) : element.marks,
-    };
+    }));
     const same = was?.tile === tile && was.element.ref === element.ref;
     // The page shows what was just done to it, as with a copy that is picked
     // in its place: what is waiting is for that. Else it stays for the element
@@ -214,16 +242,21 @@ export class Editor extends EventTarget {
       was === this.#done &&
       this.#source.left(was.marks, picked.marks)
     ) {
-      for (const job of this.#jobs) if (job.picked === was) job.picked = picked;
+      for (const job of this.#jobs)
+        job.picked = job.picked.map((p) => (p === was ? picked : p));
       this.#done = picked;
     }
+    const alike = same && this.#also.length === others.length;
     this.#picked = picked;
+    this.#also = others;
+    this.#nth = nth;
     this.#set({
       tile,
       element,
-      ...(same ? {} : { can: null, excerpt: null, refused: null }),
+      also,
+      ...(alike ? {} : { can: null, excerpt: null, refused: null }),
     });
-    this.#learn(picked).catch(() => {});
+    this.#learn(picked, others).catch(() => {});
     // Another than what the page was told to pick once it shows the change.
     if (!same && behind && this.#settled)
       this.#board.say(
@@ -233,9 +266,25 @@ export class Editor extends EventTarget {
   }
 
   /** What can be done to it, and where it is written. */
-  async #learn(picked: Picked) {
-    const known = await this.#source.learn(picked, picked.element.words);
-    if (this.#picked === picked) this.#set(known);
+  async #learn(picked: Picked, others: Picked[]) {
+    const [known, ...rest] = await Promise.all(
+      [picked, ...others].map((p) => this.#source.learn(p, p.element.words)),
+    );
+    if (this.#picked !== picked) return;
+    if (!rest.length) return this.#set(known);
+    const all = [known, ...rest];
+    const first = (what: "look" | "duplicate" | "remove") =>
+      all.map((k) => k.can[what]).find((no) => no != null) ?? null;
+    this.#set({
+      excerpt: null,
+      can: {
+        ...{ words: ALONE, classes: ALONE, group: ALONE },
+        ...{ after: ALONE, inside: ALONE },
+        look: first("look"),
+        duplicate: first("duplicate"),
+        remove: first("remove"),
+      },
+    });
   }
 
   goto(to: "parent" | "child" | "next" | "previous" | "none" | number) {
@@ -273,13 +322,14 @@ export class Editor extends EventTarget {
       return;
     }
     if (!e) return;
-    this.#say({
-      type: "try",
-      key: "look",
-      at: e.marks[0]?.at ?? null,
-      selector: e.selector,
-      style: look,
-    });
+    for (const { marks, selector } of [e, ...this.state.also])
+      this.#say({
+        type: "try",
+        key: "look",
+        at: marks[0]?.at ?? null,
+        selector,
+        style: look,
+      });
   }
 
   /** All of its classes, as typed. */
@@ -310,15 +360,17 @@ export class Editor extends EventTarget {
   /** Take its source, to paste after another. */
   async copy() {
     if (!this.#picked) return;
+    if (this.#also.length) return this.#refuse(ALONE);
     const out = await this.#source.copy(this.#picked);
-    if ("refused" in out) {
-      this.#set({ refused: { why: out.refused, wish: "" } });
-      return;
-    }
+    if ("refused" in out) return this.#refuse(out.refused);
     this.#copied = out.text;
     // For the person's own editor too, where the browser allows it.
     navigator.clipboard?.writeText(out.text).catch(() => {});
     this.#set({ copied: true, said: "Copied: paste it after another" });
+  }
+
+  #refuse(why: string, wish = "") {
+    this.#set({ refused: { why, wish } });
   }
 
   /** Whether there is an agent to ask. */
@@ -335,9 +387,11 @@ export class Editor extends EventTarget {
 
   /** Have an agent make the change that was refused, or another. */
   ask(wish = this.state.refused?.wish, now = true) {
-    const { tile, element } = this.state;
+    const { tile, element, also } = this.state;
     if (!tile || !element || !wish) return;
-    this.#options.ask?.(tile, element, cap(wish), now);
+    const same = also.map((e) => `${e.name} at ${e.at ?? e.selector}`);
+    const all = same.length ? `\n\nThe same for: ${same.join("; ")}` : "";
+    this.#options.ask?.(tile, element, cap(wish) + all, now);
     this.#set({ refused: null });
   }
 
@@ -362,7 +416,18 @@ export class Editor extends EventTarget {
 
   #do(intent: Intent) {
     if (!this.#picked) return;
-    const job: Job = { intent, picked: this.#picked };
+    const many = this.#also.length > 0;
+    if (many && !MANY.has(intent.kind)) return this.#refuse(ALONE);
+    const picked = [this.#picked, ...this.#also];
+    // Each goes beside the one it was dropped by, so that they come to stand
+    // there in the order they had: after it, the last goes first.
+    if (many && intent.kind === "move") {
+      const [one, ...rest] = picked;
+      picked.splice(0, picked.length, ...rest);
+      picked.splice(this.#nth, 0, one);
+      if (intent.where === "after") picked.reverse();
+    }
+    const job: Job = { intent, picked };
     this.#jobs.add(job);
     this.#set({ refused: null });
     this.#queue(async () => {
@@ -374,19 +439,22 @@ export class Editor extends EventTarget {
       }
       this.#jobs.delete(job);
       if (why == null) return;
-      const { tile } = job.picked;
+      const { tile } = job.picked[0];
       this.#board.say({ type: "unwritten" }, tile);
       this.#board.say({ type: "untry" }, tile);
-      this.#set({ refused: { why, wish: asWish(intent) } });
+      this.#refuse(why, asWish(intent));
     });
   }
 
   /** Have it written, and wait until the page shows it; why not, if not. */
   async #write(job: Job): Promise<string | null> {
-    const { tile, marks } = job.picked;
+    const { intent } = job;
+    const [first] = job.picked;
+    const { tile, marks } = first;
     const from = marks[0]?.at ?? null;
     this.#board.say({ type: "writing" }, tile);
-    const out = await this.#source.edit(job.picked, job.intent);
+    const changes: Change[] = job.picked.map((target) => ({ target, intent }));
+    const out = await this.#source.edit(changes);
     if (!out) {
       this.#board.say({ type: "unwritten" }, tile);
       this.#board.say({ type: "forget" }, tile);
@@ -395,18 +463,18 @@ export class Editor extends EventTarget {
     if ("refused" in out) return out.refused;
     // What waits goes on to where its element is now.
     this.#ahead = out.forward;
-    const all = new Set([...this.#jobs].map((j) => j.picked));
-    if (this.#picked) all.add(this.#picked);
+    const all = new Set([...this.#jobs].flatMap((j) => j.picked));
+    if (this.#picked) for (const p of [this.#picked, ...this.#also]) all.add(p);
     for (const p of all) p.marks = out.forward(p.marks);
     this.#past.push({ from, to: out.at });
     this.#future = [];
     this.#set({
       undoable: out.undoable,
       redoable: out.redoable,
-      said: `${DONE[job.intent.kind]} in ${out.file}`,
+      said: `${DONE[intent.kind]} in ${out.file}`,
     });
     if (out.drafts) this.#board.drafts = out.drafts;
-    await this.#shown(tile, job.picked, out.at, out.tried);
+    await this.#shown(tile, first, out.at, out.tried);
     return null;
   }
 
@@ -435,7 +503,10 @@ export class Editor extends EventTarget {
     });
     this.#keeps = keep;
     this.#done = mine ? now : picked;
-    this.#board.say({ type: "written", at: pick, keep }, tile);
+    // Not where it picks another, as a copy.
+    const same = !!pick && pick === now?.marks[0]?.at;
+    const also = same ? this.#also.flatMap((p) => p.marks[0]?.at ?? []) : [];
+    this.#board.say({ type: "written", at: pick, also, keep }, tile);
     const shown = await by;
     this.#settled = null;
     this.#done = null;
@@ -530,7 +601,7 @@ export class Editor extends EventTarget {
       } catch (e) {
         if (tile) this.#board.say({ type: "unwritten" }, tile);
         this.#ahead = (marks) => marks;
-        this.#set({ refused: { why: (e as Error).message, wish: "" } });
+        this.#refuse((e as Error).message);
       }
     });
   }

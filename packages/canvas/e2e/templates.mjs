@@ -125,9 +125,9 @@ try {
         can: Object.fromEntries(all.split(" ").map((k) => [k, null])),
         excerpt: null,
       }),
-      edit: async ({ marks }, intent) => {
+      edit: async ([{ target, intent }]) => {
         const out = await ask("/edit", {
-          places: marks.map((m) => m.at),
+          places: target.marks.map((m) => m.at),
           intent,
         });
         // Its names stay: no place moves when another changes.

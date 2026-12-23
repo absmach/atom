@@ -29,7 +29,7 @@
 
 import { hands } from "./hand.js";
 
-const VERSION = 5;
+const VERSION = 6;
 
 /** Places from an attribute that the server or the compiler gave each element:
  * all that a page needs of any framework. */

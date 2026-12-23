@@ -1053,7 +1053,8 @@ export class AtomCanvas extends HTMLElement {
         if (this.#live.get(key)?.ready) {
           hand = { key, id: e.pointerId };
           this.#held = key;
-          this.say({ type: "point", kind: "down", ...at }, key);
+          const add = e.shiftKey;
+          this.say({ type: "point", kind: "down", ...at, add }, key);
         } else this.#pressed = { key, ...at };
         return;
       }

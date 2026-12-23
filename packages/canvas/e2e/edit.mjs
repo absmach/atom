@@ -229,6 +229,50 @@ const pictures = async (t) => {
   await t.home.locator("#typed").evaluate((el) => el.remove());
 };
 
+/** Several elements, picked with Shift: changed, moved and taken away
+ * together, each time as one step to undo. */
+const several = async (t) => {
+  const more = async (sel) => {
+    await t.page.keyboard.down("Shift");
+    await t.page.mouse.click(...(await t.at(sel)));
+    await t.page.keyboard.up("Shift");
+  };
+  const count = (n) =>
+    t.page.waitForFunction((n) => {
+      const { element, also, can } = globalThis.editor.state;
+      return can && (element ? 1 : 0) + also.length === n;
+    }, n);
+  await t.pick("#count");
+  await more("#first");
+  await count(2);
+  const bar = t.page.locator("atom-canvas-toolbar");
+  await bar.getByText("2 picked").waitFor();
+  await bar.getByRole("button", { name: "Padding" }).click();
+  await bar.getByRole("button", { name: "Padding 12" }).click();
+  await t.idle();
+  if (show) await t.page.screenshot({ path: join(show, "several.png") });
+  assert.equal(t.src("App.tsx").match(/padding: 12/g)?.length, 2);
+  assert.equal((await t.state()).undoable, 1);
+  await count(2);
+  // Both before the box, in the order they have on the page.
+  const [x, y] = await t.at("#card", 0.5, 0.05);
+  await t.drag(await t.at("#count"), [x, y]);
+  const order = await t.home
+    .locator("main > [id]")
+    .evaluateAll((all) => all.map((e) => e.id));
+  assert(order.indexOf("first") < order.indexOf("count"), `${order}`);
+  assert.equal(order.indexOf("count") + 1, order.indexOf("card"), `${order}`);
+  await count(2);
+  // One of them again: it is dropped.
+  await more("#first");
+  await count(1);
+  await more("#first");
+  await count(2);
+  await t.page.keyboard.press("Delete");
+  await t.idle();
+  assert.doesNotMatch(t.src("App.tsx"), /id="(first|count)"/);
+};
+
 const line = (text, has) => text.split("\n").findIndex((l) => l.includes(has));
 
 /** The theme's `name`, which `sel` has as its background: tried on every
@@ -286,6 +330,7 @@ const themed = (name, sel, value) => async (t) => {
 await on("plain", [
   ["a page that loads again is not seen to", reloads],
   ["a live page gives its picture", pictures],
+  ["several are changed, moved and taken away together", several],
   [
     "a value of the theme is tried on every screen, written and undone",
     themed("--soft", "#card", "#0000ff"),

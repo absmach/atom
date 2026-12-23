@@ -358,6 +358,7 @@ const BAR = `
 .bar, .pop { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
 .bar button { border-color: transparent; min-height: 32px; padding: 4px 10px; }
 .pop button { min-height: 32px; }
+.many { align-self: center; padding: 0 8px; font-weight: 600; }
 .pop .swatch { width: 32px; min-height: 32px; }
 .pop .swatch i { width: 18px; height: 18px; }
 .bar .ask { display: inline-flex; align-items: center; gap: 6px; color: var(--canvas-accent, #6d5dfc); font-weight: 600; }
@@ -526,7 +527,7 @@ export class AtomCanvasToolbar extends Drawn {
   }
 
   protected view(editor: Editor) {
-    const { element, can, tile } = editor.state;
+    const { element, also, can, tile } = editor.state;
     const about = `${tile} ${element?.selector}`;
     if (element?.ref !== this.#for) {
       this.#for = element?.ref ?? -1;
@@ -577,9 +578,14 @@ export class AtomCanvasToolbar extends Drawn {
         {
           class: "bar",
           role: "toolbar",
-          "aria-label": `Change the ${element.name}`,
+          "aria-label": also.length
+            ? `Change these ${also.length + 1}`
+            : `Change the ${element.name}`,
         },
+        also.length > 0 &&
+          h("span", { class: "many" }, `${also.length + 1} picked`),
         element.words != null &&
+          !also.length &&
           act(
             "type",
             "Edit text",

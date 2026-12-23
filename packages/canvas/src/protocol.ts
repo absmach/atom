@@ -116,6 +116,8 @@ export type ToPage =
       x: number;
       y: number;
       alt?: boolean;
+      /** Pick it too, or no longer, with what is picked already. */
+      add?: boolean;
     }
   | { type: "scroll"; x: number; y: number; dx: number; dy: number }
   | { type: "goto"; to: Goto }
@@ -151,9 +153,10 @@ export type ToPage =
   /** It did not, after all. */
   | { type: "unwritten" }
   /** It has: say when the page shows it, and pick what is at `at`; nothing
-   * for null, and what is picked already without it. What was tried goes, or
-   * stays where the source says the same. */
-  | { type: "written"; at?: string | null; keep: boolean };
+   * for null, and what is picked already without it. `also` are the places of
+   * the others picked with it. What was tried goes, or stays where the source
+   * says the same. */
+  | { type: "written"; at?: string | null; also?: string[]; keep: boolean };
 
 export type FromPage =
   | {
@@ -169,8 +172,15 @@ export type FromPage =
   | { type: "moved"; path: string }
   | { type: "tried"; key: string; ok: boolean }
   /** What is picked for a change, or nothing. Its places are those before
-   * what was just written, when the page is `behind`. */
-  | { type: "selected"; element: Element | null; behind?: boolean }
+   * what was just written, when the page is `behind`. `also` are the others
+   * picked with it, in the page's order, `nth` of them before it. */
+  | {
+      type: "selected";
+      element: Element | null;
+      also?: Element[];
+      nth?: number;
+      behind?: boolean;
+    }
   /** Where the picked element is now, as the page scrolls or changes. */
   | { type: "box"; rect: Rect | null }
   | { type: "cursor"; cursor: string }
@@ -194,7 +204,7 @@ export type FromPage =
   /** A pinch on the page, where the page has it. */
   | { type: "wheel"; x: number; y: number; dy: number; lines: boolean };
 
-export const VERSION = 5;
+export const VERSION = 6;
 
 /** `values` but for `names`. */
 export const without = (values: Record<string, string>, names: string[]) =>

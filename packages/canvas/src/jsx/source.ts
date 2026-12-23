@@ -13,6 +13,7 @@ import type {
   Refused,
   Source,
   Target,
+  Change as Wanted,
   Written,
 } from "../source";
 import type * as Edit from "./edit";
@@ -42,9 +43,8 @@ type Change = { file: string; versions?: [string, string] };
 export type Styling = "classes" | "style";
 
 type Lib = typeof Edit;
-type Out =
-  | { text: string; edits: Edit.Edits; at?: string | null }
-  | Edit.Refused;
+type Made = { text: string; edits: Edit.Edits; at?: string | null };
+type Out = Made | Edit.Refused;
 
 const NOWHERE = "the page does not say where it is written";
 const CHANGED = "the element changed since it was picked: pick it again";
@@ -266,19 +266,18 @@ export class JsxSource implements Source {
     return no ?? { refused: NOWHERE };
   }
 
-  /** At the first of its places that takes it. */
-  async edit(
-    target: Target,
-    intent: Intent,
-  ): Promise<Written | Refused | null> {
+  /** At the first of its places that takes it. Several go into one file, in
+   * one write: a step to undo is of one file. */
+  async edit(changes: Wanted[]): Promise<Written | Refused | null> {
     const lib = await library();
+    const [{ target, intent }] = changes;
     let no: Refused | null = null;
     for (const mark of this.#places(target.marks, intent.kind)) {
       for (let tries = 2; ; tries--) {
         const before = await this.#read(lib, mark.at);
         const m = this.#place(lib, mark, before);
         if (!m) return { refused: lost(mark) };
-        const out = this.#make(lib, before, m, intent);
+        const out = this.#all(lib, before, m, changes);
         if ("refused" in out) {
           no ??= out;
           break;
@@ -292,21 +291,13 @@ export class JsxSource implements Source {
           throw e;
         }
         const [was, version] = [before, out.text].map(lib.versionOf);
-        keep(this.#wrote, was, { before, edits: out.edits, version });
         const file = fileOf(m.at);
         this.#left.set(file, version);
         this.#past.push({ file, versions: [was, version] });
         this.#future = [];
-        const back = lib.inverse(before, out.edits);
-        keep(this.#back, version, {
-          before: out.text,
-          edits: back,
-          version: was,
-        });
-        keep(this.#texts, version, out.text);
         return {
           ...kept,
-          at: out.at === undefined ? m.at : out.at,
+          at: out.at,
           // As classes, the page has them only once they are written.
           tried: intent.kind !== "look" || this.#styling === "style",
           forward: (marks) =>
@@ -321,6 +312,66 @@ export class JsxSource implements Source {
       }
     }
     return no ?? { refused: NOWHERE };
+  }
+
+  /** What the file of `first` says after all of them, each made in what the
+   * ones before left, and where the first element is then. */
+  #all(
+    lib: Lib,
+    before: string,
+    first: Mark,
+    changes: Wanted[],
+  ): { text: string; at: string | null } | Refused {
+    let text = before;
+    let at: string | null = null;
+    for (const [i, { target, intent }] of changes.entries()) {
+      const marks = i
+        ? this.#places(target.marks, intent.kind).filter(
+            (m) => fileOf(m.at) === fileOf(first.at),
+          )
+        : [first];
+      let made: Out = { refused: "they are written in more than one file" };
+      let now: Mark | null = null;
+      // Where it was as they began, then through those before it.
+      const place = (m: Mark) => {
+        const then = this.#place(lib, m, before);
+        return then && this.#place(lib, then, text);
+      };
+      const wanted =
+        intent.kind === "move"
+          ? { ...intent, to: intent.to.map((m) => place(m) ?? m) }
+          : intent;
+      for (const mark of marks) {
+        now = place(mark);
+        made = now
+          ? this.#make(lib, text, now, wanted)
+          : { refused: lost(mark) };
+        if (!("refused" in made)) break;
+      }
+      if ("refused" in made || !now) return made as Refused;
+      this.#remember(lib, text, made);
+      if (at)
+        at =
+          this.#place(
+            lib,
+            { ...first, at, version: lib.versionOf(text) },
+            made.text,
+          )?.at ?? null;
+      text = made.text;
+      if (!i) at = made.at === undefined ? now.at : made.at;
+    }
+    return { text, at };
+  }
+
+  /** Keep a change, to follow places through it and back. */
+  #remember(lib: Lib, before: string, { text, edits }: Made) {
+    const [was, version] = [before, text].map(lib.versionOf);
+    if (was === version) return version;
+    keep(this.#wrote, was, { before, edits, version });
+    const back = lib.inverse(before, edits);
+    keep(this.#back, version, { before: text, edits: back, version: was });
+    keep(this.#texts, version, text);
+    return version;
   }
 }
 

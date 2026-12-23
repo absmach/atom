@@ -91,16 +91,20 @@ const server = http.createServer(async (req, res) => {
     res.write(`data: ${JSON.stringify(list)}\n\n`);
     windows.add(res);
   } else if (req.method === "POST") {
-    const { at, intent } = JSON.parse(await read(req));
+    const changes = JSON.parse(await read(req));
     const out = {
       "/edit": () => {
         past.push(list);
         future.length = 0;
-        const id = String(next++);
-        const added = ["duplicate", "group", "insert"].includes(intent.kind);
+        const made = changes.map(({ at, intent }) => {
+          const change = drafted(intent);
+          return { id: String(next++), at, change };
+        });
+        const [{ id, at, change }] = made;
+        const added = ["duplicate", "group", "insert"].includes(change.kind);
         return {
-          ...became([...list, { id, at, change: drafted(intent) }]),
-          at: added ? `#${id}` : intent.kind === "remove" ? null : at,
+          ...became([...list, ...made]),
+          at: added ? `#${id}` : change.kind === "remove" ? null : at,
         };
       },
       "/undo": () => step(past, future),
@@ -162,8 +166,14 @@ async function open() {
           can: Object.fromEntries(all.split(" ").map((k) => [k, null])),
           excerpt: null,
         }),
-        edit: async ({ marks }, intent) => ({
-          ...(await ask("/edit", { at: marks[0].at, intent })),
+        edit: async (changes) => ({
+          ...(await ask(
+            "/edit",
+            changes.map(({ target, intent }) => ({
+              at: target.marks[0].at,
+              intent,
+            })),
+          )),
           tried: true,
           forward: (m) => m,
         }),

@@ -57,6 +57,10 @@ how). Without a version, nothing is changed by hand: it says why.
    `read`, `write`, `undo` and `redo`, and `theme` where the theme can be
    changed.
 
+People pick several elements with Shift. Then `edit` gets a change for each, to
+make all of them as one step to undo, or none. A `Source` that can make only
+one at a time refuses.
+
 The toolbar is dressed by the product. Its colours are the `--canvas-…`
 variables, as the board's, and what asks the agent carries the product's own
 mark and, if it wants another than “Annotate”, its own word:

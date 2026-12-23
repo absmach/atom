@@ -19,6 +19,7 @@ async function fills(colours: Record<string, string>, now: string) {
         layers: [{ name: "h1", depth: 0, current: true }],
         look: { backgroundColor: now },
       },
+      also: [],
       colours,
       can: {},
     },

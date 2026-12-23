@@ -384,6 +384,68 @@ describe("the editor", () => {
     expect(asked).toEqual(["p: Remove it (true)"]);
     expect(t.editor.state.refused).toBeNull();
   });
+
+  const H1P = (
+    nth = 0,
+    also = [element("src/a.tsx:4:4", "p", "Two", 2, FILE)],
+  ) => ({ element: H1(), also, nth }) as object;
+
+  it("changes all that are picked, as one step to undo", async () => {
+    const t = start();
+    t.page.tell("selected", H1P());
+    t.editor.look({ padding: "4px" });
+    await t.editor.idle();
+    expect(t.now().match(/padding: 4/g)).toHaveLength(2);
+    expect(t.editor.state.undoable).toBe(1);
+    t.editor.undo();
+    await t.editor.idle();
+    expect(t.now()).toBe(FILE);
+    t.editor.remove();
+    await t.editor.idle();
+    expect(t.now()).not.toMatch(/One|Two/);
+  });
+
+  it("does to one what is for one, and says so", async () => {
+    const t = start();
+    t.page.tell("selected", H1P());
+    t.editor.group();
+    await t.editor.idle();
+    expect(t.now()).toBe(FILE);
+    expect(t.editor.state.refused?.why).toMatch(/one element at a time/);
+  });
+
+  it("writes none of them when one cannot be", async () => {
+    const t = start();
+    const gone = element("src/a.tsx:9:4", "p", "Two", 2, FILE);
+    t.page.tell("selected", H1P(0, [gone]));
+    t.editor.remove();
+    await t.editor.idle();
+    expect(t.now()).toBe(FILE);
+    expect(t.editor.state.refused).not.toBeNull();
+  });
+
+  it.each([
+    ["before", "OneTwoFour"],
+    ["after", "FourOneTwo"],
+  ] as const)(
+    "moves them %s another in the order they have",
+    async (where, to) => {
+      const t = start();
+      const four = FILE.replace("<p>Two</p>", "<p>Two</p>\n    <b>Four</b>");
+      t.be(four);
+      const at = (n: number, name: string) =>
+        element(`src/a.tsx:${n}:4`, name, "", n, four);
+      // The one picked first is the later of the two.
+      t.page.tell("selected", {
+        element: at(4, "p"),
+        also: [at(3, "h1")],
+        nth: 1,
+      });
+      t.page.tell("dropped", { marks: at(5, "b").marks, where });
+      await t.editor.idle();
+      expect(t.now().replace(/<[^>]*>|\s/g, "")).toContain(to);
+    },
+  );
 });
 
 describe("a source that keeps drafts", () => {
@@ -398,7 +460,8 @@ describe("a source that keeps drafts", () => {
     });
     const source: Source = {
       learn: async () => ({ can: {} as never, excerpt: null }),
-      edit: async ({ marks }, intent) => {
+      edit: async ([{ target, intent }]) => {
+        const { marks } = target;
         if (intent.kind !== "words") return { refused: "only words" };
         list = [...list, { id: "1", at: marks[0].at, change: intent }];
         return { ...kept(), at: marks[0].at, tried: true, forward: (m) => m };

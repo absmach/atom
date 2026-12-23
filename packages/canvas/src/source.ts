@@ -43,6 +43,9 @@ export type Refused = { refused: string };
  * that keeps more of an element than its place. */
 export type Target = { marks: Mark[]; element?: Element };
 
+/** What is wanted of one element. */
+export type Change = { target: Target; intent: Intent };
+
 /** Why each cannot be done; null where it can. */
 export type Can = {
   words: string | null;
@@ -82,9 +85,11 @@ export interface Source {
     target: Target,
     words: string | null,
   ): Promise<{ can: Can; excerpt: Excerpt | null }>;
-  /** Write it. Null when the source says so already. The canvas asks for one
-   * at a time. */
-  edit(target: Target, intent: Intent): Promise<Written | Refused | null>;
+  /** Write it: all of the changes, as one step to undo, or none; there are
+   * several where several elements are picked. Null when the source says so
+   * already. `at` is where the first element is now. The canvas asks for one
+   * step at a time. */
+  edit(changes: Change[]): Promise<Written | Refused | null>;
   /** Whether `now`, the places of what the page shows for an element that was
    * at `was`, are in the source just as the last change here left it, with
    * nothing that others wrote. */

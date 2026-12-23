@@ -21,6 +21,9 @@ div { position: fixed; box-sizing: border-box; pointer-events: none; display: no
 `;
 const GRIPS = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
+/** How many can be picked at a time. */
+const MANY = 30;
+
 /** What is about an element at its place. */
 const PICKS = new Set(["point", "goto", "find", "type"]);
 
@@ -31,6 +34,9 @@ export function hands(page) {
   /** The board's zoom: what is one pixel there is `1 / zoom` here. */
   let zoom = 1;
   let selected = null;
+  /** Others picked with it, that what is done to it is done to. */
+  let also = [];
+  const picked = () => (selected ? [selected, ...also] : []);
   /** Which picking it is: told again after a change, it is the same one. */
   let ref = 0;
   let hovered = null;
@@ -56,7 +62,8 @@ export function hands(page) {
     Object.assign(document.createElement("style"), { textContent: STYLE }),
   );
   const sames = make("");
-  sames.style.display = "contents";
+  const rest = make("");
+  sames.style.display = rest.style.display = "contents";
   const over = make("over");
   const box = make("on");
   const ghost = make("ghost");
@@ -108,6 +115,15 @@ export function hands(page) {
         m.target !== host &&
         ![...m.addedNodes, ...m.removedNodes].includes(host),
     );
+  const outline = (holder, els, name) =>
+    holder.replaceChildren(
+      ...els.map((e) => {
+        const d = document.createElement("div");
+        d.className = name;
+        put(d, rectOf(e));
+        return d;
+      }),
+    );
   const draw = () => {
     if (selected && !selected.isConnected) refind();
     // A modal dialog is above all else: what is drawn goes into it.
@@ -125,7 +141,10 @@ export function hands(page) {
         : null,
     );
     put(box, r);
-    const shown = r && !typing && !gesture?.moved && sizable(selected);
+    also = also.filter((e) => e.isConnected);
+    outline(rest, r ? also : [], "on");
+    const shown =
+      r && !also.length && !typing && !gesture?.moved && sizable(selected);
     // Too small to hold them all: the corner alone.
     const small = r && Math.min(r.width, r.height) * zoom < HANDLE * 3;
     GRIPS.forEach((g, i) => {
@@ -143,14 +162,7 @@ export function hands(page) {
     });
     const at = r && marksOf(selected)[0]?.at;
     const alike = at ? page.all(at).filter((e) => e !== selected) : [];
-    sames.replaceChildren(
-      ...alike.slice(0, 60).map((e) => {
-        const d = document.createElement("div");
-        d.className = "same";
-        put(d, rectOf(e));
-        return d;
-      }),
-    );
+    outline(sames, alike.slice(0, 60), "same");
     const said = JSON.stringify(r);
     if (said !== toldBox) {
       toldBox = said;
@@ -190,6 +202,24 @@ export function hands(page) {
     if (typing && typing.el !== el) stopTyping(true);
     if (el !== selected) ref++;
     selected = el;
+    also = [];
+    tell();
+  };
+  /** Pick one more, or drop one of those picked. */
+  const toggle = (el) => {
+    if (!selected) return select(el);
+    if (typing) stopTyping(true);
+    if (el === selected) {
+      const [next = null, ...left] = also;
+      select(next);
+      also = left;
+    } else if (also.includes(el)) also = also.filter((e) => e !== el);
+    // One within another goes where that goes.
+    else if (
+      also.length + 1 < MANY &&
+      !picked().some((e) => e.contains(el) || el.contains(e))
+    )
+      also.push(el);
     tell();
   };
   const tell = () => {
@@ -202,8 +232,14 @@ export function hands(page) {
     const found = layersOf(selected);
     layers = found.map((l) => l.e);
     where = { at: marksOf(selected)[0]?.at ?? null, rect: rectOf(selected) };
+    also = also
+      .filter((e) => e.isConnected)
+      .sort((a, b) => (a.compareDocumentPosition(b) & 4 ? -1 : 1));
+    wheres = also.map(rectOf);
     say("selected", {
       behind: behind(),
+      also: also.map(describe),
+      nth: also.filter((e) => selected.compareDocumentPosition(e) & 2).length,
       element: {
         ...describe(selected),
         ref,
@@ -220,8 +256,9 @@ export function hands(page) {
 
   /** Where what is picked was, to find it when it was made anew. */
   let where = null;
-  const nearest = (at) => {
-    const from = where?.rect;
+  /** The same for the others. */
+  let wheres = [];
+  const nearest = (at, from = where?.rect) => {
     const far = (e) => {
       const r = rectOf(e);
       return from ? Math.hypot(r.x - from.x, r.y - from.y) : 0;
@@ -237,7 +274,7 @@ export function hands(page) {
 
   // ---- The pointer ----
 
-  const point = ({ kind, x, y, alt }) => {
+  const point = ({ kind, x, y, alt, add }) => {
     if (!on) return;
     switch (kind) {
       case "move":
@@ -252,9 +289,13 @@ export function hands(page) {
         if (typing) stopTyping(true);
         const grip = gripUnder(x, y);
         const el = under(x, y);
+        if (add) {
+          if (el) toggle(el);
+          break;
+        }
         // Pressed inside what is picked, it is that which would be dragged; a
         // press that does not move picks what is under it.
-        const within = selected && el && selected.contains(el);
+        const within = el && picked().some((e) => e.contains(el));
         if (!grip && !within) select(el);
         if (!selected) break;
         gesture = {
@@ -282,7 +323,7 @@ export function hands(page) {
         break;
       case "double": {
         const el = under(x, y);
-        if (el && el !== selected) select(el);
+        if (el && (el !== selected || also.length)) select(el);
         type();
         break;
       }
@@ -297,7 +338,7 @@ export function hands(page) {
   };
 
   const gripUnder = (x, y) => {
-    if (!selected || !sizable(selected)) return null;
+    if (!selected || also.length || !sizable(selected)) return null;
     const r = rectOf(selected);
     const near = (HANDLE / 2 + 2) / zoom;
     const small = Math.min(r.width, r.height) * zoom < HANDLE * 3;
@@ -320,7 +361,7 @@ export function hands(page) {
     if (!g.moved && Math.hypot(dx, dy) * zoom < 4) return;
     g.moved = true;
     if (g.grip) size(g, dx, dy, alt);
-    else if (alt) nudge(g, dx, dy);
+    else if (alt && !also.length) nudge(g, dx, dy);
     else carry(g, x, y, dx, dy);
     paint();
   };
@@ -409,18 +450,18 @@ export function hands(page) {
 
   /** What it would be put next to, or in, at a point. */
   const placeAt = (x, y) => {
+    const carried = picked();
     const hit = document
       .elementsFromPoint(x, y)
-      .find((e) => e !== host && !selected.contains(e));
+      .find((e) => e !== host && !carried.some((c) => c.contains(e)));
+    const fits = (e) => carried.every((c) => c !== e && together(c, e));
     for (let e = closest(hit); e; e = parentOf(e)) {
-      if (e.contains(selected) || !leafy(e)) {
-        const kids = kidsOf(e).filter(
-          (k) => k !== selected && together(selected, k),
-        );
+      if (carried.some((c) => e.contains(c)) || !leafy(e)) {
+        const kids = kidsOf(e).filter(fits);
         if (kids.length) return beside(e, kids, x, y);
-        if (!kidsOf(e).length && !textOf(e) && together(selected, e))
+        if (!kidsOf(e).length && !textOf(e) && fits(e))
           return { el: e, where: "inside" };
-      } else if (together(selected, e)) {
+      } else if (fits(e)) {
         const holder = parentOf(e);
         return beside(holder ?? e.parentElement, [e], x, y);
       }
@@ -481,7 +522,7 @@ export function hands(page) {
     clear();
     if (!g.moved) {
       // A click: on something inside what is picked, that.
-      if (!g.grip && g.el && g.el !== selected) select(g.el);
+      if (!g.grip && g.el && (g.el !== selected || also.length)) select(g.el);
       return;
     }
     if (g.style) say("resized", { style: g.style });
@@ -639,11 +680,16 @@ export function hands(page) {
     if (page.left()) return;
     settling = null;
     writing = false;
-    const { at, keep } = target;
+    const { at, also: others, keep } = target;
     if (keep) page.forget();
     else page.untry();
+    const was = selected;
     if (at) selected = nearest(at) ?? selected;
     else if (at === null) selected = null;
+    // Each by its place: a framework may use an element for another now.
+    if (others)
+      also = others.map((at, i) => nearest(at, wheres[i])).filter(Boolean);
+    else if (selected !== was) also = [];
     if (selected && !selected.isConnected) refind();
     tell();
     say("settled");
