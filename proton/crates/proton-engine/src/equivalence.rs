@@ -7,8 +7,9 @@
 use crate::sandbox::{Sandbox, V};
 use anyhow::{Context, Result};
 use proton_core::cases::{self, Suite};
+use proton_core::contract::{self, Bind, ColumnType, Plan};
 use proton_core::list::{self, Cursor, Filter, ListQuery, ListSql, Op, Sort, Strategy, Value};
-use proton_core::schema::{FieldType, Model, Schema};
+use proton_core::schema::{FieldType, Model, Scalar, Schema};
 use proton_core::sql::{ident, Dialect};
 use rusqlite::types::Value as Sq;
 use serde::Serialize;
@@ -36,11 +37,60 @@ pub trait Db {
     fn dialect(&self) -> Dialect;
     /// The rows of `sql` with its `:name` parameters bound.
     fn rows(&mut self, sql: &str, params: &[(String, V)]) -> Result<Vec<Vec<V>>>;
+    /// Record `id` of a world, as a row gives its id.
+    fn id(&self, id: i64) -> V;
+    /// What an id is stored as.
+    fn id_type(&self) -> &'static str;
+    /// The rows of `plan`, with its values in place as literals.
+    fn planned(&mut self, plan: &Plan) -> Result<Vec<Vec<V>>> {
+        let sql = contract::placeholders(&plan.sql, plan.dialect, |n| {
+            literal(&plan.binds[n - 1], self)
+        });
+        self.rows(&sql, &[])
+    }
+}
+
+/// A bound value as a literal, of the type Atom binds it with.
+fn literal(b: &Bind, db: &(impl Db + ?Sized)) -> String {
+    let quoted = |t: &str| format!("'{}'", t.replace('\'', "''"));
+    let text = match (&b.value, b.ty) {
+        (Some(Value::Int(i)), ColumnType::Id) => match db.id(*i) {
+            V::Text(id) => quoted(&id),
+            _ => i.to_string(),
+        },
+        (None, _) => "NULL".into(),
+        (Some(Value::Int(i)), _) => i.to_string(),
+        (Some(Value::Bool(v)), _) => db.dialect().bool_lit(*v).into(),
+        (Some(Value::Text(t)), _) => quoted(t),
+    };
+    if db.dialect() == Dialect::Sqlite {
+        return text;
+    }
+    let ty = match b.ty {
+        ColumnType::Id => db.id_type(),
+        ColumnType::Scalar { scalar } => match scalar {
+            Scalar::Bool => "boolean",
+            Scalar::Uuid => "uuid",
+            Scalar::Json => "jsonb",
+            Scalar::Text => "text",
+            _ => "bigint",
+        },
+        _ => "text",
+    };
+    format!("({text})::{ty}")
 }
 
 impl Db for Sandbox {
     fn dialect(&self) -> Dialect {
         Dialect::Sqlite
+    }
+
+    fn id(&self, id: i64) -> V {
+        V::Int(id)
+    }
+
+    fn id_type(&self) -> &'static str {
+        "INTEGER"
     }
 
     fn rows(&mut self, sql: &str, params: &[(String, V)]) -> Result<Vec<Vec<V>>> {

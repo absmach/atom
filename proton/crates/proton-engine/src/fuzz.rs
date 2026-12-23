@@ -89,7 +89,7 @@ impl Outcome {
     }
 }
 
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -99,13 +99,13 @@ impl Rng {
             .wrapping_add(1442695040888963407);
         self.0 >> 33
     }
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
-    fn chance(&mut self, percent: u64) -> bool {
+    pub(crate) fn chance(&mut self, percent: u64) -> bool {
         self.next() % 100 < percent
     }
-    fn pick<'a, T>(&mut self, xs: &'a [T]) -> Option<&'a T> {
+    pub(crate) fn pick<'a, T>(&mut self, xs: &'a [T]) -> Option<&'a T> {
         (!xs.is_empty()).then(|| &xs[self.below(xs.len())])
     }
 }
@@ -292,8 +292,12 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                 .fields
                 .values()
                 .filter(|f| !f.implicit || Some(f.name.as_str()) == tenant_field(m))
-                .filter(|f| f.stamp.is_none() || marks(f))
             {
+                // A record starts at its first revision, and each write counts.
+                if f.stamp == Some(schema::Stamp::Revision) {
+                    rec.insert(f.name.clone(), Val::Int(1));
+                    continue;
+                }
                 if Some(f.name.as_str()) == tenant_field(m) {
                     // Some records of a model whose tenant is optional are
                     // outside any tenant.

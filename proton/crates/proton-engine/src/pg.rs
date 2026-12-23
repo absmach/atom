@@ -838,6 +838,20 @@ impl crate::equivalence::Db for PgSandbox {
         Dialect::Postgres
     }
 
+    fn id(&self, id: i64) -> V {
+        V::Text(match self.uuids.is_empty() {
+            true => id.to_string(),
+            false => uuid_of(id),
+        })
+    }
+
+    fn id_type(&self) -> &'static str {
+        match self.uuids.is_empty() {
+            true => "bigint",
+            false => "uuid",
+        }
+    }
+
     /// Values go in as literals, which Postgres types from where they stand
     /// (an id read back is a UUID's text); the caller's and the tenant's
     /// integer ids stand for [`uuid_of`] them. Every value comes back as
