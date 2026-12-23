@@ -121,6 +121,8 @@ pub struct Generator<'a> {
     tenants: HashMap<Ent, i64>,
     /// The values taken, for each rule that lets one record have them.
     taken: HashSet<String>,
+    /// The times taken, where no two records may overlap.
+    spans: HashMap<String, Vec<(i64, i64)>>,
     /// The records of the file being read.
     new: HashSet<Ent>,
     /// How many records of each model were generated.
@@ -137,6 +139,7 @@ impl<'a> Generator<'a> {
             homes: HashMap::new(),
             tenants: HashMap::new(),
             taken: HashSet::new(),
+            spans: HashMap::new(),
             new: HashSet::new(),
             made: HashMap::new(),
             last: IDS,
@@ -222,6 +225,9 @@ impl<'a> Generator<'a> {
         }
         let keys = self.keys(m, rec);
         self.taken.extend(keys);
+        if let Some((key, start, end)) = self.span(m, rec) {
+            self.spans.entry(key).or_default().push((start, end));
+        }
     }
 
     fn member(&mut self, tenant: i64, who: &Ent, roles: &[String]) {
@@ -261,6 +267,22 @@ impl<'a> Generator<'a> {
                 Some(format!("{} {tenant:?} {names:?} {:?}", m.name, vals?))
             })
             .collect()
+    }
+
+    /// The time `rec` holds, where its model lets no two overlap, and what it
+    /// holds it of.
+    fn span(&self, m: &Model, rec: &Record) -> Option<(String, i64, i64)> {
+        let of = m.no_overlap.as_ref()?;
+        if of.unless.as_ref().is_some_and(|f| rec.contains_key(f)) {
+            return None;
+        }
+        let same: Option<Vec<&Val>> = of.same.iter().map(|f| rec.get(f)).collect();
+        let (Some(Val::Int(start)), Some(Val::Int(end))) = (rec.get(&of.start), rec.get(&of.end))
+        else {
+            return None;
+        };
+        let key = format!("{} {:?} {:?}", m.name, self.tenant(m, rec), same?);
+        Some((key, *start, *end))
     }
 
     fn records(&mut self, b: &Table, dice: &mut Dice, suite: &mut Suite) -> Result<(), String> {
@@ -456,6 +478,15 @@ impl<'a> Generator<'a> {
             rec.insert(c.left.clone(), Val::Int(l));
             if let Side::Field(f) = &c.right {
                 rec.insert(f.clone(), Val::Int(r));
+            }
+        }
+        if let Some((key, start, end)) = self.span(m, &rec) {
+            let held = self.spans.get(&key).into_iter().flatten();
+            if held.into_iter().any(|(s, e)| *s < end && start < *e) {
+                return Err(format!(
+                    "no time is left for a {}: give a wider range",
+                    m.name
+                ));
             }
         }
         match self.keys(m, &rec).iter().any(|k| self.taken.contains(k)) {
@@ -1152,7 +1183,7 @@ mod tests {
           shop: Shop, order: Order, number: Long, answers?: Note,
           @length("5,40") text: String,
         };
-        @check("opens < closes && seats >= 2")
+        @check("opens < closes && seats >= 2") @no_overlap("seats, opens, closes")
         entity Slot in [Shop] { shop: Shop, opens: Long, closes: Long, seats: Long };
         @unique("human") entity Profile in [Shop] { shop: Shop, human: Human, email: String };"#;
 
@@ -1220,13 +1251,21 @@ mod tests {
             count = 1
             [[generate]]
             model = "Slot"
-            count = 50
-            fields = { opens = { from = 1, to = 9 }, closes = { from = 1, to = 9 }, seats = { from = 0, to = 5 } }
+            count = 20
+            fields = { opens = { from = 1, to = 90 }, closes = { from = 1, to = 90 }, seats = { from = 2, to = 9 } }
             "#;
         let suite = run(&s, &text).unwrap();
         let w = &suite.world.records;
         // A `@check` holds on what is made up.
-        assert_eq!(w["Slot"].len(), 50);
+        assert_eq!(w["Slot"].len(), 20);
+        let slots: Vec<&Record> = w["Slot"].values().collect();
+        for (i, a) in slots.iter().enumerate() {
+            for b in &slots[i + 1..] {
+                let same = ["shop", "seats"].iter().all(|f| int(a, f) == int(b, f));
+                let meet = int(a, "opens") < int(b, "closes") && int(b, "opens") < int(a, "closes");
+                assert!(!(same && meet), "{a:?} {b:?}");
+            }
+        }
         for t in w["Slot"].values() {
             assert!(
                 int(t, "opens") < int(t, "closes") && int(t, "seats") >= 2,
