@@ -7,36 +7,72 @@ Atom does not load records and then drop those the caller may not see. The
 rule becomes part of the query, and the database returns only what is allowed.
 Pages, totals and sorting are right because hidden records were never there.
 
+## Who decides, and when
+
+| When | What happens |
+|---|---|
+| You run `proton check` | Cedar checks the types of the rules. Proton turns each into a tree of conditions |
+| Atom starts | The same again, from the project's folder. A rule that does not compile stops the start |
+| A request comes | Atom reads who asks, their membership and their roles. Proton fills those in and writes the SQL |
+| The database runs it | It decides, record by record, and returns what is allowed |
+
+Cedar's own engine answers no request. The database does, so a rule and a
+filter are one query. That the SQL says what the rule says is tested: `proton
+test --sql` and `proton fuzz` compare the two.
+
 ## Follow one rule
 
-The rule:
+Who may see a business? Members see the active ones and their own, and admins
+see all:
 
 ```cedar
-permit (principal, action == Action::"create", resource is TimeOff)
+permit (principal, action == Action::"read", resource is Business)
 when {
   principal in resource.marketplace.member &&
-  resource.business.owner == principal &&
-  resource.startsAt < resource.endsAt
+  (resource.active || resource.owner == principal)
 };
+
+permit (principal, action == Action::"read", resource is Business)
+when { principal in resource.marketplace.admin };
 ```
 
-The filter Proton makes of it, for a caller with the role `member`:
+**One tree.** Proton puts the permits of an action together. One of them is
+enough:
+
+```text
+any of
+  all of
+    has the role member
+    any of
+      active is true
+      owner is the caller
+  has the role admin
+```
+
+**For a member** the roles are known, so they are gone from the query:
 
 ```sql
-SELECT t.id FROM "time_off" t
+SELECT t.id FROM "business" t
 WHERE (t."marketplace_id" = :tenant)
-  AND (('human' = :caller_kind
-        AND (SELECT a1."owner_id" FROM "business" a1
-             WHERE a1.id = t."business_id") = :caller)
-       AND (t."starts_at" < t."ends_at"));
+  AND ((t."active" = TRUE) OR ('human' = :caller_kind AND t."owner_id" = :caller));
 ```
 
-| In the rule | In the query |
-|---|---|
-| The guard: the record is in this tenant | `t."marketplace_id" = :tenant` |
-| `principal in resource.marketplace.member` | Gone. The role is known before the query is made |
-| `resource.business.owner == principal` | A lookup of the owner, compared with `:caller` |
-| `resource.startsAt < resource.endsAt` | A comparison of two columns |
+**For an admin** only the tenant is left. **For a stranger** nothing holds, and
+the filter is `1 = 0`: no record.
+
+```sql
+SELECT t.id FROM "business" t
+WHERE (t."marketplace_id" = :tenant);
+```
+
+**A forbid** takes away, whatever the permits say. It is added as `AND NOT`, as
+in who may change a booking (shortened):
+
+```sql
+WHERE (t."marketplace_id" = :tenant)
+  AND (<any of the permits>)
+  AND (NOT (<the forbid>))
+```
 
 `:tenant`, `:caller` and the others are parameters. Nothing a caller sends
 becomes part of the text of a query.
@@ -47,7 +83,28 @@ Print it for your own project:
 proton sql . --dialect postgres --as member
 ```
 
-A filter of `1 = 0` means no rule allows the action to that role.
+## What each form becomes
+
+| In the rule | In the query |
+|---|---|
+| The record is in the request's tenant | `t."marketplace_id" = :tenant`, always added |
+| `principal in resource.marketplace.member` | Nothing. The role is known before the query is made |
+| `resource.owner == principal` | `t."owner_id" = :caller`, and the caller's kind |
+| `resource.business.owner == principal` | A lookup of the owner in `business` |
+| `resource has cancelledAt` | `t."cancelled_at" IS NOT NULL` |
+| `[Category::"barber", Category::"nails"].contains(resource.category)` | `t."category" IN ('barber', 'nails')` |
+| `resource.startsAt > context.now + 1800` | `t."starts_at" > (:now + 1800)` |
+| `if a then b else c` | `(a AND b) OR (NOT a AND c)` |
+| `@grant("staff")` | A lookup in the table `grants`, on the record and on what it is in |
+
+Some of Cedar does not compile, and `proton check` says so with `P0212`:
+
+| Not in a rule | Write instead |
+|---|---|
+| `resource.name like "a*"` | An enum or a `Bool` field. `like` works on `context` only |
+| `resource.price * 2` | A field with the result. `+` and `-` work |
+| `containsAny`, `containsAll`, `isEmpty` | `.contains`, joined with `\|\|` or `&&` |
+| `principal.name` | A role, a set of people or a grant |
 
 ## Lists
 
@@ -94,10 +151,12 @@ proton list . --model Booking --as member --strategy plain
 
 A create, an update and a delete each run in one transaction.
 
-1. Read the record and check the rule on it as it is.
-2. Write the change.
-3. Check the rule again on the result, and the rules of every changed field.
-4. Commit, together with the event if events are on. If any step refuses,
+1. One statement checks and writes: a record is made, changed or deleted only
+   where the rule, and the rule of every changed field, holds. Nothing can slip
+   in between.
+2. After an update the rule is checked once more, on the result, so that nobody
+   moves a record to where they may not change it.
+3. Commit, together with the event if events are on. If any step refuses,
    nothing is kept.
 
 The database guards the rest: lengths, enums, required values, unique values
@@ -141,7 +200,8 @@ database how it would run each list.
 
 `proton rls` prints a PostgreSQL script that puts the same rules on the tables
 themselves. It is for programs that read the database directly. Atom does not
-need it.
+need it, and an app on Atom (`runtime = "atom"`) cannot use the script yet: it is
+for projects that run on Proton alone.
 
 <details>
 <summary>What the script holds</summary>

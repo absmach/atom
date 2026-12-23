@@ -15,53 +15,28 @@ This guide describes Atom v2.
 Apps run on PostgreSQL and SQLite: on both, the app's tables hold Atom's
 tenants, callers and memberships, and Atom runs the app's plans.
 
-## One repository, two workspaces
+## How it works
 
-Proton lives in this repository under `proton/`, with its history. It is its
-own Cargo workspace: its CLI, prover and Studio need Z3 and GUI libraries that
-Atom does not, so Atom's workspace excludes it and builds only `proton-core`,
-by path. A change to the compiler and the runtime that uses it is one commit.
+<Mermaid chart={`flowchart LR
+  subgraph write[While you write]
+    cedar[Models and rules<br/>in Cedar] --> check[proton check, test, prove<br/>types, examples, proofs]
+    cedar --> mig[proton migrate<br/>tables and indexes]
+  end
+  subgraph start[When Atom starts]
+    load[Compile the project:<br/>each rule is a tree of conditions]
+    apply[Apply the migrations]
+  end
+  subgraph ask[On each request]
+    who[Who asks: caller,<br/>membership, roles] --> plan[Fill them in,<br/>write the SQL]
+    plan --> db[(The database decides<br/>and answers)]
+  end
+  cedar --> load
+  mig --> apply
+  load --> plan
+  apply --> db`} />
 
-| | Proton (`proton/`) | Atom |
-|---|---|---|
-| Role | Authoring: compile, check, prove, generate | Runtime: sign-in, tenants, memberships, serving the app |
-| Core | `proton/crates/proton-core`: the compiler, pure, no I/O | depends on it by path |
-| Tools | `proton` CLI, `proton-z3` prover, `proton-server`, `proton-harness`, Atom Studio (pages in `proton/apps/studio`, the window in `proton/apps/desktop`) | none of them: Atom never links Z3 or Studio |
-| App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
-| Application operations | none | REST, GraphQL and MCP share `crates/atom-api/src/app.rs` |
-
-Build and test Proton from `proton/` (`cargo test`), and run Studio from the
-repository's root with `make studio`.
-
-### What Atom and Studio share
-
-Atom's console and the new Studio are the same kind of page, React, and share
-their parts as packages of one pnpm workspace at the repository's root:
-
-| Package | What it is | Used by |
-|---|---|---|
-| `@atom/ui` | components, theme, Markdown, code editor | both |
-| `@atom/database` | the explorer: tables, rows as someone, SQL | both |
-| `@atom/access` | the playground: may this caller do this, and by which rule | both |
-| `@atom/records` | forms from the models, references as search | console |
-| `@atom/canvas` | the screens of an app's UI on one board, with notes, changes in place and comments | Studio |
-
-Each package asks its host for data through an interface of its own, so it
-knows nothing of Atom's API or Proton's. The explorer's rules are shared lower
-down too: `proton_core::explore` holds the catalog SQL and statement rules that
-Atom and Proton both run.
-
-Studio reads a project through `proton-server`, the same in its window and in
-a browser (`proton serve`): on `127.0.0.1` only, with a new token at each
-start, refusing other hosts, origins, and files outside the project.
-
-`proton-harness` runs a coding agent's turn and knows nothing of Proton: one
-set of events for OpenCode, Pi, Claude Code and Codex, a snapshot of the files
-before each turn, checks given by its caller, repairs, and undo. Proton gives
-it its checks; Atomic can give its own. `@atom/canvas` is the same: the board,
-the half that runs in the app's page, the editor of source and the comment
-layer are plain TypeScript and DOM, with a thin React wrapper for Studio, so a
-LiveView hook can host them as well.
+Cedar's engine decides nothing while Atom runs: the database does, from SQL that
+Proton wrote. [From a rule to SQL](/guide/database) follows one rule through all of it.
 
 ## The whole picture
 
@@ -178,7 +153,7 @@ when {
 ### Atom's built-in models
 
 With `runtime = "atom"` the project gets Atom's built-ins without declaring them
-(`crates/proton-core/prelude/atom.toml`); declaring one adds fields to it, as
+(`proton/crates/proton-core/prelude/atom.toml`); declaring one adds fields to it, as
 `Human` above does.
 
 | Model | Table | What it is |
@@ -261,7 +236,7 @@ CREATE UNIQUE INDEX "human_name_live" ON "human"
 
 CREATE TABLE "tenant_memberships" (
   "tenant_id" UUID NOT NULL,
-  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('device', 'human', 'service')),
+  "principal_kind" TEXT NOT NULL CHECK ("principal_kind" IN ('agent', 'application', 'device', 'human', 'service', 'workload')),
   "principal_id" UUID NOT NULL,
   "roles" TEXT[] NOT NULL DEFAULT '{}',
   "status" TEXT NOT NULL DEFAULT 'active' CHECK (...),
@@ -274,7 +249,8 @@ CREATE TABLE "business" (...);         -- the app's own models follow
 CREATE VIEW "principal_info" AS        -- all callers, for Atom's code
 SELECT id, kind, name, status, ... FROM "human"
 UNION ALL SELECT ... FROM "device"
-UNION ALL SELECT ... FROM "service_account";
+UNION ALL SELECT ... FROM "service_account"
+...;                                   -- and "workload", "application", "agent"
 ```
 
 `principals` holds only keys. Each caller's own data lives in its kind's table,
@@ -291,14 +267,15 @@ Proton generates every table an access rule can see; Atom's own migrations
   subgraph n[Generated by Proton from the app folder]
     principals[principals]
     tenants[tenants]
-    kinds[human, device, service_account]
+    kinds[human, device, service_account,<br/>workload, application, agent]
     tm[tenant_memberships]
     appt[the app's tables<br/>business, service, booking, ...]
+    grants[grants, grant_roles]
     pinfo[principal_info view]
   end
   subgraph a[Atom's migrations: plumbing]
     cred[credentials, sessions, refresh_tokens,<br/>oauth_identities, entity_emails, ...]
-    authz[permission_blocks, role_assignments,<br/>direct_policies, ...]
+    authz[platform_roles,<br/>access_token_scopes]
     pki[pki_authorities, certificate_*]
     other[audit_logs, file_objects, event_outbox, ...]
   end
@@ -402,8 +379,7 @@ caller. Writes go through `INSTEAD OF` triggers:
 - a caller row removed by a cascade (its tenant purged) takes its `principals`
   row with it.
 
-What the kind tables do not hold (entity `attributes`, profiles) reads as its
-default.
+What the kind tables do not hold (entity `attributes`) reads as its default.
 
 ## A request: `POST /app/list`
 
@@ -432,7 +408,8 @@ rule on `Booking` becomes:
 SELECT t.id AS "id",
   CASE WHEN (('human' = :caller_kind AND t."customer_id" = :caller)
           OR ('human' = :caller_kind
-              AND (SELECT a1."owner_id" FROM "business" a1 WHERE a1.id = t."business_id") = :caller))
+              AND (SELECT a1."owner_id" FROM "business" a1 WHERE a1.id = t."business_id") = :caller)
+          OR (...))                    -- or a `staff` grant: see below
        THEN t."contact_email" END AS "contactEmail",
   ...
   t."starts_at" AS "startsAt"
@@ -442,8 +419,10 @@ ORDER BY t.id
 LIMIT 50
 ```
 
-Every member sees that a slot is booked; only the customer and the business
-owner see who booked it. The caller's roles (with those they include) are
+Every member sees that a slot is booked; only the customer, the business owner
+and whoever has a `staff` grant see who booked it. The part left out looks the
+grant up in the table `grants`: one of this template, for this caller or a group
+they are in, not expired, on the booking, its business or the tenant. The caller's roles (with those they include) are
 folded in before the SQL is made: for a caller without `member` the rule folds
 to false, and the list is empty. The plan names each value to bind
 (`:caller`, `:caller_kind`, `:tenant`, filter values) with its type, and each
@@ -664,3 +643,51 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   and `principal_info`, and the view goes.
 - **Postgres row-level security** is generated only for Proton's own runtime.
   On Atom the rules are in the SQL Atom runs.
+
+## One repository, two workspaces
+
+Proton lives in this repository under `proton/`, with its history. It is its
+own Cargo workspace: its CLI, prover and Studio need Z3 and GUI libraries that
+Atom does not, so Atom's workspace excludes it and builds only `proton-core`,
+by path. A change to the compiler and the runtime that uses it is one commit.
+
+| | Proton (`proton/`) | Atom |
+|---|---|---|
+| Role | Authoring: compile, check, prove, generate | Runtime: sign-in, tenants, memberships, serving the app |
+| Core | `proton/crates/proton-core`: the compiler, pure, no I/O | depends on it by path |
+| Tools | `proton` CLI, `proton-z3` prover, `proton-server`, `proton-harness`, Atom Studio (pages in `proton/apps/studio`, the window in `proton/apps/desktop`) | none of them: Atom never links Z3 or Studio |
+| App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
+| Application operations | none | REST, GraphQL and MCP share `crates/atom-api/src/app.rs` |
+
+Build and test Proton from `proton/` (`cargo test`), and run Studio from the
+repository's root with `make studio`.
+
+### What Atom and Studio share
+
+Atom's console and the new Studio are the same kind of page, React, and share
+their parts as packages of one pnpm workspace at the repository's root:
+
+| Package | What it is | Used by |
+|---|---|---|
+| `@atom/ui` | components, theme, Markdown, code editor | both |
+| `@atom/database` | the explorer: tables, rows as someone, SQL | both |
+| `@atom/access` | the playground: may this caller do this, and by which rule | both |
+| `@atom/records` | forms from the models, references as search | console |
+| `@atom/canvas` | the screens of an app's UI on one board, with notes, changes in place and comments | Studio |
+
+Each package asks its host for data through an interface of its own, so it
+knows nothing of Atom's API or Proton's. The explorer's rules are shared lower
+down too: `proton_core::explore` holds the catalog SQL and statement rules that
+Atom and Proton both run.
+
+Studio reads a project through `proton-server`, the same in its window and in
+a browser (`proton serve`): on `127.0.0.1` only, with a new token at each
+start, refusing other hosts, origins, and files outside the project.
+
+`proton-harness` runs a coding agent's turn and knows nothing of Proton: one
+set of events for OpenCode, Pi, Claude Code and Codex, a snapshot of the files
+before each turn, checks given by its caller, repairs, and undo. Proton gives
+it its checks; Atomic can give its own. `@atom/canvas` is the same: the board,
+the half that runs in the app's page, the editor of source and the comment
+layer are plain TypeScript and DOM, with a thin React wrapper for Studio, so a
+LiveView hook can host them as well.

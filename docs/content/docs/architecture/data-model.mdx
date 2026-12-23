@@ -86,8 +86,8 @@ Plaintext passwords, API key/access-token secrets, and generated leaf private ke
 Disabling and deleting are different operations with different blast radius.
 
 **Disable** is a reversible status change. The row stays live and listable; the
-subject is just blocked from acting (entities become `inactive`, profiles
-`disabled`, tenants `inactive`/`frozen`). Re-enabling restores it. In the UI,
+subject is just blocked from acting (entities become `inactive`, tenants
+`inactive`/`frozen`). Re-enabling restores it. In the UI,
 disabled-family states render amber as a warning.
 
 **Delete** is a soft delete. The row is hidden immediately — a `deleted_at`

@@ -32,7 +32,7 @@ data, changed at runtime.
 | Role | A name the tenant model declares, such as `admin` or `member`. `@includes` makes one role carry others. |
 | Platform role | A role held outside any tenant (`platform_roles`), seen by rules as `context.platform_roles`, such as `atom-admin`. |
 | Grant | Access to one record (or every record of a model in a tenant) given at runtime to a caller, from a `@grant` template in the rules. |
-| Scope | What a scoped access token may do: `read`, `create`, `update` or `delete` on one model, in every tenant or one, on every record or one. |
+| Scope | What a scoped access token may do: `read`, `create`, `update`, `delete` or an action of the app's own on one model, in every tenant or one, on every record or one. |
 
 ## How A Decision Is Made
 
@@ -41,13 +41,14 @@ data, changed at runtime.
 2. **Lifecycle.** An inactive caller, or an inactive or deleted tenant, is
    refused before any rule runs.
 3. **Context.** Atom reads the caller's membership of the request's tenant,
-   its role names, its platform roles and its grants. It never takes them from
-   the client.
+   its role names and its platform roles. It never takes them from the client.
 4. **Plan.** Proton turns the rules for the model and action into SQL: a
    filter for lists, a check for one record, a guarded statement for writes.
-   Membership, grants and scopes are part of that SQL.
-5. **Run.** Atom binds the values and runs the plan, with audit and events in
-   the same transaction.
+   Membership, roles and scopes are known by then and folded into it. Grants are
+   not: the SQL looks them up in their table as it runs.
+5. **Run.** Atom binds the values and runs the plan. A write's event is in the
+   same transaction. Its audit row follows the commit, so a crash between the two
+   can lose that row, never the event.
 
 A request carries at most one tenant. With a tenant it reaches that tenant's
 records; with none, only the records outside every tenant.

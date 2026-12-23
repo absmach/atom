@@ -31,7 +31,7 @@ Closing Studio does nothing to a server that is deployed elsewhere.
 2. **Proton** compiles them, proves what must hold, and writes the SQL.
 3. **Atom** applies the migrations and starts.
 4. A client signs in and asks. The database returns only what this caller may
-   see.
+   see. [From a rule to SQL](/guide/database) follows one rule all the way.
 
 <details>
 <summary>Words used in this guide</summary>
@@ -57,7 +57,7 @@ You decide what a booking means, who may cancel it, how to show available
 times and how to take a payment.
 
 A rule says who *may* book. That two people do not get the same slot at the
-same moment needs more: a unique value, or a transaction of your own. Separate
+same moment is for the model to say: `@no_overlap`, or a unique value. Separate
 calls commit separately.
 
 ## Where to go
