@@ -699,8 +699,7 @@ export function hands(page) {
     target = m;
     // Another element was picked meanwhile: that one, then.
     if (settling) return;
-    // Drafts lie on the page by now, and no source changed.
-    if (page.drafted()) return settled();
+    if (m.drafted) return settled();
     let quiet = 0;
     const done = () => {
       clearTimeout(last);

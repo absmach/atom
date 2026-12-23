@@ -4,6 +4,7 @@
 
 import { afterEach, describe, expect, it } from "vitest";
 import core from "./core.js?raw";
+import drafts from "./drafts.js?raw";
 import hand from "./hand.js?raw";
 import index from "./index.js?raw";
 import picture from "./picture.js?raw";
@@ -11,7 +12,7 @@ import react from "./react.js?raw";
 import vite from "./vite.js?raw";
 
 /** All its files as one script: it is run in the frame as it is. */
-const HALF = [vite, react, picture, hand, core, index]
+const HALF = [vite, react, picture, drafts, hand, core, index]
   .map((s) => s.replace(/^import .*$/gm, "").replace(/^export /gm, ""))
   // Nothing serves Vite's client here.
   .map((s) => s.replace(/import\(.*\)/, "Promise.reject()"))
@@ -94,7 +95,7 @@ describe("the canvas's half in a page", () => {
     expect(await f.next("ready")).toBeNull();
     f.tell({ type: "hello" });
     const ready = await f.next("ready");
-    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 6 });
+    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 7 });
     const no = { type: "try", key: "x", at: "src/app.tsx:3:4", text: "no" };
     // Not from the page that framed it: its own scripts, say.
     f.from(f.win, BOARD)(no);

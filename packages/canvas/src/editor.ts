@@ -484,7 +484,7 @@ export class Editor extends EventTarget {
       said: `${DONE[intent.kind]} in ${out.file}`,
     });
     if (out.drafts) this.#board.drafts = out.drafts;
-    await this.#shown(tile, first, out.at, out.tried);
+    await this.#shown(tile, first, out.at, out.tried, !!out.drafts);
     return null;
   }
 
@@ -495,6 +495,7 @@ export class Editor extends EventTarget {
     picked: Picked | null,
     at: string | null,
     keep: boolean,
+    drafted: boolean,
   ) {
     const now = this.#picked;
     // The one that was picked, told again since, is still that one.
@@ -516,7 +517,7 @@ export class Editor extends EventTarget {
     // Not where it picks another, as a copy.
     const same = !!pick && pick === now?.marks[0]?.at;
     const also = same ? this.#also.flatMap((p) => p.marks[0]?.at ?? []) : [];
-    this.#board.say({ type: "written", at: pick, also, keep }, tile);
+    this.#board.say({ type: "written", at: pick, also, keep, drafted }, tile);
     const shown = await by;
     this.#settled = null;
     this.#done = null;
@@ -603,10 +604,11 @@ export class Editor extends EventTarget {
           refused: null,
           said,
         });
-        const at = (way === "undo" ? step?.from : step?.to) ?? null;
+        const known = way === "undo" ? step?.from : step?.to;
+        const at = kept.at === undefined ? (known ?? null) : kept.at;
         if (kept.drafts) this.#board.drafts = kept.drafts;
         if (tile) {
-          await this.#shown(tile, picked, at, false);
+          await this.#shown(tile, picked, at, false, !!kept.drafts);
         }
       } catch (e) {
         if (tile) this.#board.say({ type: "unwritten" }, tile);

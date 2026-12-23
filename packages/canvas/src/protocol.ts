@@ -83,8 +83,14 @@ export type Goto = "parent" | "child" | "next" | "previous" | "none" | number;
 /** A change that is shown and not written, for a host that keeps a list of
  * them over a build. `id` is the host's; what a draft adds to the page is at
  * the place `#id`, for a later one to change. In a copy, what was written at
- * `at` is at `#id/at`. */
-export type Draft = { id: string; at: string; change: Drafted };
+ * `at` is at `#id/at`. With the `version` of the place's file it is only on
+ * pages that show that text: those that have the next one have it written. */
+export type Draft = {
+  id: string;
+  at: string;
+  version?: string;
+  change: Drafted;
+};
 
 /** As an `Intent` (`source.ts`), with all that a page needs to show it. */
 export type Drafted =
@@ -100,7 +106,7 @@ export type Drafted =
       classes: string;
       text: string;
     }
-  | { kind: "move"; to: string; where: Where };
+  | { kind: "move"; to: string; version?: string; where: Where };
 
 export type ToPage =
   /** Take a picture of the page; none stops one that is being taken. */
@@ -160,8 +166,15 @@ export type ToPage =
   /** It has: say when the page shows it, and pick what is at `at`; nothing
    * for null, and what is picked already without it. `also` are the places of
    * the others picked with it. What was tried goes, or stays where the source
-   * says the same. */
-  | { type: "written"; at?: string | null; also?: string[]; keep: boolean };
+   * says the same. `drafted`, it lies on the page already, and no source
+   * changed. */
+  | {
+      type: "written";
+      at?: string | null;
+      also?: string[];
+      keep: boolean;
+      drafted?: boolean;
+    };
 
 export type FromPage =
   | {
@@ -209,7 +222,7 @@ export type FromPage =
   /** A pinch on the page, where the page has it. */
   | { type: "wheel"; x: number; y: number; dy: number; lines: boolean };
 
-export const VERSION = 6;
+export const VERSION = 7;
 
 /** `values` but for `names`. */
 export const without = (values: Record<string, string>, names: string[]) =>

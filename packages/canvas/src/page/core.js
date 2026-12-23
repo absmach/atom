@@ -23,13 +23,16 @@
 //   drafts   shows what no source says yet (`drafts.js`), for a host that keeps
 //            drafts over a build. It needs `origins` to have `mark(el, at)`,
 //            to give what a draft adds a place, or none for null
+//   redraws  when the framework is about to draw a change of the source
+//     (asked) => void                 calls `asked` right before, each time:
+//                                     drafts are off the page while it does
 //
 // A place is a string that only `origins` and who writes the source know the
 // meaning of.
 
 import { hands } from "./hand.js";
 
-const VERSION = 6;
+const VERSION = 7;
 
 /** Places from an attribute that the server or the compiler gave each element:
  * all that a page needs of any framework. */
@@ -50,7 +53,7 @@ export const attributes = (name = "data-at") => ({
  * served by, with its `data-token`. */
 export function start(
   script,
-  { origins = attributes(), updates, reloads, drafts, picture } = {},
+  { origins = attributes(), updates, reloads, redraws, drafts, picture } = {},
 ) {
   const token = script?.dataset.token;
   if (window.parent === window || !token) return;
@@ -458,7 +461,6 @@ export function start(
     tryText,
     untry,
     forget: () => tried.clear(),
-    drafted: () => !!over?.on(),
     left: () => left,
   });
   const over = drafts?.({
@@ -466,6 +468,7 @@ export function start(
     marksOf,
     mark: origins.mark,
     wordsOf,
+    redraws,
     say,
     busy: () => tried.size > 0 || hand.busy(),
     changed: () => hand.redrawn(),

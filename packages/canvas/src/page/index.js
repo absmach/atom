@@ -5,14 +5,17 @@
 // one, with its own `origins` and `updates`: see `core.js`.
 
 import { start } from "./core.js";
+import { drafts } from "./drafts.js";
 import { picture } from "./picture.js";
 import { react } from "./react.js";
-import { reloads, vite } from "./vite.js";
+import { redraws, reloads, vite } from "./vite.js";
 
 const script = document.querySelector("script[data-atom-canvas]");
 start(script, {
   origins: react(script?.dataset),
   updates: vite,
   reloads,
+  redraws,
+  drafts,
   picture,
 });

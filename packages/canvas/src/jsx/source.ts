@@ -4,7 +4,7 @@
  * Its look is Tailwind's classes, or the `style` prop.
  */
 
-import type { Mark } from "../protocol";
+import type { Draft, Drafted, Mark } from "../protocol";
 import type {
   Can,
   Excerpt,
@@ -31,8 +31,11 @@ export interface Files {
   read(at: string): Promise<{ text: string }>;
   /** Write all of them or none, while each file still says what the first of
    * its changes has as `before`; `Stale` when one does not. Each is a step to
-   * undo. */
-  write(changes: FileChange[]): Promise<Kept>;
+   * undo. `drafts` are what a page can show for them until then, if it can. */
+  write(
+    changes: FileChange[],
+    drafts?: Omit<Draft, "id">[] | null,
+  ): Promise<Kept>;
   /** Write values of the theme's variables, by name. */
   theme?(values: Record<string, string>): Promise<Kept>;
   undo(): Promise<Kept>;
@@ -48,7 +51,13 @@ type Change = { file: string; versions?: [string, string] };
 export type Styling = "classes" | "style";
 
 type Lib = typeof Edit;
-type Made = { text: string; edits: Edit.Edits; at?: string | null };
+type Made = {
+  text: string;
+  edits: Edit.Edits;
+  at?: string | null;
+  /** The place it was moved to, as the page has it. */
+  to?: Mark;
+};
 type Out = Made | Edit.Refused;
 
 const NOWHERE = "the page does not say where it is written";
@@ -59,13 +68,12 @@ const lost = (m: Mark) => (m.version === undefined ? UNTOLD : CHANGED);
 const ELSEWHERE = "where it was dropped changed meanwhile: drop it again";
 /** How many texts of files are kept, and changes between them. */
 const KEPT = 50;
-const fileOf = (at: string) => at.replace(/:\d+:\d+$/, "");
-/** The parser comes with the first element that is picked. */
-const library = (): Promise<Lib> => import("./edit.js");
+export const fileOf = (at: string) => at.replace(/:\d+:\d+$/, "");
 
 export class JsxSource implements Source {
   #files: Files;
   #styling: Styling;
+  #lib: Lib | null = null;
   /** What files said, by version, to tell whether a place still has what it
    * had. */
   #texts = new Map<string, string>();
@@ -82,6 +90,12 @@ export class JsxSource implements Source {
   constructor(files: Files, styling: Styling) {
     this.#files = files;
     this.#styling = styling;
+  }
+
+  /** The parser comes with the first element that is picked. */
+  async #library() {
+    this.#lib ??= await import("./edit.js");
+    return this.#lib;
   }
 
   async theme(values: Record<string, string>) {
@@ -200,11 +214,14 @@ export class JsxSource implements Source {
             ({ m, no }) =>
               () =>
                 m
-                  ? lib.shape(source, at, {
-                      kind: "move",
-                      to: m.at,
-                      where: intent.where,
-                    })
+                  ? {
+                      ...lib.shape(source, at, {
+                        kind: "move",
+                        to: m.at,
+                        where: intent.where,
+                      }),
+                      to: no,
+                    }
                   : { refused: no.version === undefined ? UNTOLD : ELSEWHERE },
           ),
           "it is written in another file",
@@ -216,7 +233,7 @@ export class JsxSource implements Source {
   }
 
   async learn(target: Target, words: string | null) {
-    const lib = await library();
+    const lib = await this.#library();
     const { marks } = target;
     const files = new Map<string, Promise<string>>();
     for (const { at } of marks)
@@ -258,7 +275,7 @@ export class JsxSource implements Source {
   }
 
   async copy(target: Target) {
-    const lib = await library();
+    const lib = await this.#library();
     let no: Refused | null = null;
     for (const m of this.#places(target.marks, "duplicate")) {
       const text = await this.#read(lib, m.at);
@@ -274,7 +291,7 @@ export class JsxSource implements Source {
   /** At the first of its places that takes it. Several go into one file, in
    * one write: a step to undo is of one file. */
   async edit(changes: Wanted[]): Promise<Written | Refused | null> {
-    const lib = await library();
+    const lib = await this.#library();
     const [{ target, intent }] = changes;
     let no: Refused | null = null;
     for (const mark of this.#places(target.marks, intent.kind)) {
@@ -282,7 +299,7 @@ export class JsxSource implements Source {
         const before = await this.#read(lib, mark.at);
         const m = this.#place(lib, mark, before);
         if (!m) return { refused: lost(mark) };
-        const out = this.#all(lib, before, m, changes);
+        const out = this.#all(lib, before, mark, changes);
         if ("refused" in out) {
           no ??= out;
           break;
@@ -290,9 +307,10 @@ export class JsxSource implements Source {
         if (out.text === before) return null;
         let kept: Kept;
         try {
-          kept = await this.#files.write([
-            { at: m.at, before, after: out.text },
-          ]);
+          kept = await this.#files.write(
+            [{ at: m.at, before, after: out.text }],
+            out.drafts,
+          );
         } catch (e) {
           if (e instanceof Stale && tries > 1) continue;
           throw e;
@@ -321,15 +339,38 @@ export class JsxSource implements Source {
     return no ?? { refused: NOWHERE };
   }
 
+  /** Places of files as they were, in what these say now. */
+  forward(marks: Mark[], texts: Map<string, string>) {
+    return marks.flatMap((mark) => {
+      const text = texts.get(fileOf(mark.at));
+      if (text === undefined || !this.#lib) return [mark];
+      return this.#place(this.#lib, mark, text) ?? [];
+    });
+  }
+
+  /** The last `n` changes were not written after all. */
+  drop(n: number) {
+    for (const { versions } of this.#past.splice(-n)) {
+      if (!versions) continue;
+      this.#wrote.delete(versions[0]);
+      this.#back.delete(versions[1]);
+    }
+    this.#left.clear();
+  }
+
   /** What the file of `first` says after all of them, each made in what the
-   * ones before left, and where the first element is then. */
+   * ones before left, where the first element is then, and what a page shows
+   * for each until it has that. */
   #all(
     lib: Lib,
     before: string,
     first: Mark,
     changes: Wanted[],
-  ): { text: string; at: string | null } | Refused {
+  ):
+    | { text: string; at: string | null; drafts: Omit<Draft, "id">[] | null }
+    | Refused {
     let text = before;
+    const drafts: Omit<Draft, "id">[] = [];
     let at: string | null = null;
     for (const [i, { target, intent }] of changes.entries()) {
       const marks = i
@@ -339,6 +380,7 @@ export class JsxSource implements Source {
         : [first];
       let made: Out = { refused: "they are written in more than one file" };
       let now: Mark | null = null;
+      let seen = first;
       // Where it was as they began, then through those before it.
       const place = (m: Mark) => {
         const then = this.#place(lib, m, before);
@@ -348,7 +390,12 @@ export class JsxSource implements Source {
         intent.kind === "move"
           ? { ...intent, to: intent.to.map((m) => place(m) ?? m) }
           : intent;
+      const nth = (m?: Mark) =>
+        intent.kind === "move" && wanted.kind === "move" && m
+          ? intent.to[wanted.to.indexOf(m)]
+          : undefined;
       for (const mark of marks) {
+        seen = mark;
         now = place(mark);
         made = now
           ? this.#make(lib, text, now, wanted)
@@ -357,6 +404,9 @@ export class JsxSource implements Source {
       }
       if ("refused" in made || !now) return made as Refused;
       this.#remember(lib, text, made);
+      const change = drafted(intent, nth(made.to));
+      const { at: where, version } = seen;
+      if (change) drafts.push({ at: where, version, change });
       if (at)
         at =
           this.#place(
@@ -367,7 +417,8 @@ export class JsxSource implements Source {
       text = made.text;
       if (!i) at = made.at === undefined ? now.at : made.at;
     }
-    return { text, at };
+    const all = drafts.length === changes.length;
+    return { text, at, drafts: all ? drafts : null };
   }
 
   /** Keep a change, to follow places through it and back. */
@@ -379,6 +430,30 @@ export class JsxSource implements Source {
     keep(this.#back, version, { before: text, edits: back, version: was });
     keep(this.#texts, version, text);
     return version;
+  }
+}
+
+/** What a page can show of it without the source; `to` is where it goes. */
+function drafted(intent: Intent, to?: Mark): Drafted | null {
+  switch (intent.kind) {
+    case "words":
+    case "classes":
+      return intent;
+    case "look":
+      return { kind: "look", look: intent.look };
+    case "remove":
+      return { kind: "remove" };
+    case "move":
+      return to
+        ? {
+            kind: "move",
+            to: to.at,
+            version: to.version,
+            where: intent.where,
+          }
+        : null;
+    default:
+      return null;
   }
 }
 

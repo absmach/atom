@@ -1,5 +1,5 @@
-// Drafts shown over a page whose source stays as it is: a finished build, for
-// a host that writes them all at once, later. The host sends the whole list
+// Drafts shown over a page whose source stays as it is: for a host that writes
+// them all at once, later, or keeps them over a finished build. The host sends the whole list
 // each time, so a page that is loaded again, a change that is undone and one
 // that someone else made are the same thing here.
 //
@@ -37,12 +37,15 @@ const patch = () => {
   };
 };
 
-export function drafts({ all, marksOf, mark, wordsOf, busy, say, changed }) {
+export function drafts(page) {
+  const { all, marksOf, mark, wordsOf, busy, say, changed, redraws } = page;
   /** What lies on the page, from the first: each draft, the elements it was
    * for, and what was done, as `now` tells it and `back` undoes it. */
   const stack = [];
-  /** Whether the host sent any list: without one, its source is written. */
+  /** Whether the host sent any list. */
   let on = false;
+  /** Those that are off the page while the framework draws a change. */
+  let waiting = null;
 
   const text = (node, to) => {
     const was = node.data;
@@ -111,11 +114,33 @@ export function drafts({ all, marksOf, mark, wordsOf, busy, say, changed }) {
     };
   };
 
+  /** Every element of a place, in that text of its file where one is told. */
+  const written = (at, version) =>
+    version === undefined
+      ? all(at)
+      : all(at).filter((el) =>
+          marksOf(el).some((m) => m.at === at && m.version === version),
+        );
+  /** What a draft is for. A component may only be given its words: then it is
+   * what has them, of all that it draws. */
+  const meant = ({ at, version, change }) => {
+    const found = written(at, version);
+    if (change.kind !== "words" || !version || found.some(wordsOf))
+      return found;
+    return [...document.body.querySelectorAll("*")].filter(
+      (el) =>
+        wordsOf(el) &&
+        marksOf(el).some((m) => m.at === at && m.version === version),
+    );
+  };
+
   /** The one written at `to` that is nearest to `el` in the page. */
-  const near = (el, to, last) => {
-    const there = all(to).filter((e) => !el.contains(e));
+  const near = (el, { to, version, where }) => {
+    const last = where === "after";
+    const found = written(to, version);
+    const there = found.filter((e) => !el.contains(e));
     // One of a list beside another: that is not written anywhere.
-    if (all(to).includes(el)) return null;
+    if (found.includes(el)) return null;
     for (let p = el.parentElement; p && there.length; p = p.parentElement) {
       const inside = there.filter((e) => p.contains(e));
       if (inside.length) return inside.at(last ? -1 : 0);
@@ -164,8 +189,9 @@ export function drafts({ all, marksOf, mark, wordsOf, busy, say, changed }) {
       else el.after(made);
       return added(made);
     },
-    move: (el, { to, where }) => {
-      const next = near(el, to, where === "after");
+    move: (el, change) => {
+      const next = near(el, change);
+      const { where } = change;
       if (!next) return null;
       return taken(el, document.createComment(""), () => {
         if (where === "inside") next.append(el);
@@ -174,8 +200,9 @@ export function drafts({ all, marksOf, mark, wordsOf, busy, say, changed }) {
     },
   };
 
-  const put = ({ id, at, change }) => {
-    const seen = all(at);
+  const put = (draft) => {
+    const { id, change } = draft;
+    const seen = meant(draft);
     // Several go after one in the order they had.
     const order =
       change.kind === "move" && change.where === "after"
@@ -184,7 +211,7 @@ export function drafts({ all, marksOf, mark, wordsOf, busy, say, changed }) {
     const done = order
       .map((el) => make[change.kind]?.(el, change, `#${id}`))
       .filter(Boolean);
-    return { draft: { id, at, change }, seen, done };
+    return { draft, seen, done };
   };
   const off = (to) => {
     for (const layer of stack.splice(to).reverse())
@@ -209,7 +236,7 @@ export function drafts({ all, marksOf, mark, wordsOf, busy, say, changed }) {
     stack.every(
       ({ draft, seen, done, was }) =>
         done.every((d, i) => d.now() === was[i]) &&
-        all(draft.at).every((el) => seen.includes(el)),
+        meant(draft).every((el) => seen.includes(el)),
     );
 
   let later = 0;
@@ -228,16 +255,36 @@ export function drafts({ all, marksOf, mark, wordsOf, busy, say, changed }) {
   };
   const app = new MutationObserver(look);
 
+  /** A framework finds the page as it left it, or it would change what is not
+   * there. What lies on it is off until it has drawn, and nobody sees that:
+   * the page is not painted in between. */
+  const bare = () => {
+    if (waiting || !stack.length) return;
+    waiting = stack.map((l) => l.draft);
+    off(0);
+    requestAnimationFrame(() => {
+      const list = waiting;
+      waiting = null;
+      lay(list, 0);
+      changed();
+    });
+  };
+
   return {
-    on: () => on,
     show(list) {
-      if (!on)
+      if (!on) {
         app.observe(document.body, {
           subtree: true,
           childList: true,
           characterData: true,
         });
+        redraws?.(bare);
+      }
       on = true;
+      if (waiting) {
+        waiting = list;
+        return;
+      }
       const same = list.findIndex(
         (d, i) => JSON.stringify(d) !== JSON.stringify(stack[i]?.draft),
       );

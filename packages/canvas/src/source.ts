@@ -66,6 +66,9 @@ export type Kept = {
   /** Where nothing is written yet: all that is to be shown over the pages now,
    * which stay as they were built. Their places stay too. */
   drafts?: Draft[];
+  /** Undone or done again: where the element is that it was of, if known;
+   * null when it is gone. */
+  at?: string | null;
 };
 
 export type Written = Kept & {
