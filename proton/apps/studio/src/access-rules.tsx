@@ -61,11 +61,6 @@ export function Roles() {
       )
     );
   };
-  // The last answers for whoever holds no role. It is called "member", which
-  // an app may also call a role of its own.
-  const columns = data.roles.map((r, i) =>
-    i > data.roles.indexOf(r) ? "no role" : r,
-  );
   const models = Map.groupBy(data.cells, (c) => c.model);
   return (
     <div className="grid gap-3">
@@ -82,7 +77,7 @@ export function Roles() {
           <TableHeader>
             <TableRow>
               <TableHead>May</TableHead>
-              {columns.map((c) => (
+              {data.roles.map((c) => (
                 <TableHead key={c}>{c}</TableHead>
               ))}
             </TableRow>
@@ -100,7 +95,7 @@ export function Roles() {
                   .map(([target, of]) => (
                     <TableRow key={target}>
                       <TableCell>{target}</TableCell>
-                      {columns.map((c, i) => (
+                      {data.roles.map((c, i) => (
                         <TableCell key={c} className="align-top">
                           <MatrixCell cell={of[i]} />
                         </TableCell>

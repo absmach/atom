@@ -715,7 +715,7 @@ impl<'a> Verifier<'a> {
             .iter()
             .map(|r| (r.clone(), self.schema.role_closure(std::slice::from_ref(r))))
             .collect();
-        rows.push(("member".into(), BTreeSet::new()));
+        rows.push((NO_ROLE.into(), BTreeSet::new()));
         let mut asked = Vec::new();
         for m in self.models() {
             let mut targets: Vec<Target> = Action::ALL.into_iter().map(Target::Action).collect();
@@ -724,6 +724,7 @@ impl<'a> Verifier<'a> {
                     targets.push(Target::Field(f.clone(), *fa));
                 }
             }
+            targets.extend(m.actions.iter().cloned().map(Target::Custom));
             for t in targets {
                 for (role, closure) in &rows {
                     asked.push((m, t.clone(), role, closure));
@@ -769,7 +770,10 @@ impl<'a> Verifier<'a> {
     /// the four do. What is new, a model or a field with rules of its own,
     /// had no access before: whatever it allows is gained.
     pub fn diff(&self, old: &Schema) -> Vec<Finding> {
-        let mut out = Vec::new();
+        // Each question by its model and target: what is new, or whether access
+        // was gained or lost. Putting one to the solver takes longer than its
+        // answer, so both are done side by side.
+        let mut asked: Vec<(&Model, Target, Result<bool, &str>)> = Vec::new();
         for m in self.schema.models.values() {
             let Some(om) = old.models.get(&m.name) else {
                 let mut targets: Vec<Target> =
@@ -779,7 +783,7 @@ impl<'a> Verifier<'a> {
                 }
                 targets.extend(m.actions.iter().map(|n| Target::Custom(n.clone())));
                 for t in targets {
-                    out.push(self.new_access(m, t, "a new model"));
+                    asked.push((m, t, Err("a new model")));
                 }
                 continue;
             };
@@ -788,7 +792,7 @@ impl<'a> Verifier<'a> {
             for f in m.fields.keys().filter(|f| !om.fields.contains_key(*f)) {
                 for fa in [FieldAction::Read, FieldAction::Update] {
                     let t = Target::Field(f.clone(), fa);
-                    out.push(self.new_access(m, t, "a new field"));
+                    asked.push((m, t, Err("a new field")));
                 }
             }
             if m.access.is_empty() && om.access.is_empty() {
@@ -809,92 +813,86 @@ impl<'a> Verifier<'a> {
                 targets.insert(Target::Custom(n.clone()));
             }
             for t in targets {
-                let label = target_label(&t);
-                for gained in [true, false] {
-                    let mut enc = Encoder::direct(self.schema, old);
-                    let r = enc.root(&m.name, "r");
-                    let new = enc.allowed(self.schema, &r, &t, Roles::Held);
-                    let was = enc.allowed(old, &r, &t, Roles::Held);
-                    let goal = if gained {
-                        format!("(and {new} (not {was}))")
-                    } else {
-                        format!("(and {was} (not {new}))")
-                    };
-                    let word = if gained { "gained" } else { "lost" };
-                    out.push(self.run(
-                        Query {
-                            id: format!("diff.{}.{label}.{word}", m.name),
-                            group: "diff",
-                            property: word.into(),
-                            model: m.name.clone(),
-                            title: format!("{} `{label}`: nobody {word} access", m.name),
-                            holds_if_unsat: true,
-                            pass_msg: format!("no request {word} access"),
-                            fail_msg: format!("some requests {word} `{label}` access"),
-                            claims: vec![
-                                Claim {
-                                    label: format!("{label} (before)"),
-                                    after: false,
-                                    subset: false,
-                                    target: t.clone(),
-                                    expect: !gained,
-                                    schema_old: true,
-                                    on: Vec::new(),
-                                },
-                                Claim {
-                                    label: format!("{label} (after)"),
-                                    after: false,
-                                    subset: false,
-                                    target: t.clone(),
-                                    expect: gained,
-                                    schema_old: false,
-                                    on: Vec::new(),
-                                },
-                            ],
-                            script: enc.script(&goal),
-                            enc,
-                            ns: Roles::Held,
-                        },
-                        Some(old),
-                    ));
-                }
+                asked.push((m, t.clone(), Ok(true)));
+                asked.push((m, t, Ok(false)));
             }
         }
-        out
+        side_by_side(asked, |(m, t, what)| match what {
+            Ok(gained) => self.run(self.changed_access(old, m, t, gained), Some(old)),
+            Err(what) => self.run(self.new_access(m, t, what), None),
+        })
+    }
+
+    /// Whether some request gained, or lost, `t` on `m` since `old`.
+    fn changed_access(&self, old: &Schema, m: &Model, t: Target, gained: bool) -> Query {
+        let label = target_label(&t);
+        let mut enc = Encoder::direct(self.schema, old);
+        let r = enc.root(&m.name, "r");
+        let new = enc.allowed(self.schema, &r, &t, Roles::Held);
+        let was = enc.allowed(old, &r, &t, Roles::Held);
+        let goal = if gained {
+            format!("(and {new} (not {was}))")
+        } else {
+            format!("(and {was} (not {new}))")
+        };
+        let word = if gained { "gained" } else { "lost" };
+        let claim = |label: String, expect: bool, schema_old: bool| Claim {
+            label,
+            after: false,
+            subset: false,
+            target: t.clone(),
+            expect,
+            schema_old,
+            on: Vec::new(),
+        };
+        Query {
+            id: format!("diff.{}.{label}.{word}", m.name),
+            group: "diff",
+            property: word.into(),
+            model: m.name.clone(),
+            title: format!("{} `{label}`: nobody {word} access", m.name),
+            holds_if_unsat: true,
+            pass_msg: format!("no request {word} access"),
+            fail_msg: format!("some requests {word} `{label}` access"),
+            claims: vec![
+                claim(format!("{label} (before)"), !gained, true),
+                claim(format!("{label} (after)"), gained, false),
+            ],
+            script: enc.script(&goal),
+            enc,
+            ns: Roles::Held,
+        }
     }
 
     /// Whether anyone may do `t` on what is new in this schema: had it been
     /// there before, nobody could have.
-    fn new_access(&self, m: &Model, t: Target, what: &str) -> Finding {
+    fn new_access(&self, m: &Model, t: Target, what: &str) -> Query {
         let label = target_label(&t);
         let mut enc = Encoder::new(self.schema);
         let r = enc.root(&m.name, "r");
         let goal = enc.allowed(self.schema, &r, &t, Roles::Held);
-        self.run(
-            Query {
-                id: format!("diff.{}.{label}.gained", m.name),
-                group: "diff",
-                property: "gained".into(),
-                model: m.name.clone(),
-                title: format!("{} `{label}`, {what}: nobody gained access", m.name),
-                holds_if_unsat: true,
-                pass_msg: "nobody may".into(),
-                fail_msg: format!("{what}, and some requests may `{label}`"),
-                claims: vec![Claim {
-                    label: label.clone(),
-                    after: false,
-                    subset: false,
-                    target: t,
-                    expect: true,
-                    schema_old: false,
-                    on: Vec::new(),
-                }],
-                script: enc.script(&goal),
-                enc,
-                ns: Roles::Held,
-            },
-            None,
-        )
+        Query {
+            id: format!("diff.{}.{label}.gained", m.name),
+            group: "diff",
+            property: "gained".into(),
+            model: m.name.clone(),
+            title: format!("{} `{label}`, {what}: nobody gained access", m.name),
+            holds_if_unsat: true,
+            pass_msg: "nobody may".into(),
+            fail_msg: format!("{what}, and some requests may `{label}`"),
+            claims: vec![Claim {
+                label: label.clone(),
+                after: false,
+                subset: false,
+                target: t,
+                expect: true,
+                schema_old: false,
+                on: Vec::new(),
+            }],
+            script: enc.script(&goal),
+            enc,
+            ns: Roles::Held,
+        }
     }
 }
 
@@ -947,6 +945,10 @@ pub struct Cell {
     pub kind: CellKind,
     pub condition: Option<String>,
 }
+
+/// The matrix's row for a member of the tenant who holds no role. No role of
+/// an app can have this name: it has a space.
+pub const NO_ROLE: &str = "no role";
 
 #[derive(Clone, Debug, Serialize)]
 pub struct Matrix {

@@ -3,7 +3,7 @@
 
 use proton_core::project;
 use proton_core::schema::{compile, Source};
-use proton_core::verify::{parse_props, CellKind, Finding, Status, Verifier};
+use proton_core::verify::{parse_props, Cell, CellKind, Finding, Status, Verifier, NO_ROLE};
 use proton_z3::Z3;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -106,7 +106,19 @@ fn matrix_reads_roles_exactly() {
     assert_eq!(cell("Project", "read", "viewer"), CellKind::Always);
     assert_eq!(cell("Project", "update .budget", "editor"), CellKind::Never);
     assert_eq!(cell("Project", "delete", "editor"), CellKind::Conditional);
-    assert_eq!(cell("Workspace", "read", "member"), CellKind::Never);
+    // Whoever holds no role, and the app's own actions.
+    assert_eq!(cell("Project", "create", NO_ROLE), CellKind::Never);
+    let p = example("device-fleets");
+    let m = Verifier::new(p.schema.as_ref().unwrap(), &z3).matrix();
+    let of = |role: &str| {
+        let mut cells = m.cells.iter();
+        let own = |c: &&Cell| c.model == "Channel" && c.target == "publish" && c.role == role;
+        cells.find(own).unwrap().kind
+    };
+    // It has a role of the name `member`, which is another row.
+    assert_eq!(of("member"), CellKind::Conditional);
+    assert_eq!(of(NO_ROLE), CellKind::Conditional);
+    assert_eq!(cell("Workspace", "read", NO_ROLE), CellKind::Never);
 }
 
 fn schema(models: &str, policies: &str) -> proton_core::Schema {
@@ -286,6 +298,103 @@ fn an_action_open_to_every_member_is_found() {
     assert_eq!(found("", granted), every(Status::Proved));
     let means_it = r#"@skip_open_to_members("a shared board")"#;
     assert_eq!(found(means_it, &rule("")), every(Status::Skipped));
+}
+
+/// Every built-in property, with rules that break it and rules that keep it. A
+/// property that no rules can break is no proof.
+const BROKEN_AND_KEPT: [(&str, &str, &str); 5] = [
+    (
+        "writes_imply_reads",
+        r#"permit (principal, action == Action::"delete", resource is Note)
+           when { resource.owner == principal };
+           permit (principal, action == Action::"read", resource is Note)
+           when { principal in resource.org.admin };"#,
+        r#"permit (principal, action in [Action::"read", Action::"delete"], resource is Note)
+           when { resource.owner == principal };"#,
+    ),
+    (
+        "open_to_members",
+        r#"permit (principal, action in [Action::"read", Action::"update"], resource is Note);"#,
+        r#"permit (principal, action == Action::"read", resource is Note);
+           permit (principal, action == Action::"update", resource is Note)
+           when { principal in resource.org.admin };"#,
+    ),
+    (
+        "no_self_grant",
+        r#"permit (principal, action in [Action::"read", Action::"update"], resource is Note)
+           when { principal in resource.org.admin || resource.owner == principal };"#,
+        r#"permit (principal, action in [Action::"read", Action::"update"], resource is Note)
+           when { principal in resource.org.admin || resource.owner == principal };
+           permit (principal, action == Action::"update.owner", resource is Note)
+           when { resource.owner == principal };"#,
+    ),
+    (
+        "no_hidden_read",
+        r#"permit (principal, action == Action::"read", resource is Note)
+           when { resource.score > 5 };
+           permit (principal, action == Action::"read.score", resource is Note)
+           when { principal in resource.org.admin };"#,
+        r#"permit (principal, action == Action::"read", resource is Note)
+           when { resource.owner == principal };
+           permit (principal, action == Action::"read.score", resource is Note)
+           when { principal in resource.org.admin };"#,
+    ),
+    (
+        "no_dead_rules",
+        r#"permit (principal, action == Action::"read", resource is Note)
+           when { resource.owner == principal };
+           forbid (principal, action == Action::"read", resource is Note)
+           when { resource.owner == principal };"#,
+        r#"permit (principal, action == Action::"read", resource is Note)
+           when { resource.owner == principal };
+           forbid (principal, action == Action::"read", resource is Note)
+           when { resource.score < 0 };"#,
+    ),
+];
+
+#[test]
+fn every_built_in_property_can_fail() {
+    let models = r#"
+        @tenant
+        entity Org { name: String, admin: Role };
+        entity User;
+        entity Note in [Org] { org: Org, owner: User, score: Long };
+    "#;
+    let z3 = Z3::default();
+    let status = |property: &str, rules: &str| {
+        let all = Verifier::new(&schema(models, rules), &z3).builtins();
+        let mine: Vec<Status> = (all.iter().filter(|f| f.property == property))
+            .map(|f| f.status)
+            .collect();
+        assert!(!mine.is_empty(), "{property}: nothing asked");
+        mine
+    };
+    for (property, broken, kept) in BROKEN_AND_KEPT {
+        let refuted = status(property, broken).contains(&Status::Refuted);
+        assert!(refuted, "{property}: not found in {broken}");
+        let held = status(property, kept);
+        assert!(
+            held.iter().all(|s| *s == Status::Proved),
+            "{property}: {held:?}"
+        );
+    }
+
+    // The properties there are, by what the shipped apps are asked.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let asked: BTreeSet<String> = [
+        "examples/magistrala",
+        "examples/proton-app",
+        "proton/examples/projects",
+    ]
+    .iter()
+    .flat_map(|app| {
+        let p = project::load(&root.join(app)).unwrap();
+        Verifier::new(&p.schema.unwrap(), &z3).builtins()
+    })
+    .map(|f| f.property)
+    .collect();
+    let rows: BTreeSet<String> = BROKEN_AND_KEPT.map(|(p, ..)| p.to_string()).into();
+    assert_eq!(asked, rows, "each built-in property has a row above");
 }
 
 #[test]

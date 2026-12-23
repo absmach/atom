@@ -1226,8 +1226,13 @@ fn run(cli: Cli) -> Result<bool> {
             Ok(true)
         }
         Cmd::Diff { old, new, json } => {
-            let po = load(&old)?;
-            let pn = load(&new)?;
+            // Reading a project takes most of the time.
+            let (po, pn) = std::thread::scope(|side| {
+                let po = side.spawn(|| load(&old));
+                let pn = load(&new);
+                (po.join().expect("reading a project does not panic"), pn)
+            });
+            let (po, pn) = (po?, pn?);
             let so = schema_of(&po)?;
             let sn = schema_of(&pn)?;
             let findings = Verifier::new(sn, &z3).diff(so);

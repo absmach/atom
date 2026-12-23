@@ -3,10 +3,11 @@
 
 use crate::condition;
 use crate::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope, Stamp, GRANT};
-use crate::verify::{CellKind, Matrix};
+use crate::verify::{CellKind, Matrix, NO_ROLE};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A caller in the tenant who holds no role, as the matrix names it.
+/// Everyone in the tenant, with or without a role, as screens name them. The
+/// matrix says what they may do in its row [`NO_ROLE`].
 pub const MEMBER: &str = "member";
 /// The app's own action that sharing a record is, as Atom asks for it.
 pub const MANAGE_ACCESS: &str = "manage_access";
@@ -42,12 +43,20 @@ fn personal(clause: &str) -> bool {
     clause.ends_with(" is the caller") || clause.starts_with("the caller is in ")
 }
 
+/// A role of the matrix as screens name it.
+fn screen_role(role: &str) -> &str {
+    match role {
+        NO_ROLE => MEMBER,
+        role => role,
+    }
+}
+
 impl<'a> Rules<'a> {
     pub fn new(schema: &'a Schema, matrix: &'a Matrix) -> Self {
         let mut rules = Self {
             schema,
             cells: BTreeMap::new(),
-            roles: matrix.roles.iter().map(String::as_str).collect(),
+            roles: matrix.roles.iter().map(|r| screen_role(r)).collect(),
         };
         for c in &matrix.cells {
             let access = match c.kind {
@@ -61,7 +70,7 @@ impl<'a> Rules<'a> {
             let targets = rules.cells.entry(&c.model).or_default();
             let roles = targets.entry(&c.target).or_default();
             // An app's own `member` role comes before the caller with no role.
-            roles.entry(&c.role).or_insert(access);
+            roles.entry(screen_role(&c.role)).or_insert(access);
         }
         rules
     }

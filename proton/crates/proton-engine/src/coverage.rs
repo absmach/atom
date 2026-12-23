@@ -7,7 +7,7 @@ use crate::{checks, explain, seeds};
 use proton_core::cases::{self, Suite};
 use proton_core::eval::{Evaluator, Request, Val, World};
 use proton_core::schema::{Origin, Schema};
-use proton_core::verify::{CellKind, Matrix};
+use proton_core::verify::{CellKind, Matrix, NO_ROLE};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -167,7 +167,7 @@ fn untried(schema: &Schema, world: &World, callers: &Callers, matrix: &Matrix) -
             continue;
         };
         let role = match cell.role.as_str() {
-            "member" => "",
+            NO_ROLE => "",
             role => role,
         };
         let mut seen = [false; 2];

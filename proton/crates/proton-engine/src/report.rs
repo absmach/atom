@@ -224,6 +224,10 @@ pub fn diff(fs: &[Finding]) {
 
 pub fn matrix(m: &Matrix) {
     let mut current = String::new();
+    let longest = |of: &dyn Fn(&proton_core::verify::Cell) -> usize| {
+        m.cells.iter().map(of).max().unwrap_or(0)
+    };
+    let (target, role) = (longest(&|c| c.target.len()), longest(&|c| c.role.len()));
     for c in &m.cells {
         if c.model != current {
             current = c.model.clone();
@@ -237,7 +241,7 @@ pub fn matrix(m: &Matrix) {
                 format!("\x1b[36mif\x1b[0m {}", c.condition.as_deref().unwrap_or(""))
             }
         };
-        println!("  {:<16} {:<8} {cell}", c.target, c.role);
+        println!("  {:<target$} {:<role$} {cell}", c.target, c.role);
     }
 }
 
