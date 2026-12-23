@@ -809,7 +809,7 @@ export function hands(page) {
         goto(m.to);
         break;
       case "find": {
-        const el = page.all(m.at)[0];
+        const el = page.find(m);
         if (el) select(el);
         else if (!selected) tell();
         break;

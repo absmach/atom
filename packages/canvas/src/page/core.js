@@ -451,6 +451,7 @@ export function start(
     textOf,
     wordsOf,
     all,
+    find,
     together,
     updates,
     tryStyle,
@@ -462,6 +463,7 @@ export function start(
   });
   const over = drafts?.({
     all,
+    marksOf,
     mark: origins.mark,
     wordsOf,
     say,

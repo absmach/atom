@@ -70,6 +70,9 @@ export type Pin = {
   label: string;
   /** Whether it is done with. */
   done?: boolean;
+  /** Whether someone, or an agent, is at work on the element: shown about it
+   * instead of a pin, on every live screen. */
+  working?: boolean;
 };
 
 /** Where something is put, next to another element or in it. */
@@ -79,12 +82,14 @@ export type Goto = "parent" | "child" | "next" | "previous" | "none" | number;
 
 /** A change that is shown and not written, for a host that keeps a list of
  * them over a build. `id` is the host's; what a draft adds to the page is at
- * the place `#id`, for a later one to change. */
+ * the place `#id`, for a later one to change. In a copy, what was written at
+ * `at` is at `#id/at`. */
 export type Draft = { id: string; at: string; change: Drafted };
 
 /** As an `Intent` (`source.ts`), with all that a page needs to show it. */
 export type Drafted =
-  | { kind: "words"; text: string; was: string }
+  /** Only over what it `was`, where that is said. */
+  | { kind: "words"; text: string; was?: string }
   | { kind: "look"; look: Record<string, string | null> }
   | { kind: "classes"; classes: string }
   | { kind: "duplicate" | "remove" | "group" }
@@ -121,8 +126,8 @@ export type ToPage =
     }
   | { type: "scroll"; x: number; y: number; dx: number; dy: number }
   | { type: "goto"; to: Goto }
-  /** Pick the element written at a place. */
-  | { type: "find"; at: string }
+  /** Pick the element written at a place, or the one the selector finds. */
+  | { type: "find"; at: string | null; selector?: string }
   /** Type over the picked element's words. */
   | { type: "type" }
   /** Be done with typing, and keep it. */

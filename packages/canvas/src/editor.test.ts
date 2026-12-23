@@ -446,6 +446,22 @@ describe("the editor", () => {
       expect(t.now().replace(/<[^>]*>|\s/g, "")).toContain(to);
     },
   );
+
+  it("leaves what an agent is asked to a host that has its own field", async () => {
+    const page = new Page();
+    const told: unknown[] = [];
+    const editor = new Editor(page as unknown as AtomCanvas, {} as Source, {
+      annotate: (tile, all, wish) => told.push([tile, all.length, wish]),
+    });
+    open.push(editor);
+    page.tell("selected", H1P());
+    editor.annotate();
+    editor.ask("make it red");
+    expect(told).toEqual([
+      ["home", 2, undefined],
+      ["home", 2, "Make it red"],
+    ]);
+  });
 });
 
 describe("a source that keeps drafts", () => {

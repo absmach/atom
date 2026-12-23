@@ -10,6 +10,7 @@ import type { AtomCanvas, Element as Picked, Rect } from "./board";
 import { toHex } from "./colour";
 import type { Editor, State } from "./editor";
 import { type Choice, GROUPS, type Group } from "./looks";
+import { PIECES } from "./source";
 
 type Child = Node | string | null | undefined | false;
 type Props = Record<string, unknown>;
@@ -358,6 +359,8 @@ const BAR = `
 .bar, .pop { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
 .bar button { border-color: transparent; min-height: 32px; padding: 4px 10px; }
 .pop button { min-height: 32px; }
+.add { display: grid; gap: 4px; }
+.add span { width: 40px; padding-left: 4px; }
 .many { align-self: center; padding: 0 8px; font-weight: 600; }
 .pop .swatch { width: 32px; min-height: 32px; }
 .pop .swatch i { width: 18px; height: 18px; }
@@ -366,6 +369,8 @@ const BAR = `
 .note { display: grid; gap: 6px; padding: 8px; width: 320px; max-width: 100%; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
 .note .row { justify-content: flex-end; }
 `;
+
+const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 /** By the element: the changes made most. */
 const QUICK = [
@@ -570,6 +575,34 @@ export class AtomCanvasToolbar extends Drawn {
         },
         label,
       );
+    const open = (key: string, label: string, title: string, no?: Child) =>
+      h(
+        "button",
+        {
+          type: "button",
+          "data-key": `open ${key}`,
+          "aria-expanded": String(this.#open === key),
+          disabled: !!no,
+          title: no ? `Not here: ${no}` : title,
+          onclick: () => {
+            this.#open = this.#open === key ? null : key;
+            this.draw();
+          },
+        },
+        label,
+      );
+    const add = (where: "after" | "inside") =>
+      !can?.[where] &&
+      h(
+        "div",
+        { class: "row", role: "group", "aria-label": `Add ${where} it` },
+        h("span", { class: "muted small" }, cap(where)),
+        ...PIECES.map((p) =>
+          act(`add ${where} ${p}`, cap(p), `A new ${p} ${where} it`, null, () =>
+            editor.insert(p, where),
+          ),
+        ),
+      );
     const quick = QUICK.flatMap((k) => GROUPS.find((g) => g.key === k) ?? []);
     const group = quick.find((g) => g.key === this.#open);
     return [
@@ -594,22 +627,19 @@ export class AtomCanvasToolbar extends Drawn {
             () => editor.type(),
           ),
         ...quick.map((g) =>
-          h(
-            "button",
-            {
-              type: "button",
-              "data-key": `open ${g.key}`,
-              "aria-expanded": String(this.#open === g.key),
-              disabled: !!can?.look,
-              title: can?.look ? `Not here: ${can.look}` : g.label,
-              onclick: () => {
-                this.#open = this.#open === g.key ? null : g.key;
-                this.draw();
-              },
-            },
+          open(
+            g.key,
             g.key === "color" ? "Colour" : g.label,
+            g.label,
+            can?.look,
           ),
         ),
+        !also.length &&
+          open("add", "Add", "Something new by it", can?.after && can.inside),
+        !also.length &&
+          act("group", "Group", "In a box of its own", can?.group, () =>
+            editor.group(),
+          ),
         act(
           "duplicate",
           "Duplicate",
@@ -629,13 +659,18 @@ export class AtomCanvasToolbar extends Drawn {
               "data-key": "annotate",
               "aria-expanded": String(this.#open === "note"),
               title: "Tell the agent what to change here (A)",
-              onclick: () => this.#annotate(this.#open !== "note"),
+              onclick: () =>
+                this.#open === "note"
+                  ? this.#annotate(false)
+                  : editor.annotate(),
             },
             h("slot", { name: "agent" }),
             h("slot", { name: "ask" }, "Annotate"),
           ),
       ),
       this.#open === "note" && this.#note(editor, about),
+      this.#open === "add" &&
+        h("div", { class: "pop add" }, add("after"), add("inside")),
       group && h("div", { class: "pop" }, choices(editor, group, this.hold)),
       refusal(editor),
     ];
@@ -700,16 +735,40 @@ export class AtomCanvasInspector extends Drawn {
         s.busy ? "Writing…" : (s.said ?? ""),
       ),
     );
+    const look = () =>
+      h(
+        "div",
+        { class: "look" },
+        ...GROUPS.flatMap((g) => [
+          h("span", { class: "muted small" }, g.label),
+          choices(editor, g, this.hold),
+        ]),
+      );
     if (!e)
       return [
         h("h2", {}, "Nothing is picked"),
         h(
           "p",
           { class: "muted" },
-          "Click an element on a screen to change it. Double-click words to type over them; drag an element to move it.",
+          "Click an element on a screen to change it. Double-click words to type over them; drag an element to move it; Shift-click others to change them together.",
         ),
         refusal(editor),
         steps,
+      ];
+    if (s.also.length)
+      return [
+        h("h2", {}, `${s.also.length + 1} elements`),
+        h("p", { class: "muted" }, "A change is made to each of them."),
+        steps,
+        refusal(editor),
+        h(
+          "section",
+          { "aria-label": "Look" },
+          h("h3", {}, "Look"),
+          can?.look
+            ? h("p", { class: "muted small" }, `Not here: ${can.look}.`)
+            : look(),
+        ),
       ];
     const whose = within(s);
     const go = (i: number, name: string) =>
@@ -792,14 +851,7 @@ export class AtomCanvasInspector extends Drawn {
         h("h3", {}, "Look"),
         can?.look
           ? h("p", { class: "muted small" }, `Not here: ${can.look}.`)
-          : h(
-              "div",
-              { class: "look" },
-              ...GROUPS.flatMap((g) => [
-                h("span", { class: "muted small" }, g.label),
-                choices(editor, g, this.hold),
-              ]),
-            ),
+          : look(),
       ),
       !can?.classes &&
         h(
@@ -847,7 +899,7 @@ export class AtomCanvasInspector extends Drawn {
           "div",
           { class: "row" },
           h("span", { class: "muted small" }, "Add after"),
-          ...(["text", "heading", "button", "box"] as const).map((p) =>
+          ...PIECES.map((p) =>
             act(`after ${p}`, p, `A new ${p} after it`, can?.after, () =>
               editor.insert(p, "after"),
             ),
@@ -858,7 +910,7 @@ export class AtomCanvasInspector extends Drawn {
             "div",
             { class: "row" },
             h("span", { class: "muted small" }, "Add inside"),
-            ...(["text", "heading", "button", "box"] as const).map((p) =>
+            ...PIECES.map((p) =>
               act(`inside ${p}`, p, `A new ${p} inside it`, can?.inside, () =>
                 editor.insert(p, "inside"),
               ),

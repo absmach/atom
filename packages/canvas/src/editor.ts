@@ -23,6 +23,10 @@ export type Options = {
   /** Ask an agent for a change in words: now, or kept to ask for later with
    * others. */
   ask?: (tile: string, element: Element, wish: string, now: boolean) => void;
+  /** The host has a field of its own for what an agent should change, or for
+   * what people say of an element: open it, with `wish` where there is one.
+   * It is of all that are picked. */
+  annotate?: (tile: string, elements: Element[], wish?: string) => void;
 };
 
 export type State = {
@@ -375,23 +379,29 @@ export class Editor extends EventTarget {
 
   /** Whether there is an agent to ask. */
   get asks() {
-    return !!this.#options.ask;
+    return !!(this.#options.ask || this.#options.annotate);
   }
 
-  /** Write what an agent should change: whoever shows the editor has the
-   * field for it, and hears “annotate”. */
-  annotate() {
-    if (this.asks && this.state.element)
-      this.dispatchEvent(new Event("annotate"));
+  /** Write what an agent should change: in the host's own field, or in the
+   * one of whoever shows the editor, who hears “annotate”. */
+  annotate(wish?: string) {
+    const { tile, element, also } = this.state;
+    if (!this.asks || !tile || !element) return;
+    if (this.#options.annotate)
+      this.#options.annotate(tile, [element, ...also], wish);
+    else this.dispatchEvent(new Event("annotate"));
   }
 
   /** Have an agent make the change that was refused, or another. */
   ask(wish = this.state.refused?.wish, now = true) {
     const { tile, element, also } = this.state;
     if (!tile || !element || !wish) return;
-    const same = also.map((e) => `${e.name} at ${e.at ?? e.selector}`);
-    const all = same.length ? `\n\nThe same for: ${same.join("; ")}` : "";
-    this.#options.ask?.(tile, element, cap(wish) + all, now);
+    if (this.#options.annotate) this.annotate(cap(wish));
+    else {
+      const same = also.map((e) => `${e.name} at ${e.at ?? e.selector}`);
+      const all = same.length ? `\n\nThe same for: ${same.join("; ")}` : "";
+      this.#options.ask?.(tile, element, cap(wish) + all, now);
+    }
     this.#set({ refused: null });
   }
 

@@ -1,7 +1,15 @@
 import { expect, test } from "vitest";
 import type { Where } from "../protocol";
 import type { Shape } from "./edit";
-import { change, copy, inverse, remap, shape, versionOf } from "./edit.js";
+import {
+  change,
+  copy,
+  counterpart,
+  inverse,
+  remap,
+  shape,
+  versionOf,
+} from "./edit.js";
 
 const file = `export function A() {
   return (
@@ -547,4 +555,25 @@ test("edits are taken back by their inverse, and places with them", () => {
     text = text.slice(0, start) + put + text.slice(end);
   expect(text).toBe(file);
   expect(remap(out.text, back, "a.tsx:1:10")).toBe("a.tsx:1:10");
+});
+
+test("finds a part of a copy by the one it was copied from", () => {
+  const text = `const A = () => (
+  <ul>
+    <li>
+      <b>One</b> <i>row</i>
+    </li>
+  </ul>
+);`;
+  const out = shape(text, "a.tsx:3:4", { kind: "duplicate" });
+  if ("refused" in out) throw new Error(out.refused);
+  const part = counterpart(
+    out.text,
+    "a.tsx:3:4",
+    out.at as string,
+    "a.tsx:4:17",
+  );
+  const then = change(out.text, part, { text: "copy" });
+  if ("refused" in then) throw new Error(then.refused);
+  expect(then.text.match(/<i>.*<.i>/g)).toEqual(["<i>row</i>", "<i>copy</i>"]);
 });

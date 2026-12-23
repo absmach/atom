@@ -15,6 +15,7 @@ import react from "@vitejs/plugin-react";
 import { chromium } from "playwright-core";
 import { build } from "vite";
 import { change, remap, shape } from "../src/jsx/edit.js";
+import { PIECES } from "../src/jsx/pieces.js";
 import { listen, read, sample, TOKEN } from "./serve.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -76,7 +77,7 @@ const drafted = (intent) =>
   intent.kind === "move"
     ? { kind: "move", to: intent.to[0].at, where: intent.where }
     : intent.kind === "insert"
-      ? { ...intent, tag: "p", classes: "", text: "New text" }
+      ? { ...intent, ...PIECES[intent.piece] }
       : intent;
 
 const TYPES = { ".js": "text/javascript", ".css": "text/css" };
@@ -307,6 +308,27 @@ try {
     assert.equal(await b.html(), was, name);
   }
   console.log("ok   copied, boxed and added, and each undone");
+
+  // A copy, and then a part of it alone: also where the page is loaded again.
+  await b.pick("header");
+  await b.run("duplicate");
+  const copy = b.home.locator('[data-source^="#"] h1');
+  const was = await copy.textContent();
+  await b.page.mouse.click(
+    ...(await copy.boundingBox().then((r) => [r.x + 8, r.y + r.height / 2])),
+  );
+  await b.page.waitForFunction(() =>
+    globalThis.editor.state.element?.at.startsWith("#"),
+  );
+  await b.run("words", "Of the copy");
+  assert.equal(await copy.textContent(), "Of the copy");
+  assert.equal(await b.home.locator("h1").first().textContent(), was);
+  await b.load();
+  assert.equal(await copy.textContent(), "Of the copy");
+  await b.run("undo");
+  await b.run("undo");
+  assert.equal(await b.html(), done);
+  console.log("ok   a part of a copy, and not of the original");
 
   // All of them in the source, in their order, each at its place by then.
   const file = "src/App.tsx";

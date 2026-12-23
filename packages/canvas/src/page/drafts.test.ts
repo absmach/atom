@@ -96,6 +96,16 @@ describe("drafts over a page", () => {
     expect(main().textContent).toBe("OneTwoAgainxyzy");
   });
 
+  it("lets a later draft change a part of a copy, and not the original's", () => {
+    over.show([
+      draft("u", { kind: "duplicate" }, "a"),
+      draft("#a/r", { kind: "duplicate" }, "b"),
+      words("#a/b", "x", "X"),
+      words("#b/#a/b", "z", "Z"),
+    ]);
+    expect(main().textContent).toBe("OneTwoxyzyXyxyzyZy");
+  });
+
   it("says which have nothing to be shown on", () => {
     over.show([
       words("gone", "a", "b"),

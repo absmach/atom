@@ -28,6 +28,8 @@ export type Tile = {
   why?: string;
   /** What is wrong with it, in a word or two beside its title. */
   alert?: string;
+  /** What is at work on it, in a word or two beside its title. */
+  work?: string;
   /** What it looked like, to show while it is not live. */
   picture?: string | null;
   /** The app changed since: rather live, when there is room. */
@@ -78,6 +80,12 @@ const STYLE = `
 .head { width: calc(var(--w) * var(--z) * 1px); translate: 0 -100%; display: flex; align-items: baseline; gap: 8px; padding: 4px 0 6px; font-size: min(13px, calc(80px * var(--z))); font-weight: 500; line-height: 1.4; white-space: nowrap; overflow: hidden; }
 .head small { font-size: inherit; font-weight: 400; color: var(--canvas-muted, #6b6b66); }
 .head .alert { color: var(--canvas-alert, #c22f2f); }
+.head .work { color: var(--canvas-accent, #6d5dfc); }
+.head .work::before { content: ""; display: inline-block; width: .55em; height: .55em; margin-right: .4em; border-radius: 50%; background: currentColor; }
+.work { animation: work 1.6s ease-in-out infinite; }
+.over > .work { width: calc(var(--w) * var(--z) * 1px); height: calc(var(--h) * var(--z) * 1px); box-sizing: border-box; border: 2px solid var(--canvas-accent, #6d5dfc); border-radius: 4px; pointer-events: none; }
+@keyframes work { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .work { animation: none; } }
 /* An edge, not a blurred shadow: WebKitGTK draws a hundred of those again
    on every frame of a pan, a slow frame in twenty. */
 .screen { position: absolute; inset: 0; contain: strict; border-radius: 10px; overflow: hidden; background: var(--canvas-card, #fff); box-shadow: 0 0 0 1px var(--canvas-line, #e4e4df); }
@@ -128,6 +136,8 @@ export class AtomCanvas extends HTMLElement {
   #selected: string | null = null;
   #mode: Mode = "move";
   #pins: Pin[] = [];
+  /** Where what is pinned is, by screen. */
+  #rects = new Map<string, Record<string, Rect | null>>();
   #view = { x: 0, y: 0, zoom: 0.25 };
   #frame = 0;
   #board: HTMLDivElement;
@@ -262,7 +272,8 @@ export class AtomCanvas extends HTMLElement {
     this.#emit("select", { key });
   }
 
-  /** What is pinned, on any screen: shown on the selected one. */
+  /** What is pinned, on any screen: shown on the selected one, and work on
+   * every live one. `rects` tells where each is, or null where it is not. */
   set pins(pins: Pin[]) {
     this.#pins = pins;
     this.#sendPins();
@@ -470,11 +481,19 @@ export class AtomCanvas extends HTMLElement {
     this.say({ type, ...m });
   }
 
-  #sendPins() {
-    if (!this.#selected) return;
-    const pins = this.#pins.filter((p) => p.tile === this.#selected);
-    this.say({ type: "pins", pins });
-    if (!pins.length) this.#placePins({});
+  #pinned(p: Pin, key: string) {
+    return p.tile === key && (key === this.#selected || !!p.working);
+  }
+
+  #sendPins(keys: Iterable<string> = this.#live.keys()) {
+    for (const key of keys) {
+      const pins = this.#pins.filter((p) => this.#pinned(p, key));
+      // Told only of an end to what it was told of.
+      if (!pins.length && !this.#rects.has(key)) continue;
+      this.say({ type: "pins", pins }, key);
+      if (!pins.length) this.#rects.delete(key);
+    }
+    this.#placePins();
   }
 
   #node(t: Tile) {
@@ -511,10 +530,11 @@ export class AtomCanvas extends HTMLElement {
       small.textContent = t.why;
       head.append(small);
     }
-    if (t.alert) {
+    for (const name of ["alert", "work"] as const) {
+      if (!t[name]) continue;
       const small = document.createElement("small");
-      small.className = "alert";
-      small.textContent = t.alert;
+      small.className = name;
+      small.textContent = t[name];
       head.append(small);
     }
     const screen = node.querySelector(".screen") as HTMLElement;
@@ -544,6 +564,7 @@ export class AtomCanvas extends HTMLElement {
     live?.next?.frame.remove();
     this.#nodes.get(key)?.removeAttribute("data-live");
     this.#live.delete(key);
+    if (this.#rects.delete(key)) this.#placePins();
   }
 
   /** Count the frames while it moves, and how long each took. */
@@ -821,8 +842,8 @@ export class AtomCanvas extends HTMLElement {
     if (!live) return;
     if (key === this.#selected) {
       this.#tell("pick", { on: this.#mode === "point" });
-      this.#sendPins();
     }
+    this.#sendPins([key]);
     this.#dress(live.frame);
     this.#picture();
     if (this.#mode === "edit") this.#hands(key);
@@ -913,7 +934,9 @@ export class AtomCanvas extends HTMLElement {
         this.#emit("pick", { key, element: m.element satisfies Element });
         break;
       case "rects":
-        if (key === this.#selected) this.#placePins(m.rects);
+        this.#rects.set(key, m.rects);
+        this.#placePins();
+        this.#emit("rects", { key, rects: m.rects });
         break;
       case "moved":
         this.#emit("moved", { key, path: m.path });
@@ -936,17 +959,29 @@ export class AtomCanvas extends HTMLElement {
     }
   };
 
-  #placePins(rects: Record<string, Rect | null>) {
-    for (const pin of this.#over.querySelectorAll(".pin")) pin.remove();
-    const at = this.#at.get(this.#selected ?? "");
-    if (!at) return;
+  #placePins() {
+    for (const pin of this.#over.querySelectorAll(".pin, .over > .work"))
+      pin.remove();
     const [w, h] = this.size;
     for (const p of this.#pins) {
-      const r = rects[p.key];
-      if (!r || p.tile !== this.#selected) continue;
+      const at = this.#at.get(p.tile);
+      const r = this.#rects.get(p.tile)?.[p.key];
+      if (!at || !r || !this.#pinned(p, p.tile)) continue;
       // Scrolled out of its screen, it is not seen.
       if (r.x > w || r.y > h || r.x + r.width < 0 || r.y + r.height < 0)
         continue;
+      if (p.working) {
+        const box = document.createElement("div");
+        box.className = "work";
+        const [x, y] = [Math.max(0, r.x), Math.max(0, r.y)];
+        put(box, at.x + x, at.y + y);
+        box.style.setProperty("--w", String(Math.min(w, r.x + r.width) - x));
+        box.style.setProperty("--h", String(Math.min(h, r.y + r.height) - y));
+        // Drawn again, it goes on where it was.
+        box.style.animationDelay = `-${performance.now() % 1600}ms`;
+        this.#over.append(box);
+        continue;
+      }
       const pin = document.createElement("button");
       pin.type = "button";
       pin.className = "pin";

@@ -1,4 +1,5 @@
 import type { Where } from "../protocol";
+import type { Piece } from "../source";
 
 /** Replacements in the text a change was made to: from, to, with what. */
 export type Edits = [number, number, string][];
@@ -24,14 +25,12 @@ export function change(
 
 export function swapped(classes: string, swaps: Swap[]): string;
 
-export const PIECES: Record<"text" | "heading" | "button" | "box", string>;
-
 export type Shape =
   | { kind: "duplicate" | "remove" | "group" }
   | {
       kind: "insert";
       where: "after" | "inside";
-      piece?: keyof typeof PIECES;
+      piece?: Piece;
       jsx?: string;
     }
   | { kind: "move"; to: string; where: Where };
@@ -48,5 +47,12 @@ export function versionOf(text: string): string;
 export function inverse(source: string, edits: Edits): Edits;
 
 export function remap(source: string, edits: Edits, at: string): string | null;
+
+export function counterpart(
+  source: string,
+  at: string,
+  copy: string,
+  part: string,
+): string;
 
 export function copy(source: string, at: string): { text: string } | Refused;

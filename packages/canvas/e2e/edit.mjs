@@ -273,6 +273,57 @@ const several = async (t) => {
   assert.doesNotMatch(t.src("App.tsx"), /id="(first|count)"/);
 };
 
+/** What the toolbar adds and boxes. */
+const adds = async (t) => {
+  const bar = t.page.locator("atom-canvas-toolbar");
+  await t.pick("#first");
+  await bar.getByRole("button", { name: "Add", exact: true }).click();
+  await bar
+    .getByRole("group", { name: "Add after it" })
+    .getByRole("button", { name: "Heading" })
+    .click();
+  await t.idle();
+  assert.match(t.src("App.tsx"), /First words<\/p>\s*<h2[^>]*>Heading<\/h2>/);
+  await t.pick("#first");
+  await bar.getByRole("button", { name: "Group" }).click();
+  await t.idle();
+  assert.match(t.src("App.tsx"), /<div>\s*<p id="first">/);
+};
+
+/** Work on an element is shown about it, also where its screen is not the
+ * one selected, and by the screen's title. */
+const works = async (t) => {
+  await t.page.evaluate(() => {
+    const board = document.querySelector("atom-canvas");
+    board.selected = null;
+    board.tiles = board.tiles.map((tile) =>
+      tile.key === "home" ? { ...tile, work: "Working" } : tile,
+    );
+    board.pins = [
+      { key: "a", tile: "home", at: null, selector: "#card", working: true },
+      { key: "b", tile: "home", at: null, selector: "#first", label: "1" },
+    ];
+  });
+  const box = t.page.locator("atom-canvas .over > .work");
+  await box.waitFor();
+  const [a, b] = [
+    await box.boundingBox(),
+    await t.home.locator("#card").boundingBox(),
+  ];
+  for (const k of ["x", "y", "width", "height"])
+    assert(Math.abs(a[k] - b[k]) < 2, `${k}: ${a[k]} is not ${b[k]}`);
+  assert.equal(await t.page.locator("atom-canvas .pin").count(), 0);
+  if (show) await t.page.screenshot({ path: join(show, "work.png") });
+  await t.page.getByText("Working").waitFor();
+  await t.page.evaluate(() => {
+    const board = document.querySelector("atom-canvas");
+    board.pins = [];
+    board.tiles = board.tiles.map(({ work, ...tile }) => tile);
+    board.selected = "home";
+  });
+  await box.waitFor({ state: "detached" });
+};
+
 const line = (text, has) => text.split("\n").findIndex((l) => l.includes(has));
 
 /** The theme's `name`, which `sel` has as its background: tried on every
@@ -331,6 +382,8 @@ await on("plain", [
   ["a page that loads again is not seen to", reloads],
   ["a live page gives its picture", pictures],
   ["several are changed, moved and taken away together", several],
+  ["the toolbar adds and boxes", adds],
+  ["work on an element is shown about it", works],
   [
     "a value of the theme is tried on every screen, written and undone",
     themed("--soft", "#card", "#0000ff"),

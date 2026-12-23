@@ -97,13 +97,24 @@ start(script, { origins: attributes("data-source"), drafts });
 ```
 
 What a draft adds is at the place `#` and its id, so that a later one can
-change it. The board's event `drafted` says which found nothing on a screen.
+change it. In a copy, what was written at `src/app.tsx:12:4` is at
+`#id/src/app.tsx:12:4`: `counterpart` of `jsx/edit.js` says where that is once
+the copy is written. The board's event `drafted` says which found nothing on a screen.
 To write them, go through the list with `change` and `shape` of
 `jsx/edit.js`, and take each place through `remap` of the changes before:
 `e2e/drafts.mjs` does all of it.
 
+### Agents and people
+
 `ask` is for what cannot be changed by hand: the canvas gives the element and
-the wish in words, and the product hands them to an agent.
+the wish in words, and the product hands them to an agent. A product with a
+field of its own, for notes or comments, gives `annotate` instead, and opens it
+for the elements it is told.
+
+`board.pins` are what people said of elements, on the selected screen. One that
+is `working` is shown as work about its element, on every live screen, and a
+tile's `work` by its title. The event `rects` tells where each pinned element
+is, or null where the screen no longer has it.
 
 ### Few pages at once
 

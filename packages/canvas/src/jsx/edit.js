@@ -8,6 +8,7 @@
 // For browsers and Node alike: a page loads it when a change is made.
 
 import { parse } from "@babel/parser";
+import { PIECES } from "./pieces.js";
 
 /**
  * @param {string} source the file's text
@@ -110,6 +111,13 @@ export function remap(source, edits, at) {
     to = start + inside + by(start, again);
   }
   return markOf(apply(source, [...edits]), to, at);
+}
+
+/** Where in the copy at `copy` the part is that the element at `at`, copied
+ * from, has at `part`: `source` holds both, and they say the same. */
+export function counterpart(source, at, copy, part) {
+  const [from, to, inner] = [at, copy, part].map((m) => offsetOf(source, m));
+  return markOf(source, to + inner - from, at);
 }
 
 /** The edits that take `edits` of `source` back, in what they gave. */
@@ -410,14 +418,8 @@ const jsxText = (text) =>
 
 // ---- Structure: elements added, copied, grouped and taken away ----
 
-/** What `insert` puts in, by name: plain elements in the theme's classes. */
-export const PIECES = {
-  text: "<p>New text</p>",
-  heading: '<h2 className="text-lg font-semibold">Heading</h2>',
-  button:
-    '<button type="button" className="rounded-md bg-primary px-3 py-1.5 text-primary-foreground">Button</button>',
-  box: '<div className="rounded-md border p-4">Box</div>',
-};
+const written = ({ tag, classes, text }) =>
+  `<${tag}${tag === "button" ? ' type="button"' : ""}${classes && ` className="${classes}"`}>${text}</${tag}>`;
 
 const FUNCTIONS = new Set([
   "ArrowFunctionExpression",
@@ -539,7 +541,8 @@ export function shape(source, at, op) {
       return give([[element.start, element.end, put]], element.start, 0);
     }
     case "insert": {
-      const piece = op.jsx ?? PIECES[op.piece ?? ""];
+      const known = PIECES[op.piece ?? ""];
+      const piece = op.jsx ?? (known && written(known));
       if (!piece) return { refused: `there is no piece called ${op.piece}` };
       const why = pastable(tree, piece);
       if (why) return { refused: why };

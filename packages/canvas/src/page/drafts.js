@@ -37,7 +37,7 @@ const patch = () => {
   };
 };
 
-export function drafts({ all, mark, wordsOf, busy, say, changed }) {
+export function drafts({ all, marksOf, mark, wordsOf, busy, say, changed }) {
   /** What lies on the page, from the first: each draft, the elements it was
    * for, and what was done, as `now` tells it and `back` undoes it. */
   const stack = [];
@@ -126,8 +126,8 @@ export function drafts({ all, mark, wordsOf, busy, say, changed }) {
   const make = {
     words: (el, { text: to, was }) => {
       const node = wordsOf(el);
-      if (node) return plain(node.data) === plain(was) && text(node, to);
-      return null;
+      const same = node && (was == null || plain(node.data) === plain(was));
+      return same ? text(node, to) : null;
     },
     look: (el, { look }) => styled(el, look),
     classes: (el, { classes }) => {
@@ -139,9 +139,9 @@ export function drafts({ all, mark, wordsOf, busy, say, changed }) {
     remove: (el) => styled(el, { display: "none" }),
     duplicate: (el, _, id) => {
       const copy = el.cloneNode(true);
-      // Its parts are written with it, and have no place before that.
       for (const e of copy.querySelectorAll("*")) {
-        mark(e, null);
+        const at = marksOf(e)[0]?.at;
+        mark(e, at ? `${id}/${at}` : null);
         e.removeAttribute("id");
       }
       copy.removeAttribute("id");
