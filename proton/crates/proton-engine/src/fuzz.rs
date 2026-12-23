@@ -4,19 +4,21 @@
 //! references stay in its tenant. A difference is a translation bug, given
 //! with the seed that draws its world again.
 
-use crate::equivalence::ListDiff;
 use anyhow::Result;
 use proton_core::cases::{Case, Suite};
 use proton_core::eval::{Ent, Grant, Record, Val, World};
 use proton_core::policy::{Action, FieldAction};
 use proton_core::schema::{self, FieldType, Model, Scalar, Schema, Scope};
 use proton_core::sql::Dialect;
+use proton_core::verify;
 use serde::Serialize;
 use std::collections::BTreeMap;
 
 /// Records drawn per model, and tenants.
 const RECORDS: i64 = 3;
 const TENANTS: i64 = 2;
+/// Grants drawn per world.
+const GRANTS: usize = 12;
 const NOW: i64 = 1_700_000_000;
 
 /// One decision the evaluator and the SQL make differently.
@@ -56,6 +58,14 @@ impl Outcome {
     /// Whether nothing differs: no decision, and no list either.
     pub fn passed(&self) -> bool {
         self.mismatches.is_empty() && self.list_mismatches.is_empty()
+    }
+
+    fn compared(&mut self, seed: u64, lists: crate::equivalence::Compared) {
+        self.lists = lists.requests;
+        self.lists_rewritten = lists.rewritten;
+        self.lists_rewritten_found = lists.rewritten_found;
+        self.list_mismatches = lists.differ;
+        self.list_mismatches.iter_mut().for_each(|d| d.seed = seed);
     }
 }
 
@@ -219,7 +229,15 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                             .map_or("{}", |s| *s)
                             .to_string(),
                     ),
-                    FieldType::Scalar { .. } => Val::Int(*rng.pick(&ints).unwrap_or(&0)),
+                    // Up to what a write accepts, both ends included.
+                    FieldType::Scalar { .. } => {
+                        let of = (m.name.clone(), f.name.clone());
+                        let limit = schema.limits.get(&of).copied().unwrap_or(i64::MAX);
+                        let mut from = ints.clone();
+                        from.extend([limit, -limit]);
+                        from.retain(|i| i.unsigned_abs() <= limit as u64);
+                        Val::Int(*rng.pick(&from).unwrap_or(&0))
+                    }
                     FieldType::Enum { values, .. } => {
                         Val::Str(rng.pick(values).cloned().unwrap_or_default())
                     }
@@ -315,11 +333,25 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
         _ => Vec::new(),
     };
     let (templates, types) = (enum_of("grant"), enum_of("resource_type"));
-    for _ in 0..if templates.is_empty() { 0 } else { 6 } {
+    // To callers, and to the groups that callers are in.
+    let groups: Vec<Ent> = enum_of("group_type")
+        .iter()
+        .flat_map(|g| {
+            in_tenant(g, None).into_iter().map(|id| Ent {
+                model: g.clone(),
+                id,
+            })
+        })
+        .collect();
+    for _ in 0..if templates.is_empty() { 0 } else { GRANTS } {
+        let to = match rng.chance(40) && !groups.is_empty() {
+            true => &groups,
+            false => &principals,
+        };
         let (Some(t), Some(ty), Some(p)) = (
             rng.pick(&templates).cloned(),
             rng.pick(&types).cloned(),
-            rng.pick(&principals).cloned(),
+            rng.pick(to).cloned(),
         ) else {
             break;
         };
@@ -419,67 +451,80 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
 }
 
 /// Run `worlds` worlds from `seed` through SQLite, or Postgres at `pg`
-/// (`Some(None)`: the local container).
-pub fn run(schema: &Schema, worlds: usize, seed: u64, pg: Option<Option<&str>>) -> Result<Outcome> {
+/// (`Some(None)`: the local container), side by side. In the first `lists` of
+/// them every list is compared too, which takes most of the time.
+pub fn run(
+    schema: &Schema,
+    worlds: usize,
+    lists: usize,
+    seed: u64,
+    pg: Option<Option<&str>>,
+) -> Result<Outcome> {
+    let seeds: Vec<(u64, bool)> = (0..worlds)
+        .map(|w| (seed.wrapping_add(w as u64), w < lists))
+        .collect();
     let mut out = Outcome::default();
-    for w in 0..worlds as u64 {
-        let s = seed.wrapping_add(w);
-        let suite = suite(schema, s);
-        let (results, compared) = match pg {
-            None => {
-                let mut sb = crate::sandbox::Sandbox::with_tables(&crate::sandbox::loose_ddl(
-                    schema,
-                    Dialect::Sqlite,
-                ))?;
-                sb.load(schema, &suite)?;
-                let results = sb.run(schema, &suite)?;
-                (
-                    results,
-                    crate::equivalence::differences(&mut sb, schema, &suite)?,
-                )
-            }
-            Some(url) => {
-                let mut sb = crate::pg::PgSandbox::new(
-                    url,
-                    &crate::sandbox::loose_ddl(schema, Dialect::Postgres),
-                )?;
-                sb.load(schema, &suite)?;
-                let results = sb.run(schema, &suite)?;
-                (
-                    results,
-                    crate::equivalence::differences(&mut sb, schema, &suite)?,
-                )
-            }
-        };
-        out.lists += compared.requests;
-        out.lists_rewritten += compared.rewritten;
-        out.lists_rewritten_found += compared.rewritten_found;
-        out.list_mismatches.extend(
-            compared
-                .differ
-                .into_iter()
-                .map(|d| ListDiff { seed: s, ..d }),
-        );
+    for one in verify::side_by_side(seeds, |(seed, lists)| world(schema, seed, lists, pg)) {
+        let one = one?;
         out.worlds += 1;
-        out.decisions += results.len();
-        out.allowed += results.iter().filter(|r| r.eval_allowed).count();
-        for r in results
-            .into_iter()
-            .filter(|r| r.sql_allowed != r.eval_allowed)
-        {
-            let c = &suite.cases[r.index];
-            out.mismatches.push(Mismatch {
-                seed: s,
-                caller: c.caller.clone(),
-                tenant: c.tenant,
-                model: c.model.clone(),
-                id: c.id,
-                action: proton_core::smt::target_label(&proton_core::cases::target(c)),
-                evaluator: r.eval_allowed,
-                sql: r.sql_allowed,
-                query: r.sql,
-            });
+        out.decisions += one.decisions;
+        out.allowed += one.allowed;
+        out.mismatches.extend(one.mismatches);
+        out.lists += one.lists;
+        out.lists_rewritten += one.lists_rewritten;
+        out.lists_rewritten_found += one.lists_rewritten_found;
+        out.list_mismatches.extend(one.list_mismatches);
+    }
+    Ok(out)
+}
+
+fn world(schema: &Schema, seed: u64, lists: bool, pg: Option<Option<&str>>) -> Result<Outcome> {
+    let suite = suite(schema, seed);
+    let mut out = Outcome::default();
+    let results = match pg {
+        None => {
+            let ddl = crate::sandbox::loose_ddl(schema, Dialect::Sqlite);
+            let mut sb = crate::sandbox::Sandbox::with_tables(&ddl)?;
+            sb.load(schema, &suite)?;
+            if lists {
+                out.compared(
+                    seed,
+                    crate::equivalence::differences(&mut sb, schema, &suite)?,
+                );
+            }
+            sb.run(schema, &suite)?
         }
+        Some(url) => {
+            let ddl = crate::sandbox::loose_ddl(schema, Dialect::Postgres);
+            let mut sb = crate::pg::PgSandbox::new(url, &ddl)?;
+            sb.load(schema, &suite)?;
+            if lists {
+                out.compared(
+                    seed,
+                    crate::equivalence::differences(&mut sb, schema, &suite)?,
+                );
+            }
+            sb.run(schema, &suite)?
+        }
+    };
+    out.decisions = results.len();
+    out.allowed = results.iter().filter(|r| r.eval_allowed).count();
+    for r in results
+        .into_iter()
+        .filter(|r| r.sql_allowed != r.eval_allowed)
+    {
+        let c = &suite.cases[r.index];
+        out.mismatches.push(Mismatch {
+            seed,
+            caller: c.caller.clone(),
+            tenant: c.tenant,
+            model: c.model.clone(),
+            id: c.id,
+            action: proton_core::smt::target_label(&proton_core::cases::target(c)),
+            evaluator: r.eval_allowed,
+            sql: r.sql_allowed,
+            query: r.sql,
+        });
     }
     Ok(out)
 }
@@ -493,7 +538,7 @@ mod tests {
     fn a_list_difference_fails_the_run() {
         let mut out = Outcome::default();
         assert!(out.passed());
-        out.list_mismatches.push(ListDiff {
+        out.list_mismatches.push(crate::equivalence::ListDiff {
             seed: 7,
             caller: "user:1".into(),
             tenant: Some(1),
@@ -523,7 +568,7 @@ mod tests {
         ] {
             let p = proton_core::project::load(&examples.join(app)).unwrap();
             let schema = p.schema.unwrap();
-            let out = super::run(&schema, 2, 7, None).unwrap();
+            let out = super::run(&schema, 2, 2, 7, None).unwrap();
             assert!(out.allowed > 0, "{app}: no world allows anything");
             assert!(
                 out.mismatches.is_empty(),
@@ -544,6 +589,123 @@ mod tests {
             );
         }
         assert!(found > 0, "no rewritten list found anything");
+    }
+
+    /// Apps for what the examples do not have: records six models deep,
+    /// teams in teams, folders in a set of folders and in a project, and sums.
+    const SMALL: [(&str, &str, &str); 5] = [
+        (
+            "chain",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               entity A { org: Org };
+               entity B in [A] { org: Org, a: A };
+               entity C in [B] { org: Org, b: B };
+               entity D in [C] { org: Org, c: C };
+               entity E in [D] { org: Org, d?: D };
+               entity F in [E] { org: Org, e: E };"#,
+            r#"@grant("reader")
+               permit (principal in ?principal, action == Action::"read", resource is F in ?resource);"#,
+        ),
+        (
+            "teams",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User in [Team] { teams: Set<Team> };
+               entity Team in [Team] { org: Org, parent?: Team };
+               entity Doc { org: Org, name: String };"#,
+            r#"@grant("editor")
+               permit (principal in ?principal, action in [Action::"read", Action::"update"], resource is Doc in ?resource);"#,
+        ),
+        (
+            "units",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User in [Unit, Team] { unit?: Unit, teams: Set<Team> };
+               entity Unit in [Unit] { org: Org, inside: Set<Unit> };
+               entity Team in [Unit] { org: Org, unit: Unit };
+               entity Doc { org: Org, name: String };"#,
+            r#"@grant("editor")
+               permit (principal in ?principal, action == Action::"read", resource is Doc in ?resource);"#,
+        ),
+        (
+            "folders",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               entity Project { org: Org };
+               entity Folder in [Folder, Project] { org: Org, inside: Set<Folder>, project?: Project };
+               entity File in [Folder] { org: Org, folders: Set<Folder> };
+               entity Note in [Folder] { org: Org, folder?: Folder };
+               entity Task in [Task, Project] { org: Org, parent?: Task, project?: Project };"#,
+            r#"@grant("reader")
+               permit (principal in ?principal, action == Action::"read", resource is File in ?resource);
+               @grant("reader")
+               permit (principal in ?principal, action == Action::"read", resource is Note in ?resource);
+               @grant("reader")
+               permit (principal in ?principal, action == Action::"read", resource is Task in ?resource);
+               @grant("reader")
+               permit (principal in ?principal, action == Action::"read", resource is Folder in ?resource);"#,
+        ),
+        ("sums", SUMS[0].1, SUMS[1].1),
+    ];
+
+    fn small(app: &str) -> Schema {
+        let (_, schema, policies) = SMALL.iter().find(|(n, ..)| *n == app).unwrap();
+        let of = |name: &str, text: &str| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = proton_core::schema::compile(&[
+            of("schema/app.cedarschema", schema),
+            of("schema/app.cedar", policies),
+        ]);
+        c.schema
+            .unwrap_or_else(|| panic!("{app}: {:?}", c.diagnostics))
+    }
+
+    /// What `random_worlds_decide_alike_in_sql` asks of the examples, of the
+    /// small apps.
+    fn small_worlds(pg: Option<Option<&str>>, worlds: usize, lists: usize) {
+        std::thread::scope(|s| {
+            for (app, ..) in SMALL {
+                s.spawn(move || {
+                    let t = std::time::Instant::now();
+                    let out = super::run(&small(app), worlds, lists, 7, pg).unwrap();
+                    eprintln!(
+                        "{app}: {} decisions, {} allowed, {} lists, {} rewritten, {} found, {:?}",
+                        out.decisions,
+                        out.allowed,
+                        out.lists,
+                        out.lists_rewritten,
+                        out.lists_rewritten_found,
+                        t.elapsed()
+                    );
+                    assert!(out.allowed > 0, "{app}: no world allows anything");
+                    assert!(
+                        out.mismatches.is_empty(),
+                        "{app}: {} differ, first {:#?}",
+                        out.mismatches.len(),
+                        out.mismatches.first()
+                    );
+                    assert!(
+                        out.list_mismatches.is_empty(),
+                        "{app}: {} lists differ, first {:#?}",
+                        out.list_mismatches.len(),
+                        out.list_mismatches.first()
+                    );
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn random_worlds_of_small_apps_decide_alike_in_sql() {
+        small_worlds(None, 40, 1);
+    }
+
+    #[test]
+    #[ignore = "needs Docker, or PROTON_TEST_PG with a Postgres address"]
+    fn random_worlds_of_small_apps_decide_alike_on_postgres() {
+        let url = std::env::var("PROTON_TEST_PG").ok();
+        small_worlds(Some(url.as_deref()), 12, 1);
     }
 
     /// Teams whose members see them, with the two sets on one join table.
@@ -574,7 +736,7 @@ mod tests {
 
     #[test]
     fn two_sets_on_one_join_table_hold_the_same_links() {
-        let out = super::run(&teams(), 20, 0, None).unwrap();
+        let out = super::run(&teams(), 20, 20, 0, None).unwrap();
         assert!(out.allowed > 0);
         assert!(out.mismatches.is_empty(), "{:?}", out.mismatches.first());
     }

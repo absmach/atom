@@ -929,7 +929,7 @@ fn prop(schema: &Schema, p: &cedar_policy::Policy) -> Result<Prop, Diagnostic> {
 /// `f` of each item, in their order, on a few threads at once: for solver
 /// scripts, which need nothing of one another and each of which a thread's
 /// own solver checks.
-fn side_by_side<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
+pub fn side_by_side<T: Send, R: Send>(items: Vec<T>, f: impl Fn(T) -> R + Sync) -> Vec<R> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
     let threads = std::thread::available_parallelism()

@@ -1145,7 +1145,7 @@ fn run(cli: Cli) -> Result<bool> {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
             let target = (pg || pg_url.is_some()).then_some(pg_url.as_deref());
-            let out = proton_engine::fuzz::run(schema, worlds, seed, target)?;
+            let out = proton_engine::fuzz::run(schema, worlds, worlds, seed, target)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
