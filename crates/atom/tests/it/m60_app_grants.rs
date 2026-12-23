@@ -334,7 +334,7 @@ async fn admins_grant_access_at_runtime() {
         StatusCode::OK
     );
     assert_eq!(w.devices(&ada_t, acme).await, ["carols", "press-2"]);
-    // No rule creates devices here, and the app's API deletes none; a bad
+    // The app's API makes no devices, and deletes none; a bad
     // action or value says so.
     let (status, _) = w
         .send(
@@ -344,7 +344,7 @@ async fn admins_grant_access_at_runtime() {
             Some(json!({ "tenant_id": acme, "model": "Device", "values": { "name": "x" } })),
         )
         .await;
-    assert_ne!(status, StatusCode::CREATED);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
     let del = json!({ "tenant_id": acme, "model": "Device", "id": d2 });
     assert_eq!(
         w.send(Method::POST, "/app/delete", &carol_t, Some(del))

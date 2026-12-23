@@ -388,7 +388,8 @@ fn assignments(
 /// holds on it. Fields left out take their default, or NULL; the tenant
 /// reference defaults to the request tenant. Returns the new id. On Atom the
 /// id is made here: one a caller chose could be that of a deleted record, with
-/// whatever still names it.
+/// whatever still names it. Atom's callers and tenants are refused: there is
+/// more to one than its row.
 pub fn create_plan(
     schema: &Schema,
     model_name: &str,
@@ -398,6 +399,11 @@ pub fn create_plan(
 ) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
     refuse_kept(schema, m, values)?;
+    if atoms_own(schema, m) {
+        return Err(format!(
+            "{model_name} is Atom's own: make it through Atom's own API"
+        ));
+    }
     let mut values = stamped(m, values, ctx, true)?;
     let tenant_field = schema.tenant_field(m).filter(|f| matches!(&m.fields[*f].ty, FieldType::Ref { target } if Some(target) == schema.tenant.as_ref()));
     if let (Some(f), Some(t)) = (tenant_field, &ctx.tenant) {
@@ -950,6 +956,13 @@ mod tests {
         ]);
         let e = create_plan(&atom(), "Device", &claimed, &admin(), Dialect::Sqlite).unwrap_err();
         assert!(e.contains("kept by Atom"), "{e}");
+        // Nor is one made here: a caller is registered first, and has its name
+        // kept free, and a tenant has its first member.
+        for model in ["Device", "Tenant"] {
+            let name = Values::from([("name".to_string(), Some(Value::Text("d".into())))]);
+            let e = create_plan(&atom(), model, &name, &admin(), Dialect::Sqlite).unwrap_err();
+            assert!(e.contains("through Atom's own API"), "{e}");
+        }
         // The same name on a model of the app's own is the app's.
         update("Rule", "status", Some("enabled")).unwrap();
         update("Device", "serial", Some("s")).unwrap();
