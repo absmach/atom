@@ -267,3 +267,38 @@ export const changing = {
     await button(page, "Agents").click();
   },
 };
+
+/** An empty folder, from a sentence to a plan. */
+export async function newApp({ page, shot }) {
+  await button(page, /^Claude Code/).waitFor();
+  await shot("new-agent", [button(page, /^Claude Code/)]);
+  await button(page, /^Claude Code/).click();
+  const about = page.getByRole("textbox", {
+    name: "What do you want to build?",
+  });
+  await about.fill(
+    "A library: members borrow books, librarians look after the shelves and chase what is late.",
+  );
+  await shot("new-describe", [
+    about,
+    button(page, "Add a spec or notes"),
+    page.getByLabel("Agent"),
+    right(button(page, "Continue")),
+  ]);
+  await button(page, "Continue").click();
+  await button(page, "Only librarians").click();
+  await button(page, "Two weeks").click();
+  await shot("new-decide", [
+    button(page, "Only librarians"),
+    page.getByPlaceholder("Something else…").first(),
+    right(button(page, "Draft the plan")),
+  ]);
+  await button(page, "Draft the plan").click();
+  const keeps = page.getByLabel("What it keeps");
+  await keeps.waitFor();
+  await shot("new-agree", [
+    keeps,
+    page.getByLabel(/^Who may/).first(),
+    button(page, "Build it"),
+  ]);
+}
