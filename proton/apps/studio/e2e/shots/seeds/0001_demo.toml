@@ -1,0 +1,69 @@
+# A small marketplace to run the booking app on: two owners, an admin and
+# guests. The people have the ids they have in access.tests.toml.
+
+[fixtures]
+Marketplace = [{ id = 1, name = "Belgrade Services" }]
+Human = [
+  { id = 10, name = "Mia" },
+  { id = 11, name = "Ivo" },
+  { id = 12, name = "Ana", phone = "+381 64 111 2222" },
+  { id = 13, name = "Ben" },
+  { id = 14, name = "Sam" },
+]
+Membership = [
+  { id = 1, marketplace = 1, principal = "human:10", roles = ["provider"] },
+  { id = 2, marketplace = 1, principal = "human:11", roles = ["provider"] },
+  { id = 3, marketplace = 1, principal = "human:12", roles = ["member"] },
+  { id = 4, marketplace = 1, principal = "human:13", roles = ["member"] },
+  { id = 5, marketplace = 1, principal = "human:14", roles = ["admin"] },
+]
+Business = [
+  { id = 1, marketplace = 1, owner = 10, slug = "studio-mia", name = "Studio Mia", category = "hairdresser", description = "Cuts and color by the river.", city = "Belgrade", timezone = "Europe/Belgrade", active = true },
+  { id = 2, marketplace = 1, owner = 11, slug = "paws-and-suds", name = "Paws & Suds", category = "pet_grooming", description = "Opening soon.", city = "Belgrade", timezone = "Europe/Belgrade", active = false },
+  { id = 3, marketplace = 1, owner = 10, slug = "mia-nails", name = "Mia Nails", category = "nails", description = "Manicure and gel.", city = "Novi Sad", timezone = "Europe/Belgrade", active = true },
+]
+Service = [
+  { id = 100, marketplace = 1, business = 1, name = "Haircut", category = "hairdresser", price = 2500, duration = 1800, active = true },
+  { id = 101, marketplace = 1, business = 1, name = "Balayage", category = "hairdresser", price = 12000, duration = 7200, active = false },
+  { id = 102, marketplace = 1, business = 2, name = "Dog bath", category = "pet_grooming", price = 3000, duration = 3600, active = true },
+  { id = 103, marketplace = 1, business = 3, name = "Gel manicure", category = "nails", price = 3500, duration = 3600, active = true },
+]
+WorkingHours = [
+  { id = 1, marketplace = 1, business = 1, weekday = 0, opensAt = 540, closesAt = 1020 },
+  { id = 2, marketplace = 1, business = 1, weekday = 1, opensAt = 540, closesAt = 1020 },
+]
+TimeOff = [
+  { id = 200, marketplace = 1, business = 1, startsAt = 1893483000, endsAt = 1893486600, reason = "Dentist" },
+]
+Booking = [
+  { id = 300, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1893492000, endsAt = 1893493800, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", contactPhone = "+381 64 111 2222", note = "Short on the sides", createdAt = 1766400000 },
+  { id = 302, marketplace = 1, business = 1, service = 100, customer = 13, startsAt = 1766487600, endsAt = 1766489400, status = "completed", contactName = "Ben", contactEmail = "ben@mail.test", createdAt = 1766400000 },
+  { id = 306, marketplace = 1, business = 1, service = 100, customer = 13, startsAt = 1893495600, endsAt = 1893497400, status = "confirmed", contactName = "Ben", contactEmail = "ben@mail.test", createdAt = 1766400000 },
+]
+Review = [
+  { id = 400, marketplace = 1, service = 100, author = 13, authorName = "Ben", rating = 5, comment = "Best cut in town", createdAt = 1766500000 },
+]
+
+# More guests and bookings, for pages, totals and query plans.
+[[generate]]
+model = "Human"
+count = 40
+
+[[generate]]
+model = "Membership"
+each = "principal"
+count = 1
+only_new = true
+fields = { roles = ["member"] }
+
+[[generate]]
+model = "Booking"
+count = 200
+[generate.fields]
+business = { of = [1] }
+status = ["confirmed", "confirmed", "completed", "no_show"]
+contactName = "{First} {Last}"
+contactEmail = "guest{n}@mail.test"
+startsAt = { from = 2030-01-02, to = 2030-03-31 }
+endsAt = { from = 2030-04-01, to = 2030-04-02 }
+createdAt = { from = 2025-11-01, to = 2025-12-20 }

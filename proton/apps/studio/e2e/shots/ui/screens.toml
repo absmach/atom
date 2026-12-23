@@ -1,0 +1,24 @@
+[[screen]]
+id = "businesses"
+title = "Businesses"
+kind = "list"
+model = "Business"
+roles = ["admin", "member", "provider"]
+fields = ["name", "category", "city"]
+
+[[screen]]
+id = "business"
+title = "Business"
+kind = "detail"
+model = "Business"
+roles = ["admin", "member", "provider"]
+fields = ["name", "category", "city", "description"]
+parts = ["Service"]
+
+[[screen]]
+id = "bookings"
+title = "Bookings"
+kind = "list"
+model = "Booking"
+roles = ["admin", "member", "provider"]
+fields = ["startsAt", "service", "status", "contactName"]

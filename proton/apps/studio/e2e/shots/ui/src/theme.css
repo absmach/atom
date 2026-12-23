@@ -1,0 +1,110 @@
+:root {
+  --look-primary: #0f766e;
+  --look-accent: #f59e0b;
+  --look-background: #f7f7f4;
+  --look-text: #1c2b2a;
+  --look-radius: 12px;
+  --look-heading: Georgia, serif;
+  --look-body: system-ui, sans-serif;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--look-background);
+  color: var(--look-text);
+  font: 16px / 1.5 var(--look-body);
+}
+h1,
+h2 {
+  font-family: var(--look-heading);
+  line-height: 1.2;
+}
+a {
+  color: var(--look-primary);
+}
+nav {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  padding: 1rem 2rem;
+  background: var(--look-primary);
+}
+nav a,
+nav strong {
+  color: white;
+  text-decoration: none;
+}
+nav button {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid white;
+}
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 1.5rem 2rem;
+}
+button {
+  padding: 0.5rem 1rem;
+  border: 0;
+  border-radius: var(--look-radius);
+  background: var(--look-primary);
+  color: white;
+  font: inherit;
+}
+label {
+  display: grid;
+  gap: 0.25rem;
+  margin-bottom: 1rem;
+}
+input {
+  padding: 0.5rem;
+  border: 1px solid color-mix(in srgb, var(--look-text) 40%, white);
+  border-radius: var(--look-radius);
+  font: inherit;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  background: white;
+  border-radius: var(--look-radius);
+}
+th,
+td {
+  padding: 0.7rem 1rem;
+  text-align: left;
+  border-bottom: 1px solid var(--look-background);
+}
+.card {
+  padding: 1.25rem;
+  border-radius: var(--look-radius);
+  background: white;
+}
+.badge {
+  padding: 0.1rem 0.6rem;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--look-accent) 25%, white);
+  font-size: 0.85rem;
+}
+.signin {
+  max-width: 24rem;
+  margin: 4rem auto;
+}
+@media (max-width: 40rem) {
+  nav {
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    padding: 0.75rem 1rem;
+  }
+  main {
+    padding: 1rem;
+  }
+  th,
+  td {
+    padding: 0.6rem 0.4rem;
+    font-size: 0.85rem;
+    overflow-wrap: anywhere;
+  }
+}
