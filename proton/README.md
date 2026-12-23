@@ -984,6 +984,7 @@ or the clock cannot be stored and are refused.
 | `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles, and moving a record (its group, its project) gives nothing that comes with the new place, unless a role that `update.<field>` asks for says so |
 | `no_dead_rules` | every allow rule can grant something, and every deny rule takes something away |
 | `no_hidden_read` | a field the caller may not read never decides whether they can read its record, so listing reveals nothing about it |
+| `sql_is_the_rule` | the generated SQL, for PostgreSQL and SQLite, is true exactly where the rule allows: a check of Proton, not of the app |
 
 A model can switch one off with a reason:
 

@@ -31,6 +31,7 @@ proton prove
 | `no_self_grant` | Can someone who may edit give themselves access that outlives their role, or that comes with the place a record is moved to? | Editors may set `owner`, and owners read |
 | `no_hidden_read` | Does a hidden field show through who sees the record? | A list of patients that depends on a private flag |
 | `no_dead_rules` | Is there a rule that never does anything? | A `permit` that a `forbid` always beats |
+| `sql_is_the_rule` | Does the SQL allow anything else than the rule it was made from? | None of yours: this one checks Proton. Report it |
 
 <details>
 <summary>no_self_grant, with its counterexample</summary>
@@ -136,15 +137,21 @@ A counterexample is a possible case, not something that happened.
 
 ## What a proof takes for granted
 
-A proof is about your rules, as Proton reads them. While the app runs, SQL made
-from the same reading decides, and Cedar itself takes no part. That the two say
-the same is not proved but tested: `proton test --sql` asks Cedar and the
-database about your cases, and `proton fuzz` asks both about random records.
+While the app runs, SQL decides, and Cedar itself takes no part. Three links lead
+from your text to the answer:
+
+| Link | How it is held |
+|---|---|
+| What Proton reads in your rules is what Cedar reads | Tested: `proton test` asks Cedar about your cases, `proton fuzz` about random records |
+| The SQL says what Proton read, for PostgreSQL and SQLite | Proved: `sql_is_the_rule` |
+| Finding grants, the faster ways to run a list, stored access (`@materialize`), and a request attribute matched with a pattern | Tested: `proton fuzz` |
+
+The proofs take this for granted:
 
 - The roles and memberships in the database are right.
 - Requests go through Atom, or through the same generated SQL.
-- A request stays in its tenant. No rule can change that, so there is nothing to
-  prove about your rules: Proton adds the condition to every query, and its own
-  tests run each kind of query against records of another tenant.
+- Someone who is not a member of the tenant is refused before any query, unless
+  a rule names a platform role they hold. Proton's own tests try that. That a
+  query stays in the tenant is part of its SQL, and proved with it.
 - Text and sets are treated in a simpler way than in a database. A property
   that turns on the details of a text belongs in a test.

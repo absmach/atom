@@ -1,0 +1,373 @@
+//! That the SQL is the rule: for every record and request, the condition Atom
+//! puts in its queries is true exactly where the rule allows.
+//!
+//! The condition is read back as a formula ([`crate::sql_read`]), and the solver
+//! looks for a record and a request on which that and the rule's
+//! ([`Encoder::allowed`], what the other proofs are about) differ.
+//!
+//! What it goes by: a caller who is not admitted to the tenant never gets to
+//! the SQL (`AccessContext::admitted`), a grant lookup finds what the rule calls
+//! a grant, and the keys and limits of the tables hold. The fuzzer tests the
+//! lookups, and the faster ways to run a list.
+
+use crate::sql_read::read;
+use proton_core::policy::{context_key, platform_key, Action, FieldAction, Pred, Target};
+use proton_core::schema::{Model, Scope};
+use proton_core::smt::{target_label, Encoder, Roles, SatResult, SmtVal};
+use proton_core::sql::{filter_apart, Dialect};
+use proton_core::verify::{side_by_side, Counterexample, Finding, Status, Verifier};
+use std::collections::BTreeSet;
+use std::time::Instant;
+
+type Read<T> = Result<T, String>;
+
+/// How the SQL and the rule differ.
+struct Differ {
+    /// The SQL allows what the rule does not, or the other way round.
+    allows: bool,
+    sql: String,
+    script: String,
+    example: Option<Counterexample>,
+}
+
+/// What a rule reads of the request before the SQL is written.
+fn asked(p: &Pred, out: &mut Vec<Pred>) {
+    match p {
+        Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| asked(a, out)),
+        Pred::Not { arg } => asked(arg, out),
+        Pred::HasRole { .. } | Pred::PlatformRole { .. } | Pred::Context { .. }
+            if !out.contains(p) =>
+        {
+            out.push(p.clone())
+        }
+        _ => {}
+    }
+}
+
+/// The SQL of one rule in one dialect, against the rule.
+struct Check<'v, 'a> {
+    v: &'v Verifier<'a>,
+    m: &'a Model,
+    target: &'v Target,
+    d: Dialect,
+}
+
+impl Check<'_, '_> {
+    /// With every set of roles that the rule tells apart: how many, and where
+    /// the two differ. `edit` is what a test does to the SQL.
+    fn run(&self, edit: &dyn Fn(String) -> String) -> Read<(usize, Option<Differ>)> {
+        let m = self.m;
+        let own = match self.target {
+            Target::Action(a) => m.access.action(*a),
+            Target::Custom(n) => m.access.custom(n),
+            Target::Field(f, fa) => m.access.field(f, *fa),
+        };
+        let base = match self.target {
+            Target::Field(_, fa) => m.access.action(fa.as_action()),
+            _ => None,
+        };
+        let mut tests = Vec::new();
+        for r in own.into_iter().chain(base) {
+            (r.allow.iter().chain(&r.deny)).for_each(|p| asked(p, &mut tests));
+        }
+        if tests.len() > 10 {
+            return Err(format!("it reads {} roles", tests.len()));
+        }
+        let mut sets = 0;
+        for bits in 0..1u32 << tests.len() {
+            let says: Vec<(&Pred, bool)> = (tests.iter().enumerate())
+                .map(|(i, p)| (p, bits >> i & 1 == 1))
+                .collect();
+            let mut held = BTreeSet::new();
+            for (p, yes) in &says {
+                let key = match p {
+                    Pred::HasRole { role } => role.clone(),
+                    Pred::PlatformRole { role } => platform_key(role),
+                    Pred::Context { like: true, .. } => {
+                        return Err("it matches a request attribute with a pattern".into())
+                    }
+                    Pred::Context { name, value, .. } => {
+                        let others = context_key(name, "");
+                        if *yes && held.iter().any(|k: &String| k.starts_with(&others)) {
+                            continue;
+                        }
+                        context_key(name, value)
+                    }
+                    _ => continue,
+                };
+                if *yes {
+                    held.insert(key);
+                }
+            }
+            match self.with(&held, &says, edit)? {
+                None => {}
+                Some(None) => sets += 1,
+                Some(Some(differ)) => return Ok((sets, Some(differ))),
+            }
+        }
+        Ok((sets, None))
+    }
+
+    /// With one set of roles: `None` where no request has it, else how the two
+    /// differ, if they do.
+    fn with(
+        &self,
+        held: &BTreeSet<String>,
+        says: &[(&Pred, bool)],
+        edit: &dyn Fn(String) -> String,
+    ) -> Read<Option<Option<Differ>>> {
+        let (schema, m) = (self.v.schema, self.m);
+        let (sql, grants) =
+            filter_apart(schema, &m.name, self.target, held, self.d).ok_or("no rule")?;
+        let sql = edit(sql);
+        let mut enc = Encoder::new(schema);
+        let root = enc.root(&m.name, "r");
+        let read = read(schema, m, &root, &mut enc, &sql, grants, self.d)?;
+        let mut rule = match self.target {
+            // Only what is read is masked: the record's own rule came first.
+            Target::Field(f, fa @ FieldAction::Read) => {
+                let rule = m.access.field(f, *fa).ok_or("no rule")?;
+                enc.rule(schema, &root, rule, Roles::Held)
+            }
+            target => enc.allowed(schema, &root, target, Roles::Held),
+        };
+        if let Some(mark) = &read.deleted {
+            rule = format!("(and {rule} (not {mark}))");
+        }
+        // A time is in seconds: past this no year has a name.
+        let mut given = vec!["(<= (- 9007199254740992) |now| 9007199254740992)".to_string()];
+        if m.scope != Scope::Global {
+            given.push(enc.admitted(schema));
+        }
+        for (p, yes) in says {
+            let p = enc.pred(schema, &root, p, Roles::Held);
+            given.push(if *yes { p } else { format!("(not {p})") });
+        }
+        let says = enc.flag("the SQL allows");
+        given.push(format!("(= {says} {})", read.holds));
+        let given = format!("(and {})", given.join(" "));
+        // What no request can be proves nothing: a role without one it includes.
+        let gave_up = |why| format!("the solver gave up: {why}");
+        match self.v.solver.check(&enc.script(&given)) {
+            SatResult::Unsat => return Ok(None),
+            SatResult::Unknown(why) => return Err(gave_up(why)),
+            SatResult::Sat(_) => {}
+        }
+        let script = enc.script(&format!("(and {given} (not (= {says} {rule})))"));
+        let found = match self.v.solver.check(&script) {
+            SatResult::Unsat => return Ok(Some(None)),
+            SatResult::Unknown(why) => return Err(gave_up(why)),
+            SatResult::Sat(found) => found,
+        };
+        let allows = matches!(found.get("the SQL allows"), Some(SmtVal::Bool(true)));
+        let masks = matches!(self.target, Target::Field(_, FieldAction::Read));
+        Ok(Some(Some(Differ {
+            allows,
+            sql,
+            script,
+            example: (!masks).then(|| self.v.example(&enc, &found, self.target, !allows)),
+        })))
+    }
+}
+
+/// What the rules of `m` say something about.
+fn targets(m: &Model) -> Vec<Target> {
+    let mut out: Vec<Target> = (Action::ALL.into_iter())
+        .filter(|a| m.access.action(*a).is_some())
+        .map(Target::Action)
+        .collect();
+    out.extend(m.actions.iter().cloned().map(Target::Custom));
+    for (f, rules) in &m.access.fields {
+        out.extend(rules.keys().map(|fa| Target::Field(f.clone(), *fa)));
+    }
+    out
+}
+
+/// One finding for each model with rules: that the SQL of all of them, on
+/// PostgreSQL and SQLite, is the rule.
+pub fn findings(v: &Verifier) -> Vec<Finding> {
+    side_by_side(v.models().collect(), |m| {
+        let start = Instant::now();
+        let mut finding = Finding {
+            id: format!("builtin.sql_is_the_rule.{}", m.name),
+            group: "builtin".into(),
+            property: "sql_is_the_rule".into(),
+            model: m.name.clone(),
+            title: format!("the SQL for {} allows what its rules allow", m.name),
+            status: Status::Proved,
+            message: String::new(),
+            counterexample: None,
+            smt: String::new(),
+            millis: 0,
+        };
+        let (targets, mut sets) = (targets(m), 0);
+        for (target, d) in
+            (targets.iter()).flat_map(|t| [Dialect::Postgres, Dialect::Sqlite].map(|d| (t, d)))
+        {
+            let on = format!("{} on {d:?}", target_label(target));
+            match (Check { v, m, target, d }).run(&|sql| sql) {
+                Ok((n, None)) if n > 0 => sets += n,
+                Ok((_, None)) => {
+                    finding.status = Status::Unknown;
+                    finding.message = format!("{on}: no request was compared");
+                }
+                Ok((_, Some(differ))) => {
+                    finding.status = Status::Refuted;
+                    let (sql, rule) = match differ.allows {
+                        true => ("allows", "does not"),
+                        false => ("does not allow", "does"),
+                    };
+                    finding.message =
+                        format!("{on}: the SQL {sql} what the rule {rule}\n{}", differ.sql);
+                    (finding.smt, finding.counterexample) = (differ.script, differ.example);
+                    break;
+                }
+                Err(why) => {
+                    finding.status = Status::Unknown;
+                    finding.message = format!("{on}: not proved, {why}");
+                }
+            }
+        }
+        if finding.status == Status::Proved {
+            finding.message = format!("{} rules, {sets} sets of roles", targets.len());
+        }
+        finding.millis = start.elapsed().as_millis() as u64;
+        finding
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MODELS: &str = r#"
+        @tenant entity Org { name: String, admin: Role, editor: Role };
+        entity User;
+        entity Folder in [Org] { org: Org, owner?: User };
+        entity State enum ["draft", "done"];
+        entity Doc in [Folder] {
+          org: Org, folder?: Folder, owner: User, size: Long, room?: Long,
+          open: Bool, state: State, name: String, readers: Set<User>,
+        };"#;
+    const RULES: &str = r#"
+        permit (principal, action == Action::"read", resource is Doc)
+        when { principal in resource.org.editor || resource.readers.contains(principal) ||
+          (resource has folder && resource.folder has owner && resource.folder.owner == principal) };
+        forbid (principal, action == Action::"read", resource is Doc)
+        when { resource has room && resource.room < 10 && resource.state == State::"draft" }
+        unless { resource.owner == principal };
+        permit (principal, action == Action::"update", resource is Doc)
+        when { resource has room && resource.size + 5 <= resource.room && (resource.open || resource.name == "a") };
+        permit (principal, action == Action::"read.name", resource is Doc)
+        when { principal in resource.org.admin };"#;
+
+    /// The SQL of `Doc`'s rules after `edit`: the rules it differs from, and
+    /// whether it allows more than they do.
+    fn differs(edit: &dyn Fn(String) -> String) -> Read<Vec<(String, bool)>> {
+        let of = |name: &str, text: &str| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = proton_core::schema::compile(&[
+            of("schema/app.cedarschema", MODELS),
+            of("schema/app.cedar", RULES),
+        ]);
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let z = proton_z3::Z3::default();
+        let v = Verifier::new(&schema, &z);
+        let m = &schema.models["Doc"];
+        let mut out = Vec::new();
+        for target in targets(m) {
+            for d in [Dialect::Postgres, Dialect::Sqlite] {
+                let check = Check {
+                    v: &v,
+                    m,
+                    target: &target,
+                    d,
+                };
+                let (sets, differ) = check.run(edit)?;
+                assert!(sets > 0 || differ.is_some());
+                if let Some(differ) = differ {
+                    // The evaluator and Cedar say of the example what the
+                    // solver said of the rule.
+                    let example = differ.example.expect("no field is masked wrongly");
+                    assert!(example.replay_agrees && example.cedar_agrees);
+                    out.push((target_label(&target), differ.allows));
+                }
+            }
+        }
+        out.dedup();
+        Ok(out)
+    }
+
+    #[test]
+    fn the_sql_is_the_rule() {
+        assert_eq!(differs(&|sql| sql), Ok(vec![]));
+    }
+
+    /// What a mistake in the generator would write is found, and whether it
+    /// gives access or takes it.
+    #[test]
+    fn broken_sql_is_found() {
+        let both = [("read", true), ("update", true)];
+        type Broken<'a> = (&'a [(&'a str, &'a str)], &'a [(&'a str, bool)]);
+        let broken: [Broken; 5] = [
+            // No tenant guard.
+            (&[(r#"t."org_id" = :tenant"#, "1 = 1")], &both),
+            // No test for a value: `NOT (NULL)` is not true.
+            (
+                &[
+                    (r#"(t."room" IS NOT NULL) AND "#, ""),
+                    (r#"t."room" IS NOT NULL AND "#, ""),
+                ],
+                &[("read", false)],
+            ),
+            // No parentheses around an `OR`.
+            (
+                &[
+                    (r#" AND ((t."open""#, r#" AND (t."open""#),
+                    ("'a')))", "'a'))"),
+                ],
+                &[("update", true)],
+            ),
+            // One off at the limit.
+            (&[(" <= ", " < ")], &[("update", false)]),
+            // An `unless` left out.
+            (
+                &[(
+                    r#" AND (NOT ('user' = :caller_kind AND t."owner_id" = :caller))"#,
+                    "",
+                )],
+                &[("read", false)],
+            ),
+        ];
+        for (edits, want) in broken {
+            let edit = |sql: String| edits.iter().fold(sql, |sql, (a, b)| sql.replace(a, b));
+            let found = differs(&edit).unwrap();
+            let found: Vec<_> = found.iter().map(|(t, more)| (t.as_str(), *more)).collect();
+            assert_eq!(found, want, "{edits:?}");
+        }
+    }
+
+    /// What the reader does not know is not taken for proved.
+    #[test]
+    fn sql_it_cannot_read_is_not_proved() {
+        for (a, b) in [
+            (r#"t."size""#, r#"abs(t."size")"#),
+            (
+                r#"a1."user_id" = :caller)"#,
+                r#"a1."user_id" = :caller LIMIT 0)"#,
+            ),
+            (
+                r#"FROM "folder" a3"#,
+                r#"FROM "folder" a3 JOIN "org" o ON true"#,
+            ),
+            (r#"t."room" < 10"#, r#"t."room" < 10 COLLATE x"#),
+        ] {
+            let why = differs(&|sql| sql.replace(a, b)).unwrap_err();
+            assert!(!why.is_empty(), "{b}");
+        }
+        let why = differs(&|sql| format!("{sql} OR 1 = 1) OR (1 = 1")).unwrap_err();
+        assert!(why.contains("after the condition"), "{why}");
+    }
+}

@@ -17,8 +17,9 @@ Pages, totals and sorting are right because hidden records were never there.
 | The database runs it | It decides, record by record, and returns what is allowed |
 
 Cedar's own engine answers no request. The database does, so a rule and a
-filter are one query. That the SQL says what the rule says is tested: `proton
-test --sql` and `proton fuzz` compare the two.
+filter are one query. `proton prove` shows that the SQL says what the rule says,
+and `proton fuzz` compares it with Cedar's own engine. [What is proved and what
+is tested](/guide/checks#what-a-proof-takes-for-granted).
 
 ## Follow one rule
 

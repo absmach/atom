@@ -179,7 +179,9 @@ update or delete can read, the `@revision` too), `open_to_members` (update, dele
 actions are not left to every member of the tenant), `no_self_grant` (writing `owner`, `members`, an
 assignee cannot give the writer access their roles would not),
 `no_dead_rules`, and `no_hidden_read` (a field with a `read.<field>` rule
-never decides whether its record can be read). The usual fixes:
+never decides whether its record can be read). `sql_is_the_rule` checks
+Proton itself: refuted, it is a bug to report, not one to work around in the
+rules. The usual fixes:
 
 - **no_self_grant refuted** on `owner` or `members`: whoever may write the
   field can set it to themselves and keep access after losing their role,

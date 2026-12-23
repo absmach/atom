@@ -31,13 +31,21 @@ pub fn status(s: Status) -> &'static str {
     }
 }
 
-/// Prove the built-in properties and `props`: the solver's name, and what it
-/// found, refuted ones first.
+/// Everything there is to prove: the built-in properties, `props`, and that the
+/// generated SQL says what the rules say.
+pub fn proofs(v: &Verifier, props: &Props) -> Vec<Finding> {
+    let mut found = v.builtins();
+    found.extend(v.properties(props));
+    found.extend(crate::sql_proof::findings(v));
+    found
+}
+
+/// [`proofs`] of an app: the solver's name, and what it found, refuted ones
+/// first.
 pub fn prove(schema: &Schema, props: &Props) -> (String, Vec<Finding>) {
     let z3 = Z3::default();
     let v = Verifier::new(schema, &z3);
-    let mut found = v.builtins();
-    found.extend(v.properties(props));
+    let mut found = proofs(&v, props);
     found.sort_by_key(|f| rank(f.status));
     (z3.name(), found)
 }

@@ -13,7 +13,8 @@ A rule can compile and still be wrong. Each command answers another question.
 | Who may do what? | `proton matrix` | Every possible request |
 | What did my change do? | `proton diff old new` | Both versions |
 | Why this answer? | `proton explain` | One test record |
-| Does the SQL say the same as Cedar's own engine? | `proton fuzz` | Random records |
+| Does the SQL say what the rules say? | `proton prove` | Every possible request |
+| Does Cedar's own engine say so too, and do the writes keep to it? | `proton fuzz` | Random records |
 | Do the tables fit the model? | `proton check --migrations` | An empty database |
 
 ## Write a test

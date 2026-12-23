@@ -1306,8 +1306,7 @@ fn run(cli: Cli) -> Result<bool> {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
             let v = Verifier::new(schema, &z3);
-            let mut findings = v.builtins();
-            findings.extend(v.properties(&p.props));
+            let mut findings = proton_engine::checks::proofs(&v, &p.props);
             // Every example the solver gave, through the generated SQL too.
             sandbox::replay(schema, &mut findings)?;
             if json {

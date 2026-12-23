@@ -526,6 +526,7 @@ fields shared with external services because writes can include private data.
 | Fixtures through Cedar, the evaluator and the generated SQL agree: the SQL decides while the app runs, and Cedar is what it is held to | `proton test --sql`, Studio's Tests |
 | The same on random records, and that nothing allowed is outside the tenant of the request, by the records themselves | `proton fuzz` |
 | The statements that create, change and delete, and those that change a set, write exactly the record the rules allow | `proton fuzz` |
+| The SQL of every rule, for PostgreSQL and SQLite and each set of roles, is true exactly where the rule allows: proved, with a parser of its own and SQL's handling of `NULL`. Grant lookups, the faster lists and `@materialize` are tested, by the line above | `proton prove`, Studio's Proofs |
 | Built-in properties (no self-granted access, no hidden read) and declared ones, proved for every record and caller | `proton prove`, Studio's Proofs |
 | Who may do what, per role and without one, the app's own actions included | `proton matrix`, Studio's Matrix |
 | Access gained or lost between two versions | `proton diff` |

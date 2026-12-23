@@ -204,8 +204,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         "prove" => {
             let p = load(root, args, "dir")?;
             let v = Verifier::new(schema(&p)?, &z3);
-            let mut findings = v.builtins();
-            findings.extend(v.properties(&p.props));
+            let mut findings = crate::checks::proofs(&v, &p.props);
             crate::sandbox::replay(schema(&p)?, &mut findings)?;
             let count = |s: Status| findings.iter().filter(|f| f.status == s).count();
             let summary = json!({
