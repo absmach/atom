@@ -143,6 +143,8 @@ impl App {
         }
         let stage = Stage::Done;
         Wizard { stage, ..now }.save(&self.dir)?;
+        // Compared from here on, before anyone changes it.
+        self.review(&open)?;
         self.tell("made", Value::Null);
         Ok(())
     }
@@ -274,6 +276,10 @@ pub async fn follow(app: Weak<App>, mut news: Receiver<Value>) {
                         app.tell("screens", Value::Null);
                     }
                     app.tell("terminals", Value::Null);
+                    if now.is_empty() {
+                        // What they changed is compared now.
+                        app.tell("review", Value::Null);
+                    }
                     due = true;
                 }
                 busy = now;

@@ -29,6 +29,7 @@ pub enum AccessView {
     Proofs,
     Tests,
     Why,
+    Changes,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -83,6 +84,9 @@ pub struct Facts {
     /// Checks the solver could not decide.
     pub undecided: usize,
     pub failing_tests: usize,
+    /// What a person has still to agree to, and the first of it.
+    pub held: usize,
+    pub held_text: String,
     /// The project has migration files.
     pub migrations: bool,
     /// The model has changes no migration makes.
@@ -171,6 +175,17 @@ impl Facts {
                 Tone::Bad,
                 format!("{n}."),
                 Some(("Show me", access(AccessView::Tests))),
+            );
+        }
+        if self.held > 0 {
+            let n = count(self.held, "change", "changes");
+            return step(
+                Tone::Wait,
+                format!(
+                    "{n} to who may do what for you to accept: {}.",
+                    self.held_text
+                ),
+                Some(("Review", access(AccessView::Changes))),
             );
         }
         if self.checking {
@@ -290,7 +305,7 @@ impl Facts {
             Tab::Data if !self.migrations || self.changed || self.to_apply > 0 => Tone::Wait,
             Tab::Data => Tone::Good,
             Tab::Access if self.refuted + self.failing_tests > 0 => Tone::Bad,
-            Tab::Access if self.checking || self.undecided > 0 => Tone::Wait,
+            Tab::Access if self.checking || self.undecided + self.held > 0 => Tone::Wait,
             Tab::Access => Tone::Good,
             Tab::Ui if self.skip_ui => Tone::Quiet,
             Tab::Ui => match self.screens {

@@ -28,10 +28,12 @@ use proton_core::verify::{Finding, Matrix};
 use proton_core::Schema;
 use proton_engine::db::Conn;
 use proton_engine::draft;
+use proton_engine::review::{self, Review};
 use proton_engine::run::{self, Runner};
 use proton_engine::studio::checks;
 use proton_engine::studio::project::{self, News, Open};
 use proton_engine::studio::run::Heard;
+use proton_engine::studio::wizard::{Stage, Wizard};
 use serde_json::{json, Value};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::net::SocketAddr;
@@ -74,6 +76,8 @@ struct App {
     /// What tells the rules of one version from another's.
     rules: Kept<u64>,
     matrix: Kept<Matrix>,
+    /// What a person has to agree to, by the files it was worked out from.
+    review: Kept<Option<Review>>,
     proofs: Kept<(String, Vec<Finding>)>,
     cases: Kept<Option<checks::Run>>,
     drifted: Kept<Option<Vec<proton_engine::drift::Finding>>>,
@@ -84,6 +88,8 @@ struct App {
     unmade: Mutex<Option<(u64, String)>>,
     /// The version that could not be started when it was built.
     unrun: Mutex<Option<u64>>,
+    /// Held while what a person agreed to is written, or compared with.
+    accepting: Mutex<()>,
     /// Held while the planned screens change, or an agent is asked for them.
     screens: Mutex<()>,
 }
@@ -138,6 +144,38 @@ impl App {
         Ok(self.proofs.get(self.rules(open)?, made))
     }
 
+    /// What changed in who may do what since a person last agreed to it. What
+    /// a project says when Studio first opens it counts as agreed to, and so
+    /// does a new app once the agent has built it. Nothing while an agent is
+    /// at work: it is not done.
+    fn review(&self, open: &Open) -> Result<Arc<Option<Review>>> {
+        if !self.terminals.at_work().is_empty() {
+            return Ok(Arc::new(None));
+        }
+        let _one = self.accepting.lock().unwrap_or_else(|e| e.into_inner());
+        let mut version = review::version(&self.dir)?;
+        let compiles = (open.project.as_ref()).is_some_and(|p| p.diagnostics.is_empty());
+        let building = Wizard::load(&self.dir).stage == Stage::Building;
+        if version.accepted.is_none() && compiles && !building {
+            review::accept(&self.dir, None)?;
+            version = review::version(&self.dir)?;
+        }
+        let mut of = DefaultHasher::new();
+        version.hash(&mut of);
+        self.review
+            .try_get(of.finish(), || review::review(&self.dir))
+    }
+
+    /// A person agrees to what the review with this `id` showed.
+    fn accept(&self, id: &str) -> Result<()> {
+        {
+            let _one = self.accepting.lock().unwrap_or_else(|e| e.into_inner());
+            review::accept(&self.dir, Some(id))?;
+        }
+        self.tell("review", Value::Null);
+        Ok(())
+    }
+
     /// The cases of `access.tests.toml`, when there are any.
     fn cases(&self, open: &Open) -> Result<Arc<Option<checks::Run>>> {
         let (p, s) = api::compiled(open)?;
@@ -162,7 +200,7 @@ impl App {
     }
 
     /// Say that `what` changed: `project`, `screens`, `database`, `run`,
-    /// `terminals`, `notes` or `made`, how far a new app is.
+    /// `terminals`, `notes`, `review` or `made`, how far a new app is.
     fn tell(&self, what: &str, more: Value) {
         // Nobody listens while no window is open.
         let _ = self.news.send(json!({ "what": what, "more": more }));
@@ -240,12 +278,14 @@ impl Server {
             terminals: Default::default(),
             rules: Default::default(),
             matrix: Default::default(),
+            review: Default::default(),
             proofs: Default::default(),
             cases: Default::default(),
             drifted: Default::default(),
             checking: Default::default(),
             unmade: Default::default(),
             unrun: Default::default(),
+            accepting: Default::default(),
             screens: Default::default(),
             dir: dir.clone(),
         });

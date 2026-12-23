@@ -820,3 +820,40 @@ async fn an_app_that_cannot_start_is_not_built_and_says_why() {
     assert!(run["heard"]["state"]["failed"].is_string(), "{run}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn wider_access_waits_for_a_person() {
+    let s = studio("review").await;
+    let held = |a: &Value| a["review"]["held"].as_array().map_or(0, Vec::len);
+    // What is there when Studio first opens it is what later changes are
+    // compared with.
+    s.good("GET /api/next", Value::Null).await;
+    let first = s.good("GET /api/review", Value::Null).await;
+    assert_eq!((held(&first), &first["working"]), (0, &json!(false)));
+    assert!(first["review"]["since"].is_u64(), "{first}");
+
+    let rule = |rest: &str| {
+        let text = format!(
+            "@id(\"read\") permit (principal, action == Action::\"read\", resource is Tag) {rest};"
+        );
+        std::fs::write(s.dir.join("schema/app.cedar"), text).unwrap();
+    };
+    rule("");
+    let seen = until(&s, "GET /api/review", |a| held(a) > 0).await;
+    let text = seen["review"]["held"][0]["text"].as_str().unwrap();
+    assert!(text.contains("access to Tag widened"), "{text}");
+    let is_held = |a: &Value| a["step"]["go"][1]["access"] == "changes";
+    let next = until(&s, "GET /api/next", is_held).await;
+    assert!(next["step"]["text"].as_str().unwrap().contains(text));
+    assert_eq!(next["tones"]["access"], "wait");
+
+    // Only what was shown is accepted.
+    let other = json!({ "id": "another" });
+    let (status, _) = s.ask("POST /api/review/accept", other).await;
+    assert_eq!(status, 409);
+    let id = json!({ "id": seen["review"]["id"] });
+    s.good("POST /api/review/accept", id).await;
+    assert_eq!(held(&s.good("GET /api/review", Value::Null).await), 0);
+    assert!(!is_held(&s.good("GET /api/next", Value::Null).await));
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}

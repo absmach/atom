@@ -1,8 +1,10 @@
 //! What the agent is asked for, from the buttons of Studio. The brief on the
 //! project goes before each but the notes on screens (see [`crate::studio::brief`]).
 
+use crate::agent::Held;
 use crate::db;
 use crate::drift::Finding as Drift;
+use crate::review::ACCEPTED;
 use crate::studio::database::Plan;
 use crate::ui::looks::FONTS;
 use crate::ui::test::Visit;
@@ -109,6 +111,19 @@ pub fn fix_check(f: &Finding) -> String {
         f.title,
         f.id,
         f.message
+    )
+}
+
+/// To take back access that nobody agreed to.
+pub fn put_back(held: &[Held]) -> String {
+    let all: Vec<String> = held.iter().map(|h| format!("- {}", h.text)).collect();
+    format!(
+        "These changes to who may do what, or to what checks it, were not agreed to:\n\n{}\n\n\
+         Put each back as it was: the project as it was last accepted is in {ACCEPTED}/, to read \
+         and not to change. Call the proton `diff` tool with that folder as `old` until it shows \
+         no access gained. Keep what else changed; if something needs the wider access, tell me \
+         what and why instead of leaving it.",
+        all.join("\n")
     )
 }
 

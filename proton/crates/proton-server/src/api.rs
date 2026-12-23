@@ -79,6 +79,8 @@ pub fn routes() -> Router<Arc<App>> {
             put(ui::change_note).delete(ui::remove_note),
         )
         .route("/next", get(asked::next))
+        .route("/review", get(review))
+        .route("/review/accept", post(accept))
         .route("/questions", get(asked::questions))
         .route("/new-app", get(new_app::get).put(new_app::put))
         .route("/new-app/parts", get(made::parts))
@@ -281,6 +283,25 @@ async fn proofs(State(app): Shared) -> Answer {
         Ok(json!({ "solver": solver, "findings": findings }))
     })
     .await
+}
+
+/// What changed in who may do what since a person last agreed to it.
+async fn review(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let working = !app.terminals.at_work().is_empty();
+        Ok(json!({ "working": working, "review": *app.review(&app.open())? }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Seen {
+    /// Of the review that was shown.
+    id: String,
+}
+
+async fn accept(State(app): Shared, Json(seen): Json<Seen>) -> Answer {
+    work(app, move |app| app.accept(&seen.id)).await
 }
 
 async fn matrix(State(app): Shared) -> Answer {

@@ -42,6 +42,8 @@ pub enum Task {
     FixCheck {
         id: String,
     },
+    /// Take back the access that nobody agreed to.
+    PutBack,
     BuildUi,
     FixUi,
     /// Name the main values of the UI's theme, to be changed by hand.
@@ -98,6 +100,10 @@ impl Task {
                 let mut found = proofs.1.iter();
                 asks::fix_check(found.find(|f| f.id == *id).context("no such check")?)
             }
+            Self::PutBack => match &*app.review(&open)? {
+                Some(r) if !r.held.is_empty() => asks::put_back(&r.held),
+                _ => bail!("nothing changed that you did not accept"),
+            },
             Self::BuildUi => {
                 let schema = compiled(&open)?.1;
                 let matrix = app.matrix(&open)?;
@@ -170,11 +176,17 @@ fn facts(app: &App) -> Result<Facts> {
     // The proofs, the access tests and what each role may do take a solver
     // each and need nothing of one another: side by side, they take as long
     // as the longest.
-    let (proofs, cases, matrix) = std::thread::scope(|side| {
+    let (proofs, cases, matrix, review) = std::thread::scope(|side| {
         let cases = side.spawn(|| app.cases(&open));
+        let review = side.spawn(|| app.review(&open));
         let matrix = side.spawn(|| app.matrix(&open));
         let proofs = app.proofs(&open);
-        (proofs, joined(cases.join()), joined(matrix.join()))
+        (
+            proofs,
+            joined(cases.join()),
+            joined(matrix.join()),
+            joined(review.join()),
+        )
     });
     let proofs = proofs?;
     let of = |status| proofs.1.iter().filter(move |f| f.status == status);
@@ -185,6 +197,12 @@ fn facts(app: &App) -> Result<Facts> {
         .unwrap_or_default();
     facts.undecided = of(Status::Unknown).count();
     facts.failing_tests = cases?.as_ref().as_ref().map_or(0, |r| r.failing());
+    if let Some(review) = &*review? {
+        facts.held = review.held.len();
+        facts.held_text = (review.held.first())
+            .map(|h| h.text.clone())
+            .unwrap_or_default();
+    }
     let m = migrations::load(&app.dir, s, open.database())?;
     facts.migrations = !m.files.is_empty();
     facts.changed = !m.up_to_date();
