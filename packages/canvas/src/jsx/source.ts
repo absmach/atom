@@ -22,12 +22,17 @@ import { asClasses } from "./tailwind";
 /** The file changed since it was read: `write` says so with this. */
 export class Stale extends Error {}
 
+/** What the file of a place says after a change, and what it said before. */
+export type FileChange = { at: string; before: string; after: string };
+
 /** Who keeps the files. */
 export interface Files {
   /** All that the file of a place says. */
   read(at: string): Promise<{ text: string }>;
-  /** Write it, while it still says `before`; `Stale` when it does not. */
-  write(change: { at: string; before: string; after: string }): Promise<Kept>;
+  /** Write all of them or none, while each file still says what the first of
+   * its changes has as `before`; `Stale` when one does not. Each is a step to
+   * undo. */
+  write(changes: FileChange[]): Promise<Kept>;
   /** Write values of the theme's variables, by name. */
   theme?(values: Record<string, string>): Promise<Kept>;
   undo(): Promise<Kept>;
@@ -285,7 +290,9 @@ export class JsxSource implements Source {
         if (out.text === before) return null;
         let kept: Kept;
         try {
-          kept = await this.#files.write({ at: m.at, before, after: out.text });
+          kept = await this.#files.write([
+            { at: m.at, before, after: out.text },
+          ]);
         } catch (e) {
           if (e instanceof Stale && tries > 1) continue;
           throw e;

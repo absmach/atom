@@ -84,7 +84,7 @@ function start(over: Partial<Files & Options> = {}) {
   const source = new JsxSource(
     {
       read: async () => ({ text }),
-      write: async ({ before, after }) => {
+      write: async ([{ before, after }]) => {
         if (before !== text) throw new Stale("it changed");
         past.push(text);
         future.length = 0;
@@ -340,7 +340,7 @@ describe("the editor", () => {
     const t = start();
     const host = start({
       read: async () => ({ text: t.now() }),
-      write: async ({ after }) => {
+      write: async ([{ after }]) => {
         if (!lost++) throw new Stale("it changed");
         t.be(after);
         return { file: "src/a.tsx", undoable: 1, redoable: 0 };

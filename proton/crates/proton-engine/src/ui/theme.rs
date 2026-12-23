@@ -238,7 +238,7 @@ pub fn write(dir: &Path, wanted: &BTreeMap<String, String>) -> Result<String> {
     let (file, before) = find(dir)?.context("the UI has no theme")?;
     let after = with(&before, wanted)?;
     let at = format!("{file}:1:0");
-    let name = edit::write(dir, &Change { at, before, after })?;
+    let name = edit::write(dir, &[Change { at, before, after }])?;
     tell(dir)?;
     Ok(name)
 }

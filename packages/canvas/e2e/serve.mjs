@@ -178,15 +178,20 @@ export async function serve(app) {
           };
         },
         "/edit": () => {
-          const file = place(body.at);
-          if (readFileSync(file, "utf8") !== body.before) {
-            res.statusCode = 409;
-            return { error: "it changed since it was read" };
+          const says = new Map();
+          for (const { at, before, after } of body) {
+            const file = place(at);
+            if ((says.get(file) ?? readFileSync(file, "utf8")) !== before) {
+              res.statusCode = 409;
+              return { error: "it changed since it was read" };
+            }
+            says.set(file, after);
           }
-          writeFileSync(file, body.after);
-          past.push({ file, before: body.before, after: body.after });
+          for (const [file, text] of says) writeFileSync(file, text);
+          for (const { at, before, after } of body)
+            past.push({ file: place(at), before, after });
           future.length = 0;
-          return kept(file);
+          return kept(place(body.at(-1).at));
         },
         // A host reads the stylesheet with care; here each value ends at `;`.
         "/theme": () => {

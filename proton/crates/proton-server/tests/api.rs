@@ -175,8 +175,7 @@ async fn only_the_projects_own_files_are_read_and_written() {
         (&read["file"], &read["text"]),
         (&json!("ui/src/a.tsx"), &json!("<p>One</p>\n"))
     );
-    let edit =
-        |before: &str| json!({ "at": "src/a.tsx:1:0", "before": before, "after": "<p>Two</p>\n" });
+    let edit = |before: &str| json!([{ "at": "src/a.tsx:1:0", "before": before, "after": "<p>Two</p>\n" }]);
     let (status, answer) = s.ask("POST /api/ui/edit", edit("<p>Zero</p>\n")).await;
     assert_eq!(status, 409, "{answer}");
     let done = s.good("POST /api/ui/edit", edit("<p>One</p>\n")).await;

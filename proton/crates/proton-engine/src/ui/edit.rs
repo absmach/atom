@@ -1,8 +1,9 @@
 //! Changes made on the canvas, written where the element is: its text and
 //! its classes. The page works them out, with `packages/canvas/src/jsx/edit.js`
 //! and a parser of the source, from the file as it read it; here they are
-//! written only while the file is still that, and each can be undone while
-//! the file is as it left it.
+//! written only while the file is still that, several at a time where a page
+//! kept them for a while, and each can be undone while the file is as it left
+//! it.
 
 use crate::kept::{self, Stale};
 use anyhow::{ensure, Context as _, Result};
@@ -51,29 +52,56 @@ pub fn source(dir: &Path, at: &str) -> Result<(String, String)> {
     Ok((name, text))
 }
 
-/// Write the change, while the file is as it was worked out from: the file
-/// it went to.
-pub fn write(dir: &Path, c: &Change) -> Result<String> {
-    let (name, path) = file(dir, &c.at)?;
+/// Write the changes, each worked out from what the ones before it left, while
+/// the files are as the first ones had them: all or none, each file once, and
+/// each change a step to undo. The file that the last one went to.
+pub fn write(dir: &Path, changes: &[Change]) -> Result<String> {
+    let to = changes
+        .iter()
+        .map(|c| file(dir, &c.at))
+        .collect::<Result<Vec<_>>>()?;
+    let (last, _) = to.last().context("there is nothing to write")?;
     lists(dir, |done, undone| {
-        let now = std::fs::read_to_string(&path).with_context(|| format!("reading {name}"))?;
-        if now != c.before {
-            return Err(Stale(format!("{name} changed since the page read it: try again")).into());
+        let mut says: Vec<(&Path, &str)> = Vec::new();
+        let mut made = Vec::new();
+        for (c, (name, path)) in changes.iter().zip(&to) {
+            let known = says.iter().position(|(p, _)| p == path);
+            let same = match known {
+                Some(i) => says[i].1 == c.before,
+                None => {
+                    std::fs::read_to_string(path).with_context(|| format!("reading {name}"))?
+                        == c.before
+                }
+            };
+            if !same {
+                let why = format!("{name} changed since the page read it: try again");
+                return Err(Stale(why).into());
+            }
+            if c.after == c.before {
+                continue;
+            }
+            match known {
+                Some(i) => says[i].1 = &c.after,
+                None => says.push((path, &c.after)),
+            }
+            made.push(Done {
+                file: name.clone(),
+                before: c.before.clone(),
+                after: c.after.clone(),
+            });
         }
-        if c.after == c.before {
-            return Ok(name.clone());
+        if made.is_empty() {
+            return Ok(last.clone());
         }
-        kept::replace(&path, c.after.as_bytes())?;
-        done.push(Done {
-            file: name.clone(),
-            before: c.before.clone(),
-            after: c.after.clone(),
-        });
+        for (path, text) in says {
+            kept::replace(path, text.as_bytes())?;
+        }
+        done.append(&mut made);
         let skip = done.len().saturating_sub(KEPT);
         done.drain(..skip);
-        // What was undone does not follow from this one.
+        // What was undone does not follow from these.
         undone.clear();
-        Ok(name.clone())
+        Ok(last.clone())
     })
 }
 
@@ -155,6 +183,9 @@ mod tests {
             after: after.into(),
         };
 
+        let write_all = |changes: &[Change]| super::write(&dir, changes);
+        let write = |_: &PathBuf, change: &Change| write_all(std::slice::from_ref(change));
+
         assert_eq!(
             source(&dir, at).unwrap(),
             ("ui/src/a.tsx".into(), "one".into())
@@ -193,6 +224,43 @@ mod tests {
         assert!(redo(&dir).is_err(), "it followed from what is gone");
         undo(&dir).unwrap();
         undo(&dir).unwrap();
+
+        // Several at once: each is a step, of its own file.
+        fs::write(dir.join("ui/src/b.tsx"), "uno").unwrap();
+        let of = |file: &str, before: &str, after: &str| Change {
+            at: format!("src/{file}.tsx:1:0"),
+            ..change(before, after)
+        };
+        let both =
+            || ["a", "b"].map(|f| fs::read_to_string(dir.join(format!("ui/src/{f}.tsx"))).unwrap());
+        let last = write_all(&[
+            of("a", "one", "two"),
+            of("b", "uno", "due"),
+            of("a", "two", "three"),
+        ]);
+        assert_eq!(last.unwrap(), "ui/src/a.tsx");
+        assert_eq!(
+            (both(), steps(&dir)),
+            (["three", "due"].map(String::from), (3, 0))
+        );
+        undo(&dir).unwrap();
+        assert_eq!(both(), ["two", "due"]);
+        undo(&dir).unwrap();
+        undo(&dir).unwrap();
+        assert_eq!(both(), ["one", "uno"]);
+        assert!(stale(write_all(&[
+            of("b", "uno", "due"),
+            of("a", "zero", "two")
+        ])));
+        assert!(stale(write_all(&[
+            of("b", "uno", "due"),
+            of("b", "uno", "tre")
+        ])));
+        assert_eq!(
+            (both(), steps(&dir).0),
+            (["one", "uno"].map(String::from), 0)
+        );
+        assert!(write_all(&[]).is_err());
 
         for elsewhere in [
             "../outside.tsx:1:0",

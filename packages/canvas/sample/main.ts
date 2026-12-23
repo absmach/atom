@@ -99,7 +99,7 @@ if (files) {
   const source = new JsxSource(
     {
       read: (at) => ask(`/source?at=${encodeURIComponent(at)}`),
-      write: (c): Promise<Kept> => ask("/edit", c),
+      write: (changes): Promise<Kept> => ask("/edit", changes),
       theme: (values): Promise<Kept> => ask("/theme", values),
       undo: () => ask("/undo", {}),
       redo: () => ask("/redo", {}),

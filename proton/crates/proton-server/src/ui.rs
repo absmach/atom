@@ -490,10 +490,10 @@ fn stepped(dir: &std::path::Path, file: String) -> Result<Value> {
     Ok(written(dir, file))
 }
 
-/// Write a change made on the canvas into the UI's source.
-pub async fn edit(State(app): Shared, Json(change): Json<edit::Change>) -> Answer {
+/// Write changes made on the canvas into the UI's source, all or none.
+pub async fn edit(State(app): Shared, Json(changes): Json<Vec<edit::Change>>) -> Answer {
     work(app, move |app| {
-        let file = edit::write(&app.dir, &change)?;
+        let file = edit::write(&app.dir, &changes)?;
         Ok(written(&app.dir, file))
     })
     .await
