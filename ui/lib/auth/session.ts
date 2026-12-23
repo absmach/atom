@@ -101,6 +101,17 @@ export async function resetPassword(token: string, password: string) {
   await sendForSession("/auth/password/reset", { token, password });
 }
 
+/** Have a link sent to `email` that makes it this account's. Atom does not say
+ * when someone else has it. */
+export async function askEmailChange(email: string) {
+  const response = await atomFetch("/auth/email/change/request", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ new_email: email }),
+  });
+  if (!response.ok) throw await failure(response);
+}
+
 export async function confirmEmailChange(token: string) {
   await sendForSession("/auth/email/change/confirm", { token });
 }

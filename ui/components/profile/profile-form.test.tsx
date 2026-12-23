@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProfileForm } from "@/components/profile/profile-form";
 
 const mocks = vi.hoisted(() => ({
+  askEmailChange: vi.fn(),
   graphqlClient: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
@@ -12,6 +13,10 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("@/lib/graphql/client", () => ({
   graphqlClient: mocks.graphqlClient,
+}));
+
+vi.mock("@/lib/auth/session", () => ({
+  askEmailChange: mocks.askEmailChange,
 }));
 
 vi.mock("sonner", () => ({
@@ -415,5 +420,31 @@ describe("ProfileForm password", () => {
       });
     });
     expect(sent("ChangeProfilePassword")).toHaveLength(0);
+  });
+});
+
+describe("ProfileForm email", () => {
+  afterEach(cleanup);
+
+  it("asks for another address, and says why it was refused", async () => {
+    mocks.graphqlClient.mockImplementation(async ({ query }) =>
+      query.includes("ProfileEntity") ? profileResponse : tokensResponse,
+    );
+    mocks.askEmailChange
+      .mockRejectedValueOnce(new Error("this session is too old"))
+      .mockResolvedValueOnce(undefined);
+    const user = userEvent.setup();
+    renderProfileForm();
+
+    await user.type(await screen.findByLabelText("New email"), "new@mail.test");
+    const send = screen.getByRole("button", { name: "Send me a link" });
+    await user.click(send);
+    expect(await screen.findByText("this session is too old")).toBeVisible();
+    expect(screen.queryByText("Check your email")).toBeNull();
+
+    await user.click(send);
+    expect(await screen.findByText("Check your email")).toBeVisible();
+    expect(mocks.askEmailChange).toHaveBeenLastCalledWith("new@mail.test");
+    expect(screen.queryByText("this session is too old")).toBeNull();
   });
 });

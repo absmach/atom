@@ -39,6 +39,7 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import * as z from "zod";
 import { DisplayTimeCell } from "@/components/display-time";
+import { EmailSection } from "@/components/profile/email-section";
 import { graphqlClient } from "@/lib/graphql/client";
 import { Action } from "@/lib/utils";
 
@@ -276,7 +277,7 @@ export function ProfileForm({ entityId }: { entityId: string }) {
     <div className="max-w-2xl space-y-6">
       <PageHeader
         title="Profile"
-        description="Manage your account details and password."
+        description="Manage your account details, email and password."
       />
       <AccountSection
         entityId={entityId}
@@ -289,6 +290,7 @@ export function ProfileForm({ entityId }: { entityId: string }) {
           })
         }
       />
+      <EmailSection />
       <PasswordSection entityId={entityId} />
       <AccessTokenSection />
     </div>

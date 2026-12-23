@@ -63,9 +63,10 @@ test("a new email counts once its link is confirmed", async ({ page }) => {
   await register(page, email, "a password");
   await enter(page, email, "a password");
   await expect(page).toHaveURL(/\/dashboard$/);
-  await ask(page, "/auth/email/change/request", {
-    new_email: other,
-  });
+  await page.goto("profile");
+  await page.getByLabel("New email").fill(other);
+  await page.getByRole("button", { name: "Send me a link" }).click();
+  await expect(page.getByText("Check your email")).toBeVisible();
 
   await page.goto(await mailbox.link(other, "confirm-email-change"));
   await page.getByRole("button", { name: "Confirm email" }).click();
