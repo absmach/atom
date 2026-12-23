@@ -44,6 +44,10 @@ enum Cmd {
         /// describes (drift), for every dialect that has migrations.
         #[arg(long)]
         migrations: bool,
+        /// Also compare a running database with the model: its address, as in
+        /// Atom's DATABASE_URL. Only reads it.
+        #[arg(long, value_name = "URL")]
+        database: Option<String>,
     },
     /// Prove the built-in and declared properties.
     Prove {
@@ -829,18 +833,24 @@ fn print_drift(r: &drift::Report) {
         return;
     }
     for f in &r.findings {
-        let colour = if f.error { "31" } else { "33" };
         let place = match &f.file {
             Some(file) => format!("migrations/{d}/{file}"),
             None => format!("migrations/{d}: not in a migration yet"),
         };
-        println!(
-            "\x1b[{colour}m{} {}\x1b[0m: {}\n  in {place}",
-            if f.error { "error" } else { "warning" },
-            f.code,
-            f.message
-        );
+        print_finding(f, &place);
     }
+}
+
+fn print_finding(f: &drift::Finding, place: &str) {
+    let (colour, what) = if f.error {
+        ("31", "error")
+    } else {
+        ("33", "warning")
+    };
+    println!(
+        "\x1b[{colour}m{what} {}\x1b[0m: {}\n  in {place}",
+        f.code, f.message
+    );
 }
 
 fn load(dir: &Path) -> Result<Project> {
@@ -896,8 +906,13 @@ fn run(cli: Cli) -> Result<bool> {
             dir,
             json,
             migrations,
+            database,
         } => {
             let p = load(&dir)?;
+            let live = match (&p.schema, &database) {
+                (Some(s), Some(url)) => Some(drift::check_database(s, url)?),
+                _ => None,
+            };
             let drift = match (&p.schema, migrations) {
                 (Some(s), true) => [Dialect::Sqlite, Dialect::Postgres]
                     .into_iter()
@@ -905,13 +920,15 @@ fn run(cli: Cli) -> Result<bool> {
                     .collect::<Result<Vec<_>>>()?,
                 _ => Vec::new(),
             };
-            let drifted = drift.iter().any(|r| r.findings.iter().any(|f| f.error));
+            let found = drift.iter().map(|r| &r.findings);
+            let drifted = (found.chain(live.iter().map(|(_, f)| f)).flatten()).any(|f| f.error);
             if json {
                 println!(
                     "{}",
                     serde_json::to_string_pretty(&serde_json::json!({
                         "problems": p.diagnostics,
                         "drift": drift,
+                        "database": live.as_ref().map(|(_, findings)| findings),
                         "seeds": wrong_seeds(&dir, &p),
                         "production": p.schema.as_ref().map(|s| {
                             proton_core::atom::for_production(s)
@@ -927,6 +944,14 @@ fn run(cli: Cli) -> Result<bool> {
             report::summary(schema);
             for r in &drift {
                 print_drift(r);
+            }
+            if let Some((name, findings)) = &live {
+                if findings.is_empty() {
+                    println!("{name} has the tables Cedar describes");
+                }
+                for f in findings {
+                    print_finding(f, name);
+                }
             }
             for s in wrong_seeds(&dir, &p) {
                 println!("\x1b[33m! {s}\x1b[0m");

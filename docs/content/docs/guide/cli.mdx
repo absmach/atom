@@ -18,6 +18,7 @@ proton check examples/proton-app
 |---|---|
 | `proton check` | Compiles the schema and the policies |
 | `proton check --migrations` | Also compares the migrations with the model |
+| `proton check --database <url>` | Also compares the tables of a running database with the model. Only reads it |
 | `proton test` | Runs `access.tests.toml` |
 | `proton test --sql`, `--pg` | Also on SQLite, or on PostgreSQL in Docker |
 | `proton prove` | Proves the built-in and your own properties |

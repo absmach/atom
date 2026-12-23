@@ -106,6 +106,21 @@ names the file that brought it in.
 
 </details>
 
+## A running database
+
+```bash
+proton check --database "$DATABASE_URL"
+```
+
+This compares the tables of that database with the model in the same way, so it
+finds what someone changed by hand. It also names a key or check that
+PostgreSQL has not tested against older records (`NOT VALID`). It only reads the
+database. The tables to compare with are made in a scratch database, for
+PostgreSQL in Docker on your machine.
+
+Proton connects without TLS. Reach a remote database through a tunnel, such as
+`ssh -L` or `kubectl port-forward`.
+
 ## Large tables
 
 ```bash

@@ -55,6 +55,7 @@ Changing `DATABASE_URL` does not move any records.
 ## Before you go live
 
 - [ ] `proton check --migrations`, `proton test --pg` and `proton prove` pass.
+- [ ] `proton check --database "$DATABASE_URL"` finds the tables the model describes, once Atom has started.
 - [ ] The keys are stored somewhere safe, apart from the database.
 - [ ] A restored backup starts, and someone can sign in to it.
 - [ ] HTTPS is on, and the console is not public.

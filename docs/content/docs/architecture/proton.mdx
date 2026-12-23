@@ -531,6 +531,7 @@ fields shared with external services because writes can include private data.
 | Who may do what, per role and without one, the app's own actions included | `proton matrix`, Studio's Matrix |
 | Access gained or lost between two versions | `proton diff` |
 | The migrations still match the model | `proton check --migrations`; tests refuse to run on migrations behind the model |
+| A running database still has the columns, keys and checks the proofs go by, and PostgreSQL has checked them for the records already there | `proton check --database` |
 
 ## Running your app
 

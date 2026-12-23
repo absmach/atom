@@ -37,6 +37,9 @@ pub struct Report {
     pub findings: Vec<Finding>,
 }
 
+/// How Postgres ends a constraint that holds for new records only.
+const NOT_VALID: &str = " NOT VALID";
+
 /// Widening a column keeps every value Cedar allows.
 fn compatible(expected: &str, actual: &str) -> bool {
     expected == actual
@@ -171,6 +174,10 @@ fn table(e: &TableShape, a: &TableShape, out: &mut Vec<Finding>) {
         ("D0110", "check", &e.checks, &a.checks),
     ] {
         for k in mine.iter().filter(|k| !theirs.contains(k)) {
+            if theirs.contains(&format!("{k}{NOT_VALID}")) {
+                out.push(finding("D0111", true, t, None, format!("{what} {k} was never checked against the records from before it: `ALTER TABLE {t} VALIDATE CONSTRAINT` does that")));
+                continue;
+            }
             let tenant = code == "D0108" && k.contains(", ");
             out.push(finding(
                 code,
@@ -198,7 +205,11 @@ fn table(e: &TableShape, a: &TableShape, out: &mut Vec<Finding>) {
         ),
         ("D0204", "check", &a.checks, &e.checks),
     ] {
-        for k in mine.iter().filter(|k| !theirs.contains(k)) {
+        let known = |k: &String| {
+            let checked = k.strip_suffix(NOT_VALID).unwrap_or(k);
+            theirs.iter().any(|t| t == checked)
+        };
+        for k in mine.iter().filter(|k| !known(k)) {
             out.push(finding(code, false, t, None, format!("extra {what} {k} is stricter than Cedar: some records it allows cannot be stored")));
         }
     }
@@ -316,8 +327,6 @@ impl Drop for Scratch {
     }
 }
 
-/// Check the migrations of dialect `d` against the schema; none when the
-/// project has no migrations for it.
 /// No database of the dialect to try the migrations on: for PostgreSQL, none
 /// running here. Not a fault of the migrations.
 #[derive(Debug)]
@@ -329,6 +338,8 @@ impl std::fmt::Display for Unavailable {
     }
 }
 
+/// Check the migrations of dialect `d` against the schema; none when the
+/// project has no migrations for it.
 pub fn check(root: &Path, schema: &Schema, d: Dialect) -> Result<Option<Report>> {
     let dir = root.join("migrations").join(match d {
         Dialect::Sqlite => "sqlite",
@@ -367,6 +378,18 @@ pub fn check(root: &Path, schema: &Schema, d: Dialect) -> Result<Option<Report>>
         files: files.len(),
         findings: findings(&expected, &steps),
     }))
+}
+
+/// What differs between the tables of the database at `url` and those the
+/// schema gives, and the database's name. Only reads it; the schema's tables
+/// are made in a scratch database.
+pub fn check_database(schema: &Schema, url: &str) -> Result<(String, Vec<Finding>)> {
+    let mut db = crate::db::open_read_only(url)?;
+    let d = db.dialect();
+    let mut gen = Scratch::new(d).context(Unavailable(d))?;
+    gen.batch(&sql::ddl(schema, d))
+        .context("creating the generated tables")?;
+    Ok((db.describe(), compare(&gen.shape(d)?, &db.shape()?)))
 }
 
 #[cfg(test)]
@@ -453,6 +476,72 @@ mod tests {
             !got.iter().any(|g| g.1 == Some("notes")),
             "an extra nullable column is fine"
         );
+    }
+
+    #[test]
+    fn a_running_database_is_compared_and_not_changed() {
+        let s = schema();
+        let dir = project("live", &[]);
+        let file = dir.join("app.db");
+        let url = format!("sqlite://{}", file.display());
+        let mut c = crate::db::open_sqlite(&file).unwrap();
+        c.batch(&sql::ddl(&s, Dialect::Sqlite)).unwrap();
+        let (name, found) = check_database(&s, &url).unwrap();
+        assert!(name.ends_with("app.db") && found.is_empty(), "{found:?}");
+        c.batch("ALTER TABLE task RENAME COLUMN title TO heading")
+            .unwrap();
+        let (_, found) = check_database(&s, &url).unwrap();
+        assert!(found.iter().any(|f| f.code == "D0102" && f.error));
+
+        let mut look = crate::db::open_read_only(&url).unwrap();
+        assert!(look.batch("DELETE FROM task").is_err());
+        let gone = format!("sqlite://{}", dir.join("none.db").display());
+        assert!(check_database(&s, &gone).is_err());
+        assert!(!dir.join("none.db").exists(), "looking made a database");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A constraint added `NOT VALID` holds for new records only, so the proofs
+    /// may not go by it.
+    #[test]
+    #[ignore = "needs a Postgres server"]
+    fn a_constraint_postgres_has_not_checked_is_found() {
+        let s = schema();
+        let base = crate::pg::local_url().unwrap();
+        let name = format!("proton_live_{}", std::process::id());
+        let mut server = crate::db::connect_pg(&base).unwrap();
+        server.batch(&format!("CREATE SCHEMA {name}")).unwrap();
+        let sep = if base.contains('?') { '&' } else { '?' };
+        let url = format!("{base}{sep}options=-c%20search_path%3D{name}");
+        let mut c = crate::db::connect_pg(&url).unwrap();
+        c.batch(&sql::ddl(&s, Dialect::Postgres)).unwrap();
+        let clean = check_database(&s, &url).unwrap().1;
+        let key = "FOREIGN KEY (workspace_id, project_id) REFERENCES project (workspace_id, id)";
+        c.batch(&format!(
+            "DO $$ DECLARE n name; BEGIN
+               SELECT conname INTO n FROM pg_constraint
+               WHERE conrelid = 'task'::regclass AND contype = 'f' AND cardinality(conkey) = 2;
+               EXECUTE format('ALTER TABLE task DROP CONSTRAINT %I', n);
+             END $$;
+             ALTER TABLE task ADD CONSTRAINT late {key} NOT VALID"
+        ))
+        .unwrap();
+        let unchecked = check_database(&s, &url).unwrap().1;
+        c.batch("ALTER TABLE task VALIDATE CONSTRAINT late")
+            .unwrap();
+        let checked = check_database(&s, &url).unwrap().1;
+        let mut look = crate::db::open_read_only(&url).unwrap();
+        let refused = look.batch("DELETE FROM task").is_err();
+        server
+            .batch(&format!("DROP SCHEMA {name} CASCADE"))
+            .unwrap();
+        assert!(
+            clean.is_empty() && checked.is_empty(),
+            "{clean:?} {checked:?}"
+        );
+        assert!(refused);
+        let codes: Vec<_> = unchecked.iter().map(|f| (f.code, f.error)).collect();
+        assert_eq!(codes, [("D0111", true)], "{unchecked:?}");
     }
 
     #[test]

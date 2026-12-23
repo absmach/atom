@@ -28,6 +28,21 @@ pub fn open_sqlite(path: &Path) -> Result<Conn> {
     Ok(Conn::Sqlite(c, path.to_path_buf()))
 }
 
+/// Open the database at `url`, as Atom's `DATABASE_URL` names it, to look at:
+/// it refuses every write.
+pub fn open_read_only(url: &str) -> Result<Conn> {
+    let Some(path) = url.strip_prefix("sqlite:") else {
+        let mut c = connect_pg(url)?;
+        c.batch("SET default_transaction_read_only = on")?;
+        return Ok(c);
+    };
+    let path = Path::new(path.strip_prefix("//").unwrap_or(path));
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY;
+    let c = rusqlite::Connection::open_with_flags(path, flags)
+        .with_context(|| format!("opening {}", path.display()))?;
+    Ok(Conn::Sqlite(c, path.to_path_buf()))
+}
+
 /// Connect to a Postgres server; the description leaves the password out.
 pub fn connect_pg(url: &str) -> Result<Conn> {
     let mut cfg: postgres::Config = url.parse().context("not a Postgres URL")?;

@@ -728,7 +728,8 @@ check constraints. Optimizations are free: indexes, extra tables, extra
 columns that may be NULL or have a default. A constraint Cedar does not have
 is stricter than the rules and is a warning. Each difference names the
 migration that brought it in, so an agent's edits keep the guarantees the
-proofs give.
+proofs give. `proton check --database <url>` compares a running database the
+same way, without changing it.
 
 ## Development database
 

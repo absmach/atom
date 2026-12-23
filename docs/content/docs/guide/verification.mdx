@@ -16,6 +16,7 @@ A rule can compile and still be wrong. Each command answers another question.
 | Does the SQL say what the rules say? | `proton prove` | Every possible request |
 | Does Cedar's own engine say so too, and do the writes keep to it? | `proton fuzz` | Random records |
 | Do the tables fit the model? | `proton check --migrations` | An empty database |
+| Do the tables of a running database still fit it? | `proton check --database "$DATABASE_URL"` | That database, only read |
 
 ## Write a test
 

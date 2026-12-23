@@ -149,6 +149,8 @@ from your text to the answer:
 The proofs take this for granted:
 
 - The roles and memberships in the database are right.
+- The database has the keys and checks of the model. `proton check --database`
+  [compares a running one](/guide/migrations#a-running-database).
 - Requests go through Atom, or through the same generated SQL.
 - Someone who is not a member of the tenant is refused before any query, unless
   a rule names a platform role they hold. Proton's own tests try that. That a
