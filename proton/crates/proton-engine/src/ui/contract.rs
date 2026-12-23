@@ -283,7 +283,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             "/app/check": { "post": operation("check", "Whether the person may do an action on a record", Some(record(json!({
                 "action": { "type": "string", "description": "`update`, `delete`, `update.<field>`, `manage_access` (may they share it) or an action of the app's own" } }))), Some(("200", allowed))) },
             "/app/create": { "post": operation("create", "Create a record", Some(per_model("Create", false)), Some(("201", made.clone()))) },
-            "/app/update": { "post": operation("update", "Change a record: only the fields given", Some(per_model("Update", true)), Some(("200", made))) },
+            "/app/update": { "post": operation("update", "Change a record: only the fields given", Some(per_model("Update", true)), Some(("200", made.clone()))) },
             "/app/delete": { "post": operation("delete", "Delete a record", Some(gone), None) }
         },
         "components": {
@@ -292,14 +292,15 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
         }
     });
     if let Some(paths) = d["paths"].as_object_mut() {
-        paths.extend(sets(schema, rules));
+        paths.extend(sets(schema, rules, &made));
         paths.extend(sharing(schema, rules));
     }
     d
 }
 
 /// Adding to a record's sets and taking from them, as a project's members.
-fn sets(schema: &Schema, rules: &Rules) -> Map<String, Value> {
+/// Answered as an update is, with `made`.
+fn sets(schema: &Schema, rules: &Rules, made: &Value) -> Map<String, Value> {
     let mut shapes = Vec::new();
     for m in schema.models.values().filter(|m| rules.has_screens(m)) {
         for (field, target) in rules.sets(m) {
@@ -328,7 +329,12 @@ fn sets(schema: &Schema, rules: &Rules) -> Map<String, Value> {
     let mut out = Map::new();
     if !shapes.is_empty() {
         let says = "Add to a set of a record, or with `remove` take out of it";
-        let mut change = operation("setMember", says, Some(json!({ "oneOf": shapes })), None);
+        let mut change = operation(
+            "setMember",
+            says,
+            Some(json!({ "oneOf": shapes })),
+            Some(("200", made.clone())),
+        );
         change["responses"]["409"] = refused("It is in the set already");
         out.insert("/app/members".into(), json!({ "post": change }));
     }

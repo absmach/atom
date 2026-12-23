@@ -103,7 +103,7 @@ update(mia_t, "Device", d3, {"group": office}, 403, "mia moves the printer")
 tele = create(otto_t, "Channel", {"name": "telemetry", "group": line_a, "route": "line-a.telemetry"})
 alerts = create(otto_t, "Channel", {"name": "alerts", "group": plant, "route": "plant.alerts"})
 create(otto_t, "Channel", {"name": "bad", "route": "Not A Route"}, 400)
-def member(token, ch, field, dev, want=204, remove=False):
+def member(token, ch, field, dev, want=200, remove=False):
     s, b = call("POST", "/app/members", token, {"tenant_id": T, "model": "Channel", "id": ch, "field": field, "member": dev, "remove": remove})
     expect(f"{'disconnect' if remove else 'connect'} {field} -> {want}", s, want)
 member(otto_t, tele, "publishers", d1)

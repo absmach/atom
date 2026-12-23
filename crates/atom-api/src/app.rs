@@ -556,11 +556,16 @@ pub async fn update(
         written,
     )
     .await?;
-    // Each write counts one.
-    Ok(match req.expected_revision {
+    Ok(changed(id, req.expected_revision))
+}
+
+/// The answer to a change of record `id`, which was `read` at a revision if
+/// its model keeps one: each write counts one.
+fn changed(id: Uuid, read: Option<i64>) -> Value {
+    match read {
         Some(read) => json!({ "id": id, "revision": read + 1 }),
         None => json!({ "id": id }),
-    })
+    }
 }
 
 /// `POST /app/delete`: delete a record where the caller's rules allow it.
@@ -627,7 +632,7 @@ pub async fn members(
     state: &AppState,
     auth: &AuthContext,
     req: MemberRequest,
-) -> Result<(), AppError> {
+) -> Result<Value, AppError> {
     callout(state, auth, "appMembers", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
     let of = atom_app::Record {
@@ -658,7 +663,7 @@ pub async fn members(
         written,
     )
     .await?;
-    Ok(())
+    Ok(changed(req.id, req.expected_revision))
 }
 
 /// `POST /app/explain`: why the caller may or may not do an action on a

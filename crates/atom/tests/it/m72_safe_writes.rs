@@ -141,7 +141,7 @@ async fn a_change_of_a_set_and_a_delete_count_too() {
     let reader = |remove: bool| json!({ "field": "readers", "member": n.ben_id, "remove": remove });
     let members = "/app/members";
     let (status, body) = n.write(&n.ada, members, Some(1), reader(false)).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!((status, &body["revision"]), (StatusCode::OK, &json!(2)));
     let (status, body) = n.write(&n.ada, members, Some(1), reader(true)).await;
     assert_eq!(
         (status, &body["revision"]),

@@ -174,7 +174,7 @@ when { principal == resource.device };
 ## What the proofs check
 
 Built in, for every model: `writes_imply_reads` (who can
-update or delete can read), `open_to_members` (update, delete and your own
+update or delete can read, the `@revision` too), `open_to_members` (update, delete and your own
 actions are not left to every member of the tenant), `no_self_grant` (writing `owner`, `members`, an
 assignee cannot give the writer access their roles would not),
 `no_dead_rules`, and `no_hidden_read` (a field with a `read.<field>` rule
@@ -194,7 +194,8 @@ never decides whether its record can be read). The usual fixes:
   fails. Ask for a role, an owner or a grant. A board that everyone edits on
   purpose says so: ask, then `@skip_open_to_members("reason")`.
 - **writes_imply_reads refuted**: the update or delete condition must imply
-  the read condition; widen read or narrow write.
+  the read condition; widen read or narrow write. On a `@revision` field, widen
+  its `read.<field>`: a write must send it.
 - **no_hidden_read refuted**: the record's read rule looks at a field the
   caller may not read, so listing the records reveals it. Take the field out
   of the read rule, or widen the field's read rule to everyone who may read

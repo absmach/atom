@@ -213,7 +213,8 @@ entity Note in [Tenant] {
 A new record is at 1, and every write through Atom adds 1. A client sends the
 revision it read with each change, and is refused when the record moved on. See
 [Two people, one record](/guide/writes#two-people-one-record). Let everyone who
-may change the record read this field.
+may change the record read this field: who cannot is always refused, and
+`proton prove` finds it.
 
 A field added to a table that has records starts at 1 for all of them. People,
 devices and the tenant take none: Atom's own operations write those too.

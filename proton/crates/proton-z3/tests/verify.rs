@@ -300,6 +300,38 @@ fn an_action_open_to_every_member_is_found() {
     assert_eq!(found(means_it, &rule("")), every(Status::Skipped));
 }
 
+/// A write sends the revision it read: rules that let someone write a record but
+/// not read its revision are found, where the revision has a rule of its own.
+#[test]
+fn a_writer_who_cannot_read_the_revision_is_found() {
+    let models = r#"
+        @tenant
+        entity Org { name: String, admin: Role };
+        entity User;
+        entity Note in [Org] { org: Org, owner: User, @revision version: Long };
+    "#;
+    let found = |rules: &str| {
+        let z3 = Z3::default();
+        let rules = format!(
+            r#"permit (principal, action in [Action::"read", Action::"update"], resource is Note)
+               when {{ resource.owner == principal }}; {rules}"#
+        );
+        let all = Verifier::new(&schema(models, &rules), &z3).builtins();
+        let mine = (all.into_iter()).filter(|f| f.id.contains("reads.Note.version."));
+        mine.map(|f| f.status).collect::<Vec<_>>()
+    };
+    let read = |when: &str| {
+        format!(
+            r#"permit (principal, action == Action::"read.version", resource is Note) when {{ {when} }};"#
+        )
+    };
+    assert_eq!(found(""), []);
+    let admins = read("principal in resource.org.admin");
+    assert_eq!(found(&admins), [Status::Refuted]);
+    let owners = read("principal in resource.org.admin || resource.owner == principal");
+    assert_eq!(found(&owners), [Status::Proved]);
+}
+
 /// Every built-in property, with rules that break it and rules that keep it. A
 /// property that no rules can break is no proof.
 const BROKEN_AND_KEPT: [(&str, &str, &str); 5] = [

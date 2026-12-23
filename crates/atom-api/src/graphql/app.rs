@@ -191,12 +191,12 @@ impl AppMutation {
         &self,
         ctx: &Context<'_>,
         input: Json<app::MemberRequest>,
-    ) -> Result<bool> {
+    ) -> Result<Json<Value>> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
         app::members(state, &auth, input.0)
             .await
-            .map(|()| true)
+            .map(Json)
             .map_err(gql_error)
     }
 }

@@ -141,9 +141,8 @@ pub async fn members(
     State(state): State<AppState>,
     auth: AuthContext,
     Json(req): Json<app::MemberRequest>,
-) -> Result<StatusCode, AppError> {
-    app::members(&state, &auth, req).await?;
-    Ok(StatusCode::NO_CONTENT)
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(app::members(&state, &auth, req).await?))
 }
 
 pub async fn explain(

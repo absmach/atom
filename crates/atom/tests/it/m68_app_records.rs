@@ -79,7 +79,7 @@ async fn a_record_write_whose_event_is_not_kept_is_undone() {
     let group = create(&w, &ada_t, acme, "Group", json!({ "name": "plant" })).await;
     let connect = |device: Uuid, remove: bool| json!({ "tenant_id": acme, "model": "Channel", "id": channel, "field": "publishers", "member": device, "remove": remove });
     let (status, body) = post(&w, &ada_t, "/app/members", connect(press, false)).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     let writes = [
         (
@@ -357,7 +357,7 @@ async fn a_write_that_fails_says_why() {
     let channel = create(&w, &ada_t, acme, "Channel", json!({ "name": "telemetry" })).await;
     let connect = json!({ "tenant_id": acme, "model": "Channel", "id": channel, "field": "publishers", "member": press });
     for (token, expected) in [
-        (&ada_t, StatusCode::NO_CONTENT),
+        (&ada_t, StatusCode::OK),
         (&ada_t, StatusCode::CONFLICT),
         // Who may not add it is not told that it is there.
         (&bob_t, StatusCode::FORBIDDEN),
@@ -369,7 +369,7 @@ async fn a_write_that_fails_says_why() {
     let mut remove = connect;
     remove["remove"] = json!(true);
     let (status, body) = post(&w, &ada_t, "/app/members", remove).await;
-    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!((status, body), (StatusCode::OK, json!({ "id": channel })));
 
     let group = create(&w, &ada_t, acme, "Group", json!({ "name": "plant" })).await;
     for (path, mut body) in [

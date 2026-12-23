@@ -291,6 +291,7 @@ impl<'a> Verifier<'a> {
             if m.access.action(a).is_none() {
                 continue;
             }
+            out.extend(self.writes_read_the_revision(m, a));
             let mut enc = Encoder::new(self.schema);
             let r = enc.root(&m.name, "r");
             let w = enc.allowed(self.schema, &r, &Target::Action(a), Roles::Held);
@@ -315,6 +316,41 @@ impl<'a> Verifier<'a> {
             });
         }
         out
+    }
+
+    /// A write must send the revision that was read: whoever may change a
+    /// record but not read its `@revision` could never do so.
+    fn writes_read_the_revision(&self, m: &Model, a: Action) -> Option<Query> {
+        let f = m.revision()?.name.clone();
+        m.access.field(&f, FieldAction::Read)?;
+        let read = Target::Field(f.clone(), FieldAction::Read);
+        let mut enc = Encoder::new(self.schema);
+        let r = enc.root(&m.name, "r");
+        let w = enc.allowed(self.schema, &r, &Target::Action(a), Roles::Held);
+        let rd = enc.allowed(self.schema, &r, &read, Roles::Held);
+        let (id, a) = (
+            format!("builtin.writes_imply_reads.{}.{f}.{}", m.name, a.as_str()),
+            a.as_str(),
+        );
+        Some(Query {
+            id,
+            group: "builtin",
+            property: "writes_imply_reads".into(),
+            model: m.name.clone(),
+            title: format!("whoever can {a} a {} can read its `{f}`", m.name),
+            holds_if_unsat: true,
+            pass_msg: format!("{a} implies reading the revision"),
+            fail_msg: format!(
+                "a caller can {a} a record but not read `{f}`, which the write must send: it is always refused"
+            ),
+            claims: vec![
+                claim(a, Target::Action(Action::parse(a)?), true),
+                claim(&format!("read .{f}"), read, false),
+            ],
+            script: enc.script(&format!("(and {w} (not {rd}))")),
+            enc,
+            ns: Roles::Held,
+        })
     }
 
     /// Whether a plain member, without a role or a grant, may change or delete

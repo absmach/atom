@@ -697,7 +697,7 @@ type MutationRoot {
 	appCreate(input: JSON!): JSON!
 	appUpdate(input: JSON!): JSON!
 	appDelete(input: JSON!): Boolean!
-	appMembers(input: JSON!): Boolean!
+	appMembers(input: JSON!): JSON!
 }
 
 type Ownership {
