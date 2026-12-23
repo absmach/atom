@@ -93,6 +93,10 @@ names its model, otherwise one is generated). Not supported: records,
 among live ones; `;` between sets, as in `@indexes`),
 `@check("startsAt < endsAt && seats > 0")` (every row has it so, whoever
 writes it: numbers only, joined by `&&`; it holds while a field is empty),
+`@no_overlap("business, startsAt, endsAt unless cancelledAt")` (no two records
+with the same business meet in time, however many are written at once; the
+second gets 409; needs `@check("startsAt < endsAt")`; one that ends as another
+begins is fine),
 `@search("tags.name, owner.name")` (a list's `search` also looks in the
 text of related records, through references, sets and `@reverse`, in the
 ones the caller may read; one word may match here, another there; on

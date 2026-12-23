@@ -7,6 +7,7 @@
 use crate::cedar::{self, CedarText};
 use crate::cedar_src;
 use crate::diag::{closest, Diagnostic};
+use crate::overlap::NoOverlap;
 use crate::policy::{Access, RawRule};
 use crate::row_check::Condition;
 use indexmap::IndexMap;
@@ -179,6 +180,9 @@ pub struct Model {
     /// `@check("startsAt < endsAt")`: what holds on every row.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub checks: Vec<Condition>,
+    /// `@no_overlap("business, startsAt, endsAt")`: no two records at once.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub no_overlap: Option<NoOverlap>,
     /// `@reverse("note") tags: Set<NoteTag>`: the records of a model whose
     /// reference names this one. No column: lists follow them.
     #[serde(skip_serializing_if = "IndexMap::is_empty")]
@@ -1027,6 +1031,7 @@ impl Resolver {
             indexes: Vec::new(),
             uniques: Vec::new(),
             checks: Vec::new(),
+            no_overlap: None,
             reverses: IndexMap::new(),
             searches: Vec::new(),
             materialize: false,
@@ -1107,6 +1112,12 @@ impl Resolver {
                 "check" => match crate::row_check::parse(v.as_str().unwrap_or_default()) {
                     Ok(all) => model.checks = all,
                     Err(e) => self.diags.push(err("P0185", e).at(format!("{path}.check"))),
+                },
+                "no_overlap" => match crate::overlap::parse(v.as_str().unwrap_or_default()) {
+                    Ok(of) => model.no_overlap = Some(of),
+                    Err(e) => self
+                        .diags
+                        .push(err("P0187", e).at(format!("{path}.no_overlap"))),
                 },
                 k @ ("indexes" | "uniques") => match v.as_array() {
                     Some(list) => {
@@ -1744,6 +1755,10 @@ impl Resolver {
             for wrong in m.checks.iter().filter_map(|c| c.wrong(m)) {
                 self.diags
                     .push(err("P0185", wrong).at(format!("model.{}.check", m.name)));
+            }
+            if let Some(wrong) = m.no_overlap.as_ref().and_then(|o| o.wrong(m)) {
+                self.diags
+                    .push(err("P0187", wrong).at(format!("model.{}.no_overlap", m.name)));
             }
             for set in &m.uniques {
                 for col in set {
@@ -2517,6 +2532,7 @@ fn generated_join(name: &str, src_model: &str, src: &str, dst_model: &str, dst: 
         indexes: vec![vec![src.to_string(), dst.to_string()]],
         uniques: Vec::new(),
         checks: Vec::new(),
+        no_overlap: None,
         reverses: IndexMap::new(),
         searches: Vec::new(),
         materialize: false,

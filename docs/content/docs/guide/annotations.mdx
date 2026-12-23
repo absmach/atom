@@ -28,6 +28,7 @@ entity Booking in [Marketplace, Business] {
 | `@indexes("customer; shop, customer")` | Two indexes. `;` separates indexes, `,` the fields of one |
 | `@unique("shop, slug")` | The pair is unique. Two shops can use the same slug |
 | `@check("startsAt < endsAt && seats > 0")` | Every row has it so, whoever writes it. Compares two number fields, or a field and a number |
+| `@no_overlap("business, startsAt, endsAt unless cancelledAt")` | No two records with the same business meet in time, but for those with `cancelledAt` set. Needs `@check("startsAt < endsAt")` |
 | `@soft_delete("deletedAt")` | Deleting marks the row in that column and hides it. Rules can read it as [a field](/guide/models#deletion) |
 | `@materialize` | Keeps who may read each record in a table. Not available on Atom yet |
 | `@external` | Another component creates the table, as Atom does for files |
@@ -84,9 +85,10 @@ members covers admins. The included role gives nothing back.
 | `@unique booking` | `UNIQUE ("marketplace_id", "booking_id")` |
 | `@indexes("business, startsAt")` | `CREATE INDEX "booking_business_id_starts_at_ix" ON "booking" ("business_id", "starts_at")` |
 | `@check("startsAt < endsAt")` | `CONSTRAINT "booking_check" CHECK ("starts_at" < "ends_at")` |
+| `@no_overlap("business, startsAt, endsAt")` | `CONSTRAINT "booking_no_overlap" EXCLUDE USING gist (…)`, with the extension `btree_gist`. SQLite: two triggers |
 | `@on_delete("cascade")` | `ON DELETE CASCADE` |
 
-In a model that belongs to a tenant, `@unique` is per tenant.
+In a model that belongs to a tenant, `@unique` and `@no_overlap` are per tenant.
 
 </details>
 

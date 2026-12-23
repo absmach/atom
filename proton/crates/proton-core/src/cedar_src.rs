@@ -322,8 +322,8 @@ pub(crate) fn schema_table(
                         let key = if k == "unique" { "uniques" } else { "indexes" };
                         body.insert(key.into(), Value::Array(ix));
                     }
-                    "check" if !builtin => {
-                        body.insert("check".into(), Value::String(v));
+                    k @ ("check" | "no_overlap") if !builtin => {
+                        body.insert(k.into(), Value::String(v));
                     }
                     "search" if !builtin => {
                         let paths = split(&v, ',').into_iter().map(Value::String).collect();
@@ -356,7 +356,7 @@ pub(crate) fn schema_table(
                             "P0109",
                             format!("unknown annotation `@{other}` on an entity"),
                         )
-                        .help("entities take @tenant, @table, @indexes, @unique, @check, @materialize, @principal, @login, @external, @soft_delete, @skip_<property> and @doc"),
+                        .help("entities take @tenant, @table, @indexes, @unique, @check, @no_overlap, @materialize, @principal, @login, @external, @soft_delete, @skip_<property> and @doc"),
                     ),
                 }
             }

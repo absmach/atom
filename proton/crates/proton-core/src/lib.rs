@@ -16,6 +16,7 @@ pub mod explore;
 pub mod list;
 pub mod materialize;
 pub mod migrate;
+pub mod overlap;
 pub mod policy;
 pub mod project;
 pub mod rls;

@@ -205,6 +205,7 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 | `@table("...")`, `@indexes("a; b, c")` | entity | table name, indexes (`;` between indexes) |
 | `@unique("a, b; c, d")` | entity | records unique by these fields together, within the tenant (`;` between sets) |
 | `@check("a < b && c > 0")` | entity | a table constraint: number fields against each other or a number, joined by `&&` |
+| `@no_overlap("a, start, end unless gone")` | entity | no two records with the same `a` meet in time: an exclusion constraint on PostgreSQL, triggers on SQLite; writers of the same `a` queue before they write |
 | `@search("tags.name, ...")` | entity | a list's search also looks in this text of related records, the ones the caller may read |
 | `@skip_<property>("reason")` | entity | switch a built-in property off for this model |
 | `@type("...")` | `Long`: `int`, `bigint`, `money`, `timestamp`, `date`, `duration`; `String`: `text`, `uuid`, `json` | storage type |

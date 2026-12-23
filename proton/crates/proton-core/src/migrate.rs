@@ -12,6 +12,7 @@
 //! can be told apart. Row filters are never part of a migration: they are
 //! what the proofs are about, and stay generated.
 
+use crate::overlap::{GIST, GIST_EXTENSION};
 use crate::row_check::named;
 use crate::sql::{ident, Dialect, Table, TRIGRAMS, TRIGRAMS_EXTENSION};
 use serde::{Deserialize, Serialize};
@@ -172,6 +173,8 @@ fn rebuild(o: &Table, t: &Table) -> String {
     s
 }
 
+const TRIGGER: &str = "CREATE TRIGGER";
+
 /// What turns the `old` tables into the `new` ones.
 pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
     let mut out = Vec::new();
@@ -318,6 +321,10 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
             if renamed.iter().any(|(from, _)| from == ix) {
                 continue;
             }
+            if def.starts_with(TRIGGER) {
+                out.push(run(format!("DROP TRIGGER {};", ident(ix))));
+                continue;
+            }
             // A unique index that goes, not for another of its name that is
             // unique too, lets in duplicates the rules may count on.
             let kept = t.indexes.iter().any(|(n, d)| n == ix && unique(d));
@@ -339,7 +346,14 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
             )));
         }
         for (ix, sql) in t.indexes.iter().filter(added) {
-            if !renamed.iter().any(|(_, to)| to == ix) {
+            if sql.starts_with(TRIGGER) {
+                let says = "looks at rows written from now on: see that none before it break it";
+                out.push(review(
+                    format!("{} on {name} {says}", ident(ix)),
+                    sql.clone(),
+                    false,
+                ));
+            } else if !renamed.iter().any(|(_, to)| to == ix) {
                 out.push(run(sql.clone()));
             }
         }
@@ -355,6 +369,9 @@ pub fn diff(old: &[Table], new: &[Table], d: Dialect) -> Vec<Change> {
                 true,
             ));
         }
+    }
+    if out.iter().any(|c| c.sql.contains(GIST)) {
+        out.insert(0, run(GIST_EXTENSION.into()));
     }
     if out.iter().any(|c| c.sql.contains(TRIGRAMS)) {
         out.insert(0, run(TRIGRAMS_EXTENSION.into()));

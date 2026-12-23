@@ -154,7 +154,8 @@ pub struct Table {
     pub columns: Vec<(String, String)>,
     /// Table constraints: foreign keys, unique keys.
     pub constraints: Vec<String>,
-    /// Index name and its `CREATE INDEX` statement.
+    /// Index name and its `CREATE INDEX` statement; on SQLite triggers too,
+    /// which go with the table as its indexes do.
     pub indexes: Vec<(String, String)>,
 }
 
@@ -206,6 +207,9 @@ pub fn ddl(schema: &Schema, d: Dialect) -> String {
         .collect();
     if s.contains(TRIGRAMS) {
         s.insert_str(0, &format!("{TRIGRAMS_EXTENSION}\n\n"));
+    }
+    if s.contains(crate::overlap::GIST) {
+        s.insert_str(0, &format!("{}\n\n", crate::overlap::GIST_EXTENSION));
     }
     if let Some(v) = principal_view(schema, d) {
         s.push_str(&v);
@@ -638,6 +642,12 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
             ),
         ));
     }
+    let beside = crate::overlap::beside(m, tenant_col.as_deref(), d);
+    if let Some((ix, _)) = beside.first() {
+        let what = "finds the records at the same time";
+        origins.insert(ix.clone(), Origin::Automatic(what));
+    }
+    indexes.extend(beside);
     // What finding records by their parents, their tenant, or the owners of
     // a set member needs, unless a declared index already leads with it.
     let leads = |col: &str, ixs: &[(String, String)]| {
@@ -769,6 +779,9 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
         }
     }
     cons.extend(crate::row_check::constraint(m));
+    if d == Dialect::Postgres {
+        cons.extend(crate::overlap::constraint(m, tenant_col.as_deref()));
+    }
     let table = Table {
         name: m.table.clone(),
         columns: cols,

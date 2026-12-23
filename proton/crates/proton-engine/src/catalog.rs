@@ -210,12 +210,17 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                     indexes.push(format!("{unique}({cols})"));
                 }
                 indexes.sort();
+                let mut checks = checks_in(&create);
+                checks.extend(first(query(&format!(
+                    "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = '{q}'
+                     AND name LIKE '%no\\_overlap%' ESCAPE '\\' ORDER BY name"
+                ))?));
                 out.push(TableShape {
                     name,
                     columns,
                     keys,
                     indexes,
-                    checks: checks_in(&create),
+                    checks,
                 });
             }
         }
@@ -240,7 +245,8 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                     .into_iter()
                     .map(|k| k.replace("FOREIGN KEY ", "").replace(" REFERENCES ", " → "))
                     .collect();
-                let checks = constraint('c', query)?;
+                let mut checks = constraint('c', query)?;
+                checks.extend(constraint('x', query)?);
                 let mut indexes: Vec<String> = first(query(&format!(
                     "SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename = '{q}' AND indexname NOT LIKE '%_pkey' ORDER BY indexname"
                 ))?)
