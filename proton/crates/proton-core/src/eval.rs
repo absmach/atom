@@ -476,6 +476,19 @@ impl<'a> Evaluator<'a> {
                 p.to_string(),
                 Pred::context_holds(name, *like, value, &self.req.context),
             ),
+            Pred::Fits { sums } => Trace::leaf(
+                p.to_string(),
+                sums.iter().all(|t| match t {
+                    Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => {
+                        match (self.term(lhs, ent), self.term(rhs, ent)) {
+                            (V::Int(a), V::Int(b)) => sum(t, a, b).is_some(),
+                            // A field without a value adds nothing up.
+                            _ => true,
+                        }
+                    }
+                    _ => true,
+                }),
+            ),
             Pred::Granted { grant } => {
                 let within = self.ancestors(ent);
                 let caller = self.ancestors(&self.req.caller);
@@ -541,11 +554,7 @@ impl<'a> Evaluator<'a> {
             Term::Clock { part } => V::Int(self.req.clock.get(*part)),
             Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => {
                 match (self.term(lhs, ent), self.term(rhs, ent)) {
-                    (V::Int(a), V::Int(b)) => V::Int(if matches!(t, Term::Add { .. }) {
-                        a + b
-                    } else {
-                        a - b
-                    }),
+                    (V::Int(a), V::Int(b)) => sum(t, a, b).map_or(V::Unset, V::Int),
                     _ => V::Unset,
                 }
             }
@@ -679,4 +688,12 @@ pub fn parse_principal(schema: &Schema, s: &str) -> Option<Ent> {
         model: principal_model(schema, &kind),
         id: id.parse().ok()?,
     })
+}
+
+/// `a` and `b` added or subtracted, as `t` says; none past 64 bits.
+fn sum(t: &Term, a: i64, b: i64) -> Option<i64> {
+    match t {
+        Term::Sub { .. } => a.checked_sub(b),
+        _ => a.checked_add(b),
+    }
 }

@@ -481,6 +481,11 @@ impl Encoder {
             self.axioms.push(dom);
             k
         });
+        if let Some(l) = schema.limits.get(&(model.to_string(), f.to_string())) {
+            let v = self.sym(v);
+            self.axioms
+                .push(format!("(and (<= (- {l}) {v}) (<= {v} {l}))"));
+        }
         match &fd.ty {
             FieldType::Enum { values, .. } => {
                 let codes: Vec<i64> = values.iter().map(|s| self.code(s)).collect();
@@ -707,7 +712,8 @@ impl Encoder {
     /// Encode a predicate about `root`.
     pub fn pred(&mut self, schema: &Schema, root: &Root, p: &Pred, ns: Roles) -> String {
         match p {
-            Pred::True => "true".into(),
+            // What is written keeps its limits (see `field`), so sums fit.
+            Pred::True | Pred::Fits { .. } => "true".into(),
             Pred::False => "false".into(),
             Pred::And { args } => {
                 let parts = args

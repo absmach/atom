@@ -10,7 +10,7 @@ use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::common::app::World;
+use crate::common::{app::World, db::query};
 
 /// Atom's database, on the booking example. The app is the process's: these
 /// tests run in one of their own, as `main.rs` says.
@@ -197,4 +197,61 @@ async fn a_write_that_waited_for_another_runs_on_what_it_left() {
         gone.commit().await.expect("commit");
     });
     assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+}
+
+/// A booking ends at its start plus the service's duration. A duration with
+/// which that sum can leave 64 bits is refused, naming the field. One put in
+/// around Atom lets nobody book the service, and fails nothing.
+#[tokio::test]
+#[ignore]
+async fn a_duration_too_long_to_add_up_is_refused() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let market = w.tenant("Market").await;
+    let (mia, mia_t) = w.person("mia").await;
+    let (ana, ana_t) = w.person("ana").await;
+    w.join(market, mia, "provider").await;
+    w.join(market, ana, "member").await;
+    let slug = format!("studio-{}", Uuid::new_v4());
+    let studio = create(
+        &w,
+        &mia_t,
+        market,
+        "Business",
+        json!({ "owner": mia, "slug": slug, "name": "Studio", "category": "hairdresser", "active": true }),
+    )
+    .await;
+    let service = |duration: i64| json!({ "business": studio, "name": "Haircut", "category": "hairdresser", "price": 3000, "duration": duration });
+
+    let body = json!({ "tenant_id": market, "model": "Service", "values": service(i64::MAX) });
+    let (status, body) = post(&w, &mia_t, "/app/create", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(body.to_string().contains("duration"), "{body}");
+    let cut = create(&w, &mia_t, market, "Service", service(1800)).await;
+    let body = json!({ "tenant_id": market, "model": "Service", "id": cut, "values": { "duration": i64::MAX } });
+    let (status, body) = post(&w, &mia_t, "/app/update", body).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let now = chrono::Utc::now().timestamp();
+    let book = |starts: i64| {
+        json!({ "tenant_id": market, "model": "Booking", "values": {
+            "business": studio, "service": cut, "customer": ana, "startsAt": starts, "endsAt": starts + 1800,
+            "contactName": "Ana", "contactEmail": "ana@mail.test", "createdAt": now } })
+    };
+    let (status, body) = post(&w, &ana_t, "/app/create", book(now + 86_400)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let longest = "UPDATE service SET duration = 9223372036854775807 WHERE id = $1";
+    query(longest, longest)
+        .bind(cut)
+        .execute(&db)
+        .await
+        .expect("a duration no write accepts");
+    let (status, body) = post(&w, &ana_t, "/app/create", book(now + 172_800)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    for model in ["Service", "Booking"] {
+        let body = json!({ "tenant_id": market, "model": model });
+        let (status, page) = post(&w, &ana_t, "/app/list", body).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_eq!(page["items"].as_array().map(Vec::len), Some(1), "{page}");
+    }
 }

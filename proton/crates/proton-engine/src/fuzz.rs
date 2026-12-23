@@ -612,4 +612,104 @@ mod tests {
             assert_eq!(links, 1, "{text}");
         }
     }
+
+    /// Sums of fields in every place a policy can have one.
+    const SUMS: [(&str, &str); 2] = [
+        (
+            "schema/app.cedarschema",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               entity Item { org: Org, a: Long, b: Long, c?: Long, open: Bool };"#,
+        ),
+        (
+            "schema/app.cedar",
+            r#"permit (principal, action == Action::"read", resource is Item)
+               when { resource.a + resource.b < 10 };
+               forbid (principal, action == Action::"read", resource is Item)
+               when { resource has c && resource.c + resource.a > 100 };
+               permit (principal, action == Action::"update", resource is Item)
+               when { !(resource.a + resource.b < 0) };
+               permit (principal, action == Action::"delete", resource is Item)
+               when { resource.open || resource.a - resource.b > 0 };
+               forbid (principal, action == Action::"delete", resource is Item)
+               when { resource.a + resource.b + 1 > 5 && !resource.open };"#,
+        ),
+    ];
+
+    fn sums() -> (proton_core::schema::Schema, Suite) {
+        let c = proton_core::schema::compile(&SUMS.map(|(name, text)| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        }));
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let big = [i64::MIN, -7, 0, 3, i64::MAX / 2 + 1, i64::MAX];
+        let (mut items, mut cases, mut id) = (String::new(), String::new(), 100);
+        for a in big {
+            for b in big {
+                for (c, open) in [
+                    ("", true),
+                    (", c = 5", false),
+                    (", c = 9223372036854775807", true),
+                ] {
+                    id += 1;
+                    items +=
+                        &format!("{{ id = {id}, org = 1, a = {a}, b = {b}, open = {open}{c} }},\n");
+                    for action in ["read", "update", "delete"] {
+                        cases += &format!("[[case]]\ncaller = \"user:11\"\ntenant = 1\nmodel = \"Item\"\nid = {id}\naction = \"{action}\"\nexpect = true\n");
+                    }
+                }
+            }
+        }
+        let text = format!("[fixtures]\nOrg = [{{ id = 1, name = \"Acme\" }}]\nUser = [{{ id = 11, email = \"ben@acme.test\" }}]\nMembership = [{{ id = 1, org = 1, principal = \"user:11\", roles = [] }}]\nItem = [\n{items}]\n{cases}");
+        let suite = proton_core::cases::parse(&schema, "access.tests.toml", &text).unwrap();
+        (schema, suite)
+    }
+
+    /// Rows that no write accepts, put in around Atom: no statement fails, SQL
+    /// decides as the evaluator does, and neither allows what Cedar refuses.
+    fn sums_never_open(results: Vec<crate::sandbox::SqlCase>, schema: &Schema, suite: &Suite) {
+        let cedar = proton_core::cases::run(schema, suite);
+        let (mut narrower, mut allowed) = (0, 0);
+        for r in &results {
+            let c = &suite.cases[r.index];
+            let what = format!(
+                "{:?} {} {:?}",
+                c.action, c.id, suite.world.records["Item"][&c.id]
+            );
+            assert_eq!(r.sql_allowed, r.eval_allowed, "{what}\n{}", r.sql);
+            let reference = cedar[r.index].cedar.allowed;
+            assert!(reference || !r.sql_allowed, "wider than Cedar: {what}");
+            narrower += usize::from(reference && !r.sql_allowed);
+            allowed += usize::from(r.sql_allowed);
+        }
+        eprintln!(
+            "{} decisions, {allowed} allowed, {narrower} only by Cedar",
+            results.len()
+        );
+        assert!(allowed > 0);
+    }
+
+    #[test]
+    fn a_sum_past_64_bits_never_gives_access() {
+        let (schema, suite) = sums();
+        assert_eq!(
+            schema.limits[&("Item".to_string(), "a".to_string())],
+            i64::MAX / 3
+        );
+        let ddl = crate::sandbox::loose_ddl(&schema, Dialect::Sqlite);
+        let sb = crate::sandbox::Sandbox::with_tables(&ddl).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        sums_never_open(sb.run(&schema, &suite).unwrap(), &schema, &suite);
+    }
+
+    #[test]
+    #[ignore = "needs Docker, or PROTON_TEST_PG with a Postgres address"]
+    fn a_sum_past_64_bits_never_gives_access_on_postgres() {
+        let (schema, suite) = sums();
+        let url = std::env::var("PROTON_TEST_PG").ok();
+        let ddl = crate::sandbox::loose_ddl(&schema, Dialect::Postgres);
+        let mut sb = crate::pg::PgSandbox::new(url.as_deref(), &ddl).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        sums_never_open(sb.run(&schema, &suite).unwrap(), &schema, &suite);
+    }
 }

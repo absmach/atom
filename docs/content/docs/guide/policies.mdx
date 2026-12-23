@@ -79,6 +79,11 @@ when {
 };
 ```
 
+A field that a rule adds or subtracts gets a limit, so that no sum leaves 64
+bits: half the largest number for two parts, a third for three. A write beyond
+it is refused with a 400 that names the field. For a row put in around Atom whose
+sum does not fit, a `permit` gives nothing and a `forbid` applies.
+
 > **Important** Keep whoever writes from giving themselves more. If an editor
 > may set `owner`, and owners may delete, every editor can delete. Forbid
 > `update.owner`, or give it to admins only. The `no_self_grant` proof finds

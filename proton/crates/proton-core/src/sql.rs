@@ -1128,7 +1128,7 @@ fn row_free(p: &Pred) -> bool {
         Pred::InList { term, .. } => row_free_term(term),
         Pred::And { args } | Pred::Or { args } => args.iter().all(row_free),
         Pred::Not { arg } => row_free(arg),
-        Pred::IsSet { .. } | Pred::In { .. } | Pred::Granted { .. } => false,
+        Pred::IsSet { .. } | Pred::In { .. } | Pred::Granted { .. } | Pred::Fits { .. } => false,
     }
 }
 
@@ -1296,6 +1296,20 @@ impl<'s> Lower<'s> {
                 let s = self.path(m, t, &path.0);
                 format!("{} IS NOT NULL", s.v)
             }
+            // Without a value nothing is added up, so nothing is too large.
+            Pred::Fits { sums } => sums
+                .iter()
+                .map(|s| {
+                    let v = self.term(s, m, t).v;
+                    match self.d {
+                        Dialect::Postgres => {
+                            format!("COALESCE({v} BETWEEN {} AND {}, TRUE)", i64::MIN, i64::MAX)
+                        }
+                        Dialect::Sqlite => format!("typeof({v}) <> 'real'"),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" AND "),
             Pred::Cmp { lhs, cmp, rhs } => {
                 let a = self.term(lhs, m, t);
                 let b = self.term(rhs, m, t);
@@ -1646,8 +1660,15 @@ impl<'s> Lower<'s> {
                 } else {
                     "-"
                 };
+                // A sum past 64 bits fails the statement on Postgres, which
+                // does not say in which order it tests conditions: numeric has
+                // room, and `Pred::Fits` refuses it. SQLite makes it a float.
+                let wide = |s: &Term| match self.d {
+                    Dialect::Postgres if s.reads_row() => "::numeric",
+                    _ => "",
+                };
                 Sv {
-                    v: format!("({} {op} {})", a.v, b.v),
+                    v: format!("({}{} {op} {}{})", a.v, wide(lhs), b.v, wide(rhs)),
                     kind: None,
                     nullable: a.nullable || b.nullable,
                 }

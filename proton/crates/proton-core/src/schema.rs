@@ -29,6 +29,10 @@ pub struct Schema {
     /// The request attributes each of the app's own actions declares
     /// (`publish`: `subtopic`), strings the runtime supplies per request.
     pub context: BTreeMap<String, BTreeSet<String>>,
+    /// The largest number, either way, of each `(model, field)` a rule adds up.
+    /// It follows from the rules, so it is no part of a migration.
+    #[serde(skip)]
+    pub limits: BTreeMap<(String, String), i64>,
     /// The generated Cedar schema and policies.
     pub cedar: CedarText,
 }
@@ -2320,6 +2324,7 @@ impl Resolver {
             role_includes: self.role_includes,
             models: self.models,
             context: self.context,
+            limits: BTreeMap::new(),
             cedar: CedarText::default(),
         }
     }

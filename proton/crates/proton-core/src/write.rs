@@ -156,6 +156,19 @@ fn refuse_unmatched(m: &Model, values: &Values) -> Result<(), String> {
     Ok(())
 }
 
+/// Refused when a number in `values` is beyond what a rule can add up.
+fn refuse_beyond(schema: &Schema, m: &Model, values: &Values) -> Result<(), String> {
+    for (name, v) in values {
+        let limit = schema.limits.get(&(m.name.clone(), name.clone()));
+        if let (Some(l), Some(Value::Int(i))) = (limit, v) {
+            if i.unsigned_abs() > *l as u64 {
+                return Err(format!("`{name}` must be between -{l} and {l}"));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Refused when `values` put the record in a tenant other than the request's.
 fn refuse_move(
     schema: &Schema,
@@ -358,6 +371,7 @@ pub fn create_plan(
         }
     }
     refuse_unmatched(m, &values)?;
+    refuse_beyond(schema, m, &values)?;
     refuse_unknown_zone(schema, m, &values)?;
     let id = values.remove("id").flatten();
     let mut params = BTreeMap::new();
@@ -417,6 +431,7 @@ pub fn update_plan(
     let m = model(schema, model_name)?;
     refuse_kept(schema, m, values)?;
     refuse_unmatched(m, values)?;
+    refuse_beyond(schema, m, values)?;
     refuse_move(schema, m, values, ctx)?;
     refuse_unknown_zone(schema, m, values)?;
     let values = &stamped(m, values, ctx, false)?;

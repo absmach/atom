@@ -208,6 +208,11 @@ pub enum Pred {
         like: bool,
         value: String,
     },
+    /// Every sum here stays inside 64 bits. The compiler puts one beside each
+    /// policy that adds fields (see [`Pred::kept_in_range`]).
+    Fits {
+        sums: Vec<Term>,
+    },
     /// A live grant of template `grant` gives the caller this record: on the
     /// record itself, a parent of it, or its tenant. Grants are data (rows
     /// admins add at runtime); the template that gives them meaning is code.
@@ -260,6 +265,48 @@ impl Pred {
     #[allow(clippy::should_implement_trait)]
     pub fn not(p: Pred) -> Pred {
         Pred::Not { arg: Box::new(p) }
+    }
+
+    /// A policy's condition, made safe for sums: a permit needs its sums to
+    /// fit, a forbid holds when they do not. So a sum past 64 bits never gives
+    /// access. It is about the whole policy, not one comparison: under a `!` a
+    /// comparison that fails would allow. Cedar reports an error and skips the
+    /// policy, forbids too, and so may only allow more.
+    pub fn kept_in_range(self, deny: bool) -> Pred {
+        let mut sums = Vec::new();
+        self.sums(&mut sums);
+        if sums.is_empty() {
+            return self;
+        }
+        let fits = Pred::Fits { sums };
+        match deny {
+            true => Pred::or(vec![Pred::not(fits), self]),
+            false => Pred::and(vec![fits, self]),
+        }
+    }
+
+    /// Every sum the predicate makes with a field in it, inner ones too: an
+    /// inner one may leave the range where the whole does not.
+    pub fn sums(&self, out: &mut Vec<Term>) {
+        fn term(t: &Term, out: &mut Vec<Term>) {
+            if let Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } = t {
+                if t.reads_row() && !out.contains(t) {
+                    out.push(t.clone());
+                }
+                term(lhs, out);
+                term(rhs, out);
+            }
+        }
+        match self {
+            Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| a.sums(out)),
+            Pred::Not { arg } => arg.sums(out),
+            Pred::Cmp { lhs, rhs, .. } => {
+                term(lhs, out);
+                term(rhs, out);
+            }
+            Pred::InList { term: t, .. } => term(t, out),
+            _ => {}
+        }
     }
 
     /// Roles a predicate mentions.
@@ -326,10 +373,34 @@ impl Pred {
                 out.insert(coll.0[0].clone());
             }
             Pred::InList { term: t, .. } => term(t, out),
+            Pred::Fits { sums } => sums.iter().for_each(|t| term(t, out)),
             Pred::IsSet { path } => {
                 out.insert(path.0[0].clone());
             }
             _ => {}
+        }
+    }
+}
+
+impl Term {
+    /// Whether the term depends on the record.
+    pub fn reads_row(&self) -> bool {
+        match self {
+            Term::Field { .. } | Term::Record => true,
+            Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => lhs.reads_row() || rhs.reads_row(),
+            _ => false,
+        }
+    }
+
+    /// What a sum adds up.
+    pub fn parts(&self) -> Vec<&Term> {
+        match self {
+            Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => {
+                let mut out = lhs.parts();
+                out.extend(rhs.parts());
+                out
+            }
+            t => vec![t],
         }
     }
 }
@@ -552,6 +623,10 @@ impl fmt::Display for Pred {
                 value,
             } => write!(f, "context.{name} like {value:?}"),
             Pred::Granted { grant } => write!(f, "granted({grant:?})"),
+            Pred::Fits { sums } => {
+                let sums: Vec<String> = sums.iter().map(|s| s.to_string()).collect();
+                write!(f, "fits({})", sums.join(", "))
+            }
             Pred::IsSet { path } => match path.0.split_last() {
                 Some((last, [])) => write!(f, "resource has {last}"),
                 Some((last, prefix)) => write!(f, "resource.{} has {last}", prefix.join(".")),

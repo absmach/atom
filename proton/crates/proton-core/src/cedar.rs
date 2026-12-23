@@ -348,6 +348,7 @@ pub(crate) fn compile_rules(schema: &mut Schema) -> Vec<Diagnostic> {
 
     // Policy IR, from each policy on its own.
     let mut access: BTreeMap<String, Access> = BTreeMap::new();
+    let mut limits = BTreeMap::new();
     for (model, r) in &raw {
         let json = match &r.grant {
             None => cp::Policy::parse(None, &r.source)
@@ -397,6 +398,10 @@ pub(crate) fn compile_rules(schema: &mut Schema) -> Vec<Diagnostic> {
         let acc = access.entry(model.clone()).or_default();
         for (target, deny, pred) in items {
             let src = pred.to_string();
+            if let Err(e) = limit_sums(schema, model, &pred, &mut limits) {
+                diags.push(diag("P0216", e).at(r.path.clone()));
+            }
+            let pred = pred.kept_in_range(deny);
             let rule: &mut Rule = match &target {
                 Target::Action(a) => acc.actions.entry(*a).or_default(),
                 Target::Custom(n) => acc.custom.entry(n.clone()).or_default(),
@@ -428,12 +433,56 @@ pub(crate) fn compile_rules(schema: &mut Schema) -> Vec<Diagnostic> {
     for (model, acc) in access {
         schema.models[&model].access = acc;
     }
+    schema.limits = limits;
     schema.cedar = CedarText {
         schema: text,
         policies: pset_text(&pset, &order),
         json: pset.to_json().unwrap_or(Value::Null),
     };
     diags
+}
+
+/// Give every field that `pred` adds up a limit with which no sum of the rules
+/// leaves 64 bits: the largest number divided by how many the sum adds.
+fn limit_sums(
+    schema: &Schema,
+    model: &str,
+    pred: &Pred,
+    limits: &mut BTreeMap<(String, String), i64>,
+) -> Result<(), TrError> {
+    let mut sums = Vec::new();
+    pred.sums(&mut sums);
+    for sum in &sums {
+        let parts = sum.parts();
+        let limit = i64::MAX / parts.len() as i64;
+        for part in parts {
+            match part {
+                Term::Lit { value: Lit::Int(i) } if i.unsigned_abs() > limit as u64 => {
+                    return Err((
+                        format!("`{sum}` adds a number that can leave 64 bits"),
+                        Some(format!(
+                            "numbers added here must be between -{limit} and {limit}"
+                        )),
+                    ))
+                }
+                Term::Field { path } => {
+                    let (last, way) = path.0.split_last().expect("non-empty path");
+                    let mut at = &schema.models[model];
+                    for seg in way {
+                        if let FieldType::Ref { target } = &at.fields[seg].ty {
+                            at = &schema.models[target];
+                        }
+                    }
+                    let l = limits
+                        .entry((at.name.clone(), last.clone()))
+                        .or_insert(limit);
+                    *l = limit.min(*l);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(())
 }
 
 fn pset_text(pset: &cp::PolicySet, order: &[String]) -> String {
@@ -1572,6 +1621,10 @@ mod tests {
             ),
             (read("resource.budget > 10"), "P0213"),
             (read("resource.owner > principal"), "P0213"),
+            (
+                read("resource has budget && resource.budget + 9223372036854775807 > 0"),
+                "P0216",
+            ),
             (
                 "permit (principal, action == Action::\"read\", resource);".into(),
                 "P0214",
