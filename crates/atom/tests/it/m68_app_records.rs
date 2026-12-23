@@ -574,3 +574,59 @@ async fn a_list_is_sorted_by_id_either_way() {
         ids.reverse();
     }
 }
+
+/// A token's scope may name an action of the app's own, on one record: the
+/// token does that there and nothing else. The actions Atom checks for itself
+/// it never has, whatever its owner may do.
+#[tokio::test]
+#[ignore]
+async fn a_token_does_the_one_action_its_scope_names() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    w.join(acme, ada, "admin").await;
+    let one = create(&w, &ada_t, acme, "Channel", json!({ "name": "one" })).await;
+    let two = create(&w, &ada_t, acme, "Channel", json!({ "name": "two" })).await;
+    let token = |scopes: Value| {
+        let body = json!({ "name": format!("t-{}", Uuid::new_v4()), "scopes": scopes });
+        let (w, ada_t) = (&w, &ada_t);
+        async move { post(w, ada_t, "/access-tokens", body).await }
+    };
+    let may = |token: String, id: Uuid, action: &str| {
+        let body = json!({ "tenant_id": acme, "model": "Channel", "id": id, "action": action, "context": { "reason": "audit" } });
+        let w = &w;
+        async move {
+            let (status, answer) = post(w, &token, "/app/check", body).await;
+            assert_eq!(status, StatusCode::OK, "{answer}");
+            answer["allowed"].as_bool().expect("an answer")
+        }
+    };
+
+    let (status, made) =
+        token(json!([{ "model": "Channel", "action": "inspect", "record_id": one }])).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let narrow = made["token"].as_str().expect("token").to_string();
+    for (id, action, allowed) in [
+        (one, "inspect", true),
+        (two, "inspect", false),
+        (one, "read", false),
+        (one, "update", false),
+        (one, "publish", false),
+    ] {
+        assert_eq!(may(narrow.clone(), id, action).await, allowed, "{action}");
+    }
+    assert!(may(ada_t.clone(), two, "inspect").await);
+
+    for (model, action, why) in [
+        ("Channel", "manage_access", "never has"),
+        ("Human", "manage_credentials", "never has"),
+        ("Workspace", "manage_members", "never has"),
+        ("Channel", "read.route", "not on a field"),
+        ("Channel", "inspecr", "has no action"),
+    ] {
+        let (status, body) = token(json!([{ "model": model, "action": action }])).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{action}: {body}");
+        assert!(body.to_string().contains(why), "{action}: {body}");
+    }
+}

@@ -140,6 +140,13 @@ pub fn declares(schema: &Schema, model: &str, action: &str) -> bool {
         .is_some_and(|m| m.actions.iter().any(|a| a == action) || Action::parse(action).is_some())
 }
 
+/// Whether `action` on `model` is one that Atom's own APIs check, such as
+/// `manage_access`: not for a scoped token, which would widen itself with it.
+pub fn reserves(schema: &Schema, model: &str, action: &str) -> bool {
+    Action::parse(action).is_none()
+        && (requirements(schema).iter()).any(|r| r.model == model && r.action == action)
+}
+
 /// What of [`requirements`] `schema` does not declare.
 pub fn missing(schema: &Schema) -> Vec<Requirement> {
     requirements(schema)

@@ -174,10 +174,9 @@ type CreatedAccessToken = {
   expiresAt: string | null;
 };
 
-// What a scope narrows: the four record actions. A scoped token never holds
-// any other action.
-const SCOPE_ACTIONS = ["read", "create", "update", "delete"] as const;
-type ScopeAction = (typeof SCOPE_ACTIONS)[number];
+// What every model has. A scope may name an action of the app's own too, such
+// as `publish`: Atom says when the model has none of that name.
+const RECORD_ACTIONS = ["read", "create", "update", "delete"];
 
 // A scope row in the form, edited as raw strings before being translated into
 // a GraphQL AccessTokenScopeInput on submit.
@@ -186,7 +185,7 @@ type ScopeDraft = {
   // removals; never sent to the API (see buildScopeInputs).
   id: string;
   model: string;
-  action: ScopeAction;
+  action: string;
   tenantId: string;
   recordId: string;
 };
@@ -208,9 +207,7 @@ function draftsFromScopes(scopes: AccessTokenScope[]): ScopeDraft[] {
   return scopes.map((scope) => ({
     id: crypto.randomUUID(),
     model: scope.model,
-    action: (SCOPE_ACTIONS.includes(scope.action as ScopeAction)
-      ? scope.action
-      : "read") as ScopeAction,
+    action: scope.action,
     tenantId: scope.tenantId ?? "",
     recordId: scope.recordId ?? "",
   }));
@@ -843,6 +840,7 @@ function ScopeDraftRow({
   onChange: (patch: Partial<ScopeDraft>) => void;
   onRemove: () => void;
 }) {
+  const actions = React.useId();
   return (
     <div className="grid gap-2 rounded-md border p-3">
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(9rem,auto)_auto] sm:items-end">
@@ -857,23 +855,18 @@ function ScopeDraftRow({
         </div>
         <div className="grid gap-1">
           <Label>Action</Label>
-          <Select
-            onValueChange={(value) =>
-              onChange({ action: value as ScopeAction })
-            }
+          <Input
+            aria-label="Action"
+            list={actions}
+            onChange={(e) => onChange({ action: e.target.value })}
+            placeholder="e.g. read"
             value={scope.action}
-          >
-            <SelectTrigger aria-label="Action" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SCOPE_ACTIONS.map((action) => (
-                <SelectItem key={action} value={action}>
-                  {action}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          />
+          <datalist id={actions}>
+            {RECORD_ACTIONS.map((action) => (
+              <option key={action} value={action} />
+            ))}
+          </datalist>
         </div>
         {canRemove ? (
           <Button onClick={onRemove} size="sm" type="button" variant="ghost">

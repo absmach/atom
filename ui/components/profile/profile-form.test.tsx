@@ -196,8 +196,9 @@ describe("ProfileForm access tokens", () => {
     await user.type(screen.getByLabelText("Name"), "CI runner");
     await user.type(screen.getByLabelText("Description"), "Build scripts");
     await user.type(screen.getByLabelText("Model"), "Device");
-    await user.click(screen.getByLabelText("Action"));
-    await user.click(screen.getByRole("option", { name: "update" }));
+    await user.clear(screen.getByLabelText("Action"));
+    // One of the app's own: a scope is not only for reading and writing.
+    await user.type(screen.getByLabelText("Action"), "publish");
     await user.click(screen.getByRole("button", { name: "Create token" }));
 
     expect(
@@ -213,7 +214,7 @@ describe("ProfileForm access tokens", () => {
             request.variables.entityId === undefined &&
             Array.isArray(input.scopes) &&
             input.scopes[0].model === "Device" &&
-            input.scopes[0].action === "update" &&
+            input.scopes[0].action === "publish" &&
             input.scopes[0].tenantId === undefined &&
             input.scopes[0].recordId === undefined
           );

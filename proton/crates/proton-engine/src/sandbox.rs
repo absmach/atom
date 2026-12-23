@@ -2360,7 +2360,7 @@ mod tests {
             scopes: Some(Default::default()),
             scoped_records: vec![ScopedRecord {
                 model: "Device".into(),
-                action: Action::Read,
+                action: Target::Action(Action::Read),
                 id: Value::Int(10),
             }],
             now: req.now,
@@ -2443,7 +2443,7 @@ mod tests {
         let mut writer = ctx.clone();
         writer.scoped_records.push(ScopedRecord {
             model: "Device".into(),
-            action: Action::Update,
+            action: Target::Action(Action::Update),
             id: Value::Int(10),
         });
         assert_eq!(

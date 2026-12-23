@@ -6259,7 +6259,12 @@ components:
       required: [model, action]
       properties:
         model: { type: string, description: One of the app's models }
-        action: { type: string, enum: [read, create, update, delete] }
+        action:
+          type: string
+          description: >-
+            `read`, `create`, `update`, `delete`, or an action of the app's own on
+            the model, such as `publish`. Not a field's, nor one that Atom checks for
+            itself, such as `manage_access`.
         tenant_id: { type: string, format: uuid, nullable: true }
         record_id: { type: string, format: uuid, nullable: true }
 

@@ -53,7 +53,8 @@ A scoped access token carries a set of scopes. Each scope is one action on the
 records of one of the app's models:
 
 - `model`: a model of the app, such as `Device` or `Human`;
-- `action`: `read`, `create`, `update` or `delete`;
+- `action`: `read`, `create`, `update`, `delete`, or an action of the app's own on
+  that model, such as `publish`;
 - `tenantId` (optional): the scope holds only in that tenant;
 - `recordId` (optional): the scope reaches only that record of `model`.
 
@@ -230,11 +231,12 @@ row is stamped with the owner's tenant and carries `delegated: true`.
 | Field | Required | Values |
 |---|---|---|
 | `model` | yes | a model of the app |
-| `action` | yes | `read`, `create`, `update` or `delete` |
+| `action` | yes | `read`, `create`, `update`, `delete`, or one of the app's own |
 | `tenantId` | no | the scope holds only in this tenant |
 | `recordId` | no | the scope reaches only this record |
 
-A model the app does not have, or another action, is rejected. Repeated scopes
+A model the app does not have is rejected, and so is an action the model does not
+have, one on a field, and one that Atom checks for itself. Repeated scopes
 are stored once. At least one scope is required, and a token carries at most
 **100**: its scopes are read on every decision it is used for, so the cap keeps
 that per-request cost flat (least-privilege tokens should be far narrower

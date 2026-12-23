@@ -5,8 +5,9 @@ use uuid::Uuid;
 use super::enums::CredentialStatus;
 
 /// What a scoped access token allows: one action (`read`, `create`,
-/// `update` or `delete`) on the records of one of the app's models, in any
-/// tenant or only `tenant_id`, on every record or only `record_id`.
+/// `update`, `delete` or one of the app's own) on the records of one of its
+/// models, in any tenant or only `tenant_id`, on every record or only
+/// `record_id`.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccessTokenScope {

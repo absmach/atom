@@ -1,11 +1,10 @@
 //! What a scoped access token allows on the app's models, as Proton's
 //! scopes. Each of a token's scopes (`access_token_scopes`) is one action on
 //! one model, in every tenant or one, on every record or one. A scope naming
-//! no model of the app, or an action Proton does not narrow, allows nothing:
-//! a scoped token fails closed.
+//! no model of the app, or an action it does not have, allows nothing: a
+//! scoped token fails closed.
 
 use proton_core::contract::{Scope, ScopedRecord};
-use proton_core::policy::Action;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -58,11 +57,9 @@ fn in_tenant(row: &ScopeRow, tenant: Option<Uuid>) -> bool {
 pub(crate) fn scopes(rows: &[ScopeRow], tenant: Option<Uuid>) -> BTreeSet<Scope> {
     rows.iter()
         .filter(|r| r.record.is_none() && in_tenant(r, tenant))
-        .filter_map(|r| {
-            Some(Scope {
-                model: r.model.clone(),
-                action: Action::parse(&r.action)?,
-            })
+        .map(|r| Scope {
+            model: r.model.clone(),
+            action: Scope::target(&r.action),
         })
         .collect()
 }
@@ -74,7 +71,7 @@ pub(crate) fn records(rows: &[ScopeRow], tenant: Option<Uuid>) -> Vec<ScopedReco
         .filter_map(|r| {
             Some(ScopedRecord {
                 model: r.model.clone(),
-                action: Action::parse(&r.action)?,
+                action: Scope::target(&r.action),
                 id: proton_core::list::Value::Text(r.record?.to_string()),
             })
         })
@@ -103,26 +100,26 @@ mod tests {
             row("Device", "read", None, None),
             row("Device", "update", Some(t), None),
             row("Human", "delete", None, Some(one)),
-            row("Device", "manage", None, None),
+            row("Device", "restart", Some(other), None),
         ];
-        let device = |action| Scope {
+        let device = |action: &str| Scope {
             model: "Device".into(),
-            action,
+            action: Scope::target(action),
         };
         assert_eq!(
             scopes(&rows, Some(t)),
-            BTreeSet::from([device(Action::Read), device(Action::Update)])
+            BTreeSet::from([device("read"), device("update")])
         );
         assert_eq!(
             scopes(&rows, Some(other)),
-            BTreeSet::from([device(Action::Read)]),
+            BTreeSet::from([device("read"), device("restart")]),
             "a tenant's scope holds in that tenant only"
         );
         assert_eq!(
             records(&rows, None),
             vec![ScopedRecord {
                 model: "Human".into(),
-                action: Action::Delete,
+                action: Scope::target("delete"),
                 id: proton_core::list::Value::Text(one.to_string()),
             }]
         );

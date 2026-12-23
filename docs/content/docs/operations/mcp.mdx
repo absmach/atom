@@ -46,8 +46,8 @@ curl -s http://localhost:8080/graphql \
 The token (`atom_<id>_<secret>`) is shown once. Store it in a secret manager or
 an environment variable such as `ATOM_TOKEN`, not in a committed file.
 
-Scopes narrow `read`, `create`, `update` and `delete` on the app's models; a
-scoped token never holds any other action. What each tool needs:
+Scopes name `read`, `create`, `update`, `delete` and the app's own actions on its
+models; a scoped token never holds one that Atom checks for itself. What each tool needs:
 
 | Tools | What the owner (and, for records, the token's scopes) must allow |
 | --- | --- |

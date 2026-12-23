@@ -290,6 +290,23 @@ pub fn known(model: &str, action: &str) -> Result<(), AppError> {
         .map_err(|e| AppError::bad_request(e.to_string()))
 }
 
+/// Refused, as a bad request, unless a scoped token may have `action` on
+/// `model`: an action of its records that is not one of Atom's own.
+pub fn scopable(model: &str, action: &str) -> Result<(), AppError> {
+    known(model, action)?;
+    if action.contains('.') {
+        return Err(AppError::bad_request(format!(
+            "a scope names an action on records, not on a field: {action}"
+        )));
+    }
+    if atom_app::atom::reserves(project()?.schema(), model, action) {
+        return Err(AppError::bad_request(format!(
+            "a scoped token never has {action} on {model}, which Atom checks for itself"
+        )));
+    }
+    Ok(())
+}
+
 /// Who the app is asked about: the caller with its token's scopes, another
 /// subject as itself. `None` for a scoped caller whose credential is unknown,
 /// which is allowed nothing.

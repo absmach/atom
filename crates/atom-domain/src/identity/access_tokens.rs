@@ -186,8 +186,9 @@ pub async fn replace_access_token_scopes_in_tx(
 
 /// A scoped token's scopes, checked and without repeats: at least one, at
 /// most [`MAX_ACCESS_TOKEN_SCOPES`], each naming one of the app's models and
-/// one of `read`, `create`, `update` and `delete` on it (what Proton narrows;
-/// any other action a scoped token never has).
+/// an action on it: `read`, `create`, `update`, `delete` or one of the app's
+/// own. The actions Atom checks for itself, such as `manage_access`, a scoped
+/// token never has.
 fn valid_scopes(scopes: Vec<AccessTokenScope>) -> Result<Vec<AccessTokenScope>, AppError> {
     if scopes.is_empty() {
         return Err(AppError::bad_request(
@@ -200,16 +201,7 @@ fn valid_scopes(scopes: Vec<AccessTokenScope>) -> Result<Vec<AccessTokenScope>, 
         )));
     }
     for scope in &scopes {
-        if !matches!(
-            scope.action.as_str(),
-            "read" | "create" | "update" | "delete"
-        ) {
-            return Err(AppError::bad_request(format!(
-                "a scope's action is read, create, update or delete, not {}",
-                scope.action
-            )));
-        }
-        crate::authz::proton::known(&scope.model, &scope.action)?;
+        crate::authz::proton::scopable(&scope.model, &scope.action)?;
     }
     let mut scopes = scopes;
     scopes.sort();

@@ -10,7 +10,7 @@
 //! anyone else, and running it needs no other check.
 
 use crate::list::{self, ListQuery, Strategy, Value};
-use crate::policy::{Action, FieldAction, Target};
+use crate::policy::{Action, Target};
 use crate::schema::{FieldType, Scalar, Schema};
 use crate::sql::{self, Dialect};
 use serde::{Deserialize, Serialize};
@@ -89,8 +89,7 @@ impl AccessContext {
 
     /// Whether the caller's token, if it is scoped, lets it do `target` on
     /// `model` at all. A field action needs its record action's scope; an
-    /// app's own action (`publish`) has none a token can name, so a scoped
-    /// token never does one.
+    /// app's own action (`publish`) one that names it.
     pub fn scope_allows(&self, model: &str, target: &Target) -> bool {
         !matches!(self.reach(model, target), Reach::Nothing)
     }
@@ -102,21 +101,20 @@ impl AccessContext {
             return Reach::All;
         };
         let action = match target {
-            Target::Action(a) => *a,
-            Target::Field(_, FieldAction::Read) => Action::Read,
-            Target::Field(_, FieldAction::Update) => Action::Update,
-            Target::Custom(_) => return Reach::Nothing,
+            Target::Field(_, field) => Target::Action(field.as_action()),
+            of => of.clone(),
         };
-        if scopes.contains(&Scope {
+        let named = Scope {
             model: model.into(),
             action,
-        }) {
+        };
+        if scopes.contains(&named) {
             return Reach::All;
         }
         let ids: Vec<Value> = self
             .scoped_records
             .iter()
-            .filter(|r| r.model == model && r.action == action)
+            .filter(|r| r.model == model && r.action == named.action)
             .map(|r| r.id.clone())
             .collect();
         if ids.is_empty() {
@@ -169,7 +167,8 @@ fn id_literal(s: &str, d: Dialect) -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ScopedRecord {
     pub model: String,
-    pub action: Action,
+    #[serde(with = "named")]
+    pub action: Target,
     pub id: Value,
 }
 
@@ -188,11 +187,34 @@ pub struct Caller {
     pub id: Value,
 }
 
-/// What a scoped access token allows: one action on one model.
+impl Scope {
+    /// What the action of a scope names: a record's, or one of the app's own.
+    pub fn target(action: &str) -> Target {
+        Action::parse(action).map_or_else(|| Target::Custom(action.into()), Target::Action)
+    }
+}
+
+/// A scope's action, as its name.
+mod named {
+    use super::{Scope, Target};
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(action: &Target, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(action)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Target, D::Error> {
+        String::deserialize(d).map(|name| Scope::target(&name))
+    }
+}
+
+/// What a scoped access token allows: one action on one model, a record's or
+/// one of the app's own. Never a field's: that goes with its record's.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Scope {
     pub model: String,
-    pub action: Action,
+    #[serde(with = "named")]
+    pub action: Target,
 }
 
 /// SQL ready to run: bind `binds` in order to the placeholders `?1`, `?2`, …
@@ -2300,7 +2322,7 @@ SELECT"#,
         reader.scopes = Some(
             [Scope {
                 model: "Project".into(),
-                action: Action::Read,
+                action: Target::Action(Action::Read),
             }]
             .into(),
         );
@@ -2337,7 +2359,7 @@ SELECT"#,
         writer.scopes = Some(
             [Scope {
                 model: "Project".into(),
-                action: Action::Update,
+                action: Target::Action(Action::Update),
             }]
             .into(),
         );
@@ -2526,13 +2548,40 @@ SELECT"#,
     }
 
     #[test]
+    fn a_scope_names_an_action_of_the_apps_own() {
+        let mut token = ctx(true);
+        let publish = Target::Custom("publish".into());
+        token.scopes = Some(Default::default());
+        assert_eq!(token.reach("Project", &publish), Reach::Nothing);
+        token.scoped_records.push(ScopedRecord {
+            model: "Project".into(),
+            action: publish.clone(),
+            id: Value::Int(7),
+        });
+        let reach = |t: &AccessContext, action: &str| t.reach("Project", &Scope::target(action));
+        assert_eq!(
+            reach(&token, "publish"),
+            Reach::Records(vec![Value::Int(7)])
+        );
+        for other in ["read", "update", "archive"] {
+            assert_eq!(reach(&token, other), Reach::Nothing, "{other}");
+        }
+        let scope: Scope =
+            serde_json::from_str(r#"{"model":"Project","action":"publish"}"#).unwrap();
+        assert_eq!(scope.action, publish);
+        token.scopes = Some([scope].into());
+        assert_eq!(reach(&token, "publish"), Reach::All);
+        assert_eq!(token.reach("Note", &publish), Reach::Nothing);
+    }
+
+    #[test]
     fn a_scoped_token_may_not_filter_or_search_through_what_it_may_not_read() {
         let schema = related();
         let mut ctx = ctx(true);
         ctx.scopes = Some(
             [Scope {
                 model: "Note".into(),
-                action: Action::Read,
+                action: Target::Action(Action::Read),
             }]
             .into(),
         );
@@ -2570,7 +2619,7 @@ SELECT"#,
         limited.scopes = Some(Default::default());
         limited.scoped_records.push(ScopedRecord {
             model: "Note".into(),
-            action: Action::Read,
+            action: Target::Action(Action::Read),
             id: Value::Int(1),
         });
         for json in [
@@ -2586,7 +2635,7 @@ SELECT"#,
         // With the related model in scope too, the same query plans.
         ctx.scopes.as_mut().unwrap().insert(Scope {
             model: "NoteTag".into(),
-            action: Action::Read,
+            action: Target::Action(Action::Read),
         });
         list_plan(
             &schema,
