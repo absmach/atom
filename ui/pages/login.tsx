@@ -26,6 +26,14 @@ export default function LoginPage() {
   return (
     <AuthCard title="Sign in to Atom">
       <LoginForm prefill={prefillFrom(window.location)} />
+      <p className="mt-4 text-center text-sm">
+        <Link
+          className="font-medium text-link hover:underline"
+          href="/forgot-password"
+        >
+          Forgot your password?
+        </Link>
+      </p>
       {registration.data ? (
         <p className="mt-6 text-center text-sm text-muted-foreground">
           {registration.data.enabled ? (

@@ -76,12 +76,7 @@ async function readSession(): Promise<Session | null> {
 }
 
 export async function signIn(identifier: string, secret: string) {
-  const response = await ask("/auth/login", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ identifier, secret, kind: "password" }),
-  });
-  if (!response.ok) throw await failure(response);
+  await sendForSession("/auth/login", { identifier, secret, kind: "password" });
 }
 
 export async function signOut() {
@@ -94,10 +89,24 @@ export async function signUp(input: {
   email: string;
   password: string;
 }) {
-  const response = await ask("/auth/signup", {
+  await sendForSession("/auth/signup", input);
+}
+
+/** Have a link sent to `email`; Atom does not say whether anyone has it. */
+export async function askPasswordReset(email: string) {
+  await sendForSession("/auth/password/reset/request", { email });
+}
+
+export async function resetPassword(token: string, password: string) {
+  await sendForSession("/auth/password/reset", { token, password });
+}
+
+/** `POST body`, without a session to renew. */
+export async function sendForSession(path: string, body: object) {
+  const response = await ask(path, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify(body),
   });
   if (!response.ok) throw await failure(response);
 }

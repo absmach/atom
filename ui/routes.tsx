@@ -26,6 +26,16 @@ export const routes: RouteObject[] = [
     children: [
       page("login", "Sign In", () => import("@/pages/login")),
       page("register", "Create Account", () => import("@/pages/register")),
+      page(
+        "forgot-password",
+        "Forgot Password",
+        () => import("@/pages/forgot-password"),
+      ),
+      page(
+        "reset-password",
+        "New Password",
+        () => import("@/pages/reset-password"),
+      ),
       {
         Component: Console,
         children: [
