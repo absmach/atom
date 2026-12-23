@@ -1,7 +1,7 @@
 //! Differential fuzzing: random worlds drawn from the schema, in which every
 //! caller asks every action of every record, decided by the evaluator and by
-//! the generated SQL. A world is one a database could hold: a record's
-//! references stay in its tenant. A difference is a translation bug, given
+//! the generated SQL. A world is one a database could hold: a
+//! reference stays in the record's tenant where a key keeps it there. A difference is a translation bug, given
 //! with the seed that draws its world again.
 
 use anyhow::Result;
@@ -257,6 +257,11 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
             .map(|((_, id), _)| *id)
             .collect()
     };
+    // What a reference may name: a record of the same tenant where the database
+    // keeps it there, any record otherwise.
+    let named = |m: &Model, f: &schema::Field, target: &str, t: Option<i64>| {
+        in_tenant(target, t.filter(|_| schema.tied_by_key(m, f).is_some()))
+    };
     let mut world = World::default();
     for m in &models {
         for ((model, id), t) in home.iter().filter(|((model, _), _)| model == &m.name) {
@@ -308,7 +313,7 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                     FieldType::Enum { values, .. } => {
                         Val::Str(rng.pick(values).cloned().unwrap_or_default())
                     }
-                    FieldType::Ref { target } => match rng.pick(&in_tenant(target, *t)) {
+                    FieldType::Ref { target } => match rng.pick(&named(m, f, target, *t)) {
                         Some(id) => Val::Int(*id),
                         None => continue,
                     },
@@ -316,8 +321,19 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
                         Some(p) => Val::Ent(p.clone()),
                         None => continue,
                     },
-                    FieldType::Many { target, .. } => Val::List(
-                        in_tenant(target, *t)
+                    FieldType::Many {
+                        target,
+                        through,
+                        target_column,
+                        ..
+                    } => Val::List(
+                        // The join's reference to the member.
+                        schema.models[through]
+                            .fields
+                            .values()
+                            .find(|j| j.column == *target_column)
+                            .map(|j| named(&schema.models[through], j, target, *t))
+                            .unwrap_or_default()
                             .into_iter()
                             .filter(|_| rng.chance(40))
                             .map(|id| Ent {
@@ -700,7 +716,7 @@ mod tests {
 
     /// Apps for what the examples do not have: records six models deep,
     /// teams in teams, folders in a set of folders and in a project, and sums.
-    const SMALL: [(&str, &str, &str); 6] = [
+    const SMALL: [(&str, &str, &str); 7] = [
         (
             "chain",
             r#"@tenant entity Org { name: String, admin: Role };
@@ -752,6 +768,20 @@ mod tests {
                permit (principal in ?principal, action == Action::"read", resource is Folder in ?resource);"#,
         ),
         ("sums", SUMS[0].1, SUMS[1].1),
+        // A person may be of another tenant, or of none, and so may a set's.
+        (
+            "people",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               entity Person in [Org] { org?: Org, vip: Bool };
+               entity Doc { org: Org, origin: Org, owner: Person, readers: Set<Person> };"#,
+            r#"permit (principal, action == Action::"read", resource is Doc)
+               when { resource.owner has org && resource.owner.org == resource.org && resource.owner.vip };
+               permit (principal, action == Action::"update", resource is Doc)
+               unless { resource.owner has org && resource.owner.org == resource.org };
+               permit (principal, action == Action::"delete", resource is Doc)
+               when { resource.readers.contains(resource.owner) && resource.origin == resource.org };"#,
+        ),
         (
             "deleted",
             r#"@tenant entity Org { name: String, admin: Role };
@@ -827,6 +857,56 @@ mod tests {
     fn random_worlds_of_small_apps_decide_alike_on_postgres() {
         let url = std::env::var("PROTON_TEST_PG").ok();
         small_worlds(Some(url.as_deref()), 12, 1);
+    }
+
+    /// The worlds hold what the database lets in, and no more: a person of
+    /// another tenant in a reference and in a set, and another tenant named
+    /// beside the record's own; but never a record that a key ties to its own.
+    #[test]
+    fn worlds_cross_tenants_only_where_no_key_forbids_it() {
+        let crossing = |app: &str| {
+            let schema = small(app);
+            let mut found = BTreeSet::new();
+            for seed in 0..20 {
+                let world = suite(&schema, seed).world;
+                let records = &world.records;
+                for (m, rec) in records
+                    .iter()
+                    .flat_map(|(m, r)| r.values().map(move |r| (m, r)))
+                {
+                    let Some(home) = tenant_field(&schema.models[m]).map(|f| rec.get(f)) else {
+                        continue;
+                    };
+                    for (f, v) in rec {
+                        let target = match &schema.models[m].fields[f].ty {
+                            FieldType::Ref { target } | FieldType::Many { target, .. } => target,
+                            _ => continue,
+                        };
+                        let ids = match v {
+                            Val::Int(id) => vec![*id],
+                            Val::List(all) => all.iter().map(|e| e.id).collect(),
+                            _ => continue,
+                        };
+                        let of = |id: i64| match tenant_field(&schema.models[target]) {
+                            Some(f) => world.records[target][&id].get(f).cloned(),
+                            None => Some(Val::Int(id)),
+                        };
+                        if home.is_some()
+                            && schema.models[target].scope != Scope::Global
+                            && ids
+                                .iter()
+                                .any(|id| of(*id).is_some_and(|t| Some(&t) != home))
+                        {
+                            found.insert(format!("{m}.{f}"));
+                        }
+                    }
+                }
+            }
+            found
+        };
+        let loose = ["Doc.origin", "Doc.owner", "Doc.readers"].map(String::from);
+        assert_eq!(crossing("people"), BTreeSet::from(loose));
+        assert_eq!(crossing("folders"), BTreeSet::new());
     }
 
     /// Teams whose members see them, with the two sets on one join table.

@@ -474,14 +474,6 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
             FieldType::Ref { target } => {
                 cols.push((name, format!("{col} {}{null}", id_type(schema, d))));
                 let tm = &schema.models[target];
-                // A target whose tenant is optional may be in no tenant (a
-                // global caller on Atom), so nothing ties it to ours.
-                let target_tenant = match &tm.scope {
-                    Scope::Tenant { field } if !tm.fields[field].optional => {
-                        Some(tm.fields[field].column.clone())
-                    }
-                    _ => None,
-                };
                 // On Atom a tenant takes what it holds with it when it is
                 // purged; a custom role always takes its bundle and grants;
                 // a join row goes with either of the records it joins.
@@ -494,15 +486,12 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
                 } else {
                     ""
                 };
-                // The runtime's own tables promise no `(tenant, id)` key
-                // (Atom's global entities have no tenant), so a reference to
-                // one is a plain foreign key.
-                match (&tenant_col, target_tenant) {
-                    (Some(tc), Some(ttc)) if tc != &f.column && !tm.external => cons.push(format!(
+                match (&tenant_col, schema.tied_by_key(m, f)) {
+                    (Some(tc), Some(theirs)) => cons.push(format!(
                         "FOREIGN KEY ({}, {col}) REFERENCES {} ({}, id){cascade}",
                         ident(tc),
                         ident(&tm.table),
-                        ident(&ttc)
+                        ident(&tm.fields[theirs].column)
                     )),
                     _ => cons.push(format!(
                         "FOREIGN KEY ({col}) REFERENCES {} (id){cascade}",

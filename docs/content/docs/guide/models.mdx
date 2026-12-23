@@ -87,7 +87,9 @@ CREATE INDEX "booking_business_id_starts_at_ix"
 
 The foreign key holds the tenant as well as the id. A booking can never point
 at a business of another marketplace, even if a program writes the table
-directly.
+directly. A person can belong to several marketplaces, or to none, so a reference
+to a person (`owner: Human`) holds only the id: a rule that needs the person to
+be of this marketplace has to say so.
 
 </details>
 

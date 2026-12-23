@@ -203,6 +203,45 @@ fn tenant_references_stay_in_the_tenant() {
     assert_eq!(fs[0].status, Status::Proved, "{}", fs[0].message);
 }
 
+/// The database ties a reference to the record's tenant only where the target
+/// always has one: a person who belongs to no tenant, or to several, may be of
+/// another one, and so may a tenant that a record names beside its own.
+#[test]
+fn what_no_key_ties_may_be_of_another_tenant() {
+    let s = schema(
+        r#"
+        @tenant
+        entity Org { name: String, admin: Role };
+        entity Person in [Org] { org?: Org };
+        entity File { org: Org, owner: Person, origin: Org };
+        "#,
+        r#"
+        permit (principal, action == Action::"read", resource is File)
+        when { principal in resource.org.admin };
+        "#,
+    );
+    let props = parse_props(
+        &s,
+        "p.cedar",
+        r#"
+        @never("reading a file whose owner is of another tenant")
+        permit (principal, action == Action::"read", resource is File)
+        when { resource.owner has org && resource.owner.org != resource.org };
+
+        @always("a readable file comes from its own tenant")
+        permit (principal, action == Action::"read", resource is File)
+        when { resource.origin == resource.org };
+        "#,
+    )
+    .unwrap();
+    let z3 = Z3::default();
+    for f in Verifier::new(&s, &z3).properties(&props) {
+        assert_eq!(f.status, Status::Refuted, "{}: {}", f.title, f.message);
+        let cx = f.counterexample.expect("an example");
+        assert!(cx.replay_agrees && cx.cedar_agrees, "{}", f.title);
+    }
+}
+
 #[test]
 fn hidden_fields_do_not_decide_reads() {
     // Only admins read `salary`, but whether a member can read the record

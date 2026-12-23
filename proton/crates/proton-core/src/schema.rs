@@ -494,6 +494,21 @@ impl Schema {
         }
     }
 
+    /// The tenant field of the record that reference `f` of `m` names, where
+    /// one foreign key holds both, so that the database keeps the two records
+    /// in one tenant. There is no such key to a record that may be in no tenant
+    /// (a person on Atom, who may also belong to several), to one of the
+    /// runtime's own tables, or to a tenant that is not the record's own.
+    pub fn tied_by_key<'a>(&'a self, m: &Model, f: &Field) -> Option<&'a str> {
+        let (Scope::Tenant { field: own }, FieldType::Ref { target }) = (&m.scope, &f.ty) else {
+            return None;
+        };
+        let target = &self.models[target];
+        let theirs = self.tenant_field(target)?;
+        let keyed = !m.external && !target.external && !target.fields[theirs].optional;
+        (keyed && *own != f.name).then_some(theirs)
+    }
+
     /// Roles implied by `role`, including itself.
     pub fn role_closure(&self, roles: &[String]) -> BTreeSet<String> {
         let mut out = BTreeSet::new();

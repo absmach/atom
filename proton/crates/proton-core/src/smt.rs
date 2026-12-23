@@ -545,46 +545,37 @@ impl Encoder {
             }
             FieldType::Ref { target } => {
                 self.ent_model.insert(v, target.clone());
-                self.tenant_fk(schema, model, owner, owner_name, target, v, set);
+                self.tenant_key(schema, model, owner, owner_name, f, v, set);
             }
             _ => {}
         }
         (v, set, kind)
     }
 
-    /// Composite foreign key: a reference from a tenant-scoped record to
-    /// another tenant-scoped record stays inside the tenant.
+    /// The record that reference `f` names (`v`) is in its owner's tenant,
+    /// where the database keeps it so: see [`Schema::tied_by_key`].
     #[allow(clippy::too_many_arguments)]
-    fn tenant_fk(
+    fn tenant_key(
         &mut self,
         schema: &Schema,
         model: &str,
         owner: usize,
         owner_name: &str,
-        target: &str,
+        f: &str,
         v: usize,
         set: Option<usize>,
     ) {
-        let (Scope::Tenant { field: tf }, tm) =
-            (&schema.models[model].scope, &schema.models[target])
-        else {
+        let m = &schema.models[model];
+        let (Some(own), Some(theirs), FieldType::Ref { target }) = (
+            schema.tenant_field(m),
+            schema.tied_by_key(m, &m.fields[f]),
+            &m.fields[f].ty,
+        ) else {
             return;
         };
-        let tf = tf.clone();
-        let owner_tenant = if self.nodes[v].func.as_deref() == Some(&format!("{model}.{tf}")) {
-            return;
-        } else {
-            self.field(schema, model, owner, owner_name, &tf, false).0
-        };
-        let target_tenant = match &tm.scope {
-            Scope::Tenant { field } => {
-                let name = self.nodes[v].sym.clone();
-                self.field(schema, target, v, &name, &field.clone(), false)
-                    .0
-            }
-            Scope::TenantRoot => v,
-            Scope::Global => return,
-        };
+        let owner_tenant = self.field(schema, model, owner, owner_name, own, false).0;
+        let name = self.nodes[v].sym.clone();
+        let target_tenant = self.field(schema, target, v, &name, theirs, false).0;
         let eq = format!("(= {} {})", self.sym(owner_tenant), self.sym(target_tenant));
         let ax = match set {
             Some(s) => format!("(=> {} {eq})", self.sym(s)),
