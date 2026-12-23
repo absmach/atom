@@ -1,0 +1,269 @@
+// What is shown in each picture, and which parts are numbered. The numbers
+// are those of the table under the picture in docs/content/docs/guide.
+
+const person = (n) =>
+  `00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
+
+const link = (at, name) => at.getByRole("link", { name });
+/** By its whole name, or by a pattern. */
+const button = (at, name) => at.getByRole("button", { name, exact: true });
+const right = (of) => ({ of, side: "right" });
+const top = (of) => ({ of, side: "top" });
+
+async function open(page, path) {
+  await page.evaluate((p) => {
+    history.pushState(null, "", p);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, path);
+  await page.waitForTimeout(1200);
+}
+
+/** Picks who asks, in the playground, the tests or "View as". */
+async function as(page, at, name) {
+  await at.getByLabel("Who", { exact: true }).click();
+  await page.getByPlaceholder("Find by name").fill(name);
+  await page.getByRole("option", { name }).first().click();
+  await page.waitForTimeout(800);
+}
+
+/** Running the app, which also makes its database. */
+export async function run({ page, shot }) {
+  await open(page, "/run");
+  await button(page, "Run the app").click();
+  await link(page, "Open the app").waitFor({ timeout: 150_000 });
+  await page.waitForTimeout(2500);
+  await shot("run", [
+    page.getByRole("heading", { name: "Running" }),
+    button(page, "Reset and reseed"),
+    right(button(page, "Stop")),
+    right(link(page, "Open the app")),
+    page.getByPlaceholder("Find", { exact: true }),
+    right(page.getByRole("combobox").first()),
+  ]);
+  await button(page, /^Log/).click();
+  await page.waitForTimeout(800);
+  await shot("run-people", [
+    page.getByText("Sign in as").first(),
+    right(page.getByPlaceholder(/Find by name/)),
+    link(page, /^App\b/).first(),
+    right(link(page, /^Console/).first()),
+  ]);
+}
+
+/** What only looks at the booking app, each in a page of its own. */
+export const reading = {
+  async design({ page, shot }) {
+    const tab = (name) => link(page, new RegExp(`^${name}\\b`)).first();
+    await open(page, "/");
+    await tab("Design").waitFor();
+    await button(page, "Source").waitFor();
+    if (!(await page.getByText("No problems").isVisible()))
+      await button(page, "Source").click();
+    await page.waitForTimeout(2500);
+    await shot("studio", [
+      top(tab("Design")),
+      top(page.getByText("Next", { exact: true })),
+      top(link(page, "Show me")),
+      top(button(page, "Agents")),
+      top(link(page, /Guide/)),
+      page.getByText("No problems"),
+    ]);
+
+    const find = page.getByPlaceholder("Find a model or field");
+    await find.fill("Booking");
+    await page.waitForTimeout(800);
+    await button(page, "Booking").first().click();
+    await button(page, "Source").click();
+    await page.waitForTimeout(1200);
+    await shot("design-model", [
+      top(find),
+      top(button(page, "Generated")),
+      top(button(page, "Source")),
+      right(page.getByRole("heading", { name: "Booking", exact: true })),
+    ]);
+    await open(page, "/?view=cedar");
+    await shot("design-cedar");
+    await open(page, "/?view=sql");
+    await shot("design-sql");
+  },
+  async data({ page, shot }) {
+    await open(page, "/data?table=booking");
+    await page.waitForTimeout(1500);
+    await shot("data", [
+      top(page.getByLabel("Kind of database")),
+      top(button(page, "Reset and reseed")),
+      top(page.getByPlaceholder("Find a table")),
+      top(page.getByRole("tab", { name: "Columns" })),
+      top(button(page, "View as")),
+      top(button(page, "Ask")),
+      top(button(page, "Add rows")),
+      top(button(page, "Insert row")),
+      top(page.getByLabel("Find in booking")),
+    ]);
+    await page.locator("tbody tr").first().locator("td").first().click();
+    await page.waitForTimeout(1000);
+    const record = page.getByRole("complementary", { name: "Record" });
+    await record.getByText("contact_name").hover();
+    await shot("data-record", [
+      record.getByRole("heading").first(),
+      top(record.getByLabel("Access to the record")),
+      top(record.getByLabel("Delete the record")),
+      right(record.getByLabel("Change contact_name")),
+    ]);
+    await record.getByLabel("Close the record").click();
+    await button(page, "View as").click();
+    await page.waitForTimeout(500);
+    await as(page, page, "Ben");
+    await button(page, "View as Ben").click();
+    await page.waitForTimeout(1500);
+    await shot("data-view-as");
+    for (const name of ["migrations", "seeds", "advice"]) {
+      await open(page, `/data?page=${name}`);
+      await page.waitForTimeout(1500);
+      await shot(`data-${name}`);
+    }
+  },
+  async access({ page, shot }) {
+    const main = page.locator("main");
+    await open(page, `/access?model=Booking&id=${person(300)}`);
+    await as(page, main, "Ana");
+    await page.waitForTimeout(1500);
+    await page.locator("main summary").first().click();
+    await page.waitForTimeout(500);
+    await shot("access-playground", [
+      main.getByLabel("Who", { exact: true }),
+      main.getByLabel("Working in"),
+      main.getByLabel("Model", { exact: true }),
+      main.getByLabel("Record", { exact: true }),
+      page.locator("main summary").first(),
+      page.locator("main details ul").first(),
+      right(button(main, /Save as a test/)),
+    ]);
+    await open(page, "/access?view=roles");
+    await main.getByText("Booking", { exact: true }).scrollIntoViewIfNeeded();
+    await main
+      .getByText("Booking", { exact: true })
+      .evaluate((e) => e.scrollIntoView());
+    await shot("access-roles");
+    await open(page, "/access?view=proofs");
+    await page.waitForTimeout(2500);
+    await button(main, /^Booking/)
+      .or(main.getByText("Booking", { exact: true }))
+      .first()
+      .click();
+    await page.waitForTimeout(500);
+    await shot("access-proofs");
+    await open(page, "/access?view=tests");
+    await page.waitForTimeout(2000);
+    await page.locator("main summary").first().click();
+    await shot("access-tests");
+    const grid = main.getByText("The test data").first();
+    await grid.evaluate((e) => e.scrollIntoView());
+    await page.waitForTimeout(500);
+    await shot("access-test-data");
+  },
+  async guide({ page, shot }) {
+    await open(page, "/guide?page=guide/studio");
+    await page.getByLabel("Search the guide").fill("holders");
+    await page.waitForTimeout(1200);
+    await shot("guide", [
+      page.getByLabel("Search the guide"),
+      page.getByRole("navigation", { name: "Guide" }).locator("ul").first(),
+      page.getByRole("navigation", { name: "On this page" }),
+      right(link(page, /Guide/)),
+    ]);
+  },
+};
+
+/** What changes its files, or what every page shows. */
+export const changing = {
+  async problem({ page, shot, read, write }) {
+    const schema = read("schema/app.cedarschema");
+    await open(page, "/");
+    await button(page, "Source").click();
+    write(
+      "schema/app.cedarschema",
+      schema.replace("customer: Human", "customer: Humn"),
+    );
+    await page.waitForTimeout(4000);
+    await shot("design-problem");
+    write("schema/app.cedarschema", schema);
+    await page.waitForTimeout(3000);
+  },
+  async refuted({ page, shot, read, write }) {
+    const policies = read("schema/access.cedar");
+    write(
+      "schema/access.cedar",
+      `${policies}\npermit (principal, action == Action::"delete", resource is Booking);\n`,
+    );
+    await page.waitForTimeout(1500);
+    await open(page, "/access?view=proofs");
+    await page.waitForTimeout(6000);
+    await shot("access-refuted");
+    write("schema/access.cedar", policies);
+    await page.waitForTimeout(3000);
+  },
+  async ui({ page, shot }) {
+    await open(page, "/ui?view=canvas");
+    await page.getByText("signed in as").waitFor({ timeout: 60_000 });
+    await page.waitForTimeout(5000);
+    await shot("ui-canvas", [
+      top(page.getByLabel("Role")),
+      top(button(page, "Find")),
+      top(button(page, "Edit")),
+      top(button(page, "Use")),
+      top(button(page, "Move")),
+      top(button(page, "Notes")),
+      top(button(page, "Theme")),
+      top(button(page, "Check")),
+      top(page.getByLabel("Show every screen")),
+    ]);
+    const element = page.getByRole("complementary", { name: "The element" });
+    const heading = page
+      .frameLocator("iframe")
+      .first()
+      .getByRole("heading", { name: "Find a business" });
+    const box = await heading.boundingBox();
+    if (box) await page.mouse.click(box.x + 20, box.y + box.height / 2);
+    await page.waitForTimeout(1500);
+    await shot("ui-edit", [element]);
+    await page.keyboard.press("Escape");
+    await button(page, "Theme").click();
+    await page.waitForTimeout(800);
+    await shot("ui-theme", [
+      page.getByRole("complementary", { name: "Theme" }),
+    ]);
+    await button(page, "Check").click();
+    await page.waitForTimeout(500);
+    await button(page, "Check every screen").click();
+    await page.waitForTimeout(1500);
+    await page
+      .getByText(/^Checking:/)
+      .waitFor({ state: "detached", timeout: 90_000 });
+    await page.waitForTimeout(800);
+    await shot("ui-check", [
+      button(page, "Check every screen"),
+      page.getByRole("list", { name: "Screens" }),
+    ]);
+    await open(page, "/ui?view=look");
+    await page
+      .getByText("Colors", { exact: true })
+      .evaluate((e) => e.scrollIntoView());
+    await shot("ui-look");
+  },
+  async agents({ page, shot }) {
+    await open(page, "/");
+    await button(page, "Agents").click();
+    await button(page, /^Start$/).click();
+    await page.waitForTimeout(2500);
+    const pane = page.getByRole("complementary", { name: "Agents" });
+    await shot("agents", [
+      button(page, "Agents"),
+      pane,
+      top(button(pane, /^Pop out/)),
+      top(button(pane, /^Stop/)),
+    ]);
+    await button(pane, /^Stop/).click();
+    await button(page, "Agents").click();
+  },
+};
