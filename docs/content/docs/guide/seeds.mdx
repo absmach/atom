@@ -67,12 +67,15 @@ count = 200
 [generate.fields]
 customer = { role = "member" }
 status = ["confirmed", "confirmed", "completed"]
-startsAt = { from = 1893456000, to = 1901232000 }
+startsAt = { from = 2030-01-02, to = 2030-03-31 }
+createdAt = { from = 2029-11-01, to = 2029-12-20 }
 note = { of = "{sentence}", share = 0.2 }
 ```
 
 What you leave out follows from the model: a reference points at a record of
 the same tenant, a text fits its `@length`, and an optional field stays empty.
+Say when for each time. Only the end of a `@no_overlap` may be left out: it then
+comes 30 minutes to two hours after the start.
 The same file always makes the same records.
 
 | A value | Gives |

@@ -33,8 +33,8 @@ Two plans beside the milestones are finished and archived: the
 ### Next
 
 1. The small leftovers below.
-2. The first part of M74: read one record by its id, and who is in a set field.
-   Every app needs both, and they are small.
+2. The first part of M74: read one record by its id. Every app needs it, and it is
+   small.
 3. M73, led by one real case: publishing moves the active version and records the
    deployment in one transaction.
 4. The rest of M74, then M75 on an API that has settled.
@@ -45,13 +45,10 @@ Existing deployment and credential defects take priority over new features.
 
 ### Small leftovers
 
-- The console cannot show or change who is in a set field: no call returns them.
-- The console has no page to ask for another email address.
-- Two pictures of the guide show an older Studio: `access-roles` and `ui-look`.
+- The script that takes the guide's pictures stops at `design-problem`: it waits for
+  a Source button that does not come.
 - `m28_amqp_mtls_local_principal` runs only by hand: it needs a FluxMQ broker with
   certificates.
-- M72's exit test names a deleted row and a revoked token. No test sends a revision
-  in those two cases.
 - One app template end to end on v2, built through `proton agent run`.
 
 ### Waiting for a decision

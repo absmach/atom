@@ -441,7 +441,13 @@ impl<'a> Generator<'a> {
             last: some_word(&LAST, dice),
         };
         let mut fields: Vec<&Field> = m.fields.values().collect();
-        fields.sort_by_key(|f| !m.parents.contains(&f.name));
+        // When it ends, unless the block says, follows from when it starts.
+        let until = m.no_overlap.as_ref().filter(|of| {
+            let time = |f: &Field| matches!(&f.ty, FieldType::Scalar { scalar } if *scalar == Scalar::Timestamp);
+            !plan.fills.contains_key(of.end.as_str()) && time(&m.fields[&of.end])
+        });
+        let ends = |f: &Field| until.is_some_and(|of| of.end == f.name);
+        fields.sort_by_key(|f| (ends(f), !m.parents.contains(&f.name)));
         for f in fields {
             if rec.contains_key(&f.name) || scope == Some(f.name.as_str()) {
                 continue;
@@ -450,6 +456,13 @@ impl<'a> Generator<'a> {
                 && f.default.is_none()
                 && f.stamp.is_none()
                 && !matches!(f.ty, FieldType::Many { .. });
+            if let Some(of) = until.filter(|_| ends(f)) {
+                if let Some(Val::Int(start)) = rec.get(&of.start) {
+                    let end = Val::Int(start + dice.range(2, 8) * 15 * 60);
+                    rec.insert(f.name.clone(), end);
+                    continue;
+                }
+            }
             let any = Fill::Any { role: None };
             let fill = match plan.fills.get(f.name.as_str()) {
                 Some(fill) => fill,
@@ -1213,6 +1226,41 @@ mod tests {
         let mut suite = cases::parse(schema, "1.toml", text).unwrap();
         let mut g = Generator::new(schema);
         g.file("1.toml", text, &mut suite).map(|()| suite)
+    }
+
+    #[test]
+    fn what_holds_a_time_ends_soon_after_it_starts() {
+        let text = r#"@tenant entity Shop { name: String, admin: Role };
+            @check("at < done") @no_overlap("shop, at, done")
+            entity Visit in [Shop] { shop: Shop, @type("timestamp") at: Long, @type("timestamp") done: Long };"#;
+        let name = "schema/app.cedarschema".to_string();
+        let c = compile_for(
+            &[Source {
+                name,
+                text: text.into(),
+            }],
+            Runtime::Atom,
+        );
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let made = run(
+            &schema,
+            r#"
+            [fixtures]
+            Shop = [{ id = 1, name = "Acme" }]
+            [[generate]]
+            model = "Visit"
+            count = 100
+            fields = { at = { from = 2030-01-01, to = 2030-03-31 } }
+            "#,
+        );
+        let visits = &made.unwrap().world.records["Visit"];
+        assert_eq!(visits.len(), 100);
+        for v in visits.values() {
+            let (Some(Val::Int(at)), Some(Val::Int(done))) = (v.get("at"), v.get("done")) else {
+                panic!("{v:?}");
+            };
+            assert!((1800..=7200).contains(&(done - at)), "{v:?}");
+        }
     }
 
     fn int(rec: &Record, f: &str) -> i64 {

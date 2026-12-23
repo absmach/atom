@@ -65,5 +65,4 @@ status = ["confirmed", "confirmed", "completed", "no_show"]
 contactName = "{First} {Last}"
 contactEmail = "guest{n}@mail.test"
 startsAt = { from = 2030-01-02, to = 2030-03-31 }
-endsAt = { from = 2030-04-01, to = 2030-04-02 }
 createdAt = { from = 2025-11-01, to = 2025-12-20 }
