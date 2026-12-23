@@ -473,9 +473,6 @@ pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
         let Some(cx) = &mut f.counterexample else {
             continue;
         };
-        let Some(rec) = cx.decoded.record.clone() else {
-            continue;
-        };
         let mut agrees = true;
         for s in cx.steps.iter_mut().filter(|s| !s.schema_old) {
             let world = match (&cx.decoded.after, s.after) {
@@ -497,7 +494,7 @@ pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
                     lists: Vec::new(),
                 },
             )?;
-            let allowed = sb.allows(schema, req, &rec, &s.target)?;
+            let allowed = sb.allows(schema, req, &s.record, &s.target)?;
             s.sql = Some(allowed);
             agrees &= allowed == s.expected;
         }

@@ -41,6 +41,9 @@ fn projects_example_finds_the_escalations() {
         "builtin.no_self_grant.Project.owner.delete",
         "builtin.no_self_grant.Project.members.read",
         "builtin.no_self_grant.Task.assignee.update",
+        "builtin.no_self_grant.Task.project.read",
+        "builtin.no_self_grant.Task.project.update",
+        "builtin.no_self_grant.Task.project.delete",
         "builtin.writes_imply_reads.Task.update",
         "property.viewers never delete projects",
     ]
@@ -76,6 +79,7 @@ fn diff_reports_exactly_the_changes() {
         "diff.Project.update .owner.lost",
         "diff.Task.read.gained",
         "diff.Task.update .assignee.lost",
+        "diff.Task.update .project.lost",
     ]
     .into_iter()
     .map(String::from)
@@ -352,6 +356,73 @@ fn properties_hold_with_or_without_grants() {
 
 /// A built-in property skipped on one attribute is skipped for that field
 /// only; the same property is still checked for the others.
+/// A sensor in a room: rooms and sensors are granted, a sensor's readings go
+/// with it, and it has an action of its own. `rule` says who may move one.
+fn moved(rule: &str) -> Vec<Finding> {
+    let s = schema(
+        r#"
+        @tenant entity Site { name: String, mover: Role, member: Role };
+        entity User;
+        entity Room { site: Site };
+        entity Sensor in [Room] { site: Site, room?: Room, owner: User };
+        entity Reading in [Sensor] { site: Site, sensor: Sensor };
+        action "calibrate" appliesTo { principal: [User], resource: [Sensor] };
+        "#,
+        &format!(
+            r#"
+            @grant("keeper")
+            permit (principal in ?principal, action in [Action::"read", Action::"update"], resource is Sensor in ?resource);
+            permit (principal, action in [Action::"read", Action::"update"], resource is Sensor)
+            when {{ resource.owner == principal }};
+            forbid (principal, action == Action::"update.owner", resource is Sensor);
+            @grant("fitter")
+            permit (principal in ?principal, action == Action::"calibrate", resource is Sensor in ?resource);
+            @grant("reader")
+            permit (principal in ?principal, action == Action::"read", resource is Reading in ?resource);
+            {rule}
+            "#
+        ),
+    );
+    let z3 = Z3::default();
+    let mut fs = Verifier::new(&s, &z3).builtins();
+    fs.retain(|f| f.id.starts_with("builtin.no_self_grant.Sensor.room."));
+    for f in &fs {
+        assert_ne!(f.status, Status::Unknown, "{}", f.id);
+        if let Some(cx) = &f.counterexample {
+            assert!(
+                cx.replay_agrees && cx.cedar_agrees,
+                "{}: {:#?}",
+                f.id,
+                cx.steps
+            );
+        }
+    }
+    fs
+}
+
+#[test]
+fn moving_a_record_cannot_grant_what_comes_with_the_place() {
+    let gains = |rule: &str| -> Vec<String> {
+        let id = |id: String| id["builtin.no_self_grant.Sensor.room.".len()..].to_string();
+        refuted(&moved(rule)).into_iter().map(id).collect()
+    };
+    // Whoever keeps one sensor takes it to a room where they have more. They
+    // read and update it already, by what no lost role takes from them.
+    assert_eq!(gains(""), ["Reading.read", "calibrate"]);
+    // A role that the field's own rule asks for is trusted with it.
+    let by_role = r#"permit (principal, action == Action::"update.room", resource is Sensor)
+        when { principal in resource.site.mover };"#;
+    assert_eq!(gains(by_role), [""; 0]);
+    let unless = r#"permit (principal, action == Action::"update.room", resource is Sensor);
+        forbid (principal, action == Action::"update.room", resource is Sensor)
+        unless { principal in resource.site.mover };"#;
+    assert_eq!(gains(unless), [""; 0]);
+    // A rule that asks for none is not.
+    let by_owner = r#"permit (principal, action == Action::"update.room", resource is Sensor)
+        when { resource.owner == principal };"#;
+    assert_eq!(gains(by_owner), ["Reading.read", "calibrate"]);
+}
+
 #[test]
 fn a_property_skipped_on_an_attribute_is_skipped_for_that_field_only() {
     let s = schema(

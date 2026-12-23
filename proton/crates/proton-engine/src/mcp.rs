@@ -426,7 +426,7 @@ mod tests {
         let r = call_tool("prove", json!({}));
         assert_eq!(r["isError"], false);
         let v: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(v["summary"]["refuted"], 7);
+        assert_eq!(v["summary"]["refuted"], 10);
         assert!(v["findings"][0]["counterexample"].is_object());
         assert!(v["findings"][0].get("smt").is_none());
 

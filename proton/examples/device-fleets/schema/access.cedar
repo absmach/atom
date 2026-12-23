@@ -4,6 +4,10 @@ when { resource has tenant && principal in resource.tenant.admin };
 permit (principal, action == Action::"update", resource is Device)
 when { resource has tenant && principal in resource.tenant.admin };
 
+// A fleet's grants reach its devices: only admins say which fleet one is in.
+permit (principal, action == Action::"update.fleet", resource is Device)
+when { resource has tenant && principal in resource.tenant.admin };
+
 permit (principal, action in [Action::"read", Action::"update"], resource is Fleet)
 when { principal in resource.tenant.admin };
 

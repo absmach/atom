@@ -69,3 +69,8 @@ when { principal in resource.workspace.editor || resource.project.owner == princ
 
 permit (principal, action == Action::"update.assignee", resource is Task)
 when { resource.project.owner == principal };
+
+// Whoever a task is assigned to may change it, and not take it to a project
+// of their own, where they could delete it.
+permit (principal, action == Action::"update.project", resource is Task)
+when { principal in resource.workspace.editor };

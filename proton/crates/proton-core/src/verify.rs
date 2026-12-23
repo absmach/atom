@@ -4,9 +4,9 @@
 
 use crate::cedar::{CedarDecision, Engine};
 use crate::diag::Diagnostic;
-use crate::eval::{Decision, Evaluator, Request, World};
+use crate::eval::{Decision, Ent, Evaluator, Request, Val, World};
 use crate::policy::{self, fold, Action, FieldAction, Pred, Target};
-use crate::schema::{Model, Schema};
+use crate::schema::{FieldType, Model, Schema};
 use crate::smt::{identity_fields, target_label, Decoded, Encoder, Roles, SatResult, Solver};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -61,9 +61,11 @@ pub struct Replay {
     /// The same request decided by the generated SQL, when run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sql: Option<bool>,
-    /// What was asked, for replaying it elsewhere: the target, on the
-    /// records after the write, with the subset of roles, against the old
-    /// schema.
+    /// What was asked, for replaying it elsewhere: the record and the target,
+    /// on the records after the write, with the subset of roles, against the
+    /// old schema.
+    #[serde(skip)]
+    pub record: Ent,
     #[serde(skip)]
     pub target: Target,
     #[serde(skip)]
@@ -83,6 +85,8 @@ struct Claim {
     target: Target,
     expect: bool,
     schema_old: bool,
+    /// The references that lead from the record to the one it is about.
+    on: Vec<String>,
 }
 
 struct Query {
@@ -153,12 +157,23 @@ impl<'a> Verifier<'a> {
         let mut steps = Vec::new();
         let rec = decoded.record.clone();
         for c in claims {
-            let Some(rec) = &rec else { continue };
             let world: &World = if c.after {
                 decoded.after.as_ref().unwrap_or(&decoded.world)
             } else {
                 &decoded.world
             };
+            let Some(rec) = rec.clone() else { continue };
+            let on = c.on.iter().try_fold(rec, |at, f| {
+                let to = &self.schema.models.get(&at.model)?.fields.get(f)?.ty;
+                match (to, world.get(&at)?.get(f)?) {
+                    (FieldType::Ref { target }, Val::Int(id)) => Some(Ent {
+                        model: target.clone(),
+                        id: *id,
+                    }),
+                    _ => None,
+                }
+            });
+            let Some(rec) = &on else { continue };
             let req: &Request = if c.subset {
                 &decoded.req2
             } else {
@@ -183,6 +198,7 @@ impl<'a> Verifier<'a> {
                 decision,
                 cedar,
                 sql: None,
+                record: rec.clone(),
                 target: c.target.clone(),
                 after: c.after,
                 subset: c.subset,
@@ -251,6 +267,9 @@ impl<'a> Verifier<'a> {
                 push(q, &mut out);
             }
             for q in self.no_self_grant(m) {
+                push(q, &mut out);
+            }
+            for q in self.no_gain_by_moving(m) {
                 push(q, &mut out);
             }
             for q in self.no_dead_rules(m) {
@@ -372,14 +391,138 @@ impl<'a> Verifier<'a> {
                         a.as_str()
                     ),
                     claims: vec![
-                        Claim { label: format!("update .{f} (held roles)"), after: false, subset: false, target: upd.clone(), expect: true, schema_old: false },
-                        Claim { label: format!("{} before the write (remaining roles)", a.as_str()), after: false, subset: true, target: Target::Action(a), expect: false, schema_old: false },
-                        Claim { label: format!("{} after the write (remaining roles)", a.as_str()), after: true, subset: true, target: Target::Action(a), expect: true, schema_old: false },
+                        Claim { label: format!("update .{f} (held roles)"), after: false, subset: false, target: upd.clone(), expect: true, schema_old: false, on: Vec::new() },
+                        Claim { label: format!("{} before the write (remaining roles)", a.as_str()), after: false, subset: true, target: Target::Action(a), expect: false, schema_old: false, on: Vec::new() },
+                        Claim { label: format!("{} after the write (remaining roles)", a.as_str()), after: true, subset: true, target: Target::Action(a), expect: true, schema_old: false, on: Vec::new() },
                     ],
                     script: enc.script(&goal),
                     enc,
                     ns: Roles::Subset,
                 });
+            }
+        }
+        out
+    }
+
+    /// Moving a record, as a task to another project, must not give the mover
+    /// access they had not: to the record, or to what is in it. Except by a
+    /// role that the rule on the moved field itself asks for, as in
+    /// `permit (principal, action == Action::"update.group", …) when { … }`:
+    /// whoever holds it is trusted to say what is where.
+    fn no_gain_by_moving(&self, m: &Model) -> Vec<Query> {
+        let mut out = Vec::new();
+        if m.access.action(Action::Update).is_none() {
+            return out;
+        }
+        for (of, path, t) in self.leaning_on(m) {
+            let (f, up) = path.split_last().expect("a way ends with the moved field");
+            let label = target_label(&t);
+            let mut enc = Encoder::new(self.schema);
+            enc.enable_subset_roles(self.schema);
+            let r = enc.root(&of.name, "r");
+            let (moved, is_in) = enc.along(self.schema, &r, up);
+            let put = enc.overridden(&moved, f);
+            let r2 = enc.overridden_at(&r, path.clone());
+            let upd = Target::Field(f.clone(), FieldAction::Update);
+            let leaves = enc.allowed(self.schema, &moved, &upd, Roles::Held);
+            // The write is checked on the record as it is left, too.
+            let lands = enc.allowed(self.schema, &put, &upd, Roles::Held);
+            let trusted = match m.access.field(f, FieldAction::Update).cloned() {
+                Some(own) => enc.rule(self.schema, &moved, &own, Roles::None),
+                None => "true".into(),
+            };
+            let before = enc.allowed(self.schema, &r, &t, Roles::Subset);
+            let after = enc.allowed(self.schema, &r2, &t, Roles::Subset);
+            if !up.is_empty() {
+                enc.grants_reach_down(&moved, &r, up);
+            }
+            let goal = format!("(and {is_in} {leaves} {lands} {trusted} (not {before}) {after})");
+            let field = match up.is_empty() {
+                true => format!(".{f}"),
+                false => format!("{}.{f}", m.name),
+            };
+            let (what, whose) = match up.is_empty() {
+                true => (m.name.clone(), label.clone()),
+                false => (
+                    format!("a {}", m.name),
+                    format!("{label} on its {}", of.name),
+                ),
+            };
+            let id = match up.is_empty() {
+                true => format!("builtin.no_self_grant.{}.{f}.{label}", m.name),
+                false => format!("builtin.no_self_grant.{}.{f}.{}.{label}", m.name, of.name),
+            };
+            out.push(Query {
+                id,
+                group: "builtin",
+                property: "no_self_grant".into(),
+                model: m.name.clone(),
+                title: format!("moving {what} by `{f}` cannot grant {whose} to the mover"),
+                holds_if_unsat: true,
+                pass_msg: format!("no value of `{f}` gives the mover {whose} they would not otherwise have"),
+                fail_msg: format!(
+                    "a caller who may update `{f}` can move the record to where they have `{label}`: \
+                     give `update.{f}` a rule that asks for a role"
+                ),
+                claims: vec![
+                    Claim { on: up.to_vec(), ..claim(&format!("update {field} (held roles)"), upd.clone(), true) },
+                    Claim { on: up.to_vec(), after: true, ..claim(&format!("update {field} where it goes (held roles)"), upd, true) },
+                    Claim { subset: true, ..claim(&format!("{label} before the write (remaining roles)"), t.clone(), false) },
+                    Claim { subset: true, after: true, ..claim(&format!("{label} after the write (remaining roles)"), t, true) },
+                ],
+                script: enc.script(&goal),
+                enc,
+                ns: Roles::Subset,
+            });
+        }
+        out
+    }
+
+    /// What is decided by where a record of `m` is: the model and the target,
+    /// and the path from its record to the field of the `m` record. By the
+    /// rule reading through that field, or by a grant on what it holds.
+    fn leaning_on(&self, m: &Model) -> Vec<(&'a Model, Vec<String>, Target)> {
+        let schema = self.schema;
+        let mut out = Vec::new();
+        for of in self.models() {
+            let targets = Self::actions(of).into_iter().map(Target::Action);
+            let targets = targets.chain(of.actions.iter().cloned().map(Target::Custom));
+            for t in targets.filter(|t| *t != Target::Action(Action::Create)) {
+                let Some(rule) = of.access.rule(&t) else {
+                    continue;
+                };
+                let preds: Vec<_> = rule.allow.iter().chain(&rule.deny).collect();
+                let mut read = BTreeSet::new();
+                preds.iter().for_each(|p| p.paths(&mut read));
+                if preds.iter().any(|p| p.granted()) {
+                    crate::cedar::ways_up(schema, of, &mut read);
+                }
+                let mut found = BTreeSet::new();
+                for path in read {
+                    let mut at = of;
+                    for (i, f) in path.iter().enumerate() {
+                        let (target, one) = match &at.fields[f].ty {
+                            FieldType::Ref { target } => (target, true),
+                            FieldType::Many { target, .. } => (target, false),
+                            _ => break,
+                        };
+                        let to = &schema.models[target];
+                        // Whoever may name a caller is asked about above, and
+                        // no write changes the tenant.
+                        let moves = at.name == m.name
+                            && !at.fields[f].implicit
+                            && to.principal.is_none()
+                            && schema.tenant_field(at) != Some(f.as_str());
+                        if moves {
+                            found.insert(path[..=i].to_vec());
+                        }
+                        match one {
+                            true => at = to,
+                            false => break,
+                        }
+                    }
+                }
+                out.extend(found.into_iter().map(|p| (of, p, t.clone())));
             }
         }
         out
@@ -421,8 +564,8 @@ impl<'a> Verifier<'a> {
                     "a caller who may not read `{f}` can read the record for some values of it and not others, so listing reveals it"
                 ),
                 claims: vec![
-                    Claim { label: format!("read .{f} (hidden)"), after: false, subset: false, target: field.clone(), expect: false, schema_old: false },
-                    Claim { label: format!("read .{f} after the change (still hidden)"), after: true, subset: false, target: field, expect: false, schema_old: false },
+                    Claim { label: format!("read .{f} (hidden)"), after: false, subset: false, target: field.clone(), expect: false, schema_old: false, on: Vec::new() },
+                    Claim { label: format!("read .{f} after the change (still hidden)"), after: true, subset: false, target: field, expect: false, schema_old: false, on: Vec::new() },
                 ],
                 script: enc.script(&goal),
                 enc,
@@ -696,6 +839,7 @@ impl<'a> Verifier<'a> {
                                     target: t.clone(),
                                     expect: !gained,
                                     schema_old: true,
+                                    on: Vec::new(),
                                 },
                                 Claim {
                                     label: format!("{label} (after)"),
@@ -704,6 +848,7 @@ impl<'a> Verifier<'a> {
                                     target: t.clone(),
                                     expect: gained,
                                     schema_old: false,
+                                    on: Vec::new(),
                                 },
                             ],
                             script: enc.script(&goal),
@@ -742,6 +887,7 @@ impl<'a> Verifier<'a> {
                     target: t,
                     expect: true,
                     schema_old: false,
+                    on: Vec::new(),
                 }],
                 script: enc.script(&goal),
                 enc,
@@ -760,6 +906,7 @@ fn claim(label: &str, target: Target, expect: bool) -> Claim {
         target,
         expect,
         schema_old: false,
+        on: Vec::new(),
     }
 }
 
