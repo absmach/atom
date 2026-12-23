@@ -77,6 +77,26 @@ export type Where = "before" | "after" | "inside";
 
 export type Goto = "parent" | "child" | "next" | "previous" | "none" | number;
 
+/** A change that is shown and not written, for a host that keeps a list of
+ * them over a build. `id` is the host's; what a draft adds to the page is at
+ * the place `#id`, for a later one to change. */
+export type Draft = { id: string; at: string; change: Drafted };
+
+/** As an `Intent` (`source.ts`), with all that a page needs to show it. */
+export type Drafted =
+  | { kind: "words"; text: string; was: string }
+  | { kind: "look"; look: Record<string, string | null> }
+  | { kind: "classes"; classes: string }
+  | { kind: "duplicate" | "remove" | "group" }
+  | {
+      kind: "insert";
+      where: "after" | "inside";
+      tag: string;
+      classes: string;
+      text: string;
+    }
+  | { kind: "move"; to: string; where: Where };
+
 export type ToPage =
   | { type: "hello" }
   | { type: "pick"; on: boolean }

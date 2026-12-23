@@ -31,7 +31,10 @@ export const attributes = (name = "data-at") => ({
     return at ? [{ at, name: el.tagName.toLowerCase(), whole: true }] : [];
   },
   all: (at) => [...document.querySelectorAll(`[${name}="${CSS.escape(at)}"]`)],
-  together: () => true,
+  /** Not two of a list, which are written once. */
+  together: (a, b) => a.getAttribute(name) !== b.getAttribute(name),
+  mark: (el, at) =>
+    at === null ? el.removeAttribute(name) : el.setAttribute(name, at),
 });
 
 /** Answer the board that framed this page. `script` is the element it was
