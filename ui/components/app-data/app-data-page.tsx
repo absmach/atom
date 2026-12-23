@@ -22,6 +22,7 @@ import {
   tableFields,
 } from "@atom/records/model";
 import { Reach } from "@atom/records/reach";
+import { Sets } from "@atom/records/sets";
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Button } from "@atom/ui/button";
 import { useNavigation } from "@atom/ui/navigation";
@@ -419,7 +420,10 @@ function Inspected({
         ))}
       </dl>
       {access ? (
-        <Reach model={model} models={models} id={record.id} access={access} />
+        <>
+          <Sets model={model} models={models} record={record} access={access} />
+          <Reach model={model} models={models} id={record.id} access={access} />
+        </>
       ) : null}
     </div>
   );

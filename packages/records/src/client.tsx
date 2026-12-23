@@ -65,7 +65,7 @@ export function recordsOver(
 
 type ListOptions = {
   joins?: string[];
-  filters?: { field: string; op: string; value: string }[];
+  filters?: { field: string; op: string; value?: string; values?: string[] }[];
   search?: string;
   sort?: ReturnType<typeof defaultSort>;
   limit?: number;

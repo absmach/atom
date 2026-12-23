@@ -17,6 +17,9 @@ export type AppField = {
   searched?: boolean;
 };
 
+/** A field that holds many records of `target`, read and changed on its own. */
+export type AppSet = { name: string; target: string };
+
 export type AppModel = {
   name: string;
   built_in: boolean;
@@ -29,6 +32,7 @@ export type AppModel = {
   /** The grant templates that give something on a record of it. */
   grants?: string[];
   fields: AppField[];
+  sets?: AppSet[];
 };
 
 export type AppRecord = Record<string, unknown> & { id: string };

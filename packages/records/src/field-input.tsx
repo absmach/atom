@@ -130,7 +130,8 @@ export function FieldInput({ id, field, models, value, onChange }: Props) {
   );
 }
 
-function nameOf(record: AppRecord): ComboOption {
+/** What a record is called where there is room for one line. */
+export function nameOf(record: AppRecord): ComboOption {
   const name = record.name ?? record.title ?? record.label;
   return {
     value: record.id,
