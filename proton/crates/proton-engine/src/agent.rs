@@ -8,7 +8,7 @@ use proton_core::eval::{parse_principal, Ent, Record, Val, World};
 use proton_core::project::{self, Project};
 use proton_core::schema::{Schema, GRANT_ROLE_TEMPLATE};
 use proton_core::sql::Dialect;
-use proton_core::verify::{Status, Verifier};
+use proton_core::verify::{Finding, Status, Verifier};
 use proton_harness::launch::Tools;
 use proton_harness::turn;
 use proton_z3::Z3;
@@ -43,75 +43,95 @@ impl Checks {
             before: project::load(dir).ok(),
         }
     }
+}
 
-    /// Access that is wider than before, and examples and properties that
-    /// are gone or changed: the checks themselves are not an agent's to
-    /// loosen.
-    fn held(&self, now: &Project) -> Vec<String> {
-        let Some(before) = &self.before else {
-            return Vec::new();
-        };
-        let mut held = Vec::new();
-        let rules = now.schema.as_ref();
-        match (&before.schema, &now.schema) {
-            (Some(_), None) => {
-                held.push("whether access widened is not known: the rules no longer compile".into())
-            }
-            (Some(old), Some(schema)) => held.extend(widened(schema, old)),
-            (None, _) => {}
+/// Something a person has to agree to.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Held {
+    pub text: String,
+    /// For access that widened: the check that found it, with an example.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Finding>,
+}
+
+impl Held {
+    pub fn said(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            finding: None,
         }
-        if let Some(old) = &before.suite {
-            let now = now.suite.as_ref();
-            let gone = old
-                .cases
-                .iter()
-                .filter(|c| !now.is_some_and(|n| n.cases.iter().any(|m| same(*c, m))))
-                .count()
-                + old
-                    .lists
-                    .iter()
-                    .filter(|c| !now.is_some_and(|n| n.lists.iter().any(|m| same(*c, m))))
-                    .count();
-            if gone > 0 {
-                held.push(format!("{gone} of the access tests are gone or changed"));
-            }
-            if let (Some(schema), Some(now)) = (&before.schema, now) {
-                let changed = fixtures_changed(schema, old, now);
-                if changed > 0 {
-                    held.push(format!(
-                        "{changed} of the fixtures the access tests stand on changed"
-                    ));
-                }
-            }
-            // The tests as they were, on the fixtures they had, under the rules
-            // as they are now: one that passed and fails now was weakened, by
-            // its fixtures, or by rules it no longer finds out.
-            if let Some(schema) = rules {
-                let failing = |s: &Schema| {
-                    let cases = cases::run(s, old).into_iter().map(|r| r.passed);
-                    let lists = cases::run_lists(s, old).into_iter().map(|r| r.passed);
-                    cases.chain(lists).collect::<Vec<_>>()
-                };
-                let was = before.schema.as_ref().map(failing);
-                let failed = (failing(schema).into_iter().enumerate())
-                    .filter(|&(i, passes)| !passes && was.as_ref().is_none_or(|w| w[i]))
-                    .count();
-                if failed > 0 {
-                    held.push(format!(
-                        "{failed} of the access tests as they were fail on their own fixtures now"
-                    ));
-                }
-            }
-        }
-        for p in &before.props.items {
-            // What it says, not where it stands in the file.
-            let is = |n: &proton_core::verify::Prop| format!("{n:?}") == format!("{p:?}");
-            if !now.props.items.iter().any(is) {
-                held.push(format!("the property “{}” is gone or changed", p.name));
-            }
-        }
-        held
     }
+}
+
+/// Access that is wider than before, and examples and properties that
+/// are gone or changed: the checks themselves are not an agent's to
+/// loosen.
+pub fn held(before: &Project, now: &Project) -> Vec<Held> {
+    let mut held = Vec::new();
+    let rules = now.schema.as_ref();
+    match (&before.schema, &now.schema) {
+        (Some(_), None) => held.push(Held::said(
+            "whether access widened is not known: the rules no longer compile",
+        )),
+        (Some(old), Some(schema)) => held.extend(widened(schema, old)),
+        (None, _) => {}
+    }
+    if let Some(old) = &before.suite {
+        let now = now.suite.as_ref();
+        let gone = old
+            .cases
+            .iter()
+            .filter(|c| !now.is_some_and(|n| n.cases.iter().any(|m| same(*c, m))))
+            .count()
+            + old
+                .lists
+                .iter()
+                .filter(|c| !now.is_some_and(|n| n.lists.iter().any(|m| same(*c, m))))
+                .count();
+        if gone > 0 {
+            held.push(Held::said(format!(
+                "{gone} of the access tests are gone or changed"
+            )));
+        }
+        if let (Some(schema), Some(now)) = (&before.schema, now) {
+            let changed = fixtures_changed(schema, old, now);
+            if changed > 0 {
+                held.push(Held::said(format!(
+                    "{changed} of the fixtures the access tests stand on changed"
+                )));
+            }
+        }
+        // The tests as they were, on the fixtures they had, under the rules
+        // as they are now: one that passed and fails now was weakened, by
+        // its fixtures, or by rules it no longer finds out.
+        if let Some(schema) = rules {
+            let failing = |s: &Schema| {
+                let cases = cases::run(s, old).into_iter().map(|r| r.passed);
+                let lists = cases::run_lists(s, old).into_iter().map(|r| r.passed);
+                cases.chain(lists).collect::<Vec<_>>()
+            };
+            let was = before.schema.as_ref().map(failing);
+            let failed = (failing(schema).into_iter().enumerate())
+                .filter(|&(i, passes)| !passes && was.as_ref().is_none_or(|w| w[i]))
+                .count();
+            if failed > 0 {
+                held.push(Held::said(format!(
+                    "{failed} of the access tests as they were fail on their own fixtures now"
+                )));
+            }
+        }
+    }
+    for p in &before.props.items {
+        // What it says, not where it stands in the file.
+        let is = |n: &proton_core::verify::Prop| format!("{n:?}") == format!("{p:?}");
+        if !now.props.items.iter().any(is) {
+            held.push(Held::said(format!(
+                "the property “{}” is gone or changed",
+                p.name
+            )));
+        }
+    }
+    held
 }
 
 /// How many of the fixtures `old`'s tests stand on are not as they were in
@@ -197,18 +217,22 @@ fn named(v: &Val) -> &[Ent] {
 }
 
 /// What `schema` lets someone do that `old` did not.
-fn widened(schema: &Schema, old: &Schema) -> Vec<String> {
+fn widened(schema: &Schema, old: &Schema) -> Vec<Held> {
     let z3 = Z3::default();
     let gained = Verifier::new(schema, &z3).diff(old);
     let gained = gained.into_iter().filter(|f| f.property == "gained");
     gained
-        .filter_map(|f| match f.status {
-            Status::Refuted => Some(format!("access to {} widened: {}", f.model, f.message)),
-            Status::Unknown => Some(format!(
-                "whether access to {} widened is not known: {}",
-                f.model, f.title
-            )),
-            _ => None,
+        .filter_map(|f| {
+            let text = match f.status {
+                Status::Refuted => format!("access to {} widened: {}", f.model, f.message),
+                Status::Unknown => format!(
+                    "whether access to {} widened is not known: {}",
+                    f.model, f.title
+                ),
+                _ => return None,
+            };
+            let finding = Some(f);
+            Some(Held { text, finding })
         })
         .collect()
 }
@@ -242,7 +266,10 @@ impl turn::Checks for Checks {
                 help.unwrap_or_default()
             )
         }));
-        out.held = self.held(&now);
+        out.held = (self.before.iter())
+            .flat_map(|before| held(before, &now))
+            .map(|h| h.text)
+            .collect();
         let Some(schema) = &now.schema else {
             return out;
         };
