@@ -200,6 +200,7 @@ paths:
                         kind: { type: string, description: "The kind of caller they are, as a `principal` field names it: `human`" }
                         atoms_own: { type: boolean, description: "Its records are Atom's callers or tenants, made and deleted through Atom's own API" }
                         in_tenant: { type: boolean }
+                        grants: { type: array, items: { type: string }, description: "The grant templates that give something on a record of it; left out when none does" }
                         fields:
                           type: array
                           items:

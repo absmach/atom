@@ -238,7 +238,7 @@ function RecordInput({
 }
 
 /** A caller of any kind: `human:<id>`. */
-function PrincipalInput({ id, field, models, value, onChange }: Props) {
+export function PrincipalInput({ id, field, models, value, onChange }: Props) {
   const kinds = models.filter((m) => m.kind);
   const [had, of] = value.split(":");
   const [picked, setPicked] = React.useState(had || kinds[0]?.kind || "");

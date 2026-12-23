@@ -22,6 +22,9 @@ pub struct ModelInfo {
     pub atoms_own: bool,
     /// Its records belong to a tenant, or are the tenants.
     pub in_tenant: bool,
+    /// The grant templates that give something on a record of it.
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    pub grants: std::collections::BTreeSet<String>,
     /// The fields a list returns, in its order.
     pub fields: Vec<FieldInfo>,
 }
@@ -79,6 +82,7 @@ impl App {
                 kind: m.principal.as_ref().map(|k| k.as_str().to_string()),
                 atoms_own: proton_core::write::atoms_own(self.schema(), m),
                 in_tenant: m.scope != Scope::Global,
+                grants: proton_core::atom::templates_on(self.schema(), &m.name),
                 fields: m
                     .fields
                     .values()
@@ -152,6 +156,12 @@ mod tests {
         assert_eq!(name.kind, "text");
         assert!(name.required && !name.kept && !group.required);
         assert!(field("publishers").is_none(), "a list leaves sets out");
+        // A grant on a group reaches what is in it; one on a rule, no channel.
+        let grants = |name: &str| &model(name).expect("a model").grants;
+        assert!(channel.grants.contains("channel_publisher"));
+        assert!(!channel.grants.contains("device_viewer"));
+        assert!(grants("Group").is_superset(&channel.grants));
+        assert!(!grants("Device").contains("channel_publisher"));
 
         let device = model("Device").expect("a caller with fields of the app's");
         assert!(device.principal && !device.built_in);

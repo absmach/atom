@@ -17,7 +17,13 @@ import {
 import * as React from "react";
 import { toast } from "sonner";
 import { useRecords } from "./client";
-import { fieldLabel, type RecordAccess } from "./model";
+import { FieldInput, PrincipalInput } from "./field-input";
+import {
+  type AppField,
+  type AppModel,
+  fieldLabel,
+  type RecordAccess,
+} from "./model";
 
 /** The app's action that seeing and changing who reaches a record is. */
 const MANAGE = "manage_access";
@@ -40,11 +46,13 @@ type GrantInfo = {
 /** Who can reach a record, for whoever may manage that: all who may do each
  * action, and the grants made on it. */
 export function Reach({
-  model,
+  model: { name: model, grants = [] },
+  models,
   id,
   access,
 }: {
-  model: string;
+  model: AppModel;
+  models: AppModel[];
   id: string;
   access: RecordAccess;
 }) {
@@ -58,6 +66,9 @@ export function Reach({
         actions={access.actions.map((a) => a.action)}
       />
       <Grants model={model} id={id} />
+      {grants.length > 0 ? (
+        <Give model={model} models={models} templates={grants} id={id} />
+      ) : null}
     </section>
   );
 }
@@ -212,5 +223,110 @@ function Grants({ model, id }: { model: string; id: string }) {
         })}
       </ul>
     </div>
+  );
+}
+
+const field = (name: string, type: string, optional: boolean): AppField => ({
+  name,
+  type,
+  optional,
+  tenant: false,
+  required: !optional,
+  kept: false,
+});
+const TO = field("to", "principal", false);
+const UNTIL = field("until", "timestamp", true);
+
+/** Gives someone one of the app's grants on the record, for good or a while. */
+function Give({
+  model,
+  models,
+  templates,
+  id,
+}: {
+  model: string;
+  models: AppModel[];
+  templates: string[];
+  id: string;
+}) {
+  const client = useRecords();
+  const queries = useQueryClient();
+  const [template, setTemplate] = React.useState(templates[0]);
+  const [to, setTo] = React.useState("");
+  const [until, setUntil] = React.useState("");
+  const inputs = React.useId();
+  const give = useMutation({
+    mutationFn: () => {
+      const [type, who] = to.split(":");
+      return client.request("grants", {
+        body: {
+          tenant_id: client.tenant,
+          template,
+          principal: { type, id: who },
+          resource: { type: model, id },
+          expires_at: until ? Number(until) : undefined,
+        },
+      });
+    },
+    onSuccess: () => {
+      toast.success("Access is given");
+      setTo("");
+      setUntil("");
+      queries.invalidateQueries({ queryKey: ["app-access"] });
+    },
+    onError: (e) => toast.error(e.message),
+  });
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        give.mutate();
+      }}
+    >
+      <h3 className="text-sm font-semibold">Give access</h3>
+      <Select value={template} onValueChange={setTemplate}>
+        <SelectTrigger className="w-full" aria-label="Grant">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {templates.map((t) => (
+            <SelectItem key={t} value={t}>
+              {fieldLabel(t)}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <div className="grid gap-1">
+        <label className="text-sm" htmlFor={`${inputs}-to`}>
+          To
+        </label>
+        <PrincipalInput
+          id={`${inputs}-to`}
+          field={TO}
+          models={models}
+          value={to}
+          onChange={setTo}
+        />
+      </div>
+      <fieldset className="grid gap-1">
+        <legend className="text-sm">Until (left empty, it does not end)</legend>
+        <FieldInput
+          id={`${inputs}-until`}
+          field={UNTIL}
+          models={models}
+          value={until}
+          onChange={setUntil}
+        />
+      </fieldset>
+      <Button
+        type="submit"
+        size="sm"
+        className="w-fit"
+        disabled={!to || give.isPending}
+      >
+        Give access
+      </Button>
+    </form>
   );
 }

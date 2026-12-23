@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "playwright/test";
 import { openMailbox } from "./mailbox";
-import { signIn } from "./sign-in";
+import { ask, signIn } from "./sign-in";
 
 const PORT = Number(process.env.ATOM_SMTP_PORT);
 let mailbox: Awaited<ReturnType<typeof openMailbox>>;
@@ -34,20 +34,6 @@ async function register(page: Page, email: string, password: string) {
   const link = await mailbox.link(email, "/auth/email/verify");
   expect((await page.request.get(link)).ok()).toBe(true);
   await page.getByRole("link", { name: "Back to sign in" }).click();
-}
-
-/** Asks Atom as the page would: it takes no writes from elsewhere. */
-async function ask(page: Page, path: string, data: object) {
-  const answer = await page.evaluate(
-    async ([path, body]) => {
-      const headers = { "content-type": "application/json" };
-      const response = await fetch(path, { method: "POST", headers, body });
-      return { ok: response.ok, text: await response.text() };
-    },
-    [path, JSON.stringify(data)],
-  );
-  expect(answer.ok, `${path}: ${answer.text}`).toBe(true);
-  return answer.text ? JSON.parse(answer.text) : null;
 }
 
 test("a forgotten password is replaced through an email", async ({ page }) => {

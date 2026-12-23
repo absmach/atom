@@ -26,6 +26,8 @@ export type AppModel = {
   /** Atom's callers or tenants, made and deleted through its own API. */
   atoms_own: boolean;
   in_tenant: boolean;
+  /** The grant templates that give something on a record of it. */
+  grants?: string[];
   fields: AppField[];
 };
 

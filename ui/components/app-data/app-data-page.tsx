@@ -419,7 +419,7 @@ function Inspected({
         ))}
       </dl>
       {access ? (
-        <Reach model={model.name} id={record.id} access={access} />
+        <Reach model={model} models={models} id={record.id} access={access} />
       ) : null}
     </div>
   );

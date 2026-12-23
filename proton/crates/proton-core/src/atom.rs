@@ -7,8 +7,10 @@
 //! reads the same list to say so before a deploy. Leaving a feature out never
 //! grants access or disables routes.
 
+use std::collections::BTreeSet;
+
 use crate::policy::Action;
-use crate::schema::{FieldType, Schema, GRANT};
+use crate::schema::{FieldType, Model, Schema, GRANT};
 
 /// The model of the platform Atom runs: one record, what is done above any
 /// tenant is done to it (`create_tenant`, `rotate_keys`, ...).
@@ -109,6 +111,38 @@ pub fn grantable(schema: &Schema) -> &[String] {
         Some(FieldType::Enum { values, .. }) => values,
         _ => &[],
     }
+}
+
+/// The `@grant` templates that give something when granted on a record of
+/// `model`: those of rules on its records, and on what is in them.
+pub fn templates_on(schema: &Schema, model: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![model];
+    while let Some(name) = stack.pop() {
+        let Some(m) = schema.models.get(name).filter(|_| seen.insert(name)) else {
+            continue;
+        };
+        let access = &m.access;
+        (access.actions.values().chain(access.custom.values()))
+            .chain(access.fields.values().flat_map(|f| f.values()))
+            .filter_map(|rule| rule.allow.as_ref())
+            .for_each(|p| p.templates(&mut out));
+        let within = |child: &&Model| {
+            child.parents.iter().any(|f| {
+                matches!(&child.fields[f].ty,
+                    FieldType::Ref { target } | FieldType::Many { target, .. } if target == name)
+            })
+        };
+        stack.extend(
+            schema
+                .models
+                .values()
+                .filter(within)
+                .map(|c| c.name.as_str()),
+        );
+    }
+    out
 }
 
 /// Every model and action Atom's APIs check in `schema`. The tenant is the
