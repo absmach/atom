@@ -1,0 +1,108 @@
+---
+title: Proton commands
+description: Look up each command of the Proton CLI, its options and its exit codes.
+---
+
+Studio and the command line use the same files and give the same answers. A
+command works on the project in the current folder, or on the one you name:
+
+```bash
+proton check examples/proton-app
+```
+
+`proton <command> --help` lists every option. Most commands take `--json`.
+
+## Check
+
+| Command | Does |
+|---|---|
+| `proton check` | Compiles the schema and the policies |
+| `proton check --migrations` | Also compares the migrations with the model |
+| `proton test` | Runs `access.tests.toml` |
+| `proton test --sql`, `--pg` | Also on SQLite, or on PostgreSQL in Docker |
+| `proton prove` | Proves the built-in and your own properties |
+| `proton fuzz --worlds 50 --seed 7` | Compares rules and SQL on random records |
+| `proton seeds` | Checks the seed files |
+
+## Understand
+
+| Command | Does |
+|---|---|
+| `proton matrix` | What each role may do with each model |
+| `proton explain` | Why one decision is as it is |
+| `proton diff old new` | Who gains and who loses access |
+| `proton cedar` | The whole Cedar schema and policies, with what Proton adds |
+| `proton ir` | The compiled model, as JSON |
+
+```bash
+proton explain . --caller human:13 --tenant 1 \
+  --model Booking --id 300 --action read --field contactEmail
+```
+
+## Database
+
+| Command | Does |
+|---|---|
+| `proton migrate --dialect postgres --name add_notes` | Writes the next migration |
+| `proton migrate --check` | Says what waits, and writes nothing |
+| `proton migrate --draft`, `--finish`, `--discard` | Works with a [draft](/guide/migrations) |
+| `proton migrate --squash` | Replaces all files with one |
+| `proton db reset` | Builds the development database anew |
+| `proton sql --as member` | The tables, and the filter for each action |
+| `proton list --model Booking --as member` | One list query |
+| `proton advise` | Indexes the rules lack |
+| `proton rls` | Row-level security for PostgreSQL |
+| `proton materialize` | Tables of the `@materialize` models. Not for Atom apps yet |
+
+> **Important** `proton db reset` deletes the rows of the development database.
+> It never touches a deployed one.
+
+## Run and deploy
+
+| Command | Does |
+|---|---|
+| `proton run` | Runs Atom on the project, with a development database |
+| `proton run --fresh` | The same, on a new database |
+| `proton serve` | Atom Studio in a browser on this machine |
+| `atom-studio .` | Atom Studio as a desktop app |
+| `proton deploy` | Writes `deploy/`, to run it with Docker Compose |
+
+## UI
+
+| Command | Does |
+|---|---|
+| `proton ui plan` | Suggests screens, in `ui/screens.toml` |
+| `proton ui check` | Compares them with the rules |
+| `proton ui prepare` | Writes what an agent needs to build them |
+| `proton ui test` | Opens each screen in a browser, as each role |
+
+## Agents
+
+| Command | Does |
+|---|---|
+| `proton agent run "Add notes to a booking"` | One turn: the agent works, Proton checks |
+| `proton agent turns` | The turns so far |
+| `proton agent undo` | Puts the files back as they were before the last turn |
+| `proton agent accept` | Agrees to a turn that waits for it |
+| `proton agent recover` | What an interrupted turn left |
+| `proton mcp` | Offers the project's tools to a coding agent |
+
+## Exit codes
+
+| Code | Means |
+|---|---|
+| 0 | All is well |
+| 1 | It ran, and a check failed |
+| 2 | It could not begin |
+
+<details>
+<summary>More codes of proton agent run</summary>
+
+| Code | Means |
+|---|---|
+| 3 | The agent failed |
+| 4 | It took too long |
+| 5 | Someone has to accept the turn or undo it |
+| 130 | It was stopped |
+
+</details>

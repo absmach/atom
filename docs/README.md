@@ -7,15 +7,33 @@ The site is served under `/docs/atom/`.
 ## Editing the product guide
 
 The site and Atom Studio share [the quick start](content/docs/quickstart.mdx)
-and [the product guide](content/docs/guide/). Use plain Markdown with a
-single-line title in the front matter. Keep these pages usable offline.
-Avoid JSX, imports, relative web links and site-specific components there.
+and [the product guide](content/docs/guide/). `content/docs/guide/meta.json`
+gives the order, and its `---Name---` lines the sections. Add a page there and
+both have it. Both draw the same markup, and these pages have to work offline:
 
-Add new pages to both `content/docs/guide/meta.json` and
-`proton/crates/proton-engine/src/studio/guide.rs` in the same order. From
-`proton/`, run `cargo test -p proton-engine studio::guide::` to check the catalog and search, then
-rebuild Studio. The site indexes the pages through Fumadocs. Keep future features
-in [the roadmap](../product-docs/roadmap/MASTER-PLAN.md).
+| Use | Write |
+|---|---|
+| Tables, lists, code | Plain Markdown |
+| A box | `> **Note** …` or `> **Important** …` |
+| Optional detail | `<details>`, a `<summary>` of plain text, and blank lines around the content |
+| A picture | `![what it shows](/shots/name.webp)`, from `public/shots/` |
+| A link to another page | `/guide/cedar`, or `/guide/cedar#conditions` |
+
+No other JSX, imports or relative links. From `proton/`, run
+`cargo test -p proton-engine studio::guide::` to check the order, the links,
+the pictures and the search. Keep future features in
+[the roadmap](../product-docs/roadmap/MASTER-PLAN.md).
+
+The pictures are taken by a script, with numbers on what the text explains.
+After Studio changes, take them again:
+
+```bash
+cd proton && cargo build -p proton-cli
+cd apps/studio && pnpm build
+node e2e/shots.mjs ../../target/debug/proton "$(which chromium)" [name...]
+```
+
+It needs Docker. Without names it takes every picture.
 
 ## Development
 

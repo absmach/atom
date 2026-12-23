@@ -1,0 +1,108 @@
+---
+title: Look at the data
+description: Browse and query the development database, see it as someone else, and apply migrations and seeds.
+---
+
+**Data** shows the project's development database, the one the app runs on. On
+a new project, **Make the database** builds it from the migrations and seeds.
+
+![A table in the Data tab](/shots/data.webp)
+
+| # | Part | What it does |
+|---|---|---|
+| 1 | Kind of database | PostgreSQL in Docker, or SQLite in a file. Written to `proton.toml` |
+| 2 | **Reset and reseed** | Wipes every row and builds the database anew from the migrations and seeds |
+| 3 | Find a table | The number beside a table is its rows |
+| 4 | **Columns**, **Indexes**, **Triggers** | What the table is made of |
+| 5 | **View as** | Shows the rows as one person sees them |
+| 6 | **Ask** | Questions about the table, for your agent |
+| 7 | **Add rows** | Makes up rows that fit the model and keeps them as a seed file |
+| 8 | **Insert row** | Writes the `INSERT` for you to finish |
+| 9 | Find | Text, an id, or a seed's number such as `#300` |
+
+The line at the top says whether the database is up to date. When it is not,
+**Apply migrations** or **Load seeds** stands there.
+
+> **Note** Reset and reseed deletes data for good. Studio does it only to the
+> project's own development database, never to a server of your own.
+
+## Query it
+
+The box above the rows is the query that reads them. Change it and press
+**Ctrl+Enter**. Try this in the booking example:
+
+```sql
+SELECT s.name, count(*) AS bookings
+FROM booking b JOIN service s ON s.id = b.service_id
+GROUP BY s.name
+ORDER BY bookings DESC
+```
+
+A statement that changes the database asks first. Here you are the database's
+owner: no access rule applies. Use **View as** to see what a rule leaves.
+
+<details>
+<summary>Things to try on a table</summary>
+
+- Choose a column's name to sort by it.
+- Choose a reference, such as a name in blue, to go to the record it points at.
+- Look at **Triggers** when a write is refused or changed and no rule says why:
+  they show what the database runs by itself.
+
+</details>
+
+## One record
+
+![A record with its panel](/shots/data-record.webp)
+
+| # | Part | What it does |
+|---|---|---|
+| 1 | Record | Every field of the row you chose |
+| 2 | Shield | Goes to [Access](/guide/studio-access), to see who may do what with it |
+| 3 | Bin | Writes the `DELETE` |
+| 4 | Pencil | Writes the `UPDATE` of that field. It shows as you point at a field |
+
+The buttons only write SQL. Nothing changes until you run it.
+
+## See it as someone else
+
+![Bookings as Ben sees them](/shots/data-view-as.webp)
+
+**View as** asks for a person and the tenant they work in, then runs your
+queries through the access rules. Ben is a guest: he sees that the time is
+taken, and the contact details of other guests are empty. **Stop** ends it.
+
+## Migrations
+
+![The list of migrations](/shots/data-migrations.webp)
+
+Under the tables is a list with **Migrations**, **Seeds** and **Index advice**.
+Migrations are the files that bring a database to the shape of the model, the
+newest first.
+
+| Mark | Meaning |
+|---|---|
+| **Not applied** | The database does not have it yet |
+| **Follows the model** | An open draft, rewritten as the model changes |
+| **Changed by hand** | Edited since Proton wrote it |
+| **Written by hand** | Not made by Proton |
+
+When the model changed, **Write the migration** starts a draft, **Finish it**
+makes it final and **Discard** drops it. [Migrations](/guide/migrations)
+explains the files.
+
+## Seeds
+
+![The list of seed files](/shots/data-seeds.webp)
+
+The rows a new database begins with. Choose a file to read it, or have the
+agent write sample data. [Seeds](/guide/seeds) has the format.
+
+## Index advice
+
+![Index advice](/shots/data-advice.webp)
+
+Two answers: which indexes the rules lean on that the schema does not declare,
+with **Add to the model**, and which list queries read a whole table. A small
+table is always read whole, and that is fine. Judge it with as many rows as you
+expect to have.

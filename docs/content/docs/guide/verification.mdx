@@ -1,42 +1,135 @@
 ---
 title: Test and compare access
-description: Check fixtures, inspect a counterexample and review an access change before release.
+description: Write expected answers, run every check, and see what a change gives and takes away.
 ---
 
-Write expected outcomes from the requirements. Include denials, field
-visibility, ordering and write effects. A test generated from the same
-rule as the implementation can repeat the same mistake.
+A rule can compile and still be wrong. Each command answers another question.
 
-## Run checks from the project folder
+| Question | Command | Based on |
+|---|---|---|
+| Does it make sense? | `proton check` | The files |
+| Does it answer as we agreed? | `proton test --sql` | Your test records |
+| Can anyone ever break it? | `proton prove` | Every possible request |
+| Who may do what? | `proton matrix` | Every possible request |
+| What did my change do? | `proton diff old new` | Both versions |
+| Why this answer? | `proton explain` | One test record |
+| Does the SQL say the same as the rules? | `proton fuzz` | Random records |
+| Do the tables fit the model? | `proton check --migrations` | An empty database |
+
+## Write a test
+
+Tests live in `access.tests.toml`: first the records, then the answers you
+expect.
+
+```toml
+now = 1700000000
+
+[fixtures]
+Marketplace = [{ id = 1, name = "Services" }]
+Human = [{ id = 12, name = "Ana" }, { id = 13, name = "Ben" }]
+Membership = [
+  { id = 3, marketplace = 1, principal = "human:12", roles = ["member"] },
+  { id = 4, marketplace = 1, principal = "human:13", roles = ["member"] },
+]
+
+[[case]]
+name = "another guest's email stays hidden"
+caller = "human:13"
+tenant = 1
+model = "Booking"
+id = 300
+action = "read"
+field = "contactEmail"
+expect = false
+```
+
+Write the answer from the requirement, not from the rule. A test copied from
+the rule repeats its mistake.
+
+| Always test | Example |
+|---|---|
+| Someone who may | Ana reads her booking |
+| Someone almost like them who may not | Ben, also a member |
+| Another tenant | Nobody gets in |
+| A field on its own | `contactEmail` |
+| The edge of a time or a number | 30 minutes before the start, and 29 |
+
+A `[[list]]` says which records a caller finds:
+
+```toml
+[[list]]
+caller = "human:12"
+tenant = 1
+model = "Business"
+expect = [1]
+```
+
+## Run everything
 
 ```bash
-proton check
+proton check --migrations
 proton test --sql
-proton matrix
 proton prove
 ```
 
-Use `proton test --pg` with the local Docker sandbox or supply a disposable
-server using `--pg-url`. Check both dialects before releasing a portable
-app. A `[[case]]` describes a decision. A `[[list]]` describes which rows
-a caller should find. An evaluator and SQL agreeing on the same result
-does not establish that it was the intended result.
+```text
+60 cases, 0 failed
+SQLite agrees with the evaluator on all 60 cases
+every list (50) matches the evaluator, hidden fields hidden
+```
 
-## Understand proof results
+`--sql` runs each case on SQLite and `--pg` on PostgreSQL in Docker, or on the
+server that `--pg-url` names. Use a disposable one. Run both before you release
+an app that supports both.
 
-**Proved** applies to the property and modeled assumptions. **Refuted**
-comes with a counterexample. Inspect the caller, records and replay through
-Cedar and the evaluator. Investigate disagreement before treating it as a
-runtime result. **Unknown** and **skipped** leave work outstanding.
+<details>
+<summary>In a build pipeline</summary>
 
-## Review an edit
+Each command ends with an exit code other than 0 when something fails, and
+most take `--json`.
 
-Run `proton diff old-project new-project` with both project directories.
-For example, add a permit for marketplace admins to read booking emails in
-the new copy. Look for a gained `read.contactEmail` decision. Record the
-example as a regression test if the change is intended.
+```yaml
+- run: proton check --migrations
+- run: proton test --pg
+- run: proton prove
+```
 
-Review the findings even when the command succeeds. The comparison covers
-shared models and supported decisions. Check new models and custom actions
-separately. Run end-to-end API tests for concurrent writes, audit and
-rollback. A policy proof does not exercise those paths.
+</details>
+
+## Compare two versions
+
+`proton diff` says who gains and who loses access. Run it before every change
+of a rule goes out.
+
+```bash
+git worktree add ../before main
+proton diff ../before .
+```
+
+```text
+~ Booking gained: some requests gained `read .contactEmail` access
+    for example: caller Workload#1 · member: true · roles: {"admin"}
+      Booking#0 { business: 0, customer: 0, marketplace: 0 }
+      Business#0 { marketplace: 0, owner: -1 }
+```
+
+| Word | Meaning |
+|---|---|
+| **gained** | Someone may now do what they could not |
+| **lost** | Someone may no longer |
+| Nothing printed | The same answers, however different the rules look |
+
+The example is made up by the solver, and is the smallest that shows the
+change. If you meant it, keep it as a test.
+
+## What these checks do not cover
+
+They prove rules, not the whole program. Test these with the app running:
+
+- Two people writing at the same moment.
+- What your own code does after Atom said yes.
+- That events arrive, and only once.
+- Speed, with as many rows as you expect.
+
+Next: [what each proof means](/guide/checks), and [a change that passes the
+tests and fails a proof](/guide/exercise).

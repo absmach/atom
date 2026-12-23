@@ -3,26 +3,40 @@ title: Query records and totals
 description: Filter, join, sort and paginate authorized records with REST, GraphQL or MCP.
 ---
 
-Discover model and field names through `GET /app/models`, `appModels`
-or `app_models`. Use the exact names from the app. These names describe
-the available schema. The caller's policy determines which values come back.
+One call lists records of any model. It returns what the caller may read, and
+nothing says that there is more.
 
 ## Request a page
 
-For the booking example, replace the tenant ID with one where the caller
-is a member. Send the JSON to `POST /app/list`, supply it as the `input`
-variable of `appList`, or pass it as the arguments of the `app_list` MCP tool.
-
-```json
-{
-  "model": "Booking",
-  "tenant_id": "11111111-1111-1111-1111-111111111111",
-  "filters": [{"field": "status", "op": "eq", "value": "confirmed"}],
-  "sort": {"field": "startsAt", "desc": false},
-  "limit": 20,
-  "total": true
-}
+```bash
+curl -fsS "$base/app/list" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{
+    "model": "Booking",
+    "tenant_id": "00000000-0000-4000-8000-000000000001",
+    "filters": [{"field": "status", "op": "eq", "value": "confirmed"}],
+    "sort": {"field": "startsAt", "desc": false},
+    "limit": 20,
+    "total": true
+  }'
 ```
+
+The answer has `items`, and `total` if you asked for it. A field that the
+caller may not read is `null`.
+
+| Field | Means |
+|---|---|
+| `model` | The model, as `GET /app/models` names it |
+| `tenant_id` | The tenant. See [when you can leave it out](/guide/tenants#select-a-tenant) |
+| `filters` | All of them have to match |
+| `search` | Text to find in the fields marked `@search` |
+| `sort` | One field. `desc` turns it around |
+| `joins` | References to follow |
+| `limit` | How many |
+| `after` | Where the last page ended |
+| `total` | `true` counts everything that matches |
+
+<details>
+<summary>The same with GraphQL and MCP</summary>
 
 ```graphql
 query Page($input: JSON!) {
@@ -30,23 +44,56 @@ query Page($input: JSON!) {
 }
 ```
 
-The result contains `items` and, when requested, `total`. To fetch a
-single record, filter `id` with `op` set to `eq` and the ID as `value`.
-A hidden field may be null. A joined record must pass its own read rule.
+Send the same JSON as the variable `input`. For MCP, it is the arguments of
+the `app_list` tool.
 
-## Continue the list
+</details>
 
-Keep the same scope, filters and order. Add `after` with `id` and `sort`
-from the last row. Here `sort` is that row's `startsAt` value. Use null
-for a missing sort value. The total counts the entire filtered result.
-Each subsequent page uses a fresh snapshot, so a new grant or revocation
-can affect the next request.
+## Filters
 
-## Investigate a slow query
+| `op` | Example |
+|---|---|
+| `eq`, `ne` | `{"field": "status", "op": "eq", "value": "confirmed"}` |
+| `lt`, `le`, `gt`, `ge` | `{"field": "startsAt", "op": "ge", "value": 1893456000}` |
+| `in` | `{"field": "status", "op": "in", "values": ["confirmed", "completed"]}` |
+| `is_null`, `not_null` | `{"field": "note", "op": "not_null"}` |
 
-Use `search` for fields marked `@search` and `joins` for references.
-In **Data**, inspect the SQL and explain its plan on representative data.
-Compare a member with a few grants against a tenant admin. Try the same
-page without totals. Exact totals can cost more than the first page.
-Use `proton advise` to find candidate indexes and measure write cost
-before adding one.
+For one record, filter on `id`. A filter on a hidden field finds nothing. When
+Ana asks for the bookings with Ben's email, she gets:
+
+```json
+{"items": [], "total": 0}
+```
+
+So a filter cannot be used to guess a value.
+
+## Follow a reference
+
+With `"joins": ["service"]`, the fields of the service come with each booking,
+as `"service.name"`. The service has to pass its own read rule. If it does not,
+its fields are `null` and the booking still comes.
+
+## The next page
+
+Take the last item, and send its id and its sorted value:
+
+```json
+{
+  "sort": {"field": "startsAt", "desc": false},
+  "after": {"sort": 1893492000, "id": "00000000-0000-4000-8000-00000000012c"},
+  "limit": 20
+}
+```
+
+Keep the model, the tenant, the filters and the order the same. The value is
+`null` if the item had none. Each page is read afresh, so a grant made in
+between already counts.
+
+## When it is slow
+
+1. Leave `total` out if you do not show it. It can cost more than the page.
+2. Ask `proton advise` for missing indexes.
+3. Look at the plan in **Data → Index advice**, with as many rows as you expect.
+4. Compare someone who sees a few records with an admin.
+
+[From a rule to SQL](/guide/database) shows the query behind a list.

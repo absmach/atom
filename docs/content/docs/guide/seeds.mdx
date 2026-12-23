@@ -1,0 +1,136 @@
+---
+title: Seeds
+description: Write sample records once for both databases, and generate thousands that fit the model.
+---
+
+Seeds are the rows a new development database begins with. They are written as
+records, not as SQL, so one file fills PostgreSQL and SQLite.
+
+```toml
+# seeds/0001_demo.toml
+[fixtures]
+Marketplace = [{ id = 1, name = "Belgrade Services" }]
+Human = [
+  { id = 10, name = "Mia" },
+  { id = 12, name = "Ana", phone = "+381 64 111 2222" },
+]
+Membership = [
+  { id = 1, marketplace = 1, principal = "human:10", roles = ["provider"] },
+  { id = 2, marketplace = 1, principal = "human:12", roles = ["member"] },
+]
+Business = [
+  { id = 1, marketplace = 1, owner = 10, slug = "studio-mia", name = "Studio Mia", category = "hairdresser", timezone = "Europe/Belgrade" },
+]
+```
+
+```bash
+proton seeds        # check the files against the model, load nothing
+proton db reset     # build the database anew, with them
+```
+
+`proton seeds` also says what they leave untried: a role nobody has, or an
+action that no seeded person is both allowed and refused.
+
+## Ids
+
+Small numbers in the file become UUIDs in the database, with the number in hex
+at the end:
+
+| In the file | In the database |
+|---|---|
+| `id = 1` | `00000000-0000-4000-8000-000000000001` |
+| `id = 10` | `00000000-0000-4000-8000-00000000000a` |
+| `id = 300` | `00000000-0000-4000-8000-00000000012c` |
+
+Studio shows them as `#300`, and finds them that way. A file may point at
+records of an earlier one.
+
+## Generate many
+
+After the fixtures, `[[generate]]` makes as many as you say:
+
+```toml
+[[generate]]
+model = "Human"
+count = 40
+
+[[generate]]
+model = "Membership"
+each = "principal"          # one for each person
+count = 1
+only_new = true             # of those this file made
+fields = { roles = ["member"] }
+
+[[generate]]
+model = "Booking"
+count = 200
+[generate.fields]
+customer = { role = "member" }
+status = ["confirmed", "confirmed", "completed"]
+startsAt = { from = 1893456000, to = 1901232000 }
+note = { of = "{sentence}", share = 0.2 }
+```
+
+What you leave out follows from the model: a reference points at a record of
+the same tenant, a text fits its `@length`, and an optional field stays empty.
+The same file always makes the same records.
+
+| A value | Gives |
+|---|---|
+| `["open", "paid", "paid"]` | One of these. Repeat one to have more of it |
+| `{ from = 1, to = 5 }` | A number in the range |
+| `{ role = "member" }` | A caller with that role |
+| `{ of = […], share = 0.2 }` | The value in a fifth of the records |
+| `{}` | Anything that fits |
+
+<details>
+<summary>Words in a text</summary>
+
+| Word | Becomes |
+|---|---|
+| `{n}` | The number of the record |
+| `{i}` | Its number within `each` |
+| `{first}`, `{last}` | A name |
+| `{adjective}`, `{noun}` | A word |
+| `{sentence}`, `{paragraph}` | Longer text |
+| `{hex}` | Random hex digits |
+
+`{First}` starts with a capital.
+
+</details>
+
+<details>
+<summary>Generate grants</summary>
+
+```toml
+[[generate]]
+grant = ["staff"]
+resource = "Business"
+principal = "Human"
+each = "resource"
+count = { from = 0, to = 2 }
+```
+
+</details>
+
+## Good sample data
+
+- Someone in every role, and someone in none.
+- A second tenant, to see that nothing crosses.
+- A record that each person may see, and one that they may not.
+- Enough rows for two pages.
+
+Write `seeds = true` at the top of `access.tests.toml` to use the records in
+[tests](/guide/verification) as well. Generated ones stay out.
+
+## Reset
+
+**Reset and reseed** in Studio, `proton db reset` and `proton run --fresh` all
+build the development database anew. The new one takes the place of the old only
+when every file worked. After you change a seed that was already loaded, reset
+to see it.
+
+> **Important** Seeds and resets are for development. They never touch a server
+> of your own, and are no way to repair a deployed database.
+
+What records cannot say can be SQL, in `seeds/postgres/` or `seeds/sqlite/`.

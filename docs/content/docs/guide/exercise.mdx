@@ -1,63 +1,81 @@
 ---
 title: Try a policy change
-description: See a passing fixture suite and a failing proof on the same change.
+description: See a change that passes every test and fails a proof, and decide what to do about it.
 ---
 
-Suppose support asks to let marketplace admins read a booking's email.
-The current requirement says only the guest and owner may see it without
-a grant. Test the proposed change on a copy. No running database is needed.
+Support asks to let marketplace admins read a booking's email. Today only the
+guest and the owner may, unless there is a grant. Try it on a copy. It takes
+about five minutes and needs no database.
 
-## Establish a baseline
+## 1. Start from what works
 
-From the Atom repository root with Proton on PATH, use one terminal for
-the following commands.
+From the root of the Atom repository:
 
 ```bash
 old=examples/proton-app
-work=$(mktemp -d)
-cp -R "$old" "$work/proposed"
-new="$work/proposed"
+new=$(mktemp -d)/proposed
+cp -R "$old" "$new"
 proton test "$old" --sql
 proton prove "$old"
 ```
 
-The example at the time of writing passed 60 cases, 50 list comparisons
-and 105 proof checks. Counts will change as the example evolves.
+```text
+60 cases, 0 failed
+174 checks: 174 proved, 0 refuted, 0 unknown, 0 skipped
+```
 
-## Add one permit
+The numbers grow with the example.
 
-Open the copy in Studio. Append this rule to `schema/access.cedar` and
-save. Keep the tests and properties unchanged.
+## 2. Add the rule
+
+Append this to `schema/access.cedar` in the copy:
 
 ```cedar
-permit (principal, action == Action::"read.contactEmail",
-        resource is Booking)
+permit (principal, action == Action::"read.contactEmail", resource is Booking)
 when { principal in resource.marketplace.admin };
 ```
 
-```bash
-proton test "$new" --sql
-proton diff "$old" "$new"
-proton prove "$new"
+## 3. Ask three questions
+
+| Command | Answer |
+|---|---|
+| `proton test "$new" --sql` | 60 cases, 0 failed |
+| `proton diff "$old" "$new"` | Booking **gained** `read .contactEmail` |
+| `proton prove "$new"` | 173 proved, **1 refuted** |
+
+The tests pass because none of them is about an admin. The proof does not
+depend on what you thought of:
+
+```text
+✗ refuted nobody but the guest and the owner sees a guest's email, without a grant
+    `read .contactEmail` is allowed
+    counterexample: caller Workload#2 in tenant 0 · member: true
+                    · roles: {"admin", "member"}
+    records:
+      Booking#0 { business: 0, customer: 1, marketplace: 0 }
+      Business#0 { marketplace: 0, owner: 0 }
 ```
 
-The same 60 cases and 50 lists passed in our run. The unrelated guest
-still cannot see the email. The list checks compare two implementations
-of the changed rules. They can agree even when the requirement is violated.
+An admin, who is not the customer and not the owner, reads the email. It also
+shows something the request did not mention: the caller is a program. The rule
+lets in every kind of caller with the role.
 
-**Diff** reported gained access to `Booking.contactEmail`. **Proofs**
-reported 104 proved and one refuted. The solver found an admin who was
-neither customer nor business owner and had no grant. Cedar, the evaluator
-and SQL replayed that access successfully. A generated caller is a possible
-example under the model, not evidence of an actual disclosure.
+## 4. Decide
 
-## Decide what should change
+| If | Then |
+|---|---|
+| Only some people need it | Take the rule out, and give them the `staff` grant. Look at what else it allows: it also lets them change bookings |
+| They need the email alone | Write a smaller grant template with only `read.contactEmail` |
+| Every admin should have it | Agree on it with the app's owner. Then change the property, and add tests for an admin and for a member |
 
-If only assigned staff need access, remove the broad permit and use the
-existing staff grant. Inspect its other actions first. It includes update
-permission too. If support needs email alone, design a narrower grant.
+Never skip a property only to make the result green.
 
-If all admins really should see email, review the requirement with the
-app owner. Update the property to describe the approved exception and add
-positive and negative fixtures for the new boundary. Rerun the checks.
-Never skip the property just to get a passing result.
+## 5. Look at it in Studio
+
+```bash
+atom-studio "$new"
+```
+
+**Access → Proofs** shows the broken check first, with **Example** to open the
+case. **Access → Roles** now says **When** for admins on `read .contactEmail`,
+with the new condition.

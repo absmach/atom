@@ -9,33 +9,63 @@ needs to call Ana. All three open the same booking. Only two of them should
 see the phone number.
 
 Atom is an application backend. It keeps the booking, signs callers in and
-returns the part each may see. The app author defines the records and their
-access rules together. The same approach works for private order lines in a
-shop or a draft shared with a reviewer.
+returns the part each may see. You define the records and their access rules
+together, in one project.
 
-## Which tool do I use?
+![Atom Studio, with the booking project open](/shots/studio.webp)
 
-- **Atom Studio** is where you design and check a project. Edit files
-  yourself or work with a coding agent. The project belongs in version control.
-- **Proton CLI** runs the same compiler outside the editor. Use it to generate
-  migrations, test examples and compare two versions in review.
-- **Atom** is the running server. It loads a project, applies migrations,
-  authenticates requests and runs authorized SQL on PostgreSQL or SQLite.
-  Closing Studio has no effect on a separately deployed server.
-- **Atom console** administers a running deployment. Here an operator manages
-  people, credentials and memberships. Your customers use the frontend you
-  build against Atom's APIs.
+## The four parts
+
+| Part | What it is for | Who uses it |
+|---|---|---|
+| **Atom Studio** | Design a project, see its data, try its rules, build its UI | You, with or without a coding agent |
+| **Proton CLI** | The same compiler and checks, on the command line | You, and your build pipeline |
+| **Atom** | The server. It runs the project on PostgreSQL or SQLite | Your app's clients |
+| **Atom console** | People, credentials and members of a running server | Whoever operates it |
+
+Closing Studio does nothing to a server that is deployed elsewhere.
+
+## From a file to an answer
+
+1. You write models and rules in **Cedar**.
+2. **Proton** compiles them, proves what must hold, and writes the SQL.
+3. **Atom** applies the migrations and starts.
+4. A client signs in and asks. The database returns only what this caller may
+   see.
+
+<details>
+<summary>Words used in this guide</summary>
+
+| Word | Means |
+|---|---|
+| Project | A folder with `proton.toml`, the schema, rules, tests and migrations |
+| Model | A kind of record, such as Booking. Cedar says *entity type* |
+| Tenant | One workspace, shop or fleet, closed to the others |
+| Caller, or principal | Whoever asks: a person, a device, a program, an agent |
+| Role | What a member is in a tenant, such as admin |
+| Policy, or rule | One `permit` or `forbid` |
+| Grant | Access to one record, given while the app runs |
+| Migration | A SQL file that changes the tables |
+| Seed | A sample record |
+| Property | Something that must always or never hold, and is proved |
+
+</details>
 
 ## What do I still have to build?
 
 You decide what a booking means, who may cancel it, how to show available
-times and how to handle a payment. A permit to create a booking establishes
-authority. Preventing two simultaneous reservations for the same time also
-needs a concurrency guarantee. Separate API calls commit independently.
+times and how to take a payment.
 
-## Where to start
+A rule says who *may* book. That two people do not get the same slot at the
+same moment needs more: a unique value, or a transaction of your own. Separate
+calls commit separately.
 
-To see how an app fits together, open **Follow a booking** next. For a local
-server from source, choose **Run your first app**. That exercise uses the
-built-in identity app. To work with bookings, open the separate project
-`examples/proton-app` in the Atom checkout.
+## Where to go
+
+| You want to | Open |
+|---|---|
+| See how an app fits together | [Follow a booking](/guide/walkthrough) |
+| Start a server from source | [Run your first app](/quickstart) |
+| Make an app from a description | [Start a new app](/guide/studio-new-app) |
+| Learn the rules | [Read Cedar rules](/guide/cedar), then the [recipes](/guide/recipes) |
+| Look something up | [Annotations](/guide/annotations), [operations](/guide/operations), [commands](/guide/cli), [error codes](/guide/diagnostics) |

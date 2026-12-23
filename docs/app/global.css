@@ -1,3 +1,10 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Quotes hold notes, not quotations. */
+.prose blockquote {
+  font-style: normal;
+  font-weight: inherit;
+  quotes: none;
+}

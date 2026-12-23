@@ -41,7 +41,7 @@ demo settings `make up` copies to `.env`, which are for local use only.
 
 Edit the [booking project](examples/proton-app/), inspect its SQL, test
 who can see each field and build a frontend. The current source build
-includes the searchable guide under **Docs** or **F1**. The prebuilt RC
+includes the searchable guide under **Guide** (the book icon) or **F1**. The prebuilt RC
 predates that feature. From a checkout with the
 [build dependencies](proton/README.md#getting-started), build and install
 Studio and the `proton` CLI into `~/.local`:

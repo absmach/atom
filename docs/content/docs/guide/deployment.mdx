@@ -3,40 +3,79 @@ title: Deploy and troubleshoot
 description: Select the app, configure storage, protect keys and diagnose startup failures.
 ---
 
-## Choose a database
+## With Docker Compose
 
-Set `DATABASE_URL` to a PostgreSQL URL for shared deployments or high write
-concurrency. Use `sqlite:///var/lib/atom/atom.db` for one process on a
-persistent local disk. Create a writable parent directory first. SQLite
-serializes writers. Changing the URL does not transfer records.
+```bash
+proton check --migrations
+proton deploy
+docker compose -f deploy/compose.yml up -d --build
+```
 
-## Select the app
+| In `deploy/` | Is |
+|---|---|
+| `compose.yml` | PostgreSQL, Atom with your project, and the UI |
+| `Caddyfile`, `web.Dockerfile` | The server of the UI |
+| `.env` | The secrets, made once. Keep it out of Git and keep a copy |
 
-Set `ATOM_APP_DIR` to a complete project with migrations for the selected
-database. Without it Atom loads the embedded app. A custom project replaces
-the embedded rules. Atom validates required declarations at startup.
-Review any deliberate feature omissions before using `ATOM_APP_WITHOUT`.
-`ATOM_APP_STRICT=false` relaxes diagnostics for development and grants no
-permissions.
+The UI is on port 8000. The console and the API are on `127.0.0.1:8080`, for
+this machine only. `proton deploy` refuses while a migration is missing or is
+still a draft.
 
-Store a unique `ATOM_KEY_ENCRYPTION_KEY` securely and retain it across
-restarts. Generate a fresh value for a new deployment with
-`openssl rand -base64 32`. Keep credentials and keys out of project files.
-`ADMIN_SECRET` bootstraps the initial password. Changing it later does
-not reset that password. Protect HTTP and gRPC traffic and keep administrative
-endpoints private.
+<details>
+<summary>Behind HTTPS</summary>
 
-## Diagnose a failure
+1. Put your domain in the `Caddyfile`.
+2. Set `ATOM_AUTH_COOKIE_SECURE=true` in `.env`.
+3. Keep the console's port private.
 
-- **Startup fails.** Check the first contract or migration error. Verify the
-  app directory, selected database, keys and any `ATOM_BOOTSTRAP_FILE`.
-  Legacy tenant tags and generic resource configuration do not belong in
-  a v2 project.
-- **Readiness fails.** Inspect `GET /health/ready` for the failing component.
-  Liveness alone does not mean the app can handle a request.
-- **An edit seems ignored.** Check whether Studio kept the last working
-  version. For a deployed server, rebuild the app package and restart Atom
-  with the intended files.
-- **A restore is incomplete.** Recover the database, corresponding blobs and
-  required keys. Verify login, tenant isolation, file contents and pending
-  outbox delivery on an isolated copy before switching traffic.
+</details>
+
+## Settings
+
+| Setting | Means |
+|---|---|
+| `DATABASE_URL` | `postgres://…`, or `sqlite:///var/lib/atom/atom.db` |
+| `ATOM_APP_DIR` | The project. Without it, Atom's own app runs |
+| `ATOM_KEY_ENCRYPTION_KEY` | Protects the signing keys. Keep it for as long as the database |
+| `ADMIN_SECRET` | The first password of `admin`. Changing it later does nothing |
+| `ATOM_APP_WITHOUT` | Parts of Atom the app leaves out: `files`, `pki`, `endpoints`, `check` |
+| `ATOM_APP_STRICT=false` | Starts in spite of missing parts. For development only |
+
+Make a new key with `openssl rand -base64 32`.
+
+| Database | Take it when |
+|---|---|
+| PostgreSQL | More than one server, or many writers |
+| SQLite | One server with a disk that stays |
+
+Changing `DATABASE_URL` does not move any records.
+
+## Before you go live
+
+- [ ] `proton check --migrations`, `proton test --pg` and `proton prove` pass.
+- [ ] The keys are stored somewhere safe, apart from the database.
+- [ ] A restored backup starts, and someone can sign in to it.
+- [ ] HTTPS is on, and the console is not public.
+- [ ] No demo people are in the database.
+
+## When something is wrong
+
+| You see | Look at |
+|---|---|
+| It does not start | The first error in the log. Often a migration, or a missing part of the app |
+| "A migration changed after it ran" | Put the file back, and write another |
+| It starts, but is not ready | `GET /health/ready` names the part that fails |
+| A change has no effect | Is the new project in the image, and was Atom started again? |
+| Everyone gets 403 | The tenant and the memberships. Then `POST /app/explain` |
+| Nobody can sign in after a restore | Is it the same `ATOM_KEY_ENCRYPTION_KEY`? |
+
+<details>
+<summary>Restore a backup</summary>
+
+1. Bring back the database, the files and the keys, all from the same time.
+2. Start Atom on them, away from users.
+3. Sign in, open a file, and check that one tenant does not see another.
+4. Look at events that were waiting: they will be sent again.
+5. Then let traffic in.
+
+</details>

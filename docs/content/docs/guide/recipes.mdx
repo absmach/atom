@@ -1,0 +1,186 @@
+---
+title: Cedar recipes
+description: Copy a rule for owners, sharing, hidden fields, time limits, states, teams and more.
+---
+
+Each recipe is a complete policy. They fit together as one small app for notes,
+and that app passes every built-in proof. The schema they use is at the end.
+
+| You want | Recipe |
+|---|---|
+| Authors work with their own | [Owner](#owner) |
+| Open to all, except private ones | [Private records](#private-records) |
+| Shared with people on a list | [A list of people](#a-list-of-people) |
+| Shared at runtime | [Sharing](#sharing) |
+| A field only some see | [Hidden field](#hidden-field) |
+| No changes after publishing | [Locked by state](#locked-by-state) |
+| Fields that never change | [Fixed fields](#fixed-fields) |
+| A step only admins take | [An action of your own](#an-action-of-your-own) |
+| Access follows the parent | [Follow the parent](#follow-the-parent) |
+| Only for a while | [Time limit](#time-limit) |
+| Only in working hours | [Working hours](#working-hours) |
+
+## Owner
+
+```cedar
+permit (principal, action in [Action::"read", Action::"update", Action::"delete"], resource is Note)
+when { principal in resource.marketplace.member && resource.author == principal };
+
+permit (principal, action == Action::"create", resource is Note)
+when { principal in resource.marketplace.member && resource.author == principal };
+```
+
+The second keeps people from writing in someone else's name. Asking for the
+role as well means that an author who loses it loses access.
+
+## Private records
+
+```cedar
+permit (principal, action == Action::"read", resource is Note)
+when { principal in resource.marketplace.member && !resource.private };
+```
+
+## A list of people
+
+```cedar
+permit (principal, action == Action::"read", resource is Note)
+when {
+  principal is Human &&
+  principal in resource.marketplace.member &&
+  resource.readers.contains(principal)
+};
+```
+
+`principal is Human` is needed because `readers` holds people only. People are
+added with `POST /app/members`.
+
+## Sharing
+
+```cedar
+@grant("viewer")
+permit (principal in ?principal, action == Action::"read", resource is Note in ?resource);
+
+permit (principal, action == Action::"manage_access", resource is Note)
+when { principal in resource.marketplace.member && resource.author == principal };
+```
+
+Add `Note` to the resources of the `manage_access` action in the schema. The
+app then makes [grants](/guide/tenants#share-one-record), which can expire.
+
+## Hidden field
+
+```cedar
+permit (principal, action == Action::"read.internal", resource is Note)
+when { resource.author == principal || principal in resource.marketplace.admin };
+```
+
+Others get `null`.
+
+## Locked by state
+
+```cedar
+forbid (principal, action == Action::"update", resource is Note)
+when { resource.state == NoteState::"published" }
+unless { principal in resource.marketplace.admin };
+```
+
+An update is checked before and after the change. So this also keeps authors
+from publishing by setting the state themselves.
+
+## Fixed fields
+
+```cedar
+forbid (principal, action in [Action::"update.author", Action::"update.marketplace"], resource is Note);
+```
+
+## An action of your own
+
+```cedar
+action publish appliesTo { principal: [Human], resource: [Note] };
+```
+
+```cedar
+permit (principal, action == Action::"publish", resource is Note)
+when { principal in resource.marketplace.admin && resource.state == NoteState::"review" };
+```
+
+The first part goes into the schema. Your program asks `POST /app/check` with
+`"action": "publish"`, and then does the work.
+
+## Follow the parent
+
+```cedar
+permit (principal, action == Action::"read", resource is Comment)
+when {
+  principal in resource.marketplace.member &&
+  (resource.note.author == principal || !resource.note.private)
+};
+```
+
+A rule can follow references as far as it needs. Each step is a lookup in the
+query, so keep the paths short and indexed.
+
+## Time limit
+
+```cedar
+permit (principal, action == Action::"update", resource is Comment)
+when {
+  principal in resource.marketplace.member &&
+  resource.author == principal &&
+  (resource.note.author == principal || !resource.note.private) &&
+  context.now < resource.createdAt + 1800
+};
+```
+
+Comments can be changed for 30 minutes. The middle line repeats the read rule:
+without it, someone could change a comment on a note that turned private, which
+the `writes_imply_reads` proof reports.
+
+## Working hours
+
+```cedar
+permit (principal, action == Action::"create", resource is Comment)
+when {
+  principal in resource.marketplace.member &&
+  resource.author == principal &&
+  context.weekday <= 5 && context.hour >= 9 && context.hour < 17
+};
+```
+
+The clock is the tenant's own.
+
+<details>
+<summary>The schema behind the recipes</summary>
+
+Add it to a copy of `examples/proton-app`, and `Note` to the resources of
+`manage_access` in `schema/core.cedarschema`.
+
+```cedar
+entity NoteState enum ["draft", "review", "published"];
+
+@indexes("marketplace, author")
+@soft_delete("deletedAt")
+entity Note in [Marketplace] {
+  marketplace: Marketplace,
+  author: Human,
+  @through("NoteReader") readers: Set<Human>,
+  @search @length("1,120") title: String,
+  @length("0,4000") body: String,
+  @length("0,500") internal?: String,
+  @default("draft") state: NoteState,
+  @default("false") private: Bool,
+  @created createdAt: Long,
+};
+
+entity Comment in [Marketplace, Note] {
+  marketplace: Marketplace,
+  note: Note,
+  author: Human,
+  @length("1,1000") text: String,
+  @created createdAt: Long,
+};
+
+action publish appliesTo { principal: [Human], resource: [Note] };
+```
+
+</details>

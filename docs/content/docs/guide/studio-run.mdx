@@ -1,0 +1,82 @@
+---
+title: Run the app
+description: Start Atom, the database and the UI on your machine, read the log, and sign in as anyone.
+---
+
+**Run the app** starts what the app needs in Docker: PostgreSQL, Atom on your
+project, and the UI's development server. The first start downloads the images.
+
+![The app running](/shots/run.webp)
+
+| # | Part | What it says or does |
+|---|---|---|
+| 1 | State | Running, starting, not running, or running the last version that works |
+| 2 | **Reset and reseed** | Starts the database over |
+| 3 | **Stop** | Stops everything the run started. The data stays |
+| 4 | **Open the app** | The app's UI, in your browser |
+| 5 | Find | Lines of the log with these words |
+| 6 | Lines | Every line, warnings and errors, or errors only |
+
+**Build** builds the UI as for production and shows that. **Show it live** goes
+back to the one that follows your files.
+
+## Sign in as someone
+
+![The people you can sign in as](/shots/run-people.webp)
+
+| # | Part | What it does |
+|---|---|---|
+| 1 | **Sign in as** | Everyone in the development database, with their roles |
+| 2 | Find | By name, tenant or role |
+| 3 | **App** | Opens the app's UI, signed in as them |
+| 4 | **Console** | Opens Atom's console with the form filled in |
+
+Everyone has the same password, `atom-development`. It exists in the
+development database only.
+
+## When you change something
+
+| You change | What happens |
+|---|---|
+| A rule, the schema or `proton.toml` | Atom starts again with it |
+| The model, with an open draft | The migration follows, and the database with it |
+| The model, without a migration | The last version keeps running, and the state says why |
+| A file of `ui/` | The open page follows |
+| A seed, or a migration already applied | Needs **Reset and reseed** |
+
+## From the command line
+
+```bash
+proton run                  # Ctrl+C stops everything it started
+proton run --fresh          # with a new database
+proton run --built          # with the UI built as for production
+```
+
+<details>
+<summary>It does not start</summary>
+
+- **Docker is not running, or not for you.** Run `docker ps`. A new member of
+  the `docker` group has to sign in again.
+- **The app does not compile.** The first line of the state names the problem.
+  Go to [Design](/guide/studio-design).
+- **A migration waits for review.** Atom does not start while a file has an
+  open `-- review:` marker. See [Migrations](/guide/migrations).
+- **Another run holds the project.** Only one at a time can.
+- **You want no Docker for the database.** Set `database = "sqlite"` in
+  `proton.toml`. Atom itself still runs in Docker.
+
+</details>
+
+<details>
+<summary>Use another build of Atom</summary>
+
+`ATOM_IMAGE` names the image to run, for example one you built from a checkout
+with `make dev`:
+
+```bash
+ATOM_IMAGE=ghcr.io/absmach/atom:latest proton run
+```
+
+</details>
+
+To put the app on a server, see [Deploy](/guide/deployment).

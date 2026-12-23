@@ -1,0 +1,100 @@
+---
+title: See who may do what
+description: Ask about one person and one record, compare roles, read proofs and write tests.
+---
+
+**Access** answers the same question in four ways, from one case to all of them.
+
+| View | Question | Based on |
+|---|---|---|
+| **Playground** | May Ana read this booking, and why? | The development database |
+| **Roles** | What may a provider do at all? | The rules |
+| **Proofs** | Can anyone ever break this? | Every possible request |
+| **Tests** | Does it still answer as we agreed? | The records in `access.tests.toml` |
+
+## Playground
+
+![Asking about one record](/shots/access-playground.webp)
+
+| # | Part | What it does |
+|---|---|---|
+| 1 | **Who** | A person, device or service in the database |
+| 2 | **Working in** | The tenant they act in, or none |
+| 3 | **Model** | The kind of record |
+| 4 | **Record** | One record, found by name or id |
+| 5 | An answer | Yes or No for each action, with the rule that decided |
+| 6 | The reasons | Each rule that was tried, in order. Choose an answer to open them |
+| 7 | **Save as a test** | Keeps the answer in `access.tests.toml` |
+
+Read the reasons from the top.
+
+| Word | Meaning |
+|---|---|
+| **First** | The guard: the record is in the caller's tenant, and the caller a member |
+| **Allows** | A `permit`. One that holds is enough |
+| **Forbids** | A `forbid`. One that holds refuses, whatever else allows it |
+
+A check mark says the rule holds, a dash that it does not. The **Fields** table
+below shows which values the person sees and may change. The view needs a
+project that runs on Atom, and its database.
+
+## Roles
+
+![What each role may do with a booking](/shots/access-roles.webp)
+
+A row for each action, a column for each role: here admin, member, provider and
+no role at all. The solver works the answers
+out from the rules, without any data.
+
+| Answer | Meaning |
+|---|---|
+| **Yes** | For every record of their tenant |
+| **No** | Never |
+| **When** | Only if the condition below it holds |
+
+The last column is someone in the tenant who holds no role. It is headed
+`member`, or **no role** when the app has a role called `member`. Fields
+are listed only where the answer differs from the record's. The checkbox above
+the table shows the others too.
+
+## Proofs
+
+![Every check is proved](/shots/access-proofs.webp)
+
+Proofs cover every caller and every record that could exist. Open a model to
+read what was proved about it. After a change, a check can break:
+
+![A broken check](/shots/access-refuted.webp)
+
+Here a new rule lets everyone in the tenant delete a booking, while reading one
+takes the `member` role. Someone who belongs to the tenant without any role can
+now delete what they cannot read. **Example** opens the smallest case the solver
+found, with the caller, the records and the decision. **Have the agent fix it**
+hands it over.
+
+| Group | What to do |
+|---|---|
+| **Broken** | Read the example. Fix the rule, or the property if the requirement changed |
+| **Not known** | The solver ran out of time. Simplify the rule, or test it |
+| **Not asked** | Skipped by an annotation, or it does not apply. Read the reason |
+| **Proved** | Nothing |
+
+[What each check proves](/guide/checks) goes through the built-in ones.
+
+## Tests
+
+![A test with its reasons](/shots/access-tests.webp)
+
+Each line of `access.tests.toml` as a sentence. Open one for the whole trace:
+values in brackets, such as `[Human#10 == Human#12]`, are what was compared.
+Every test runs through Cedar, Proton's evaluator and the generated SQL, and
+the three have to agree.
+
+### The test data
+
+![Answers for every record of the test data](/shots/access-test-data.webp)
+
+Below the tests is a table of every record in the test data. Choose **Who** and
+**Working in**, then an answer, to see why. From there, keep it as a test, or
+say that it should be the other way: the test then fails until the rule is
+right.

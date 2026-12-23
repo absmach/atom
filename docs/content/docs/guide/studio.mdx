@@ -1,141 +1,98 @@
 ---
 title: Work in Atom Studio
-description: Open a project, follow a rule from schema to test, and run the app locally.
+description: Find your way around the window, from the line that says what to do next to the five tabs.
 ---
 
-Use **Docs** in the header or press **F1** to open this guide beside your
-project. Search finds words in titles, explanations and code. Enter moves
-to the next matching topic. The guide is bundled with the Studio build
-and works offline.
+Atom Studio shows one project at a time: its models, its database, who may do
+what, its UI and the app as it runs. It works on the files in the project's
+folder, the same ones the command line and your editor use, and notices every
+change to them, whoever made it.
 
-## Open or create a project
+![Studio with a project open](/shots/studio.webp)
 
-Use the project menu to open a folder containing `proton.toml`. For a manual
-project, copy `examples/proton-app` and edit the copy. The CLI and editor use
-the same files.
+| # | Part | What it does |
+|---|---|---|
+| 1 | Tabs | The five views of the project. A dot says how each one stands |
+| 2 | **Next** | The one thing to do now, found from the state of the project |
+| 3 | **Show me** | Goes to the place where that is done. The button's words change with the step |
+| 4 | **Agents** | Opens your coding agents beside the project |
+| 5 | Book icon | This guide. **F1** opens it too |
+| 6 | Problems | What the compiler says of the files, with a code for each |
 
-An empty folder starts a new app, in five steps:
+## Open Studio
 
-1. Choose the agent to work with, of those installed on this machine. Studio
-   remembers it for the project, and it can be changed later.
-2. Say what you want to build in a sentence or two, or add a specification
-   (PDF, Markdown, Word or text).
-3. Pick answers to a few questions that an agent asks about what you said.
-   Each can be skipped.
-4. Read the plan it drafts: what the app keeps, who may do what and what must
-   never happen. Correct any of it. Nothing is built until you choose
-   **Build it**.
-5. The agent writes the models, rules, tests, migrations and demo data. Studio
-   shows which of them hold and what is wrong with the others. Once the agent
-   stops and all of them hold, Studio makes the database and starts the app.
-   Once it runs, Studio asks how its UI should look. When it does not run, the
-   last line says why.
+```bash
+atom-studio examples/proton-app     # the desktop app
+proton serve examples/proton-app    # the same pages in your browser
+```
 
-The tabs of a project:
+The project's name in the header is a menu, with **Open a folder** and the
+projects you opened lately. Each opens in a window of its own. A folder with
+no app in it starts [a new app](/guide/studio-new-app).
 
-1. **Design** shows the Cedar sources and a graph. Search for `Booking`
-   and follow its `service` reference. Resolve compiler errors before
-   inspecting generated SQL.
-2. **Data** shows tables, migrations, seeds and queries. Select the
-   database you intend to inspect. Use a disposable database for reset.
-   When a write is refused or changed and no rule says why, look at the
-   table's **Triggers**: they show what the database runs by itself.
-3. **Access** compares roles, proofs and fixture tests. Use **Why?** for
-   one caller, action and record.
-4. **UI** asks how the app should look and has an agent make it. It is
-   optional for a service or an existing client: choose **Skip the UI** in
-   the line under the header to go straight to Run.
-5. **Run** starts the app locally. A failed recompilation can leave the
-   last working version running. Check its status before testing a change.
+<details>
+<summary>The browser says a token is missing</summary>
 
-Drag the edge of a pane, such as the list of tables, to make it wider or
-narrower. The button in the corner of **Source** and of **Agents** moves that
-pane to the other side. Studio keeps both with the project.
+`proton serve` listens on this machine only and makes a new token at each
+start. Open the whole address it printed, with the part after `#token=`, or
+paste that address in the page that asks for it. An address from an earlier
+start no longer works.
 
-## Work with a coding agent
+</details>
 
-**Agents** opens a pane beside the project with the agents' own programs in
-terminals, several at once: Claude Code, Codex, OpenCode or Pi. **+** starts
-another, and each can be popped out into a window of its own.
+## The tabs
 
-Buttons elsewhere, such as **Make the UI** or writing sample data in Data,
-start an agent there with the request. An agent asks you before it runs a
-command, by its own settings. One that builds a plan you agreed to writes files
-without asking.
+| Tab | Answers | Read more |
+|---|---|---|
+| **Design** | What does the app keep, and which rules protect it? | [Design](/guide/studio-design) |
+| **Data** | What is in the development database, and what waits to be applied? | [Data](/guide/studio-data) |
+| **Access** | Who may do what, and is it proved? | [Access](/guide/studio-access) |
+| **UI** | How do the screens look to each role? | [UI](/guide/studio-ui) |
+| **Run** | Is the app up, and who can I sign in as? | [Run](/guide/studio-run) |
 
-`proton agent run` works from the command line instead: Proton checks each
-turn, holds one that widens access until you accept it, and can undo it.
+The dot beside a tab's name has four colors.
 
-## Make the UI
+| Dot | Meaning |
+|---|---|
+| Green | In order |
+| Amber | Waits for you |
+| Red | Has a problem |
+| Grey | Nothing to say yet |
 
-**UI → Look** asks a few questions about this app, and offers colors, layouts,
-fonts and a feel, each with a small picture of it in the colors you picked.
-Pick what you like and skip the rest. The screens come from the access rules:
-**screens** in the first line lists them, to leave some out. **Make the UI**
-hands them to the agent. A browser opens each screen as people of each role,
-and the list says which hold and what is wrong with the others. Once the agent
-stops and every screen holds, Studio opens them on the canvas.
+## What the Next line asks for
 
-From then on the UI tab opens on the canvas, and its look is changed there,
-under **Theme**. For another layout, technology or other screens, **Remake the
-UI** in that panel asks these questions again, and the agent goes over every
-screen.
+Studio goes through the project in this order and stops at the first thing
+that is not done.
 
-## Look at the UI on a canvas
+1. The files have to compile.
+2. The access rules have to hold: proofs and tests.
+3. The migrations have to match the model and be applied.
+4. The screens of the UI have to be planned, built and checked.
+5. The app has to run.
 
-With the app running, **UI → Canvas** shows every screen of a role at once,
-each signed in as a seeded person with that role. Move the board with the
-wheel or a drag, zoom with a pinch or Ctrl and the wheel, hold space to drag
-in any mode, and double-click a screen to fit it. **Find** (Ctrl+F or /) goes to
-a screen by its name.
+**Skip the UI** leaves out step 4, for a service or an app with a client of
+its own. **Stop skipping the UI**, on the UI tab, takes it in again.
 
-- **Edit** changes what you click, on any screen. Double-click words to type
-  over them, drag an element to another place in the layout, or drag its edges
-  to size it; Alt and a drag nudges it by pixels. The bar beside it and the
-  panel change its colors, text, spacing and corners, and add, copy, group or
-  delete elements. Each change is written into the UI's source as you finish
-  it, and Ctrl+Z and Ctrl+Shift+Z undo it and do it again. Enter goes into an
-  element, Shift+Enter to the one that holds it, and Tab to the next.
-- **Use** works the chosen screen as its person would.
-- **Move** moves the board, wherever you drag it.
-- **Theme** changes the colors, sizes and corners of the whole app. Every live
-  screen shows a color as you drag it, and it is written into the theme's
-  stylesheet once you let go, as one more step to undo. A palette changes the
-  main colors at once, and a warning says when the text is hard to read. What
-  the UI sets only for small screens or a dark mode stays as it is. Fonts come
-  with the app, so the agent puts others in. In a UI made before its theme had
-  the names that palettes need, each value can still be changed, and the agent
-  can add the names.
-- **Notes** lists what the agent was asked to change on the role's screens, and
-  what waits to be sent. The agent marks each one done.
-- **Check** lists the screens again, with what a browser found of each and what
-  it looked like, those with a problem first. A check says how the UI was when
-  it ran: after a change, one line says how many screens were checked before
-  it. Have it open every screen anew when you want to know, or have the agent
-  fix what is wrong.
+## Search this guide
 
-A look is written as Tailwind's classes when the UI has Tailwind, else as the
-element's `style`, with the variables of the theme. What the source works out,
-such as the rows of a list or a computed text, is not changed by hand: the
-panel says why, and **Ask the agent** has the agent make the change you wanted.
+![The guide with a search](/shots/guide.webp)
 
-For anything else, click an element and choose **Annotate** in the bar beside it
-(or press A), and write what should change. **Ask the agent** sends it at once,
-with the element and where it is written; **Add to notes** keeps it, to send
-several together from **Notes**.
+| # | Part | What it does |
+|---|---|---|
+| 1 | Search | Every word has to be on the page. Names of commands, fields and codes such as `P0214` work too |
+| 2 | Results | Pages, and under each the places that say it. Choose a place to go straight there |
+| 3 | On this page | The headings of the open page |
+| 4 | Book icon | Opens the guide from anywhere |
 
-## Start the runtime
+The guide comes with Studio and needs no network. Choose a picture to see it
+larger.
 
-The app runs in Docker: PostgreSQL, Atom, and the UI's development server, one
-Docker Compose project per app. **Start** gets the images it needs the first
-time. The UI is live: change a file in `ui/` and the open page follows. **Build**
-builds it as for production and shows that instead, and **Show it live** goes
-back. `proton run` does the same from the command line, with `--built` for the
-built UI. `ATOM_IMAGE` names another image of Atom.
+## Arrange the window
 
-To deploy the app, `proton deploy` writes the Compose files for production.
+- Drag the edge of a pane, such as the list of tables, to make it wider.
+- The button in the corner of **Source** and of **Agents** moves that pane to
+  the other side.
+- The moon in the header changes between the light and the dark theme.
 
-The app runs on the
-database the Data tab shows: PostgreSQL, or SQLite at
-`.proton/atom.sqlite` when `proton.toml` has `database = "sqlite"`. Its sign-in shortcuts and development credentials
-belong only on a local machine.
+Studio keeps the arrangement with the project, in `.proton/studio.json`, and
+opens where you left it.

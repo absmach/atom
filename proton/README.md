@@ -5,7 +5,7 @@ queries. Atom runs those queries on PostgreSQL or SQLite. Studio and the CLI
 use the same compiler to inspect SQL, test fixtures and check properties.
 
 Start with the [product guide](../docs/content/docs/index.mdx) or open
-**Docs** in Studio with **F1**. This file covers the tools in detail.
+**Guide** in Studio with **F1**. This file covers the tools in detail.
 The [v2 roadmap](../product-docs/roadmap/MASTER-PLAN.md) tracks planned work.
 [Design notes](docs/design.md) include proposals beyond the current runtime.
 
@@ -503,7 +503,8 @@ remembers it in `.proton/ui-skipped`, and **Stop skipping the UI**, on the UI
 tab, takes it in again. The dots on the tabs show where something is wrong or
 waits.
 
-It has five tabs, and the agent beside them:
+It has five tabs, and the agent beside them. The guide describes them with
+pictures, from [the tour](../docs/content/docs/guide/studio.mdx) on:
 
 - **Design** shows the Cedar sources beside the model graph. The editor
   colours Cedar and completes its keywords, Proton's annotations after `@`,
@@ -535,14 +536,13 @@ It has five tabs, and the agent beside them:
   applies row-level security or builds the access tables. The menu at the
   right switches to the records of `access.tests.toml` (**Test fixtures**) or
   opens the database settings.
-- **Access** answers who may do what. **Who may do what** shows each role's
+- **Access** answers who may do what. **Roles** shows each role's
   answers: yes, no, or only when a condition holds, said in words. **Proofs**
   proves the properties on every change and shows each counterexample.
   **Tests** runs `access.tests.toml` through Cedar, the evaluator and SQLite,
-  and checks every list query. **Why?** picks a caller from the fixtures,
-  shows every record and action they may touch, and explains any one decision
-  (which rules held, what Cedar matched, what each field allows), saving it
-  as a test case if you like.
+  and checks every list query. **Playground** picks a caller, a tenant and a
+  record of the development database, shows every action and field with the
+  rules behind it, and saves an answer as a test case if you like.
 - **UI** takes the app to [a UI of its own](#build-the-ui). **Look** asks a few
   questions about the app and offers palettes, layouts, fonts, a feel and the
   device it is designed for. Its first line opens the
@@ -645,7 +645,7 @@ zooms by itself with `?bench=<address>` and posts its frame times there.
 ## Migrations
 
 The tables are yours to adjust; the row filters are not. `proton migrate`
-(or **Generate migration** in Studio's Data tab, as a draft) writes the table changes
+(or **Write the migration** in Studio's Data tab, as a draft) writes the table changes
 since the last migration as a numbered file in `migrations/postgres/` or
 `migrations/sqlite/`, beside `schema.json`, a snapshot of what it generated.
 New tables, columns and indexes are written as SQL; anything that can lose
@@ -704,8 +704,8 @@ CREATE INDEX note_title_lower ON note (lower(title));
 
 in a generated file or a file of your own. A squash carries every kept
 block, in file order, to the end of the new file. An edit outside a block
-would be lost, so squashing refuses unless `--force`; Studio's **Ask the
-agent to squash** squashes and carries such edits over. A backfill or other
+would be lost, so squashing refuses unless `--force`; an agent asked in
+Studio can carry such edits over. A backfill or other
 one-off change needs no marker: it has done its work once the data is
 there. A database that applied the old files needs to start fresh.
 

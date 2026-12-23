@@ -1,0 +1,98 @@
+---
+title: Error codes
+description: Look up a P0 code from the compiler, what it means and how to fix it.
+---
+
+A problem in a project has a code, the place, and often a suggestion:
+
+```text
+error[P0141]: unknown model `Humn`
+  at Booking.customer (schema/app.cedarschema)
+  help: did you mean `Human`?
+```
+
+Studio shows the same under the source, and the lines are clickable. Fix the
+first one first: others often follow from it.
+
+![Studio with a problem in the source](/shots/design-problem.webp)
+
+## The ones you meet most
+
+| Code | Means | Fix |
+|---|---|---|
+| `P0141` | No such model | Correct the name |
+| `P0213` | Cedar does not accept the policy | Read the message. Often a type, or an optional field without `has` |
+| `P0211` | A policy names no model | Add `resource is Booking` |
+| `P0212` | The model has no such action | Declare it, or add the model to its `appliesTo` |
+| `P0142` | An index or `@unique` names an unknown field | Correct the field |
+| `P0109` | No such annotation | See [annotations](/guide/annotations) |
+| `P0407` | A test or seed record lacks a required reference | Add it |
+
+## Schema
+
+| Code | Means |
+|---|---|
+| `P0001` | Cedar cannot read the schema |
+| `P0002`, `P0003` | The wrong type of file, or no schema in the folder |
+| `P0004` | `proton.toml` is wrong |
+| `P0101`, `P0104` | More than one `@tenant` |
+| `P0102`, `P0103` | Namespaces and common types are not supported |
+| `P0108` | The action is made by Proton. Do not declare it |
+| `P0110` | Not a built-in model |
+| `P0118` | The parent in `in [...]` needs one field of that type |
+| `P0125`, `P0127` | The type of a field is not supported or not known |
+| `P0126` | The `@default` does not fit the enum or the pattern |
+| `P0128` | The `@pattern` is not a valid expression |
+| `P0131` | An extended model already has this field |
+| `P0140` | The tenant model is not defined |
+| `P0180` | The same name twice |
+
+## Roles and relationships
+
+| Code | Means |
+|---|---|
+| `P0105`, `P0160`, `P0161` | `@includes` names an unknown role, or goes in a circle |
+| `P0162` | Roles need a tenant |
+| `P0175` | An Atom app needs `admin: Role` on its tenant |
+| `P0123` | `@through` belongs on a `Set<Model>` |
+| `P0150`, `P0151` | A join model needs both references. `Membership` is built in |
+| `P0177` | `@on_delete` takes `"cascade"`, and not to a soft-deleted model |
+| `P0178` | `@reverse` names a reference that is not there |
+
+## Fields with a special meaning
+
+| Code | Means |
+|---|---|
+| `P0117` | `@soft_delete` names the column: `@soft_delete("deletedAt")` |
+| `P0176`, `P0179` | `@search` is on the wrong field, or names an unknown one |
+| `P0181` | `@created` and `@updated` belong on a `Long` |
+| `P0182` | The time zone is a `String` |
+| `P0120`, `P0121`, `P0122`, `P0170` | `@materialize` cannot be used here |
+| `P0172`, `P0173`, `P0174` | `@login` and `@principal` do not fit |
+
+## Policies and properties
+
+| Code | Means |
+|---|---|
+| `P0215` | A policy is about an unknown model |
+| `P0217`, `P0218` | A policy with slots needs `@grant`, and grants need a tenant |
+| `P0219`, `P0230`, `P0231` | The name is reserved, or used for a field and a role |
+| `P0302` | A property needs `@never` or `@always` |
+| `P0305` | `@as` names an unknown role |
+| `P0306` | `@always` needs a `when` |
+| `P0308` | Write a property as `permit` |
+
+## Tests and seeds
+
+| Code | Means |
+|---|---|
+| `P0401` | The TOML cannot be read |
+| `P0402`, `P0404` | No such model, or no such field |
+| `P0403` | The `id` has to be a whole number |
+| `P0405` | The value does not fit the field |
+| `P0406`, `P0409` | A case or a list lacks something |
+| `P0408` | A grant is not written right |
+| `P0410` | Two files have the same record |
+| `P0411` | No such time zone |
+
+> **Note** `P0232` is a fault in Proton, not in your project. Please report it.

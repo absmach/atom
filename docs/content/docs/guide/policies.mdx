@@ -3,15 +3,12 @@ title: Write and explain policies
 description: Decide who can read a record, see a field or change a relationship.
 ---
 
-A Cedar rule names a principal, action and resource. Atom supplies the
-authenticated caller and current context. Proton compiles the rule into
-the plan that reads or writes the data. A matching forbid wins. Without
-an applicable permit the operation is denied.
+Write the smallest rule that says who needs what, then look at who it lets in.
 
-## From a role to visible records
+## From a sentence to a rule
 
-For the Business model, this example admits members to active businesses
-and lets the owner see an inactive business within that membership.
+> Members see active businesses. The owner also sees their own while it is
+> closed.
 
 ```cedar
 permit (principal, action == Action::"read", resource is Business)
@@ -21,25 +18,100 @@ when {
 };
 ```
 
-Write at least three cases. A member sees the active business, another
-member cannot see the inactive one, and the owner sees their inactive
-business. Repeat with a caller in a different tenant.
+Then write the cases down, the refusals too:
+
+| Caller | Record | Expected |
+|---|---|---|
+| Ana, a member | An active business | Yes |
+| Ana, a member | Ivo's closed business | No |
+| Ivo, its owner | Ivo's closed business | Yes |
+| Someone of another tenant | Any | No |
+
+[Test and compare access](/guide/verification) shows the file they go into.
 
 ## Protect a field
 
-In the booking example, members can read a booking to see that the time
-is taken. A separate `read.contactEmail` rule restricts the guest's address
-to the guest and the business owner. A field permit also needs record
-access. Inspect the actual list result as the unrelated member and verify
-the email is hidden.
+A rule for `read.<field>` puts the field under a rule of its own. The caller
+needs both: the record, and the field.
+
+```cedar
+permit (principal, action == Action::"read.contactEmail", resource is Booking)
+when { resource.customer == principal || resource.business.owner == principal };
+```
+
+Everyone sees that the time is taken. Only the guest and the owner see the
+email. The same booking, read by two people:
+
+| Field | Ana, who booked it | Ben, another member |
+|---|---|---|
+| `status` | `confirmed` | `confirmed` |
+| `startsAt` | `1893492000` | `1893492000` |
+| `contactEmail` | `ana@mail.test` | `null` |
+| `customer` | Ana | `null` |
+
+A hidden field cannot be found out by a filter or a sort either: a filter on
+`contactEmail` matches only the records where the caller may read it.
+
+| You write | Then |
+|---|---|
+| No rule for the field | It is read and changed as its record is |
+| `permit … "read.f"` | Only those it names read `f` |
+| `permit … "update.f"` | Only those it names change `f` |
+| `forbid … "update.f"` | Nobody changes `f` |
+
+## Rules for writes
+
+| Action | What the rule sees |
+|---|---|
+| `create` | The new record, as it was sent |
+| `update` | The record before and after. The rule has to hold for both |
+| `delete` | The record as it is |
+
+So a rule can also say what a good record is:
+
+```cedar
+permit (principal, action == Action::"create", resource is Booking)
+when {
+  principal in resource.marketplace.member &&
+  resource.customer == principal &&
+  resource.startsAt > context.now &&
+  resource.endsAt == resource.startsAt + resource.service.duration
+};
+```
+
+> **Important** Keep whoever writes from giving themselves more. If an editor
+> may set `owner`, and owners may delete, every editor can delete. Forbid
+> `update.owner`, or give it to admins only. The `no_self_grant` proof finds
+> these.
 
 ## Investigate a denial
 
-Check the requested tenant and current membership, then the action,
-record ID and token scope. In **Access → Why?**, choose the same caller
-and record as the fixture. Compare `read` with `read.contactEmail`.
+Go through these in order.
 
-At runtime `POST /app/check` returns the caller's decision and
-`POST /app/explain` gives the reasoning. To evaluate another subject,
-use the separate authorized check API. A successful check does not reserve
-permission for a later write. The write runs its own checks.
+1. The tenant. Is the request for the tenant the record is in?
+2. The membership. Is the caller an active member, with the role?
+3. The rule. Ask for the reasons, below.
+4. The token. A scoped access token can allow less than its owner.
+
+In Studio, use the [playground](/guide/studio-access). On test data, use the
+command line:
+
+```bash
+proton explain . --caller human:13 --tenant 1 \
+  --model Booking --id 300 --field contactEmail
+```
+
+```text
+✗ read Booking.contactEmail
+  ✓ read Booking#300
+  ✗ read .contactEmail Booking#300
+    ✗ resource.customer == principal   [Human#12 == Human#13]
+    ✗ resource.business.owner == principal   [Human#10 == Human#13]
+    ✗ granted("staff")
+```
+
+The output is shortened. The values in brackets are what was compared: the
+customer is 12, the caller is 13. At runtime, `POST /app/explain` answers for
+the caller's own request. See [Operations](/guide/operations).
+
+A check that says yes does not reserve anything. The write checks again.

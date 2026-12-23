@@ -1,59 +1,136 @@
 ---
-title: Migrations and seeds
-description: Generate and review SQL for two databases, then load representative data.
+title: Migrations
+description: Generate, review, finish and squash the SQL that brings a database to the shape of the model.
 ---
 
-After editing a model, run these commands from the project folder containing
-`proton.toml`. Policy-only changes usually need no table changes.
+A migration is a numbered SQL file that changes the tables. Proton writes it
+from the difference between the model and the last migration. A change to a
+policy needs none: row filters are made anew for every query.
+
+| You change | Migration |
+|---|---|
+| A model, a field, an index, a length | Yes |
+| A `permit` or `forbid` | No |
+| A `@grant` template | No |
+| A test, a property, a seed | No |
+
+## The usual way
 
 ```bash
 proton check
-proton migrate --dialect sqlite --name add_notes
 proton migrate --dialect postgres --name add_notes
-proton migrate --dialect sqlite --check
-proton migrate --dialect postgres --check
+proton migrate --dialect sqlite --name add_notes
+proton check --migrations
 ```
 
-Review the numbered SQL and `schema.json` in each directory. Check required
-values for existing rows, foreign keys, indexes and any table rebuilds.
-Keep both snapshots and migration histories with the app. A deployment
-records applied migrations and rejects changes to their contents. Add a
-forward migration for the next change.
+1. `proton check` compiles the model.
+2. `proton migrate` writes `migrations/postgres/0009_add_notes.sql`, and
+   updates `schema.json` beside it, a snapshot of what it made.
+3. Read the file.
+4. `proton check --migrations` runs the files on an empty database and compares
+   the tables with the model.
 
-## Draft while the model changes
+Commit the files and the snapshot. Write both dialects only if you run both.
 
-`proton migrate --draft` writes a last migration that follows the model:
-Studio, `proton run` and the next `proton migrate` rewrite it after each
-change, so one feature becomes one file. In Studio's Data tab, **Generate
-migration** starts a draft.
+## Review markers
+
+What could lose data is written as a comment, with a marker:
+
+```sql
+-- review: dropping "note" loses its data
+-- ALTER TABLE "booking" DROP COLUMN "note";
+```
+
+Atom does not start while a file has an open marker. Decide, write the SQL
+that is right, then remove the marker or rename it to `-- reviewed:`. Adding
+SQL below it does not clear it.
+
+<details>
+<summary>What to look at in a review</summary>
+
+- **A new required field.** Rows that exist need a value. Add it as optional,
+  fill it, then make it required, or give it a `@default`.
+- **A shorter `@length`, a new `@unique`.** Do rows break it already?
+- **A rename.** Proton sees one field gone and another new. Write
+  `ALTER TABLE … RENAME COLUMN …` instead of losing the values.
+- **An index on a large table.** `CREATE INDEX` stops writes while it runs. See
+  below.
+
+</details>
+
+## Drafts
+
+A feature often takes several changes to the model. A draft is a last
+migration that follows them, so one feature becomes one file.
+
+| To | Command | In Studio |
+|---|---|---|
+| Start one | `proton migrate --draft --name add_notes` | **Write the migration** |
+| Make it final | `proton migrate --finish` | **Finish it** |
+| Drop it | `proton migrate --discard` | **Discard** |
+
+Your development database follows the draft and keeps its rows. When a change
+would lose data, it asks for a reset instead. Finish the draft before you
+deploy: a database refuses a migration that changed after it ran.
+
+## Edit a migration by hand
+
+You can. Triggers, partial and expression indexes, and backfills are yours to
+write. Put what must survive between two lines:
+
+```sql
+-- proton: keep
+CREATE INDEX note_title_lower ON note (lower(title));
+-- proton: end
+```
+
+<details>
+<summary>What has to match the model, and what is free</summary>
+
+`proton check --migrations` compares the tables.
+
+| Must match | Free |
+|---|---|
+| Every field's column and type. A wider type is fine | Indexes |
+| Whether it may be `NULL`, and its default | Extra tables |
+| Foreign keys, also those that hold the tenant | Extra columns that may be `NULL` or have a default |
+| Unique and check constraints | |
+
+A constraint that the model does not have is only a warning. Each difference
+names the file that brought it in.
+
+</details>
+
+## Large tables
 
 ```bash
-proton migrate --draft --name add_notes
-proton migrate --finish
+proton migrate --dialect postgres --concurrent-indexes --name note_indexes
 ```
 
-Finish the draft before you deploy it. `--discard` deletes it, and its
-changes wait for a migration again. Your development database keeps its rows
-and applies what changed between two versions. If that would lose data, it
-asks for a reset.
+This puts indexes on existing tables into a file of their own and builds them
+with `CREATE INDEX CONCURRENTLY`, without stopping writes. Such a file starts
+with `-- proton: no transaction`. Every statement in it must bear repeating,
+because an interrupted one runs again from the start.
 
-## Check for drift
+## Squash
 
-`proton check --migrations` compares the migrated tables with the schema.
-When PostgreSQL migrations are present this check needs a Postgres sandbox.
-The lighter `migrate --check` checks for pending generation changes.
-A clean compile alone cannot validate the upgrade of a populated database.
+Once the model has settled, `proton migrate --squash` replaces all files with
+one `0001_init.sql`. Blocks between `keep` and `end` go along. It refuses when
+other edits would be lost, unless you add `--force`.
 
-## Load fixtures
+> **Important** A database that applied the old files has to start fresh. Do
+> not squash migrations that ran in production.
 
-Seed files such as `seeds/0001_people.toml` supply sample records, and
-`[[generate]]` blocks in them make thousands that fit the model.
-The same file fills PostgreSQL and SQLite. Run `proton seeds` to check
-them against the schema. Use separate identities with different roles and at least one
-tenant that should be inaccessible.
+## In production
 
-**Reset and reseed** replaces the development data. A project has one
-development database: Run uses it and Studio's Data tab shows it. It is
-PostgreSQL in Docker unless `proton.toml` has `database = "sqlite"`. From
-the command line, `proton db reset` and `proton run --fresh` rebuild it.
-Never use a reset to repair a deployed database.
+Atom applies what is missing as it starts, and records it with a checksum. A
+file that changed after it ran is refused. To correct a mistake, write the next
+migration.
+
+| Message | What to do |
+|---|---|
+| A migration changed after it ran | Put the file back as it was, and add another |
+| An open `-- review:` | Decide, then clear the marker |
+| The model has changes with no migration | Run `proton migrate` for that dialect |
+
+For rows, see [Seeds](/guide/seeds).

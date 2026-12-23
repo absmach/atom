@@ -1,0 +1,158 @@
+---
+title: From a rule to SQL
+description: See what the database does with an access rule, for reads, lists and writes, and how to make it fast.
+---
+
+Atom does not load records and then drop those the caller may not see. The
+rule becomes part of the query, and the database returns only what is allowed.
+Pages, totals and sorting are right because hidden records were never there.
+
+## Follow one rule
+
+The rule:
+
+```cedar
+permit (principal, action == Action::"create", resource is TimeOff)
+when {
+  principal in resource.marketplace.member &&
+  resource.business.owner == principal &&
+  resource.startsAt < resource.endsAt
+};
+```
+
+The filter Proton makes of it, for a caller with the role `member`:
+
+```sql
+SELECT t.id FROM "time_off" t
+WHERE (t."marketplace_id" = :tenant)
+  AND (('human' = :caller_kind
+        AND (SELECT a1."owner_id" FROM "business" a1
+             WHERE a1.id = t."business_id") = :caller)
+       AND (t."starts_at" < t."ends_at"));
+```
+
+| In the rule | In the query |
+|---|---|
+| The guard: the record is in this tenant | `t."marketplace_id" = :tenant` |
+| `principal in resource.marketplace.member` | Gone. The role is known before the query is made |
+| `resource.business.owner == principal` | A lookup of the owner, compared with `:caller` |
+| `resource.startsAt < resource.endsAt` | A comparison of two columns |
+
+`:tenant`, `:caller` and the others are parameters. Nothing a caller sends
+becomes part of the text of a query.
+
+Print it for your own project:
+
+```bash
+proton sql . --dialect postgres --as member
+```
+
+A filter of `1 = 0` means no rule allows the action to that role.
+
+## Lists
+
+`proton list` prints the whole query behind `POST /app/list`.
+
+```bash
+proton list . --model Booking --as member \
+  --filter "status = 'confirmed'" --sort startsAt --limit 20
+```
+
+A field with a rule of its own is wrapped, so that its value never leaves the
+database for someone who may not read it:
+
+```sql
+CASE WHEN (<the rule of read.contactEmail>)
+     THEN t."contact_email" END AS "contactEmail"
+```
+
+| Part of the request | What Proton makes sure of |
+|---|---|
+| `filters`, `search` | They match only on values the caller may read |
+| `sort` | A hidden value sorts as if it were empty |
+| `joins` | A joined record has to pass its own read rule |
+| `total` | Counts what the caller may see |
+| `after` | Goes on from the last row, without counting past the others |
+
+<details>
+<summary>Two ways to run a list</summary>
+
+A list can look at each row and ask whether it is allowed, or first collect the
+records that a relationship or a grant leads to. The first is good when a
+caller sees most of a table, the second when they see a few records of many.
+The second is what `--strategy candidates` prints, and `plain` the first.
+Compare both on your own data:
+
+```bash
+proton list . --model Booking --as member --strategy candidates
+proton list . --model Booking --as member --strategy plain
+```
+
+</details>
+
+## Writes
+
+A create, an update and a delete each run in one transaction.
+
+1. Read the record and check the rule on it as it is.
+2. Write the change.
+3. Check the rule again on the result, and the rules of every changed field.
+4. Commit, together with the event if events are on. If any step refuses,
+   nothing is kept.
+
+The database guards the rest: lengths, enums, required values, unique values
+and foreign keys that hold the tenant.
+
+## Two databases
+
+| | PostgreSQL | SQLite |
+|---|---|---|
+| Good for | Several servers, many writers | One server on one machine |
+| Ids | `UUID` | `BLOB` of 16 bytes |
+| Times Atom keeps | `TIMESTAMPTZ` | `TEXT` |
+| `@pattern` | Checked in the table | Checked by Atom only |
+| Writers at once | Many | One, others wait |
+| An index without a pause | `--concurrent-indexes` | Not available |
+
+The rules and the answers are the same. `proton test --sql` and
+`proton test --pg` compare each with the evaluator.
+
+## Make it fast
+
+```bash
+proton advise .
+```
+
+It names the indexes that the rules lean on and the schema does not declare,
+with the reason for each. In Studio, **Data → Index advice** also asks the
+database how it would run each list.
+
+1. Load as many rows as you expect. `[[generate]]` in a [seed file](/guide/seeds)
+   makes them.
+2. Look at the plan for a caller who sees little and for one who sees much.
+3. Add the index with `@indexes`, and write the migration.
+4. Look at the plan again. Drop the index if nothing got better: every index
+   makes writes slower.
+
+> **Note** Leave `total` out when you do not show it. It has to count every row
+> the caller may see.
+
+## Row-level security
+
+`proton rls` prints a PostgreSQL script that puts the same rules on the tables
+themselves. It is for programs that read the database directly. Atom does not
+need it.
+
+<details>
+<summary>What the script holds</summary>
+
+- A policy for each table and action.
+- A trigger and a view for the rules about fields.
+- Functions such as `proton_caller()` and `proton_tenant()`, which read who is
+  asking from settings that your program sets for each transaction.
+
+The owner of a table and superusers pass row-level security. Connect with a
+role that is neither. A script applied by hand has to be applied again after a
+rule changes, or the database is reset.
+
+</details>

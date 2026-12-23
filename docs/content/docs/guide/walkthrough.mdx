@@ -3,36 +3,52 @@ title: Follow a booking
 description: Trace a guest's request from the Studio project to an authorized result.
 ---
 
-Open `examples/proton-app` from the Atom repository. Work in a copy if
-you want to edit it. The fixture IDs below identify test data. They are
-independent of UUIDs in a running deployment.
+Follow one booking from the schema to what two people see. Open the example in
+Studio, or a copy of it if you want to change things:
 
-## 1. Design the records
+```bash
+atom-studio examples/proton-app
+```
 
-In **Design**, open `schema/app.cedarschema`. Find `Booking`. Follow
-`customer` to `Human` and `business` to `Business`. Follow `Business.owner`
-back to `Human`. These paths let a rule distinguish a customer from an
-owner without giving either a permanent role on every booking.
+| Person | Id in the tests | Is |
+|---|---|---|
+| Ana | 12 | The guest who made booking 300 |
+| Ben | 13 | Another guest of the same marketplace |
+| Mia | 10 | The owner of the business |
 
-In `access.tests.toml` find booking 300. Ana (12) is the customer.
-Mia (10) owns business 1. Ben (13) belongs to the same marketplace
-but has no relationship to that booking.
+## 1. Find the records
 
-## 2. Predict the result before running it
+![The Booking model and what it refers to](/shots/design-model.webp)
 
-In `schema/access.cedar` find the record permit for `Booking`, then the
-permit containing `read.contactEmail`. Membership lets Ben see the booked
-slot. Ana and Mia pass the additional field condition. Ben fails it.
-A separate staff grant can change this outcome.
+In **Design**, look for `Booking`. Its `customer` is a `Human`, and its
+`business` leads to an `owner`. Those two paths are how a rule tells a guest
+from an owner, with no role for every booking.
 
-## 3. Check a concrete decision
+## 2. Predict the answer
 
-In **Access → Tests**, find the case about another guest's contact.
-Inspect it in **Why?**. Expand the record check first, then the field
-check. Try Ana instead of Ben. Only the customer comparison needs to
-change for the email to become visible.
+Two rules in `schema/access.cedar` matter. Any member may read the booking. Its
+email has a rule of its own:
 
-From the Atom checkout, reproduce Ben's decision with
+```cedar
+permit (principal, action == Action::"read.contactEmail", resource is Booking)
+when { resource.customer == principal || resource.business.owner == principal };
+```
+
+| | Sees the booking | Sees the email |
+|---|---|---|
+| Ana | Yes | Yes, she is the customer |
+| Mia | Yes | Yes, she owns the business |
+| Ben | Yes | No |
+
+The file writes the rule for several fields at once. A staff grant can change
+Ben's answer.
+
+## 3. Ask why
+
+![The playground, with Ana's answers on booking 300](/shots/access-playground.webp)
+
+In **Access → Playground**, pick a person and the booking, and open an action
+to see each rule. Or ask on the command line:
 
 ```bash
 proton explain examples/proton-app \
@@ -40,26 +56,29 @@ proton explain examples/proton-app \
   --model Booking --id 300 --field contactEmail
 ```
 
-Expect a passing record check and a failing field check. Repeat with
-`human:12` to see both pass.
+The record passes and the field does not. Repeat it with `human:12`, and both
+pass.
 
-## 4. Follow the live request
+## 4. See it in the data
 
-When a client asks Atom to list bookings, Atom authenticates the token
-and resolves the tenant. Within the operation snapshot it reads the
-caller's roles and scope. Proton produces a parameterized query. The
-database filters records before pagination and masks unreadable fields.
-Ben can receive the slot with a null email. Hiding the email in a frontend
-alone would still send the private value to his device.
+![The bookings table, as Ben sees it](/shots/data-view-as.webp)
 
-Use **Data** to inspect generated SQL. Use **Run** for a separate local
-instance with its own database. Tests do not automatically provision
-login credentials there. Prepare seed data for the people you want to
-sign in as.
+In **Data**, choose **View as** and pick Ben. Every slot is there, so he knows
+what is taken. The email, the phone and the customer are empty except on his
+own.
 
-## 5. Change the app
+This is also what Atom sends him. It checks his token, finds his tenant and
+roles, and makes one query. The database filters the rows and empties the
+fields. Hiding the email in the frontend alone would still send it to his
+device.
 
-A new stored field needs a migration. A new permit usually changes only
-the authorization plan. A new employee may need only a runtime grant.
-Choose **Try a policy change** to see why a passing test suite can still
-miss a change in access.
+## 5. Change something
+
+| You change | You need |
+|---|---|
+| A field or a model | A [migration](/guide/migrations) |
+| A rule | No migration. Run the [checks](/guide/verification) |
+| Who works for Mia | Nothing in the project. Give a [grant](/guide/tenants) |
+
+Next, [try a policy change](/guide/exercise) that passes every test and still
+opens too much.

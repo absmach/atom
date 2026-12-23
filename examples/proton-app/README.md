@@ -67,9 +67,5 @@ ATOM_APP_DIR=examples/proton-app cargo run
 Atom installs the app's tables at startup and serves its models at
 `POST /app/list`.
 
-Not yet:
-
-- `proton test --sql` and Studio's SQL checks need stand-ins for Atom's own
-  tables; the evaluator and the proofs work.
-- Atom only lists records; creating, updating and deleting come next.
-- Signing in without a password (the guests above) is not an Atom flow yet.
+Signing in without a password, as the guests above would, is not an Atom flow
+yet.

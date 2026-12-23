@@ -13,13 +13,15 @@ fn pages(dir: &Path) -> Vec<String> {
 fn main() {
     let docs = Path::new("../../../docs/content/docs");
     let mut entries = String::from("&[\n");
-    let mut add = |slug: &str| {
+    let mut add = |slug: &str, section: &str| {
         let file = docs.join(format!("{slug}.mdx"));
         println!("cargo:rerun-if-changed={}", file.display());
         let file = file
             .canonicalize()
             .unwrap_or_else(|e| panic!("{slug}: {e}"));
-        entries.push_str(&format!("    ({slug:?}, include_str!({file:?})),\n"));
+        entries.push_str(&format!(
+            "    ({slug:?}, {section:?}, include_str!({file:?})),\n"
+        ));
     };
 
     // Studio ships only the quick start and product guide, in site order.
@@ -32,10 +34,18 @@ fn main() {
     }
     for section in root {
         match section.as_str() {
-            "quickstart" => add(&section),
+            "quickstart" => add(&section, "Start here"),
             "guide" => {
+                // `---Database---` in the list begins a section of the menu.
+                let mut section = String::from("Start here");
                 for chapter in pages(&docs.join("guide")) {
-                    add(&format!("guide/{chapter}"));
+                    match chapter
+                        .strip_prefix("---")
+                        .and_then(|c| c.strip_suffix("---"))
+                    {
+                        Some(name) => section = name.into(),
+                        None => add(&format!("guide/{chapter}"), &section),
+                    }
                 }
             }
             _ => {}

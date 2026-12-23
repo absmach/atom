@@ -3,36 +3,141 @@ title: Tenants, roles and sharing
 description: Select one tenant, manage membership and grant access to individual records.
 ---
 
-A tenant is the boundary of one workspace, shop or fleet. Declare one
-`@tenant` model even for a single-tenant Atom app. A person's identity
-can be global while their roles vary by tenant.
+A tenant is the boundary of one workspace, shop or fleet. Declare one `@tenant`
+model even when the app has a single one. A person can belong to several, with
+other roles in each.
+
+## Three ways to give access
+
+| Way | For | Lives in | Changes |
+|---|---|---|---|
+| A rule | Everyone it describes: the owner, the author | The project | With a release |
+| A role | A responsibility in the whole tenant | The membership | At runtime |
+| A grant | One person or team, on one record | A row in the database | At runtime |
+
+Use a role for what someone *is* in the tenant. Use a grant to share *this*
+record with *this* person.
 
 ## Select a tenant
 
-- A caller with a home tenant can omit `tenant_id`. A different tenant
-  returns HTTP 403.
-- A global caller names the tenant for a tenant-scoped operation. Missing
-  scope returns HTTP 400. Omission never selects every tenant.
-- Each bulk check resolves its own scope. Permission to ask about someone
-  else does not transfer that subject's roles across tenants.
+| The caller | Leaves out `tenant_id` | Names another tenant |
+|---|---|---|
+| Belongs to one home tenant | That one is used | 403 |
+| Is global, with memberships | 400: name the tenant | 403 unless a member |
 
-Atom checks admission and the app's policies. A membership is enough for
-only those actions its roles and the rules permit. An access token can
-narrow access further.
+Leaving it out never means every tenant. Each check in a bulk request finds its
+own tenant.
 
-## Choose a role or a grant
+## Roles
 
-Use membership roles for workspace responsibilities. `@includes("member")`
-on a role gives it the included role too. Use a grant when someone needs
-access to a particular record. Declare the grant template and the matching
-rules in the app. Protect sharing with `manage_access`.
+```cedar
+@tenant
+entity Marketplace {
+  @includes("member") admin: Role,
+  @includes("member") provider: Role,
+  member: Role,
+};
+```
 
-Use `POST /app/grants` to grant access to an active local principal, an
-active global principal with active membership, or a group in that tenant.
-Check recipients and expiry through `GET /app/grants`. Use `GET /app/holders`
-to inspect holders of an action on a record. Revoke a grant with
-`DELETE /app/grants/{id}`.
+`principal in resource.marketplace.member` then holds for all three. A
+membership without a role lets the guard pass, and nothing else unless a rule
+says so.
 
-Test the recipient's next list after revocation. Another role or grant
-may still permit access. Deleting a record removes its grants. A request
-already using a snapshot can finish with the permissions it observed.
+Atom's tenant administrators are the members who hold `admin`. Every Atom app
+has that role.
+
+## Share one record
+
+First, say in the project what can be shared. A grant template is a policy with
+slots:
+
+```cedar
+@grant("staff")
+permit (
+  principal in ?principal,
+  action in [Action::"read", Action::"update", Action::"read.contactEmail"],
+  resource is Booking in ?resource
+);
+```
+
+And who may share:
+
+```cedar
+permit (principal, action == Action::"manage_access", resource is Business)
+when { principal in resource.marketplace.member && resource.owner == principal };
+```
+
+Then Mia makes Sam staff of her business until 2031:
+
+```bash
+curl -fsS "$base/app/grants" -H "Authorization: Bearer $mia" \
+  -H 'Content-Type: application/json' -d '{
+    "tenant_id": "00000000-0000-4000-8000-000000000001",
+    "template": "staff",
+    "principal": {"type": "human", "id": "00000000-0000-4000-8000-00000000000e"},
+    "resource": {"type": "Business", "id": "00000000-0000-4000-8000-000000000001"},
+    "expires_at": 1924992000
+  }'
+```
+
+```json
+{"id": "46d68783-f84e-4abe-b5b4-6a2b022b8278"}
+```
+
+The grant is on the business, and a booking is `in` its business, so it covers
+all her bookings. Sam asking for the same gets 403: staff do not bring in more
+staff.
+
+<details>
+<summary>The fields of a grant</summary>
+
+| Field | Value |
+|---|---|
+| `tenant_id` | The tenant it is in |
+| `template` | The name in `@grant("…")` |
+| `role_id` | A custom role, instead of a template |
+| `principal` | `{"type": "human", "id": …}`, or another kind of caller |
+| `group` | `{"type": "Team", "id": …}`, instead of a principal |
+| `resource` | The record: `{"type": "Business", "id": …}` |
+| `expires_at` | Unix seconds. Leave it out for no end |
+
+Note `type`, not `model`.
+
+</details>
+
+## See and revoke
+
+| To | Call |
+|---|---|
+| List the grants on a record | `GET /app/grants?tenant_id=…&resource_type=Business&resource_id=…` |
+| List who may do an action | `GET /app/holders?tenant_id=…&model=Booking&id=…&action=read.contactEmail` |
+| Take a grant back | `DELETE /app/grants/{id}?tenant_id=…` |
+
+`holders` counts every way to have access, not only grants. For Ana's booking
+it answers Mia, who owns the business, Ana, who booked, and Sam, who has the
+grant:
+
+```json
+{
+  "items": [
+    {"kind": "human", "id": "00000000-0000-4000-8000-00000000000a", "name": "Mia"},
+    {"kind": "human", "id": "00000000-0000-4000-8000-00000000000c", "name": "Ana"},
+    {"kind": "human", "id": "00000000-0000-4000-8000-00000000000e", "name": "Sam"}
+  ],
+  "next": null
+}
+```
+
+After taking a grant back, check again: another role or grant may still allow
+it. Deleting a record removes its grants.
+
+## Custom roles
+
+A tenant's admin can bundle templates into a role with a name of their own,
+without a release, and grant that:
+
+```json
+{"tenant_id": "…", "name": "Front desk", "templates": ["staff"]}
+```
+
+Send it to `POST /app/roles`. Use the `id` it returns as `role_id` in a grant.

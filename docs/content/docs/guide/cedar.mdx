@@ -3,9 +3,8 @@ title: Read Cedar rules
 description: Learn the syntax of a schema, an action and a policy condition.
 ---
 
-Cedar describes the vocabulary of a request and the policies that decide
-it. Proton uses that vocabulary to describe stored records as well.
-A schema says what can exist. A policy says what a caller may do.
+Cedar is a language for access rules. A schema says what can exist. A policy
+says what a caller may do. Proton also uses the schema to describe the tables.
 
 ## Read the schema
 
@@ -19,12 +18,9 @@ entity Business in [Marketplace] {
 };
 ```
 
-`Business` is an entity type. Each business refers to a marketplace and
-an owner. `name` is required. The question mark lets the description be
-absent. `in [Marketplace]` declares a parent type. The `marketplace`
-reference identifies the particular parent. Neither declaration grants
-access. The example project also defines `Marketplace` and uses Atom's
-built-in `Human`.
+`Business` is an entity type, a *model* in this guide. Each one refers to a
+marketplace and an owner. The question mark lets the description be absent.
+None of this grants access to anyone.
 
 ## Read a policy from left to right
 
@@ -36,33 +32,89 @@ when {
 };
 ```
 
-- `principal` is whoever is acting. Use `principal is Human` to narrow
-  a rule to a caller kind.
-- `action` is the requested operation. `Action::"read"` names an action.
-  `action in [Action::"read", Action::"update"]` matches either.
-- `resource is Business` limits the rule to business records.
-- `when` adds a condition. Here `in` checks a tenant role, `==` compares
-  identity, `&&` requires both sides and `||` accepts either side.
-- `context` carries request facts. For a time limit compare Unix seconds,
-  for example `context.now < resource.createdAt + 1800` on a model with
-  that timestamp.
+*Allow anyone to read a business, when they are a member of its marketplace,
+and it is active or their own.*
 
-For an inactive business the owner must still belong to the marketplace.
-A separate admin permit in the booking project also allows admins to read
-inactive businesses. Always check the other applicable policies.
+| Part | Means |
+|---|---|
+| `permit` or `forbid` | Allows, or refuses |
+| `principal` | Whoever is asking |
+| `action` | What they want to do |
+| `resource is Business` | The kind of record. Every policy names one |
+| `when { … }` | Only if this holds |
+| `unless { … }` | Only if this does not hold |
 
-## Combine rules deliberately
+## How the answer is made
 
-Any applicable permit can allow an action. A matching `forbid` overrides
-all of them. Without a permit the answer is deny. `unless` excludes a
-case from its own rule. Another permit can still cover that case.
+1. Is there a `forbid` that holds? Then **no**.
+2. Is there a `permit` that holds? Then **yes**.
+3. Otherwise **no**.
 
-Guard an optional value before reading it, for example
-`resource has description && resource.description == "Open"`.
-Use `!resource.active` to negate a Boolean. An enum such as
-`BookingStatus::"confirmed"` is a typed value.
+The order of the policies does not matter. Before any of them, Proton checks
+the guard: a record in a tenant is reached only from that tenant, by its
+members.
 
-Proton generates CRUD actions and recognizes field actions such as
-`read.contactEmail`. A custom action like `manage_access` needs a declaration
-and a policy. Declaring an action does not create an endpoint or implement
-the business operation.
+> **Important** `unless` limits only its own rule. Another permit can still
+> allow the case. Use `forbid` for what must never happen.
+
+## Conditions
+
+| Write | True when |
+|---|---|
+| `resource.owner == principal` | The caller is the owner |
+| `principal in resource.marketplace.admin` | The caller holds that role in the record's tenant |
+| `resource.members.contains(principal)` | The caller is in the set |
+| `principal is Human` | The caller is a person |
+| `resource.business.active` | The field of a record it points at is true |
+| `!resource.active` | It is false |
+| `resource has note && resource.note == "Open"` | The optional field is there, and has that value |
+| `resource.status == BookingStatus::"confirmed"` | The enum has that value |
+| `resource.price > 1000 && resource.price <= 5000` | The number is in a range |
+| `context.now < resource.createdAt + 1800` | Less than 30 minutes have passed |
+
+`&&` needs both sides, `||` one of them. Use parentheses when you mix them.
+
+<details>
+<summary>What the context holds</summary>
+
+| Name | Value |
+|---|---|
+| `context.now` | The time, in Unix seconds |
+| `context.weekday` | 1 for Monday to 7 for Sunday |
+| `context.hour`, `context.minute` | The time of day |
+
+The last three are in the tenant's own time zone, from its `time_zone`, such as
+`Europe/Belgrade`. Without one it is UTC. Daylight saving time is included.
+
+</details>
+
+<details>
+<summary>The types Human and Device are not compatible (P0213)</summary>
+
+A set of people cannot contain a device, and Cedar refuses to ask. Say first
+that the caller is a person:
+
+```cedar
+when { principal is Human && resource.readers.contains(principal) }
+```
+
+</details>
+
+## Actions
+
+| Action | Where it comes from |
+|---|---|
+| `read`, `create`, `update`, `delete` | Every model has them. Do not declare them |
+| `read.contactEmail`, `update.owner` | Exist as soon as a policy names them |
+| `publish`, `manage_access` | Your own. Declare them in the schema |
+
+```cedar
+action publish appliesTo { principal: [Human], resource: [Note] };
+```
+
+`action in [Action::"read", Action::"update"]` names several at once.
+Declaring an action does not make an endpoint: your program asks Atom whether
+the caller may do it, then does it.
+
+To write your own, go on with [policies](/guide/policies) and the
+[recipes](/guide/recipes).

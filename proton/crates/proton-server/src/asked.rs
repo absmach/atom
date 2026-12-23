@@ -223,9 +223,16 @@ pub struct Search {
 pub async fn guide(axum::extract::Query(s): axum::extract::Query<Search>) -> Answer {
     let pages: Vec<Value> = proton_engine::studio::guide::matches(&s.query)
         .into_iter()
-        .map(|i| {
+        .map(|(i, places)| {
             let page = &proton_engine::studio::guide::GUIDE[i];
-            json!({ "slug": page.slug, "title": page.title, "body": page.body })
+            json!({
+                "slug": page.slug,
+                "section": page.section,
+                "title": page.title,
+                "about": page.about,
+                "body": page.body,
+                "places": places,
+            })
         })
         .collect();
     Ok(Json(json!(pages)))

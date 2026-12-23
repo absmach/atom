@@ -1,0 +1,192 @@
+---
+title: Atom operations
+description: Find the call for every operation, on records, access, people, tenants, tokens and files, with examples.
+---
+
+Everything Atom does is a call. The same operations are there as REST, GraphQL
+and MCP, and the same rules decide in each.
+
+| Way in | Address | Good for |
+|---|---|---|
+| REST | `/app/…`, `/tenants`, `/entities` | Most apps |
+| GraphQL | `POST /graphql` | Several things in one request |
+| MCP | `POST /mcp` | AI agents |
+
+The examples use two variables:
+
+```bash
+base=http://127.0.0.1:8080
+token=$(curl -fsS "$base/auth/login" -H 'Content-Type: application/json' \
+  -d '{"identifier":"admin","secret":"…"}' | jq -er .token)
+```
+
+Send the token with each call, as `Authorization: Bearer $token`.
+
+## Records
+
+| To | REST | GraphQL | MCP |
+|---|---|---|---|
+| See the models and fields | `GET /app/models` | `appModels` | `app_models` |
+| List and search | `POST /app/list` | `appList` | `app_list` |
+| Create | `POST /app/create` | `appCreate` | `app_create` |
+| Change | `POST /app/update` | `appUpdate` | `app_update` |
+| Delete | `POST /app/delete` | `appDelete` | `app_delete` |
+| Add to a set, or remove | `POST /app/members` | `appMembers` | `app_members` |
+
+[Query records](/guide/queries) and [Create, edit and delete](/guide/writes)
+show the bodies and the answers.
+
+## Questions about access
+
+| To ask | Call | Answer |
+|---|---|---|
+| May I do this? | `POST /app/check` | Yes or no |
+| What may I do with this record? | `POST /app/access` | Every action and field |
+| Why? | `POST /app/explain` | Each rule, and whether it held |
+| Who may do this? | `GET /app/holders` | The callers, page by page |
+| May someone else do this? | `POST /authz/check` | Yes or no, for a `subject_id` |
+| The same, for up to 20 | `POST /authz/check/bulk` | Answers in the same order |
+| Which records may they? | `POST /authz/authorized-ids` | Ids |
+
+```bash
+curl -fsS "$base/app/check" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{
+    "tenant_id": "00000000-0000-4000-8000-000000000001",
+    "model": "Booking",
+    "id": "00000000-0000-4000-8000-00000000012c",
+    "action": "read.contactEmail"
+  }'
+```
+
+```json
+{"allowed": false}
+```
+
+An action is `read`, `update` or `delete`, one field such as `update.status`, or an
+action of your own such as `publish`.
+
+<details>
+<summary>The answer of /app/explain</summary>
+
+Each step is one condition. `kind` is `guard`, `allow` or `deny`; `part` says
+whether it is about the record or the field.
+
+```json
+{"kind": "allow", "part": "field", "rule": "granted(\"staff\")", "holds": false}
+```
+
+The answer is yes when the guard holds, no `deny` holds, and one `allow` holds
+for the record and one for the field.
+
+</details>
+
+> **Note** Use a check to decide what a page shows. It reserves nothing: the
+> write checks again.
+
+## Sharing
+
+| To | Call |
+|---|---|
+| Share a record | `POST /app/grants` |
+| See who it is shared with | `GET /app/grants` |
+| Stop sharing | `DELETE /app/grants/{id}` |
+| Make a custom role | `POST /app/roles` |
+| Remove it, and its grants | `DELETE /app/roles/{id}` |
+
+See [Tenants, roles and sharing](/guide/tenants).
+
+## People, devices and agents
+
+Everyone who signs in is an *entity*.
+
+| To | Call |
+|---|---|
+| Create one | `POST /entities` |
+| Set a password | `PUT /entities/{id}/password` |
+| Give a device a key | `POST /entities/{id}/shared-keys` |
+| Stop it from signing in | `POST /entities/{id}/disable` |
+| Delete it, and revoke its credentials | `DELETE /entities/{id}` |
+| Bring it back | `POST /entities/{id}/restore` |
+| Erase it for good | `POST /entities/{id}/purge` |
+
+```bash
+curl -fsS "$base/entities" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' \
+  -d '{"kind": "device", "name": "Thermometer 7"}'
+```
+
+`kind` is `human`, `device`, `service`, `workload`, `application` or `agent`. A
+new entity has no access until it gets a role or a grant.
+
+## Tenants and members
+
+| To | Call |
+|---|---|
+| Create a tenant. You become its first admin | `POST /tenants` |
+| Add a member, or set the roles | `PUT /tenants/{id}/members/{entity_id}` |
+| Remove a member | `DELETE /tenants/{id}/members/{entity_id}` |
+| Invite someone by email | `POST /tenants/{id}/invitations` |
+| Pause it, and sign its members out | `POST /tenants/{id}/disable` |
+| Delete it | `DELETE /tenants/{id}` |
+| Bring it back | `POST /tenants/{id}/restore` |
+| Erase it and all its data | `POST /tenants/{id}/purge` |
+
+```bash
+curl -fsS -X PUT "$base/tenants/$tenant/members/$person" \
+  -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{"roles": ["member"]}'
+```
+
+> **Important** `purge` cannot be undone. Delete first; a deleted tenant can be
+> restored until it is purged.
+
+## Access tokens
+
+A token for a script or an agent, which can allow less than its owner:
+
+```bash
+curl -fsS "$base/access-tokens" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{
+    "name": "Nightly report",
+    "scoped": true,
+    "scopes": [{"model": "Tenant", "action": "read"}]
+  }'
+```
+
+The secret is in this answer and never again. A scope names a model and an
+action, and may name one tenant or one record. It only takes away: the owner's
+rules still decide. `DELETE /access-tokens/{id}` stops it at once.
+
+## Files
+
+| To | Call |
+|---|---|
+| Upload | `POST /files` |
+| Download | `GET /files/{id}` |
+| Replace the content | `PUT /files/{id}` |
+| Make a link that expires | `POST /files/{id}/signed-url` |
+
+See [Files, events and callouts](/guide/integrations).
+
+## Watch it run
+
+| To | Call |
+|---|---|
+| Is it ready for requests? | `GET /health/ready` |
+| Is the process alive? | `GET /health/live` |
+| Who did what? | `GET /audit-logs` |
+| Which credentials expire soon? | `GET /credentials/expiring` |
+
+## When it says no
+
+| Status | Means | Look at |
+|---|---|---|
+| 400 | The request does not fit the model, or names no tenant | The message names the field |
+| 401 | No valid token | Sign in again |
+| 403 | A rule, or the token's scope, refuses | `POST /app/explain` |
+| 404 | Not there, or not visible to you | The id and the tenant |
+| 409 | Another record is in the way | Unique values, and records that refer to it |
+| 429 | Too many requests | Wait, then try again |
+
+Certificates, signing keys, single sign-on and the rest are in the
+[API description](https://github.com/absmach/atom/blob/v2/apidocs/openapi.yaml).

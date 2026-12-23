@@ -5,23 +5,22 @@ description: Define tables, relationships, required fields and record lifecycles
 
 Start with the records your users keep. In a booking marketplace a business
 offers services, a booking refers to one service and a guest, and a
-cancellation refers to one booking. A tenant contains many businesses.
-Use a reference for a relationship you need to query or protect.
+cancellation refers to one booking. Use a reference for a relationship you
+need to query or protect.
 
 ## Project files
 
-- `proton.toml` selects `runtime = "atom"`.
-- `schema/*.cedarschema` defines models, fields, roles and actions.
-- `schema/*.cedar` holds permit and forbid policies.
-- `access.tests.toml` contains fixtures and expected decisions. Use
-  `access.props.cedar` for properties to prove.
-- `migrations/postgres/` and `migrations/sqlite/` hold generated SQL and
-  schema snapshots. Commit them with the project.
+| File | What it holds |
+|---|---|
+| `proton.toml` | `runtime = "atom"`, and `database = "sqlite"` if you want that |
+| `schema/*.cedarschema` | Models, fields, roles and your own actions |
+| `schema/*.cedar` | `permit` and `forbid` policies |
+| `access.tests.toml` | Test records and expected decisions |
+| `access.props.cedar` | What must always or never hold |
+| `migrations/postgres/`, `migrations/sqlite/` | Generated SQL and a snapshot of the schema. Commit both |
+| `seeds/` | Sample data |
 
 ## Define a relationship
-
-This excerpt illustrates a tenant and a tenant-owned model. For a complete
-app, start from an example with Atom's required control-plane actions.
 
 ```cedar
 @tenant
@@ -34,20 +33,110 @@ entity Business in [Marketplace] {
   marketplace: Marketplace,
   owner: Human,
   @length("1,120") name: String,
+  description?: String,
   @default("true") active: Bool,
 };
 ```
 
-A `Role` defines a role on the tenant. `Human` is a built-in principal.
-Proton turns stored models into tables and references into keys. Add
-`?` to a field name for an optional value. Use `@unique` for uniqueness
-and `@indexes` for measured lookup patterns. Mark text with `@search`
-to include it in search.
+| In the schema | Becomes |
+|---|---|
+| `entity Business` | A table `business` with an `id` |
+| `in [Marketplace]` | The record lives inside a tenant. Nobody reaches it from another one |
+| `marketplace: Marketplace` | A foreign key to the parent |
+| `owner: Human` | A foreign key to a person. `Human` is built in |
+| `description?` | A column that may be `NULL` |
+| `admin: Role` | A role that members of the tenant can hold |
 
-## Plan for changes and deletion
+For a complete app, start from an example: Atom needs a few actions of its own
+in the schema, such as who may create a tenant.
 
-Use `@created` or `@updated` on a `Long` field for runtime-managed Unix
-seconds. Two writes can share a timestamp. Never treat it as a revision
-counter. Use `@soft_delete` to hide deleted records from ordinary reads.
-Review references and cascade behavior before deploying a deletion.
-Use Atom's identity and tenant operations when their lifecycle changes.
+## Types of a field
+
+| Cedar type | PostgreSQL | SQLite | Notes |
+|---|---|---|---|
+| `String` | `TEXT` | `TEXT` | Limit it with `@length` |
+| `Long` | `BIGINT` | `INTEGER` | A whole number |
+| `Bool` | `BOOLEAN` | `INTEGER` | |
+| An enum | `TEXT` with a check | `TEXT` with a check | `entity Status enum ["draft", "active"];` |
+| Another model | `UUID`, a foreign key | `BLOB`, a foreign key | |
+| `Set<Model>` | A join table | A join table | With `@through` |
+
+Money, times and durations are `Long` with [`@type`](/guide/annotations). Times
+are Unix seconds, so that rules, proofs and SQL compare them alike.
+
+<details>
+<summary>The table that Booking becomes</summary>
+
+```sql
+CREATE TABLE "booking" (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  "business_id" UUID NOT NULL,
+  "contact_email" TEXT NOT NULL CHECK (length("contact_email") BETWEEN 3 AND 254),
+  "customer_id" UUID NOT NULL,
+  "marketplace_id" UUID NOT NULL,
+  "starts_at" BIGINT NOT NULL,
+  "status" TEXT NOT NULL DEFAULT 'confirmed'
+    CHECK ("status" IN ('confirmed', 'completed', 'no_show')),
+  FOREIGN KEY ("marketplace_id", "business_id")
+    REFERENCES "business" ("marketplace_id", id)
+  -- and the other fields
+);
+CREATE INDEX "booking_business_id_starts_at_ix"
+  ON "booking" ("business_id", "starts_at");
+```
+
+The foreign key holds the tenant as well as the id. A booking can never point
+at a business of another marketplace, even if a program writes the table
+directly.
+
+</details>
+
+## Built-in models
+
+People and machines that sign in exist in every Atom app.
+
+| Model | Who |
+|---|---|
+| `Human` | A person |
+| `Device` | A device with its own credentials |
+| `ServiceAccount`, `Workload`, `Application` | Programs |
+| `Agent` | An AI agent |
+| `Membership` | Who belongs to a tenant, and with which roles |
+
+Declare one again to add fields to it:
+
+```cedar
+entity Human {
+  @length("0,40") phone?: String,
+};
+```
+
+## Kinds of relationship
+
+| You need | Write |
+|---|---|
+| A booking has one service | `service: Service` |
+| A project has many members, a person many projects | `@through("ProjectMember") members: Set<Human>` |
+| The notes' tags, stored on the tag rows | `@reverse("note") tags: Set<NoteTag>` |
+| One cancellation at most for a booking | `@unique booking: Booking` |
+| An access rule on the parent covers the child | `entity Booking in [Marketplace, Business]` |
+
+## Deletion
+
+A record that another one points at cannot be deleted. Choose something else
+where you need it:
+
+| You want | Use | Remember |
+|---|---|---|
+| Children go with their parent | `@on_delete("cascade")` on the child's reference | Follow the whole chain first |
+| Deleted records stay in the table, hidden | `@soft_delete("deletedAt")` on the model | Nothing cascades from it |
+| Nobody deletes at all | No `permit` for `delete` | |
+
+People and tenants have their own operations, which also end sessions and
+revoke credentials. See [Operations](/guide/operations).
+
+## Times
+
+`@created` and `@updated` on a `Long` are set by the runtime, and a client may
+not send them. A rule can trust them. Two writes can share a second, so do not
+use one as a counter of versions.

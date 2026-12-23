@@ -1,0 +1,79 @@
+---
+title: Work with a coding agent
+description: Run Claude Code, Codex, OpenCode or Pi beside the project, and let Proton check what they did.
+---
+
+The **Agents** pane runs your own coding agents in terminals, in the project's
+folder, with your account and settings. Studio adds Proton's tools and skills,
+so the agent can check and prove its work.
+
+![An agent beside the project](/shots/agents.webp)
+
+| # | Part | What it does |
+|---|---|---|
+| 1 | **Agents** | Shows and hides the pane. The agents go on while it is hidden |
+| 2 | The pane | One tab for each agent. **+** starts another |
+| 3 | Pop out | Moves the terminal to a window of its own. Close that to bring it back |
+| 4 | Stop | Ends the agent |
+
+**Start** begins a conversation, **Continue the last conversation** resumes it.
+
+## Hand over a task
+
+Many places in Studio have a button that starts an agent with the right
+request.
+
+| Where | Button |
+|---|---|
+| Access, a broken proof or test | **Have the agent fix it** |
+| Data, a table | **Ask** |
+| Data, Migrations | **Have the agent review it**, **Have the agent squash them** |
+| Data, Seeds | **Have the agent write sample data** |
+| UI, an element | **Annotate**, then **Ask the agent** |
+| UI, Check | **Have the agent fix it** |
+
+An agent asks before it runs a command, as its own settings say. One that
+builds a plan you agreed to writes files without asking.
+
+## Turns that are checked
+
+On the command line, `proton agent run` adds checks around each turn.
+
+```bash
+proton agent run "Let support staff see every order" --agent claude
+proton agent turns        # what was done, the newest first
+proton agent undo         # take the last turn back, every file
+```
+
+Proton checks the project before and after. Only what the turn broke goes back
+to the agent, up to three times.
+
+> **Important** A turn that widens access, or changes a test or a property,
+> waits for you. Nothing else starts until you `accept` or `undo` it.
+
+<details>
+<summary>How a turn ends</summary>
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Done, and every check holds |
+| 1 | Checks still fail |
+| 2 | It could not begin |
+| 3 | The agent failed |
+| 4 | Out of time (30 minutes, or `--minutes`) |
+| 5 | Waits for a person |
+| 130 | Stopped |
+
+`proton agent recover` lists what an interrupted turn left behind and puts
+files back when told. Rows in a database are never undone.
+
+</details>
+
+## Your agent without Studio
+
+`proton mcp .` gives the same tools to any MCP client: `check`, `prove`,
+`diff`, `matrix`, `explain`, `test`, `list`, `advise`, `migrate`, `rls`,
+`materialize`, `cedar`, and `ui_check`, `ui_prepare` and `ui_test`.
+
+These agents write the project. For an agent that uses the running app, see
+[Agents at runtime](/guide/agents).

@@ -1,81 +1,123 @@
 ---
 title: What each check proves
-description: Interpret compiler errors, fixture results, built-in properties and proof annotations.
+description: Interpret the built-in proofs, write your own, and read a counterexample.
 ---
 
-Start with the question you need answered. Each check uses different evidence.
+A test tries one case. A proof looks at every caller, role and record that
+could exist. A solver, Z3, searches for a request that breaks the property. If
+there is none, the property is proved.
 
-## Does the project make sense?
-
-`proton check` resolves names, types, references, roles and policies.
-Fix the first diagnostic and recompile. A field typo is a schema problem.
-A valid rule that gives too many people access can compile successfully.
-`proton check --migrations` also compares migrated tables with the model.
-
-## Does this caller get the intended answer?
-
-In `access.tests.toml` the fixtures supply people, memberships and records.
-A case states the expected answer independently of the policy. This is the
-email boundary in the booking example.
-
-```toml
-[[case]]
-caller = "human:13"
-tenant = 1
-model = "Booking"
-id = 300
-action = "read"
-field = "contactEmail"
-expect = false
+```bash
+proton prove
 ```
 
-Use **Tests** to compare decisions and **Why?** to locate the failing
-condition. A wrong expected result calls for checking the requirement and
-the fixture. If Cedar, the evaluator and SQL disagree, preserve the smallest
-reproducing project and investigate before changing the policy.
+```text
+174 checks: 174 proved, 0 refuted, 0 unknown, 0 skipped
+```
 
-## Could another caller break the rule?
+| Answer | Means | Do |
+|---|---|---|
+| **proved** | No request can break it | Nothing |
+| **refuted** | Here is one that does | Read the example |
+| **unknown** | The solver gave up in time | Make the rule simpler, or test it |
+| **skipped** | An annotation leaves it out | Read the reason |
 
-**Proofs** uses a solver to look for a counterexample within the model.
-Read the property literally before deciding how to fix it.
+## Built-in proofs
 
-- `tenant_isolation` asks whether a caller can cross the tenant boundary
-  or act without membership.
-- `writes_imply_reads` asks whether a caller can update or delete a
-  record they cannot read.
-- `no_self_grant` checks whether editing a relationship such as owner
-  can give the writer access that survives loss of their roles.
-- `no_hidden_read` checks whether a hidden field influences record
-  visibility. For example, listing only patients with a private flag can
-  reveal that flag even when its value is masked.
-- `no_dead_rules` looks for permits that never grant anything and
-  forbids that never remove access.
+| Name | The question | An example of a mistake |
+|---|---|---|
+| `tenant_isolation` | Can anyone reach a record of another tenant, or without being a member? | A rule that forgets where the record lives |
+| `writes_imply_reads` | Can anyone change or delete what they cannot read? | `permit` for `delete` with no condition |
+| `no_self_grant` | Can someone who may edit give themselves access that outlives their role? | Editors may set `owner`, and owners read |
+| `no_hidden_read` | Does a hidden field show through who sees the record? | A list of patients that depends on a private flag |
+| `no_dead_rules` | Is there a rule that never does anything? | A `permit` that a `forbid` always beats |
 
-## State your own requirement
+<details>
+<summary>no_self_grant, with its counterexample</summary>
 
-This property from the example belongs in `access.props.cedar`. It asks
-whether an unrelated caller could ever read the email without a grant.
+In `proton/examples/projects`, an editor of the workspace may change the
+members of a project.
+
+```text
+✗ refuted writing Project.members cannot grant read to the writer
+    a caller who may update `members` can set it so that they keep `read`
+    after losing roles
+    counterexample: caller User#0 in tenant 0 · member: true
+                    · roles: {"editor", "viewer"} (later only {})
+    records:
+      Project#0 { members: [], owner: 1, status: 'draft', workspace: 0 }
+    after the write:
+      Project#0 { members: [User#0], owner: 1, status: 'draft', workspace: 0 }
+    replay through the evaluator: agrees
+    replay through Cedar:         agrees
+    replay through SQL:           agrees
+```
+
+Someone who leaves the team adds themselves to a project first, and goes on
+reading it. Two ways out: let only admins change `members`, or ask for the role
+as well as the membership of the project.
+
+If you want it like this, say so on the model, with the reason:
 
 ```cedar
-@never("Only customer or owner reads email without a grant")
-@without_grants
-permit (principal, action == Action::"read.contactEmail",
-        resource is Booking)
-when { resource.customer != principal &&
-       resource.business.owner != principal };
+@skip_no_self_grant("members may invite themselves, on purpose")
 ```
 
-Here `permit` describes the request to examine. It gives nobody access.
-`@never` requires denial for every matching request. `@always` requires
-allow. `@as("member")` restricts the role scenario. `@without_grants`
-excludes grant-based authority, so test actual grants separately.
+</details>
 
-In the policy file, `@grant("staff")` names a template with slots
-`?principal` and `?resource`. Granting it binds those slots to real
-participants. A grant can intentionally widen access beyond a proof
-that assumed no grants.
+## Your own properties
 
-A `@skip_no_self_grant("reason")` annotation on a model omits that
-check. Review the reason and record what covers the risk. Unknown,
-skipped and failed replay results need investigation. Use **Try a policy
-change** to see a confirmed counterexample.
+Write what must never happen in `access.props.cedar`. It looks like a policy,
+but gives nobody access: it describes requests to look for.
+
+```cedar
+@never("nobody but the guest and the owner sees a guest's email, without a grant")
+@without_grants
+permit (principal, action == Action::"read.contactEmail", resource is Booking)
+when { resource.customer != principal && resource.business.owner != principal };
+```
+
+*Look for someone who reads the email and is neither the guest nor the owner.
+There must be none.*
+
+```cedar
+@always("ratings are from 1 to 5, by the author")
+permit (principal, action == Action::"create", resource is Review)
+when { resource.author == principal && resource.rating >= 1 && resource.rating <= 5 };
+```
+
+*Every review that anyone may create has these.*
+
+| Annotation | Means |
+|---|---|
+| `@never("…")` | No allowed request is like this |
+| `@always("…")` | Every allowed request is like this |
+| `@as("provider")` | Look only at callers with this role |
+| `@as("member")` | Look only at members who hold no role at all |
+| `@without_grants` | Leave grants out. They widen access on purpose |
+
+> **Important** `@as("member")` means *no role*, also when your app has a role
+> called `member`. For such an app, leave `@as` out and name the role in the
+> condition: `when { principal in resource.marketplace.member && … }`.
+
+## Read a counterexample
+
+| Line | Says |
+|---|---|
+| `caller` | Who asks: the kind, the tenant and the roles |
+| `records` | The records that matter. Numbers are made up |
+| `after the write` | For writes, what it became |
+| `replay through …` | Cedar, the evaluator and SQL were asked the same, and agree |
+| `allow`, `deny` | The answers, with the policy that gave each |
+
+If the replays do not agree, the fault is in Proton and not in your rule.
+Please report it with the project.
+
+A counterexample is a possible case, not something that happened.
+
+## What a proof takes for granted
+
+- The roles and memberships in the database are right.
+- Requests go through Atom, or through the same generated SQL.
+- Text and sets are treated in a simpler way than in a database. A property
+  that turns on the details of a text belongs in a test.

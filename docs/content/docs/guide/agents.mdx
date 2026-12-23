@@ -3,39 +3,80 @@ title: Agents and app creation
 description: Use a coding assistant in Studio and provision a separate runtime principal for an MCP client.
 ---
 
-An authoring agent works on project files. A runtime agent uses Atom
-with its own identity. Keep these credentials and responsibilities separate.
+Two different things are called an agent here.
 
-## Start from a specification
+| | A coding agent | A runtime agent |
+|---|---|---|
+| Works on | The files of the project | The records of the app |
+| Runs | On your machine | Anywhere |
+| Is allowed | What you allow it | What the app's rules allow it |
+| Connects with | `proton mcp`, in Studio by itself | `POST /mcp`, with its own token |
 
-In a new Studio project, describe the tenants, records, relationships,
-actors and operations. You can also supply a specification document.
-Choose your installed coding agent. Give concrete requirements, for example
+## A coding agent
+
+In Studio, open **Agents**, or start with [a new app](/guide/studio-new-app).
+Say what must be true, and for whom:
 
 > Authors edit their drafts. Reviewers see assigned drafts and can leave
 > comments. A reviewer in another workspace cannot see the title. Show the
-> expected rows for each person before generating the policies.
+> expected rows for each person before writing the policies.
 
-Review the schema, Cedar rules, fixtures and migrations. Run the tests
-and inspect the generated SQL. Keep expected, observed and unexecuted
-results separate. `proton mcp` exposes project tools to a coding client
-over standard input and output.
+Then review what it made, in this order: the plan, the tests, the rules, the
+proofs. Tests that an agent wrote from its own rules only repeat them.
+
+Without a window:
+
+```bash
+proton agent run "Let owners add a note to a booking"
+proton agent undo
+```
+
+[Work with a coding agent](/guide/studio-agents) shows turns and undo.
 
 ## Build a frontend
 
-`proton ui plan` proposes screens. Review `ui/screens.toml` and run
-`proton ui prepare` to write `ui/app.openapi.json` and update the UI guide.
-`proton ui test` uses a browser and seeded identities to compare screens
-with the plan. Add your own form submission and mutation tests.
+| Step | Command |
+|---|---|
+| Suggest screens from the rules | `proton ui plan` |
+| Read and change `ui/screens.toml` | |
+| Write what the builder needs | `proton ui prepare` |
+| Compare the screens with the rules, in a browser | `proton ui test` |
+
+Add tests of your own for sending forms. See [Build the UI](/guide/studio-ui).
 
 ## Give a runtime agent access
 
-Create an entity of kind `agent` using the identity API. Assign membership
-roles and record grants independently. Issue a scoped access token, deliver
-the secret through a protected channel and send it as a Bearer token to
-`POST /mcp`. The `Agent` kind gives no automatic access.
+1. Create an entity of the kind `agent`, with `POST /entities`.
+2. Make it a member with a role, or give it a grant on a record. The kind
+   alone gives no access.
+3. Make it a scoped [access token](/guide/operations#access-tokens).
+4. Hand over the secret safely. It is shown once.
 
-Try `app_models` and `app_list` with two agents. Check that the restricted
-agent cannot write or switch to a foreign tenant. Rotate its credential,
-revoke the old one and verify the other agent still works. Inspect the
-acting identity in the audit trail.
+It then talks MCP:
+
+```bash
+curl -fsS "$base/mcp" -H "Authorization: Bearer $agent_token" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' -d '{
+    "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+    "params": {"name": "app_models", "arguments": {}}
+  }'
+```
+
+<details>
+<summary>The tools it finds</summary>
+
+| Tools | For |
+|---|---|
+| `app_models`, `app_list` | Finding and reading records |
+| `app_create`, `app_update`, `app_delete`, `app_members` | Changing them |
+| `app_check`, `app_access`, `app_explain`, `app_holders` | Questions about access |
+| `app_list_grants`, `app_create_grant`, `app_delete_grant` | Sharing |
+| `app_create_role`, `app_delete_role` | Custom roles |
+| `get_entity`, `list_entities`, `list_tenants`, `list_audit_logs` | People, tenants and the audit trail |
+
+</details>
+
+Before you rely on it, check that the agent cannot write where it should only
+read, and cannot name another tenant. `GET /audit-logs` shows what it did under
+its own name.

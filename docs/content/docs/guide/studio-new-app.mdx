@@ -1,0 +1,97 @@
+---
+title: Start a new app
+description: Go from an empty folder and a sentence to a running app, in five steps.
+---
+
+Open an empty folder and Studio asks what you want to build. A coding agent
+writes the app. You decide what it is, and read the plan before anything is
+written.
+
+```bash
+atom-studio my-library
+```
+
+## 1. Agent
+
+![Choosing an agent](/shots/new-agent.webp)
+
+Choose the agent to work with (1). It runs with your own account and settings.
+Studio offers Claude Code, Codex, OpenCode and Pi, and says which of them it
+did not find on this machine. You can change it later.
+
+## 2. Describe
+
+![Describing the app](/shots/new-describe.webp)
+
+| # | Part | What it does |
+|---|---|---|
+| 1 | What you want | A sentence or two: what the app is for, and who uses it |
+| 2 | **Add a spec or notes** | PDF, Markdown, Word or text files. You can also drop them on the page |
+| 3 | Agent | Change your mind about who does the work |
+| 4 | **Continue** | The agent reads it and thinks of what is still open |
+
+<details>
+<summary>What makes a good description</summary>
+
+Name the people, the things they keep, and one thing that must not happen.
+That last part becomes a property that Proton proves.
+
+> A help desk. Customers open tickets and see only their own. Agents answer the
+> tickets of their team. A lead moves tickets between teams. A customer must
+> never read an internal note.
+
+</details>
+
+## 3. Decide
+
+![Answering the agent's questions](/shots/new-decide.webp)
+
+The agent asks two to four questions whose answers change what is built. Pick
+answers (1), say it in your own words (2), or skip a question. What you skip is
+decided for you, and you see it in the plan. Then **Draft the plan** (3).
+
+## 4. Agree
+
+![Reading the plan](/shots/new-agree.webp)
+
+| # | Part | What to look for |
+|---|---|---|
+| 1 | **What it keeps** | Each record and its fields. Is something missing? |
+| 2 | **Who may do what** | Each role in a line. Does anyone get too much? |
+| 3 | **Build it** | Nothing is written before you choose this |
+
+Click into any part to correct it. **What must never happen** deserves the most
+care: each line there is proved for every possible caller, not just tried.
+
+## 5. Build
+
+The agent writes the models, rules, tests, migrations and demo data without
+asking for each file. Studio shows which parts hold and what is wrong with the
+others. Once all hold, it makes the database, starts the app, and asks how the
+UI should look.
+
+<details>
+<summary>What is written, and where</summary>
+
+| File | What it holds |
+|---|---|
+| `proton.toml` | The runtime and the kind of database |
+| `schema/*.cedarschema` | Models, roles and actions |
+| `schema/*.cedar` | The access rules |
+| `access.props.cedar` | What must never or always hold |
+| `access.tests.toml` | People, records and expected answers |
+| `migrations/` | SQL for each database |
+| `seeds/` | Demo data |
+| `.proton/new-app.md` | The plan you agreed to |
+| `.proton/spec/` | The documents you added |
+
+</details>
+
+## Without an agent
+
+Copy an example and edit it. Studio opens it like any project.
+
+```bash
+cp -R examples/proton-app my-app
+atom-studio my-app
+```

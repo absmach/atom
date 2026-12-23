@@ -1,0 +1,122 @@
+---
+title: Make and edit the UI
+description: Choose a look, have an agent build the screens, then change them on a canvas with every role in view.
+---
+
+The UI is optional. When you want one, Studio works out the screens from the
+access rules, an agent builds them, and a browser checks each as each role.
+
+## Choose a look
+
+![Choosing colors and layout](/shots/ui-look.webp)
+
+Pick what you like and skip the rest: colors, layout, feel, type, and the
+device it is mostly used on. Each choice is shown in the colors you picked. The
+line at the top says how many **screens** will be made. Open it to leave some
+out.
+
+**Make the UI** hands it to the agent. Studio shows which screens hold and what
+is wrong with the others, and opens the canvas when all do.
+
+<details>
+<summary>The files behind it</summary>
+
+| File | What it says |
+|---|---|
+| `ui/screens.toml` | The screens, who opens each, and what it shows and offers |
+| `ui/ui.toml` | The look, the technology, and the commands to install, run and build it |
+| `ui/AGENTS.md` | What the agent needs to know, written by `proton ui prepare` |
+| `ui/app.openapi.json` | The app's API, for a typed client |
+
+```toml
+[[screen]]
+id = "bookings"
+title = "Bookings"
+kind = "list"                 # list, detail, create or edit
+model = "Booking"
+roles = ["member", "provider"]
+fields = ["startsAt", "service", "status", "contactName"]
+```
+
+`proton ui check` says whether the plan can work under the rules.
+
+</details>
+
+## The canvas
+
+![Every screen of a role on the canvas](/shots/ui-canvas.webp)
+
+Every screen of a role at once, live, signed in as a seeded person with that
+role. The app has to [run](/guide/studio-run).
+
+| # | Part | What it does |
+|---|---|---|
+| 1 | Role | Whose eyes these are |
+| 2 | **Find** | Goes to a screen by its name (**Ctrl+F** or **/**) |
+| 3 | **Edit** | Changes what you click |
+| 4 | **Use** | Works the screen as its person would |
+| 5 | **Move** | Moves the board, wherever you drag it |
+| 6 | **Notes** | What the agent was asked to change (**C**) |
+| 7 | **Theme** | Colors, sizes and corners of the whole app |
+| 8 | **Check** | What a browser found of each screen |
+| 9 | Show all | Fits every screen in the window |
+
+Move the board with the wheel, zoom with a pinch or **Ctrl** and the wheel, and
+double-click a screen to fit it. Hold **space** to drag in any mode.
+
+## Change an element
+
+![An element picked on a screen](/shots/ui-edit.webp)
+
+Click an element in **Edit**. The bar beside it and the panel (1) change its
+text, colors, spacing and corners, and add, copy, group or delete elements.
+Each change is written to the UI's source as you finish it.
+
+| Do | To |
+|---|---|
+| Double-click words | Type over them |
+| Drag an element | Put it elsewhere in the layout |
+| Drag its edge | Size it |
+| **Alt** and drag | Nudge it by pixels |
+| **Enter**, **Shift+Enter** | Go into the element, or to the one that holds it |
+| **Tab** | Go to the next one |
+| **Ctrl+Z**, **Ctrl+Shift+Z** | Undo, and do it again |
+| **A** | Annotate: write what should change, for the agent |
+
+What the code works out, such as the rows of a list, is not changed by hand.
+The panel says why, and **Ask the agent** has the agent do it. **Add to notes**
+keeps a wish, to send several together.
+
+## Theme
+
+![The theme panel](/shots/ui-theme.webp)
+
+A palette changes the main colors at once. Below are the single colors, sizes
+and fonts. Every live screen follows as you drag, and the value is written to
+the theme's stylesheet when you let go. A warning says when text gets hard to
+read. For another layout or other screens, **Remake the UI** asks the first
+questions again.
+
+## Check
+
+![What a browser found](/shots/ui-check.webp)
+
+**Check every screen** (1) opens each as a person of each role, without a
+window. The list (2) has the screens with a problem first. Open one for the
+details and a picture.
+
+<details>
+<summary>What the check looks for</summary>
+
+- Fields and actions the plan has and the screen lacks, and the other way.
+- Buttons for what Atom would refuse to that person.
+- A screen opened by a role it is not for.
+- Errors on the page, and inputs without a label.
+- Pages too wide for a phone.
+- Signing in through the form, and staying signed in.
+- A sign-in token kept where scripts can read it.
+
+It does not send the app's forms. Test those in the UI's own tests.
+`proton ui test` runs the same check from the command line.
+
+</details>
