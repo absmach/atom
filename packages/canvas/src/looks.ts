@@ -1,7 +1,7 @@
 /**
  * How an element looks, by the properties of its style: what a toolbar offers
- * of each. A
- * colour is a variable of the app's own theme, so that it follows the theme.
+ * of each. A colour is best a variable of the app's own theme, so that it
+ * follows the theme; any other is written as it is, `#rrggbb`.
  */
 
 /** Properties by their `CSSStyleDeclaration` names; null takes one away. */
@@ -11,7 +11,7 @@ export type Choice = { label: string; value: string };
 export type Group = {
   key: string;
   label: string;
-  /** Choices, but for colours, which are the theme's. */
+  /** Choices, but for colours, which are the theme's and any other. */
   choices?: Choice[];
   colour?: boolean;
   /** Any number of pixels too. */

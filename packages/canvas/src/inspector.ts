@@ -7,6 +7,7 @@
  */
 
 import type { AtomCanvas, Element as Picked, Rect } from "./board";
+import { toHex } from "./colour";
 import type { Editor, State } from "./editor";
 import { type Choice, GROUPS, type Group } from "./looks";
 
@@ -39,8 +40,15 @@ button.main { background: var(--canvas-accent, #6d5dfc); border-color: transpare
 input, textarea { border: 1px solid var(--canvas-line, #e4e4df); border-radius: 6px; background: var(--canvas-card, #fff); padding: 4px 8px; min-width: 0; width: 100%; }
 textarea { min-height: 56px; resize: vertical; }
 .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.swatch { width: 26px; padding: 0; display: grid; place-items: center; }
+.swatch { width: 26px; min-height: 26px; padding: 0; border-radius: 6px; border: 1px solid var(--canvas-line, #e4e4df); display: grid; place-items: center; }
 .swatch i { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--canvas-line, #e4e4df); }
+.any { position: relative; }
+.any i { border: 0; background: conic-gradient(#f43f5e, #f59e0b, #84cc16, #06b6d4, #6366f1, #d946ef, #f43f5e); }
+.any input { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; opacity: 0; cursor: pointer; }
+.any:hover { background: var(--canvas-hover, #0000000d); }
+.any[data-on] { border-color: var(--canvas-accent, #6d5dfc); box-shadow: 0 0 0 1px var(--canvas-accent, #6d5dfc); }
+.any:focus-within { outline: 2px solid var(--canvas-accent, #6d5dfc); outline-offset: 1px; }
+.any:has(:disabled) { opacity: .45; }
 .muted { color: var(--canvas-muted, #6b6b66); }
 .small { font-size: 12px; }
 .refused { display: grid; gap: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--canvas-alert, #c22f2f); }
@@ -62,8 +70,48 @@ function plain(colour: string): string {
   return getComputedStyle(probe).color;
 }
 
+/** Any other colour, by the browser's own picker: shown as it is chosen, and
+ * written once it is. `hold` keeps the field from being drawn anew meanwhile,
+ * which would close the picker. */
+function anyColour(
+  editor: Editor,
+  group: Group,
+  { now, on, no, hold }: { now: string; on: boolean; no: boolean; hold: Hold },
+): HTMLElement {
+  let trying = false;
+  const field = h("input", {
+    type: "color",
+    value: toHex(now) ?? "#ffffff",
+    title: "Another colour",
+    "aria-label": `${group.label} another colour`,
+    "data-key": `${group.key} any`,
+    disabled: no,
+    onclick: () => hold(true),
+    oninput: () => {
+      hold(true);
+      trying = true;
+      editor.tryLook({ [group.key]: field.value });
+    },
+    onchange: () => {
+      trying = false;
+      hold(false);
+      editor.look({ [group.key]: field.value });
+    },
+    onblur: () => {
+      // The window lost the keyboard to the picker, not the field.
+      if ((field.getRootNode() as ShadowRoot).activeElement === field) return;
+      if (trying) editor.tryLook(null);
+      trying = false;
+      hold(false);
+    },
+  }) as HTMLInputElement;
+  return h("span", { class: "swatch any", "data-on": on }, h("i"), field);
+}
+
+type Hold = (on: boolean) => void;
+
 /** The choices of a part of the look, with the one it has now. */
-function choices(editor: Editor, group: Group): HTMLElement {
+function choices(editor: Editor, group: Group, hold: Hold): HTMLElement {
   const { element, colours, can } = editor.state;
   const now = element?.look[group.key] ?? "";
   const no = can?.look;
@@ -89,13 +137,16 @@ function choices(editor: Editor, group: Group): HTMLElement {
   });
   if (group.colour) {
     const seen = plain(now);
+    let known = !toHex(now);
     for (const [variable, value] of Object.entries(colours).slice(0, 24)) {
+      const on = !!now && plain(value) === seen;
+      known ||= on;
       const mark = h("i");
       mark.style.background = value;
       row.append(
         button(
           { label: variable, value: `var(${variable})` },
-          !!now && plain(value) === seen,
+          on,
           mark,
           variable.replace(/^--(color-)?/, ""),
         ),
@@ -105,6 +156,7 @@ function choices(editor: Editor, group: Group): HTMLElement {
       row.append(
         h("span", { class: "muted small" }, "The theme has no colours"),
       );
+    row.append(anyColour(editor, group, { now, on: !known, no: !!no, hold }));
   }
   for (const c of group.choices ?? [])
     row.append(button(c, c.value === now, c.label));
@@ -165,6 +217,15 @@ abstract class Drawn extends HTMLElement {
   #off: AbortController | null = null;
   #ref = -1;
   #queued = false;
+  /** Drawn again only once let go of; whether it was to be meanwhile. */
+  #held = false;
+  #missed = false;
+  protected hold = (on: boolean) => {
+    this.#held = on;
+    if (on || !this.#missed) return;
+    this.#missed = false;
+    this.draw();
+  };
 
   constructor(style: string) {
     super();
@@ -200,6 +261,7 @@ abstract class Drawn extends HTMLElement {
   }
 
   disconnect() {
+    this.#held = this.#missed = false;
     this.#off?.abort();
     this.#off = null;
     this.editor = null;
@@ -215,7 +277,13 @@ abstract class Drawn extends HTMLElement {
     this.#queued = true;
     queueMicrotask(() => {
       this.#queued = false;
-      if (this.editor) this.#again(this.editor);
+      // Another element is picked: what was held is not of it.
+      if (this.#held && this.editor?.state.element?.ref === this.#ref)
+        this.#missed = true;
+      else if (this.editor) {
+        this.#held = this.#missed = false;
+        this.#again(this.editor);
+      }
     });
   }
 
@@ -262,16 +330,20 @@ abstract class Drawn extends HTMLElement {
 }
 
 const BAR = `
-:host { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.body { position: absolute; left: 0; top: 0; visibility: hidden; display: grid; gap: 6px; max-width: min(680px, calc(100% - 16px)); }
+:host { font-size: 14px; position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.body { position: absolute; left: 0; top: 0; visibility: hidden; display: grid; gap: 6px; max-width: min(780px, calc(100% - 16px)); }
 /* Not seen until the element's place is known, but typed in already: keys
    would go to the board, where some are its tools. */
 .body[data-note] { visibility: visible; opacity: 0; }
 .body[data-on] { visibility: visible; opacity: 1; }
 .body > * { pointer-events: auto; background: var(--canvas-card, #fff); box-shadow: 0 2px 12px #0003; justify-self: start; }
 .bar, .pop { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
-.bar button { border-color: transparent; }
-.bar .ask { color: var(--canvas-accent, #6d5dfc); font-weight: 600; }
+.bar button { border-color: transparent; min-height: 32px; padding: 4px 10px; }
+.pop button { min-height: 32px; }
+.pop .swatch { width: 32px; min-height: 32px; }
+.pop .swatch i { width: 18px; height: 18px; }
+.bar .ask { display: inline-flex; align-items: center; gap: 6px; color: var(--canvas-accent, #6d5dfc); font-weight: 600; }
+::slotted([slot="agent"]) { display: block; width: 18px; height: 18px; flex: none; }
 .note { display: grid; gap: 6px; padding: 8px; width: 320px; max-width: 100%; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
 .note .row { justify-content: flex-end; }
 `;
@@ -285,6 +357,8 @@ const QUICK = [
   "padding",
 ];
 
+/** A product puts its own mark on what asks its agent, as a child with
+ * `slot="agent"`, and its own word for it with `slot="ask"`. */
 export class AtomCanvasToolbar extends Drawn {
   #board: AtomCanvas | null = null;
   #rect: Rect | null = null;
@@ -533,11 +607,12 @@ export class AtomCanvasToolbar extends Drawn {
               title: "Tell the agent what to change here (A)",
               onclick: () => this.#annotate(this.#open !== "note"),
             },
-            "Annotate",
+            h("slot", { name: "agent" }),
+            h("slot", { name: "ask" }, "Annotate"),
           ),
       ),
       this.#open === "note" && this.#note(editor, about),
-      group && h("div", { class: "pop" }, choices(editor, group)),
+      group && h("div", { class: "pop" }, choices(editor, group, this.hold)),
       refusal(editor),
     ];
   }
@@ -698,7 +773,7 @@ export class AtomCanvasInspector extends Drawn {
               { class: "look" },
               ...GROUPS.flatMap((g) => [
                 h("span", { class: "muted small" }, g.label),
-                choices(editor, g),
+                choices(editor, g, this.hold),
               ]),
             ),
       ),

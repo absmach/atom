@@ -49,13 +49,16 @@ export function useEditorState(editor: Editor | null): State | null {
   );
 }
 
-/** Beside the picked element: laid over the board, in the same box. */
+/** Beside the picked element: laid over the board, in the same box. Its
+ * children are the product's own mark and word, by their `slot`. */
 export function Toolbar({
   editor,
   board,
+  children,
 }: {
   editor: Editor;
   board: AtomCanvas;
+  children?: React.ReactNode;
 }) {
   const el = React.useRef<AtomCanvasToolbar>(null);
   React.useEffect(() => {
@@ -63,7 +66,7 @@ export function Toolbar({
     e?.connect(editor, board);
     return () => e?.disconnect();
   }, [editor, board]);
-  return <atom-canvas-toolbar ref={el} />;
+  return <atom-canvas-toolbar ref={el}>{children}</atom-canvas-toolbar>;
 }
 
 /** All there is to change of the picked element. */

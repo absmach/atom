@@ -27,7 +27,10 @@
     <main>
       <div>
         <atom-canvas aria-label="Screens"></atom-canvas>
-        <atom-canvas-toolbar></atom-canvas-toolbar>
+        <atom-canvas-toolbar>
+          <svg slot="agent" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" stroke-width="3" /></svg>
+          <span slot="ask">Ask for a change</span>
+        </atom-canvas-toolbar>
         <atom-canvas-comments></atom-canvas-comments>
       </div>
       <atom-canvas-inspector aria-label="The picked element" hidden></atom-canvas-inspector>

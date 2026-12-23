@@ -256,7 +256,19 @@ export class Editor extends EventTarget {
 
   /** Change how it looks: shown at once, then written. */
   look(look: Look) {
+    if (!this.state.element) return;
+    this.tryLook(look);
+    this.#do({ kind: "look", look, colours: Object.keys(this.state.colours) });
+  }
+
+  /** Only show it so, as while a colour is being chosen; null as it was. */
+  tryLook(look: Look | null) {
     const e = this.state.element;
+    if (!look) {
+      // What is being written is tried too, and stays.
+      if (!this.state.busy) this.#say({ type: "untry" });
+      return;
+    }
     if (!e) return;
     this.#say({
       type: "try",
@@ -265,7 +277,6 @@ export class Editor extends EventTarget {
       selector: e.selector,
       style: look,
     });
-    this.#do({ kind: "look", look });
   }
 
   /** All of its classes, as typed. */

@@ -291,6 +291,79 @@ await on("plain", [
     },
   ],
   [
+    "a colour outside the theme is shown as it is chosen, then written",
+    async (t) => {
+      await t.pick("#first");
+      const bar = t.page.locator("atom-canvas-toolbar");
+      await bar.getByRole("button", { name: "Fill" }).click();
+      const any = bar.getByLabel("Fill another colour");
+      const fill = () =>
+        t.home
+          .locator("#first")
+          .evaluate((e) => getComputedStyle(e).backgroundColor);
+      const was = await fill();
+      const choose = (value, type) =>
+        any.evaluate(
+          (e, [value, type]) => {
+            e.focus();
+            e.value = value;
+            e.dispatchEvent(new Event(type, { bubbles: true }));
+          },
+          [value, type],
+        );
+      const shows = async (colour) => {
+        for (let i = 0; i < 40 && (await fill()) !== colour; i++)
+          await t.page.waitForTimeout(50);
+        assert.equal(await fill(), colour);
+      };
+      // The picker would close if its field were drawn anew.
+      const field = await any.elementHandle();
+      await choose("#112233", "input");
+      await shows("rgb(17, 34, 51)");
+      await t.page.evaluate(() =>
+        globalThis.editor.dispatchEvent(new Event("change")),
+      );
+      await t.page.waitForTimeout(100);
+      assert(await field.evaluate((e) => e.isConnected), "it is kept");
+      assert.equal(t.src("App.tsx"), t.first.app, "nothing is written yet");
+      // Left without a choice, it is as it was.
+      await any.evaluate((e) => e.blur());
+      await shows(was);
+      await choose("#0a7d55", "input");
+      await choose("#0a7d55", "change");
+      await t.idle();
+      if (show) await t.page.screenshot({ path: join(show, "colour.png") });
+      assert(
+        t
+          .src("App.tsx")
+          .includes('<p style={{ backgroundColor: "#0a7d55" }} id="first"'),
+        t.src("App.tsx"),
+      );
+      await shows("rgb(10, 125, 85)");
+      // The panel has one for each too.
+      const text = t.page
+        .locator("atom-canvas-inspector")
+        .getByLabel("Text another colour");
+      await text.fill("#fedcba");
+      await t.idle();
+      assert(t.src("App.tsx").includes('color: "#fedcba"'), t.src("App.tsx"));
+    },
+  ],
+  [
+    "a product's own mark and word are on what asks its agent",
+    async (t) => {
+      await t.pick("#first");
+      const ask = t.page
+        .locator("atom-canvas-toolbar")
+        .getByRole("button", { name: "Ask for a change" });
+      await ask.waitFor();
+      const mark = await t.page
+        .locator('atom-canvas-toolbar [slot="agent"]')
+        .boundingBox();
+      assert.equal(mark?.width, 18);
+    },
+  ],
+  [
     "the menu of what is picked moves with it, and out of view with it",
     async (t) => {
       await t.pick("#first");
@@ -577,12 +650,12 @@ await on("plain", [
       ]);
       // What is half written is there again after a click elsewhere.
       await t.pick("#first");
-      await bar("Annotate").click();
+      await bar("Ask for a change").click();
       await t.page.keyboard.type("Larger");
       await t.pick("#count");
       assert.equal(await note.count(), 0);
       await t.pick("#first");
-      await bar("Annotate").click();
+      await bar("Ask for a change").click();
       assert.equal(await note.inputValue(), "Larger");
       // It stays open as the page is drawn anew by a change.
       await t.page.evaluate(() => globalThis.editor.look({ padding: "8px" }));
@@ -593,7 +666,7 @@ await on("plain", [
         { tile: "home", name: "p", wish: "Larger", now: false },
       ]);
       // Sent, it is not there again; Escape closes and asks for nothing.
-      await bar("Annotate").click();
+      await bar("Ask for a change").click();
       assert.equal(await note.inputValue(), "");
       await t.page.keyboard.press("Escape");
       await note.waitFor({ state: "detached" });
@@ -684,6 +757,22 @@ await on("tailwind", [
   [
     "a value of Tailwind's theme is tried on every screen, written and undone",
     themed("--color-soft", "#note", "#0000ff"),
+  ],
+  [
+    "any colour takes the place of one by the app's own name",
+    async (t) => {
+      await t.pick("#note", 0.9);
+      await t.page
+        .locator("atom-canvas-inspector")
+        .getByLabel("Fill another colour")
+        .fill("#0a7d55");
+      await t.idle();
+      assert(
+        t.src("App.tsx").includes('"bg-[#0a7d55]"') &&
+          !t.src("App.tsx").includes("bg-soft"),
+        t.src("App.tsx"),
+      );
+    },
   ],
   [
     "a look is written as classes, in cn() too",

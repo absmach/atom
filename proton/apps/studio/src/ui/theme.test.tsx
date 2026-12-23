@@ -32,7 +32,8 @@ vi.mock("../server", () => ({
   },
 }));
 
-import { contrast, toHex } from "./colour";
+import { toHex } from "@atom/canvas/colour";
+import { contrast } from "./colour";
 import { ThemePanel } from "./theme";
 
 const of = (all: Record<string, string>) =>

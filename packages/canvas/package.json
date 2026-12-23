@@ -10,6 +10,7 @@
     "./source": "./src/source.ts",
     "./jsx": "./src/jsx/source.ts",
     "./page/*": "./src/page/*",
+    "./colour": "./src/colour.ts",
     "./editor": "./src/editor.ts",
     "./inspector": "./src/inspector.ts",
     "./comments": "./src/comments.ts"

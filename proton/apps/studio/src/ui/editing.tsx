@@ -10,6 +10,7 @@ import type { Kept } from "@atom/canvas/source";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useAgents } from "../agent-context";
+import { Mark } from "../mark";
 import { ask, ServerError } from "../server";
 
 /** The app's files, as this Studio's server keeps them. */
@@ -77,7 +78,14 @@ export function useEditing(
 export type Editing = ReturnType<typeof useEditing>;
 
 export function Tools({ of: { editor, board } }: { of: Editing }) {
-  return editor && board ? <Toolbar editor={editor} board={board} /> : null;
+  if (!editor || !board) return null;
+  return (
+    <Toolbar editor={editor} board={board}>
+      <span slot="agent">
+        <Mark className="size-full" />
+      </span>
+    </Toolbar>
+  );
 }
 
 /** Beside the board: all there is to change of the picked element. */

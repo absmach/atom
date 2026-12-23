@@ -57,6 +57,22 @@ how). Without a version, nothing is changed by hand: it says why.
    `read`, `write`, `undo` and `redo`, and `theme` where the theme can be
    changed.
 
+The toolbar is dressed by the product. Its colours are the `--canvas-…`
+variables, as the board's, and what asks the agent carries the product's own
+mark and, if it wants another than “Annotate”, its own word:
+
+```html
+<atom-canvas-toolbar>
+  <img slot="agent" src="/logo.svg" alt="" />
+  <span slot="ask">Ask for a change</span>
+</atom-canvas-toolbar>
+```
+
+In React they are the children of `Toolbar`. Without them there is no mark.
+
+A colour is one of the theme's, or any other from a picker, which a `Source`
+gets as `#rrggbb` in a `look`.
+
 `editor.tryTheme(values)` shows every live screen with other values of the
 theme's variables, and `editor.theme(values, was)` has the source write them,
 as one more step to undo. A rule that holds only at times, on small screens or

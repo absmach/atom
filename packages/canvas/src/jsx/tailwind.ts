@@ -51,6 +51,10 @@ const of =
   };
 
 const CLASSES: Record<string, (value: string | null) => Swap[]> = {};
+const COLOURED: Record<string, RegExp> = {
+  backgroundColor: /^bg-/,
+  color: /^text-/,
+};
 const add = (
   key: string,
   owns: (c: string) => boolean,
@@ -103,7 +107,16 @@ CLASSES.translate = (v) => {
   return [one("x", x), one("y", y)];
 };
 
-/** A look as classes that take the place of those of their kind. */
-export function asClasses(look: Look): Swap[] {
-  return Object.entries(look).flatMap(([k, v]) => CLASSES[k]?.(v) ?? []);
+/** A look as classes that take the place of those of their kind. `colours` are
+ * the theme's own, by variable: only they tell `text-brand`, a colour, from
+ * `text-display`, a size. */
+export function asClasses(look: Look, colours: string[] = []): Swap[] {
+  const own = new Set(colours.map((c) => c.replace(/^--(color-)?/, "")));
+  return Object.entries(look).flatMap(([k, v]) => {
+    const swaps = CLASSES[k]?.(v) ?? [];
+    const prefix = COLOURED[k];
+    if (!prefix) return swaps;
+    const mine = of(prefix, (r) => own.has(r.replace(/\/\d+$/, "")));
+    return swaps.map((s) => ({ ...s, owns: (c) => s.owns(c) || mine(c) }));
+  });
 }

@@ -176,7 +176,7 @@ export class JsxSource implements Source {
       case "look":
         return lib.change(source, at, {
           ...(this.#styling === "classes"
-            ? { swap: asClasses(intent.look) }
+            ? { swap: asClasses(intent.look, intent.colours) }
             : { style: intent.look }),
           passes,
         });

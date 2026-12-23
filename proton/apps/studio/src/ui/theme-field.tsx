@@ -1,4 +1,4 @@
-import { toHex } from "./colour";
+import { toHex } from "@atom/canvas/colour";
 import { Live } from "./live";
 
 export type Variable = {

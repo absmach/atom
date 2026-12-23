@@ -19,7 +19,9 @@ export type Piece = (typeof PIECES)[number];
 export type Intent =
   /** `was` is what the page showed, which the source must say too. */
   | { kind: "words"; text: string; was: string }
-  | { kind: "look"; look: Look }
+  /** `colours` are the variables of the theme that are colours: what the
+   * element has may be called by one of them. */
+  | { kind: "look"; look: Look; colours?: string[] }
   /** All of its classes, as typed. */
   | { kind: "classes"; classes: string }
   | { kind: "duplicate" }
