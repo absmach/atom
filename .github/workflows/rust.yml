@@ -291,7 +291,7 @@ jobs:
       # Random records in every shipped app: the rules as the evaluator reads
       # them, and as the generated SQL does. Other seeds in each run; a
       # difference names the one that repeats it.
-      - name: Fuzz the shipped apps on SQLite and PostgreSQL
+      - name: Prove the shipped apps, and fuzz them on SQLite and PostgreSQL
         run: |
           cargo build --locked -p proton-cli
           for app in ../crates/atom-app/project ../examples/magistrala ../examples/proton-app \
@@ -299,6 +299,13 @@ jobs:
             echo "== $app"
             target/debug/proton fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"
             target/debug/proton fuzz "$app" --worlds 4 --lists 0 --seed "$GITHUB_RUN_NUMBER" --pg
+            # Its rules, for every record and caller. Two are refuted: `projects`
+            # is there to show it, and in `fleet` who may assign an alert may
+            # assign it to themselves.
+            case "$app" in
+              examples/projects | examples/fleet) ;;
+              *) target/debug/proton prove "$app" ;;
+            esac
             # Its own test records, also through row-level security.
             if [ -f "$app/access.tests.toml" ]; then target/debug/proton test "$app" --pg; fi
           done
