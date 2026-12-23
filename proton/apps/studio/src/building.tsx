@@ -2,6 +2,7 @@ import { Button } from "@atom/ui/button";
 import { useNavigation } from "@atom/ui/navigation";
 import * as React from "react";
 import { useAgents } from "./agent-context";
+import { Mark } from "./mark";
 import { Parts } from "./parts";
 import { type NewAppState, useKeep, useNewApp, useParts } from "./wizard";
 
@@ -27,7 +28,10 @@ export function Building({ state }: { state: NewAppState }) {
   const [title, text] = SAID[agents];
   return (
     <div className="grid gap-4">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <h1 className="flex items-center gap-3 text-2xl font-semibold tracking-tight">
+        <Mark turning={agents === "working"} className="size-10" />
+        {title}
+      </h1>
       <Parts
         parts={parts ?? []}
         working={agents === "working"}

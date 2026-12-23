@@ -1,20 +1,31 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Atom Studio logo">
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="-200 -200 400 400" role="img" aria-label="Atom Studio">
+  <title>Atom Studio</title>
   <defs>
-    <linearGradient id="warm" x1="0" y1="0" x2="1" y2="1">
-      <stop stop-color="#FF876F"/>
-      <stop offset=".5" stop-color="#DC679C"/>
-      <stop offset="1" stop-color="#8772FF"/>
+    <linearGradient id="strand0" gradientUnits="userSpaceOnUse" x1="-43" y1="6" x2="-43" y2="-136">
+      <stop stop-color="#8072ff"/>
+      <stop offset=".41" stop-color="#31217e"/>
+      <stop offset=".94" stop-color="#ff8769"/>
+      <stop offset="1" stop-color="#ff8769"/>
     </linearGradient>
-    <linearGradient id="cool" x1="0" y1="1" x2="1" y2="0">
-      <stop stop-color="#4530D4"/>
-      <stop offset="1" stop-color="#8071FF"/>
+    <linearGradient id="strand1" gradientUnits="userSpaceOnUse" x1="-43" y1="6" x2="-43" y2="-136">
+      <stop stop-color="#5142dc"/>
+      <stop offset=".41" stop-color="#31217e"/>
+      <stop offset=".94" stop-color="#8072ff"/>
+      <stop offset="1" stop-color="#8072ff"/>
     </linearGradient>
-    <linearGradient id="canvas" x1="0" y1="1" x2="1" y2="0">
-      <stop stop-color="#5439E3"/>
-      <stop offset="1" stop-color="#8B77FF"/>
+    <linearGradient id="strand2" gradientUnits="userSpaceOnUse" x1="-43" y1="6" x2="-43" y2="-136">
+      <stop stop-color="#ff8769"/>
+      <stop offset=".41" stop-color="#31217e"/>
+      <stop offset=".94" stop-color="#5142dc"/>
+      <stop offset="1" stop-color="#5142dc"/>
     </linearGradient>
   </defs>
-  <path fill="url(#warm)" d="M27 137V78C27 47 49 25 80 25H136C166 25 186 48 186 76C168 58 153 57 133 57H83C65 57 59 68 59 86V135C59 159 66 174 82 186C50 186 27 164 27 137Z"/>
-  <path fill="url(#cool)" transform="rotate(180 128 128)" d="M27 137V78C27 47 49 25 80 25H136C166 25 186 48 186 76C168 58 153 57 133 57H83C65 57 59 68 59 86V135C59 159 66 174 82 186C50 186 27 164 27 137Z"/>
-  <rect x="88" y="88" width="80" height="80" rx="22" fill="url(#canvas)" transform="rotate(-12 128 128)"/>
+  <g transform="translate(16 5) rotate(23)" fill="none" stroke-width="58">
+    <path d="M-43.301 25 C-94 -59 -52 -150 0 -150" transform="rotate(0)" stroke="url(#strand0)"/>
+    <path d="M-43.301 25 C-94 -59 -52 -150 0 -150" transform="rotate(120)" stroke="url(#strand1)"/>
+    <path d="M-43.301 25 C-94 -59 -52 -150 0 -150" transform="rotate(240)" stroke="url(#strand2)"/>
+    <path transform="rotate(0)" stroke="#ff8769" d="M-1 -150 H0 C52 -150 94 -59 43.301 25 l-1.155 2"/>
+    <path transform="rotate(120)" stroke="#8072ff" d="M-1 -150 H0 C52 -150 94 -59 43.301 25 l-1.155 2"/>
+    <path transform="rotate(240)" stroke="#5142dc" d="M-1 -150 H0 C52 -150 94 -59 43.301 25 l-1.155 2"/>
+  </g>
 </svg>

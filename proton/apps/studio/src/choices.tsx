@@ -1,7 +1,8 @@
 import { cn } from "@atom/ui/cn";
 import { Input } from "@atom/ui/input";
-import { Check, LoaderCircle } from "lucide-react";
+import { Check } from "lucide-react";
 import * as React from "react";
+import { Mark } from "./mark";
 
 /** Where someone is in a few steps, from 1. */
 export function Steps({ steps, at }: { steps: string[]; at: number }) {
@@ -101,7 +102,7 @@ export function Waiting({ title, says }: { title: string; says: string }) {
   return (
     <output className="grid gap-2 rounded-xl border bg-card p-6">
       <p className="flex items-center gap-2 font-medium">
-        <LoaderCircle className="size-4 animate-spin text-link" />
+        <Mark turning />
         {title}…
         {seconds > 4 ? (
           <span className="text-sm font-normal text-muted-foreground tabular-nums">
