@@ -61,7 +61,6 @@ Existing deployment and credential defects take priority over new features.
   the template. Open: must an app declare it, at least where owners share their own
   records?
 - **Callers who are not signed in.** Whether an app may have them at all.
-- **Studio's canvas.** Drafts that are written to the source after a pause.
 
 ### Left until something needs it
 

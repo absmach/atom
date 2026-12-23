@@ -6,7 +6,7 @@
 
 import type { AtomCanvas, Element, FromPage, Mark, Where } from "./board";
 import { inWords, type Look } from "./looks";
-import { without } from "./protocol";
+import { type Draft, without } from "./protocol";
 import type {
   Can,
   Change,
@@ -27,6 +27,9 @@ export type Options = {
    * what people say of an element: open it, with `wish` where there is one.
    * It is of all that are picked. */
   annotate?: (tile: string, elements: Element[], wish?: string) => void;
+  /** For a source that writes later: how long after the last change, in
+   * milliseconds. */
+  pause?: number;
 };
 
 export type State = {
@@ -44,6 +47,8 @@ export type State = {
   copied: boolean;
   undoable: number;
   redoable: number;
+  /** Whether there are changes that the source has yet to write. */
+  unsaved: boolean;
   /** A change that was not made: why, and what it was. */
   refused: { why: string; wish: string } | null;
   /** What was last done. */
@@ -107,6 +112,10 @@ const ALONE = "it is done to one element at a time";
 /** What can be done to several. */
 const MANY = new Set<Intent["kind"]>(["look", "duplicate", "remove", "move"]);
 
+const alikeMarks = (a: Mark[], b: Mark[]) =>
+  a.length === b.length &&
+  a.every((m, i) => m.at === b[i].at && m.version === b[i].version);
+
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
 export class Editor extends EventTarget {
@@ -122,6 +131,7 @@ export class Editor extends EventTarget {
     copied: false,
     undoable: 0,
     redoable: 0,
+    unsaved: false,
     refused: null,
     said: null,
   };
@@ -146,6 +156,9 @@ export class Editor extends EventTarget {
   /** Whether what was tried stays, of what is being written. */
   #keeps = false;
   #copied: string | null = null;
+  #saving = 0;
+  /** Whether the pointer is down on the board, as while something is dragged. */
+  #down = false;
   #off = new AbortController();
 
   constructor(board: AtomCanvas, source: Source, options: Options = {}) {
@@ -180,15 +193,38 @@ export class Editor extends EventTarget {
       const at = this.#picked?.marks[0]?.at;
       if (at) this.#board.say({ type: "find", at }, d.key);
     });
+    const { signal } = this.#off;
     board.addEventListener("keydown", (e) => this.#key(e), {
       capture: true,
-      signal: this.#off.signal,
+      signal,
     });
+    if (!source.save) return;
+    // Not while something is done by hand: the page would change under it.
+    const down = (on: boolean) => () => {
+      this.#down = on;
+    };
+    board.addEventListener("pointerdown", down(true), {
+      capture: true,
+      signal,
+    });
+    for (const type of ["pointerup", "pointercancel"])
+      globalThis.addEventListener?.(type, down(false), {
+        capture: true,
+        signal,
+      });
+    // Whoever leaves may not come back.
+    const left = () => document.hidden && this.save();
+    globalThis.document?.addEventListener("visibilitychange", left, { signal });
+    globalThis.addEventListener?.("pagehide", () => this.save(), { signal });
   }
 
+  /** What waits is written still. */
   close() {
     this.#off.abort();
+    clearTimeout(this.#saving);
     this.#settled?.(false);
+    if (this.state.unsaved)
+      this.idle().then(() => this.#source.save?.().catch(() => {}));
   }
 
   #set(some: Partial<State>) {
@@ -240,15 +276,17 @@ export class Editor extends EventTarget {
     const same = was?.tile === tile && was.element.ref === element.ref;
     // The page shows what was just done to it, as with a copy that is picked
     // in its place: what is waiting is for that. Else it stays for the element
-    // it was asked for, whatever others put in its place.
+    // it was asked for, whatever others put in its place. One that is only
+    // told again is where it was.
+    const mine = was !== null && was === this.#done;
     if (
       same &&
-      was === this.#done &&
-      this.#source.left(was.marks, picked.marks)
+      ((mine && this.#source.left(was.marks, picked.marks)) ||
+        alikeMarks(was.marks, picked.marks))
     ) {
       for (const job of this.#jobs)
         job.picked = job.picked.map((p) => (p === was ? picked : p));
-      this.#done = picked;
+      if (mine) this.#done = picked;
     }
     const alike = same && this.#also.length === others.length;
     this.#picked = picked;
@@ -384,7 +422,9 @@ export class Editor extends EventTarget {
 
   /** Write what an agent should change: in the host's own field, or in the
    * one of whoever shows the editor, who hears “annotate”. */
-  annotate(wish?: string) {
+  async annotate(wish?: string) {
+    // An agent reads the files, and the places in them.
+    if (this.state.unsaved && !(await this.save())) return;
     const { tile, element, also } = this.state;
     if (!this.asks || !tile || !element) return;
     if (this.#options.annotate)
@@ -393,7 +433,8 @@ export class Editor extends EventTarget {
   }
 
   /** Have an agent make the change that was refused, or another. */
-  ask(wish = this.state.refused?.wish, now = true) {
+  async ask(wish = this.state.refused?.wish, now = true) {
+    if (this.state.unsaved && !(await this.save())) return;
     const { tile, element, also } = this.state;
     if (!tile || !element || !wish) return;
     if (this.#options.annotate) this.annotate(cap(wish));
@@ -456,9 +497,68 @@ export class Editor extends EventTarget {
     });
   }
 
+  /** Have all that waits written now: whether nothing waits any more. */
+  async save() {
+    if (!this.state.unsaved) return true;
+    this.#queue(() => this.#save());
+    await this.idle();
+    return !this.state.unsaved;
+  }
+
+  /** Have it written once nothing else is done for a while. */
+  #saveLater() {
+    clearTimeout(this.#saving);
+    if (!this.state.unsaved) return;
+    this.#saving = setTimeout(() => {
+      if (this.#down || this.state.typing) this.#saveLater();
+      else this.save();
+    }, this.#options.pause ?? 1500) as unknown as number;
+  }
+
+  /** The files change once for all that waited, and the pages show the same
+   * before and after. */
+  async #save() {
+    clearTimeout(this.#saving);
+    if (!this.state.unsaved || !this.#source.save) return;
+    const tile = this.state.tile ?? this.#board.selected;
+    if (tile) this.#board.say({ type: "writing" }, tile);
+    let out: Awaited<ReturnType<NonNullable<Source["save"]>>>;
+    try {
+      out = await this.#source.save();
+    } catch (e) {
+      if (tile) this.#board.say({ type: "unwritten" }, tile);
+      return this.#refuse(`it is not written yet: ${(e as Error).message}`);
+    }
+    if (!out) {
+      if (tile) this.#board.say({ type: "unwritten" }, tile);
+      return this.#set({ unsaved: false });
+    }
+    this.#moved(out.forward);
+    const { file, undoable, redoable, lost } = out;
+    if (lost) {
+      const last = this.#past.splice(-lost.stood.length);
+      this.#past.push(...last.filter((_, i) => lost.stood[i]));
+      this.#future = [];
+    }
+    const said = `Wrote it in ${file}`;
+    this.#set({ undoable, redoable, unsaved: false, said });
+    const at = this.#picked?.marks[0]?.at;
+    if (tile) await this.#shown(tile, this.#picked, at, false);
+    if (lost) this.#refuse(lost.why);
+  }
+
+  /** What is picked, and what waits, goes on to where its element is now. */
+  #moved(forward: Written["forward"]) {
+    this.#ahead = forward;
+    const all = new Set([...this.#jobs].flatMap((j) => j.picked));
+    if (this.#picked) for (const p of [this.#picked, ...this.#also]) all.add(p);
+    for (const p of all) p.marks = forward(p.marks);
+  }
+
   /** Have it written, and wait until the page shows it; why not, if not. */
-  async #write(job: Job): Promise<string | null> {
+  async #write(job: Job, again = false): Promise<string | null> {
     const { intent } = job;
+    if (!this.#source.waits?.(intent)) await this.#save();
     const [first] = job.picked;
     const { tile, marks } = first;
     const from = marks[0]?.at ?? null;
@@ -470,12 +570,14 @@ export class Editor extends EventTarget {
       this.#board.say({ type: "forget" }, tile);
       return null;
     }
-    if ("refused" in out) return out.refused;
-    // What waits goes on to where its element is now.
-    this.#ahead = out.forward;
-    const all = new Set([...this.#jobs].flatMap((j) => j.picked));
-    if (this.#picked) for (const p of [this.#picked, ...this.#also]) all.add(p);
-    for (const p of all) p.marks = out.forward(p.marks);
+    if ("refused" in out) {
+      // The page may show what someone else wrote since, and what waits is of
+      // the file before that.
+      if (again || !this.state.unsaved) return out.refused;
+      await this.#save();
+      return this.#write(job, true);
+    }
+    this.#moved(out.forward);
     this.#past.push({ from, to: out.at });
     this.#future = [];
     this.#set({
@@ -483,20 +585,28 @@ export class Editor extends EventTarget {
       redoable: out.redoable,
       said: `${DONE[intent.kind]} in ${out.file}`,
     });
-    if (out.drafts) this.#board.drafts = out.drafts;
-    await this.#shown(tile, first, out.at, out.tried, !!out.drafts);
+    await this.#shown(tile, first, out.at, out.tried, out.drafts);
     return null;
   }
 
-  /** Wait until the page shows what was written, and pick what is at `at`:
-   * or what was picked since instead of `picked`. */
+  /** Show what is not written yet, on every screen. */
+  #drafts(drafts: Draft[]) {
+    this.#board.drafts = drafts;
+    this.#set({ unsaved: !!this.#source.save && drafts.length > 0 });
+    this.#saveLater();
+  }
+
+  /** Wait until the page shows what was written, or lies in `drafts`, and pick
+   * what is at `at`: or what was picked since instead of `picked`. */
   async #shown(
     tile: string,
     picked: Picked | null,
-    at: string | null,
+    at: string | null | undefined,
     keep: boolean,
-    drafted: boolean,
+    drafts?: Draft[],
   ) {
+    if (drafts) this.#drafts(drafts);
+    const drafted = !!drafts;
     const now = this.#picked;
     // The one that was picked, told again since, is still that one.
     const mine =
@@ -522,6 +632,8 @@ export class Editor extends EventTarget {
     this.#settled = null;
     this.#done = null;
     this.#ahead = (marks) => marks;
+    // Those are in the pages now, which show another text than they were of.
+    if (!drafts && this.#board.drafts.length) this.#board.drafts = [];
     // Loaded again, it has forgotten what was picked.
     if (!shown && pick) this.#board.say({ type: "find", at: pick }, tile);
   }
@@ -545,6 +657,7 @@ export class Editor extends EventTarget {
       this.#queue(async () => {
         try {
           if (!this.#source.theme) throw new Error("There is no theme here");
+          await this.#save();
           const kept = await this.#source.theme(values);
           this.#past.push({ was, values });
           this.#future = [];
@@ -606,10 +719,8 @@ export class Editor extends EventTarget {
         });
         const known = way === "undo" ? step?.from : step?.to;
         const at = kept.at === undefined ? (known ?? null) : kept.at;
-        if (kept.drafts) this.#board.drafts = kept.drafts;
-        if (tile) {
-          await this.#shown(tile, picked, at, false, !!kept.drafts);
-        }
+        if (tile) await this.#shown(tile, picked, at, false, kept.drafts);
+        else if (kept.drafts) this.#drafts(kept.drafts);
       } catch (e) {
         if (tile) this.#board.say({ type: "unwritten" }, tile);
         this.#ahead = (marks) => marks;

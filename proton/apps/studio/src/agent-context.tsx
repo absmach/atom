@@ -20,6 +20,10 @@ export type Task =
   | { task: "fix_check"; id: string }
   | { task: "notes"; ids: number[] };
 
+/** What is done before an agent is asked: it reads the project's files, so
+ * what a page has yet to write there comes first. */
+export const beforeAgents = new Set<() => Promise<unknown>>();
+
 export function useTerminals() {
   return useQuery({
     queryKey: ["terminals"],
@@ -74,6 +78,7 @@ function useAgentsState() {
         return false;
       }
       try {
+        await Promise.all([...beforeAgents].map((first) => first()));
         const { id } = await ask<{ id: number }>("/terminals/ask", {
           body: {
             ...task,

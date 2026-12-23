@@ -1,4 +1,5 @@
-import { type Files, JsxSource, Stale } from "@atom/canvas/jsx";
+import { type Files, Stale } from "@atom/canvas/jsx";
+import { Later } from "@atom/canvas/jsx/later";
 import type { AtomCanvas, Element } from "@atom/canvas/react";
 import {
   Inspector,
@@ -8,8 +9,9 @@ import {
 } from "@atom/canvas/react-editor";
 import type { Kept } from "@atom/canvas/source";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import * as React from "react";
 import { toast } from "sonner";
-import { useAgents } from "../agent-context";
+import { beforeAgents, useAgents } from "../agent-context";
 import { Mark } from "../mark";
 import { ask, ServerError } from "../server";
 
@@ -17,7 +19,7 @@ import { ask, ServerError } from "../server";
 const FILES: Files = {
   read: (at) => ask(`/ui/source?${new URLSearchParams({ at })}`),
   write: (body) =>
-    ask<Kept>("/ui/edit", { body }).catch((e) => {
+    ask<Kept>("/ui/edit", { body, keepalive: true }).catch((e) => {
       if (e instanceof ServerError && e.status === 409)
         throw new Stale(e.message);
       throw e;
@@ -26,8 +28,10 @@ const FILES: Files = {
   undo: () => ask<Kept>("/ui/edit/undo", { method: "POST" }),
   redo: () => ask<Kept>("/ui/edit/redo", { method: "POST" }),
 };
-const TAILWIND = new JsxSource(FILES, "classes");
-const PLAIN = new JsxSource(FILES, "style");
+/** Shown at once, and written a little later: an editor or an agent has the
+ * same files open. */
+const TAILWIND = new Later(FILES, "classes");
+const PLAIN = new Later(FILES, "style");
 
 /** The app's elements changed by hand on `board`, as someone of a role. */
 export function useEditing(
@@ -72,6 +76,14 @@ export function useEditing(
     tailwind ? TAILWIND : PLAIN,
     (screen, element, text, now) => note.mutate({ screen, element, text, now }),
   );
+  React.useEffect(() => {
+    if (!editor) return;
+    const save = () => editor.save();
+    beforeAgents.add(save);
+    return () => {
+      beforeAgents.delete(save);
+    };
+  }, [editor]);
   return { board, editor, state: useEditorState(editor) };
 }
 

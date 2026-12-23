@@ -56,12 +56,21 @@ export function send(path: string, init: RequestInit = {}) {
 
 export async function ask<T>(
   path: string,
-  init: { method?: string; body?: unknown; signal?: AbortSignal } = {},
+  init: {
+    method?: string;
+    body?: unknown;
+    signal?: AbortSignal;
+    /** Sent still when the page is closed meanwhile. */
+    keepalive?: boolean;
+  } = {},
 ): Promise<T> {
+  const body = init.body === undefined ? undefined : JSON.stringify(init.body);
   const response = await send(path, {
-    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    method: init.method ?? (body === undefined ? "GET" : "POST"),
+    body,
     signal: init.signal,
+    // Browsers refuse it for more than 64 KiB.
+    keepalive: init.keepalive && new Blob([body ?? ""]).size < 60_000,
   });
   const answer = await response.json().catch(() => null);
   if (response.status === 401) {

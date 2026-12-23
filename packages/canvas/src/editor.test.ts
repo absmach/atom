@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { AtomCanvas, Element } from "./board";
 import { Editor, type Options } from "./editor";
 import { versionOf } from "./jsx/edit.js";
+import { Later } from "./jsx/later";
 import { type Files, JsxSource, Stale } from "./jsx/source";
 import type { Draft } from "./protocol";
 import type { Source } from "./source";
@@ -66,7 +67,7 @@ afterEach(() => {
   for (const e of open.splice(0)) e.close();
 });
 
-function start(over: Partial<Files & Options> = {}) {
+function start(over: Partial<Files & Options> = {}, Kind = JsxSource) {
   let text = FILE;
   const past: string[] = [];
   const future: string[] = [];
@@ -81,14 +82,14 @@ function start(over: Partial<Files & Options> = {}) {
     return kept();
   };
   const page = new Page();
-  const source = new JsxSource(
+  const source: Source = new Kind(
     {
       read: async () => ({ text }),
-      write: async ([{ before, after }]) => {
-        if (before !== text) throw new Stale("it changed");
-        past.push(text);
+      write: async (changes) => {
+        if (changes[0].before !== text) throw new Stale("it changed");
+        past.push(...changes.map((c) => c.before));
         future.length = 0;
-        text = after;
+        text = changes[changes.length - 1].after;
         return kept();
       },
       undo: step(past, future),
@@ -99,6 +100,7 @@ function start(over: Partial<Files & Options> = {}) {
   );
   const editor = new Editor(page as unknown as AtomCanvas, source, {
     ask: over.ask,
+    pause: over.pause,
   });
   open.push(editor);
   return {
@@ -156,6 +158,56 @@ describe("the editor", () => {
         "<p style={{ padding: 4 }}>",
       ),
     );
+  });
+
+  it("writes what waits once nothing is done for a while, or an agent is asked", async () => {
+    const asked: string[] = [];
+    const t = start(
+      { pause: 60, ask: (_, __, wish) => asked.push(`${wish}: ${t.now()}`) },
+      Later as unknown as typeof JsxSource,
+    );
+    const writes = () => t.page.said.filter((m) => m.type === "written").length;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    await t.pick(H1());
+    t.editor.words("Uno");
+    await t.editor.idle();
+    await wait(40);
+    t.editor.look({ padding: "4px" });
+    await t.editor.idle();
+    expect(t.page.drafts.map((d) => d.change.kind)).toEqual(["words", "look"]);
+    expect(t.now()).toBe(FILE);
+    expect(t.editor.state).toMatchObject({ unsaved: true, undoable: 2 });
+    // Typing is not done yet.
+    t.page.tell("typing", { on: true });
+    await wait(120);
+    expect(t.now()).toBe(FILE);
+    t.page.tell("typing", { on: false });
+    await wait(120);
+    const h1 = "<h1 style={{ padding: 4 }}>Uno</h1>";
+    expect(t.now()).toBe(FILE.replace("<h1>One</h1>", h1));
+    expect(t.page.drafts).toEqual([]);
+    expect(t.editor.state).toMatchObject({ unsaved: false, undoable: 2 });
+    expect(writes()).toBe(3);
+
+    // The agent reads the file: it has all of it first.
+    await t.pick(element("src/a.tsx:3:4", "h1", "Uno", 1, t.now()));
+    t.editor.remove();
+    await t.editor.idle();
+    await t.pick(
+      element("src/a.tsx:4:4", "p", "Two", 2, FILE.replace("<h1>One</h1>", h1)),
+    );
+    await t.editor.ask("larger");
+    expect(asked).toEqual([
+      `Larger: ${FILE.replace("    <h1>One</h1>\n", "")}`,
+    ]);
+
+    // Closed, as by going to another page, nothing is lost.
+    await t.pick(element("src/a.tsx:3:4", "p", "Two", 3, t.now()));
+    t.editor.words("Due");
+    await t.editor.idle();
+    t.editor.close();
+    await wait(20);
+    expect(t.now()).toContain("<p>Due</p>");
   });
 
   it("changes the theme among the other changes, and undoes each in turn", async () => {

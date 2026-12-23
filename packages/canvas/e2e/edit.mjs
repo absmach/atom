@@ -3,6 +3,7 @@
 //
 //   node e2e/edit.mjs [browser's path] [--only plain|tailwind]
 //     [--test <a part of its name>] [--show <folder for pictures>]
+//     [--later yes: changes wait, and are written before each look at a file]
 
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -20,6 +21,7 @@ const option = (name) => {
 const show = option("show");
 const only = option("only");
 const named = option("test");
+const later = option("later");
 const [executablePath] = args;
 const browser = await chromium.launch({ executablePath });
 let failed = 0;
@@ -27,7 +29,7 @@ let failed = 0;
 /** Tests on one app, each from its files as they came. */
 async function on(app, tests) {
   if (only && only !== app) return;
-  const s = await serve(app);
+  const s = await serve(app, later && 600_000);
   const page = await browser.newPage({
     viewport: { width: 1600, height: 1000 },
   });
@@ -52,11 +54,18 @@ async function on(app, tests) {
       page,
       home,
       root: s.root,
+      writes: s.writes,
       src,
       first,
       at,
       state: () => page.evaluate(() => globalThis.editor.state),
-      idle: () => page.evaluate(() => globalThis.editor.idle()),
+      /** All that was asked for is done, and written. */
+      idle: () =>
+        page.evaluate(async () => {
+          await globalThis.editor.idle();
+          await globalThis.editor.save();
+        }),
+      drawn: () => page.evaluate(() => globalThis.editor.idle()),
       zoom: async (z) => {
         await page.evaluate((z) => {
           const b = document.querySelector("atom-canvas");
@@ -67,13 +76,18 @@ async function on(app, tests) {
       },
       pick: async (sel, x, y) => {
         // Nothing picked first: what is known after is of this one.
-        await t.idle();
+        await t.drawn();
         await page.evaluate(() => globalThis.editor.goto("none"));
         await page.waitForFunction(() => !globalThis.editor.state.element);
         await page.mouse.click(...(await at(sel, x, y)));
         await page.waitForFunction(() => globalThis.editor.state.can);
       },
-      drag: async (from, to, keys) => {
+      drag: async (...how) => {
+        await t.carry(...how);
+        await t.idle();
+      },
+      /** The same, and what it did may wait. */
+      carry: async (from, to, keys) => {
         await page.mouse.move(...from);
         await page.mouse.down();
         if (keys) await page.keyboard.down(keys);
@@ -84,7 +98,7 @@ async function on(app, tests) {
         await page.mouse.up();
         if (keys) await page.keyboard.up(keys);
         await page.waitForTimeout(60);
-        await t.idle();
+        await t.drawn();
       },
       undoAll: async () => {
         for (let i = 0; i < 30 && (await t.state()).undoable; i++) {
@@ -378,7 +392,201 @@ const themed = (name, sel, value) => async (t) => {
   await both(rgb(value));
 };
 
+/** Note what `read` gives of an element of the page at each frame, until what
+ * this gives is called: each value once, as they came. */
+const watch = async (t, sel, read) => {
+  await t.home.locator("body").evaluate(
+    (_, [sel, read]) => {
+      const seen = [];
+      const of = new Function("e", `return ${read}`);
+      window.watched = seen;
+      const look = () => {
+        if (window.watched !== seen) return;
+        const now = [...document.querySelectorAll(sel)]
+          .filter((e) => e.getClientRects().length)
+          .map(of)
+          .join(" | ");
+        if (seen.at(-1) !== now) seen.push(now);
+        requestAnimationFrame(look);
+      };
+      look();
+    },
+    [sel, read],
+  );
+  return () =>
+    t.home.locator("body").evaluate(() => {
+      const seen = window.watched;
+      window.watched = null;
+      return seen;
+    });
+};
+
+const waits = [
+  [
+    "what waits is on every screen, written once, and nobody sees it be",
+    async (t) => {
+      const other = t.page.frameLocator('iframe[title="Other"]');
+      const [app, kit] = [t.src("App.tsx"), t.src("kit.tsx")];
+      const writes = t.writes.length;
+      await t.pick("#first");
+      await t.page.evaluate(() => {
+        const e = globalThis.editor;
+        e.look({ padding: "20px" });
+        e.words("Other words");
+      });
+      await t.drawn();
+      // To another place, which the framework has to be told of.
+      const to = await t.at("#first", 0.3, 0.1);
+      await t.pick("#card", 0.5, 0.8);
+      await t.carry(await t.at("#card", 0.5, 0.8), to);
+      await t.pick("h1");
+      await t.page.evaluate(() => globalThis.editor.words("Starred"));
+      await t.pick("#second");
+      await t.page.evaluate(() => globalThis.editor.remove());
+      await t.pick("header");
+      await t.page.evaluate(() => globalThis.editor.look({ gap: "40px" }));
+      await t.drawn();
+      const read =
+        "e.innerText + getComputedStyle(e).padding + getComputedStyle(e).gap + Math.round(e.getBoundingClientRect().y)";
+      const all = "main > *, h1";
+      const seen = await watch(t, all, read);
+      const elsewhere = await watch({ home: other }, all, read);
+      assert.equal(t.src("App.tsx"), app, "nothing is written yet");
+      assert.equal((await t.state()).undoable, 6);
+      await t.idle();
+      await t.page.waitForTimeout(500);
+      for (const shown of [await seen(), await elsewhere()]) {
+        assert.equal(shown.length, 1, JSON.stringify(shown, null, 1));
+        assert.match(shown[0], /Starred.*In a card.*Other words/s);
+      }
+      // Now by the source: no draft is on the page, and none on the board.
+      const at = `src/App.tsx:${line(t.src("App.tsx"), "Other words") + 1}:6`;
+      assert.equal(
+        await t.home.locator("#first").getAttribute("data-at"),
+        at,
+        t.src("App.tsx"),
+      );
+      assert.equal(await t.home.locator("#second").count(), 0);
+      assert.equal(await t.page.evaluate(() => board.drafts.length), 0);
+      const [wrote, ...more] = t.writes.slice(writes);
+      assert.deepEqual(
+        [wrote.toSorted(), more],
+        [["src/App.tsx", "src/kit.tsx"], []],
+      );
+      assert.notEqual(t.src("kit.tsx"), kit);
+      assert.equal((await t.state()).undoable, 6, "each is a step still");
+    },
+  ],
+  [
+    "it is undone and done again across what was written",
+    async (t) => {
+      const run = (name, ...of) =>
+        t.page.evaluate(
+          ([name, of]) => {
+            globalThis.editor[name](...of);
+            return globalThis.editor.idle();
+          },
+          [name, of],
+        );
+      const css = (k) =>
+        t.home.locator("#first").evaluate((e, k) => getComputedStyle(e)[k], k);
+      const steps = async () => {
+        const { undoable, redoable } = await t.state();
+        return [undoable, redoable];
+      };
+      await t.pick("#first");
+      await run("look", { padding: "4px" });
+      await run("look", { padding: "8px" });
+      await run("words", "Uno");
+      await run("undo");
+      assert.equal(await t.home.locator("#first").innerText(), "First words");
+      assert.deepEqual(await steps(), [2, 1]);
+      assert.equal(t.src("App.tsx"), t.first.app);
+      assert.equal((await t.state()).element.words, "First words");
+      await t.idle();
+      const two = t.src("App.tsx");
+      assert.match(two, /<p style=\{\{ padding: 8 \}\} id="first">First/);
+      // Undone before the write, and done again after it.
+      await run("redo");
+      assert.match(t.src("App.tsx"), /padding: 8 \}\} id="first">Uno</);
+      assert.deepEqual(await steps(), [3, 0]);
+      await run("undo");
+      await run("undo");
+      assert.match(t.src("App.tsx"), /padding: 4 /);
+      assert.equal(await css("padding"), "4px");
+      assert.deepEqual(await steps(), [1, 2]);
+      await run("redo");
+      assert.equal(t.src("App.tsx"), two);
+      // Another change: what was undone does not follow from it.
+      await run("undo");
+      await run("look", { color: "red" });
+      assert.deepEqual(await steps(), [2, 0]);
+      await run("undo");
+      assert.deepEqual(await steps(), [1, 1]);
+      await run("redo");
+      await t.idle();
+      assert.match(t.src("App.tsx"), /padding: 4, color: "red"/);
+      // A copy is written at once, after what waits.
+      await run("words", "Due");
+      await run("duplicate");
+      assert.equal(t.src("App.tsx").match(/>Due</g).length, 2);
+      assert.deepEqual(await steps(), [4, 0]);
+    },
+  ],
+  [
+    "someone else writes the file while changes wait",
+    async (t) => {
+      const file = join(t.root, "src/App.tsx");
+      const run = (name, ...of) =>
+        t.page.evaluate(
+          ([name, of]) => {
+            globalThis.editor[name](...of);
+            return globalThis.editor.idle();
+          },
+          [name, of],
+        );
+      try {
+        await t.pick("#first");
+        await run("look", { padding: "20px" });
+        await t.pick("#count");
+        await run("look", { padding: "30px" });
+        const theirs = t.first.app
+          .replace("First words", "Theirs")
+          .replace("</main>", "  <hr />\n    </main>");
+        writeFileSync(file, theirs);
+        await t.home.locator("hr").waitFor();
+        await t.page.waitForTimeout(200);
+        // Another file's change, or another text's, has no draft on it.
+        assert.equal(
+          await t.home.locator("#first").getAttribute("style"),
+          null,
+        );
+        await t.idle();
+        const now = t.src("App.tsx");
+        assert.equal(
+          now,
+          theirs.replace(
+            '<p id="count"',
+            '<p style={{ padding: 30 }} id="count"',
+          ),
+        );
+        const { refused, undoable } = await t.state();
+        assert.match(refused.why, /changed since it was picked/);
+        assert.equal(undoable, 1);
+        await run("undo");
+        assert.equal(t.src("App.tsx"), theirs);
+      } finally {
+        writeFileSync(file, t.first.app);
+        await t.home.getByText("First words").waitFor();
+        // Vite misses a change that comes right after another.
+        await t.page.waitForTimeout(200);
+      }
+    },
+  ],
+];
+
 await on("plain", [
+  ...(later ? waits : []),
   ["a page that loads again is not seen to", reloads],
   ["a live page gives its picture", pictures],
   ["several are changed, moved and taken away together", several],
@@ -956,6 +1164,36 @@ await on("plain", [
 ]);
 
 await on("tailwind", [
+  ...(later
+    ? [
+        [
+          "what waits becomes classes, and nobody sees it",
+          async (t) => {
+            const first = t.src("App.tsx");
+            await t.pick("#note", 0.9);
+            await t.page.evaluate(() => {
+              globalThis.editor.look({ padding: "24px" });
+              globalThis.editor.look({ color: "#0a7d55" });
+            });
+            await t.drawn();
+            const read =
+              "e.className.includes('p-6') + getComputedStyle(e).padding + getComputedStyle(e).color";
+            const seen = await watch(t, "#note", read);
+            assert.equal(t.src("App.tsx"), first);
+            await t.idle();
+            await t.page.waitForTimeout(500);
+            assert.deepEqual(await seen(), [
+              "false24pxrgb(10, 125, 85)",
+              "true24pxrgb(10, 125, 85)",
+            ]);
+            assert.equal(
+              await t.home.locator("#note").getAttribute("style"),
+              null,
+            );
+          },
+        ],
+      ]
+    : []),
   [
     "a value of Tailwind's theme is tried on every screen, written and undone",
     themed("--color-soft", "#note", "#0000ff"),

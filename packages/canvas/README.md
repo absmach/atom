@@ -55,7 +55,8 @@ how). Without a version, nothing is changed by hand: it says why.
 
    For JSX, `new JsxSource(files, "classes" | "style")` needs only the files:
    `read`, `write`, `undo` and `redo`, and `theme` where the theme can be
-   changed.
+   changed. `new Later(files, …)` (`jsx/later.ts`) takes the same, and writes
+   less often: see below.
 
 People pick several elements with Shift. Then `edit` gets a change for each, to
 make all of them as one step to undo, or none. A `Source` that can make only
@@ -81,6 +82,25 @@ gets as `#rrggbb` in a `look`.
 theme's variables, and `editor.theme(values, was)` has the source write them,
 as one more step to undo. A rule that holds only at times, on small screens or
 in the dark, keeps its own.
+
+### Written a little later
+
+A `Source` with `save` keeps changes for a while. They are shown at once, as
+drafts over the pages, on every screen that has the element, and written
+together once nothing was changed for `pause` milliseconds (1500): the files
+change once, however many changes there were, and each is still a step of its
+own to undo. What a page cannot show without the source, as a copy, is written
+at once, after what waits. So is all that waits before an agent is asked
+through the editor, and when the editor is closed; before anything else that
+reads the files, await `editor.save()`. `state.unsaved` says whether any waits.
+
+`Later` is one for JSX. When someone else wrote a file meanwhile, it makes its
+changes again on what that says now, and says which found their element gone.
+
+A draft of it has the `version` of its place, so it is only on pages that show
+that text of the file. The page's half needs `drafts`, and `redraws` where a
+framework changes the page itself: React finds the page as it left it, draws
+the new source, and nobody sees the one take the place of the other.
 
 ### Drafts over a finished build
 
@@ -140,4 +160,5 @@ drawn behind it. For another tool than Vite, give `start` a `reloads` as in
   an app to change.
 - `pnpm e2e` tests it in a browser: `edit.mjs` on React, `templates.mjs` on
   pages that a server draws, with a `Source` of its own, and `drafts.mjs` on a
-  finished build that two windows keep drafts over.
+  finished build that two windows keep drafts over. `edit.mjs --later yes` runs
+  the same tests with changes that wait, and those of waiting itself.

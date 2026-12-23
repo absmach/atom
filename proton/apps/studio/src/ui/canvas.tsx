@@ -145,7 +145,8 @@ export function Canvas({ ui }: { ui: Ui }) {
   const picked = editing.state?.element ?? null;
   // What is written here makes the pictures old.
   const client = useQueryClient();
-  const steps = `${editing.state?.undoable} ${editing.state?.redoable}`;
+  const { undoable, redoable, unsaved } = editing.state ?? {};
+  const steps = `${undoable} ${redoable} ${unsaved}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the steps say when
   React.useEffect(() => {
     client.invalidateQueries({ queryKey: ["ui"], exact: true });

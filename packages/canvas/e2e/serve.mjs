@@ -3,7 +3,7 @@
 // the canvas's half as Proton's does (`run/gateway.rs`), what reads and
 // writes its files, and the sample's board to change it from.
 //
-//   node e2e/serve.mjs [plain|tailwind]
+//   node e2e/serve.mjs [plain|tailwind] [how long changes wait, in ms]
 
 import {
   cpSync,
@@ -59,7 +59,8 @@ export async function sample(cacheDir) {
   return board;
 }
 
-export async function serve(app) {
+/** With a `pause`, changes wait for it, as drafts over the pages. */
+export async function serve(app, pause) {
   // Beside this file, so that it finds the packages.
   const root = mkdtempSync(join(here, `.${app}-`));
   cpSync(join(here, app), root, { recursive: true });
@@ -144,6 +145,8 @@ export async function serve(app) {
   // What a host keeps: the files, and what can be undone.
   const past = [];
   const future = [];
+  /** The files of each write. */
+  const writes = [];
   const place = (at) => {
     const file = resolve(root, at.replace(/:\d+:\d+$/, ""));
     if (relative(root, file).startsWith("..")) throw new Error("not the app's");
@@ -188,6 +191,7 @@ export async function serve(app) {
             says.set(file, after);
           }
           for (const [file, text] of says) writeFileSync(file, text);
+          writes.push([...says.keys()].map((file) => relative(root, file)));
           for (const { at, before, after } of body)
             past.push({ file: place(at), before, after });
           future.length = 0;
@@ -226,6 +230,7 @@ export async function serve(app) {
     size: "1000x700",
     edit: `http://127.0.0.1:${edit}`,
     styling: app === "tailwind" ? "classes" : "style",
+    ...(pause ? { pause } : {}),
     tiles: JSON.stringify([
       ["home", "Home", `http://127.0.0.1:${outer}/`],
       ["other", "Other", `http://127.0.0.1:${outer}/#other`],
@@ -233,6 +238,7 @@ export async function serve(app) {
   });
   return {
     root,
+    writes,
     url: `http://127.0.0.1:${board.httpServer.address().port}/?${q}`,
     async close() {
       gateway.closeAllConnections();
@@ -246,7 +252,7 @@ export async function serve(app) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const s = await serve(process.argv[2] ?? "plain");
+  const s = await serve(process.argv[2] ?? "plain", process.argv[3]);
   console.log(`${s.url}\nIts files are in ${s.root}. Ctrl+C ends it.`);
   process.on("SIGINT", async () => {
     await s.close();

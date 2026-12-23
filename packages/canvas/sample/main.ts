@@ -3,7 +3,8 @@
 // `?token=…&size=1280x800&tiles=<JSON of [key, title, src]>`, and the comments
 // are kept in this browser. With `&edit=<address>` its elements are changed by
 // hand, through a server there that reads and writes the app's files (as
-// `e2e/serve.mjs` does); `&styling=classes` when the app has Tailwind.
+// `e2e/serve.mjs` does); `&styling=classes` when the app has Tailwind, and
+// `&pause=1500` to write once nothing was changed for as long.
 
 import type { AtomCanvas, Mode } from "../src/board";
 import "../src/board";
@@ -12,7 +13,8 @@ import "../src/comments";
 import { Editor } from "../src/editor";
 import type { AtomCanvasInspector, AtomCanvasToolbar } from "../src/inspector";
 import "../src/inspector";
-import { JsxSource, Stale } from "../src/jsx/source";
+import { Later } from "../src/jsx/later";
+import { type Files, JsxSource, Stale } from "../src/jsx/source";
 import type { Kept } from "../src/source";
 
 // Behind `#` too, which no server sees: a hundred screens make a long address.
@@ -96,19 +98,22 @@ if (files) {
     if (!r.ok) throw new Error(said.error);
     return said;
   };
-  const source = new JsxSource(
-    {
-      read: (at) => ask(`/source?at=${encodeURIComponent(at)}`),
-      write: (changes): Promise<Kept> => ask("/edit", changes),
-      theme: (values): Promise<Kept> => ask("/theme", values),
-      undo: () => ask("/undo", {}),
-      redo: () => ask("/redo", {}),
-    },
-    q.get("styling") === "classes" ? "classes" : "style",
-  );
+  const kept: Files = {
+    read: (at) => ask(`/source?at=${encodeURIComponent(at)}`),
+    write: (changes): Promise<Kept> => ask("/edit", changes),
+    theme: (values): Promise<Kept> => ask("/theme", values),
+    undo: () => ask("/undo", {}),
+    redo: () => ask("/redo", {}),
+  };
+  const styling = q.get("styling") === "classes" ? "classes" : "style";
+  const pause = q.get("pause");
+  const source = pause
+    ? new Later(kept, styling)
+    : new JsxSource(kept, styling);
   /** What an agent would be asked for, where there is one. */
   const asked: object[] = [];
   const editor = new Editor(board, source, {
+    pause: Number(pause),
     ask: (tile, { name }, wish, now) => asked.push({ tile, name, wish, now }),
   });
   Object.assign(globalThis, { editor, asked });
