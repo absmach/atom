@@ -74,6 +74,9 @@ add(
   ),
   (v) => `font-${WEIGHTS[v] ?? `[${v}]`}`,
 );
+add("fontStyle", of(/^(not-)?italic$/), (v) =>
+  v === "italic" ? "italic" : "not-italic",
+);
 add(
   "textAlign",
   of(/^text-/, (r) => /^(left|center|right|justify|start|end)$/.test(r)),
@@ -84,7 +87,7 @@ add("borderRadius", of(/^rounded(?=$|-(?![trbl]{1,2}(-|$)))/), (v) =>
     ? "rounded-none"
     : v === "9999px"
       ? "rounded-full"
-      : `rounded-[${v}]`,
+      : `rounded-${/^var\(--radius-(sm|md|lg|xl)\)$/.exec(v)?.[1] ?? `[${v}]`}`,
 );
 add("padding", of(/^p[xytrblse]?-/), (v) => `p-${step(v)}`);
 add("margin", of(/^-?m[xytrblse]?-/), (v) => `m-${step(v)}`);

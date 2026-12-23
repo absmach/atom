@@ -85,16 +85,29 @@ function markOf(source, offset, at) {
   return `${at.replace(/:\d+:\d+$/, "")}:${line}:${column}`;
 }
 
-/** Where a mark of `source` is once `edits` are made in it; null when what
- * was there went. */
+/** Where a mark of `source` is once `edits` are made in it, also in what they
+ * moved or put in a box; null when what was there went. */
 export function remap(source, edits, at) {
   const offset = offsetOf(source, at);
   if (offset == null) return null;
-  let to = offset;
-  for (const [start, end, put] of edits) {
-    if (start < offset && offset < end) return null;
-    if (start === offset && end > start) return null;
-    if (end <= offset) to += put.length - (end - start);
+  /** How far the edits before `place` push it. */
+  const by = (place, but) =>
+    edits
+      .filter((e) => e !== but && e[1] <= place)
+      .reduce((n, [start, end, put]) => n + put.length - (end - start), 0);
+  let to = offset + by(offset);
+  const gone = edits.find(([s, e]) => s <= offset && offset < e);
+  if (gone) {
+    // Put in again, it differs by the indent of its lines only.
+    const solid = (text) => text.replace(/\s+/g, "");
+    const was = solid(source.slice(gone[0], gone[1]));
+    const again = edits.find(([, , put]) => solid(put).includes(was));
+    if (!was || !again) return null;
+    const [start, , put] = again;
+    const nth =
+      solid(put).indexOf(was) + solid(source.slice(gone[0], offset)).length;
+    const inside = [...put.matchAll(/\S/g)][nth].index;
+    to = start + inside + by(start, again);
   }
   return markOf(apply(source, [...edits]), to, at);
 }

@@ -481,6 +481,22 @@ test("what is made is picked next, and marks follow a change", () => {
   expect([gone.at, remap(kit, gone.edits, mark("<b>"))]).toEqual([null, null]);
 });
 
+test("marks follow into what is moved, or put in a box", () => {
+  const all = ["<ul", "<li", "<b>", "<span", "<Head"];
+  const follow = (op: Parameters<typeof shape>[2]) => {
+    const out = shape(kit, mark("<ul"), op);
+    if ("refused" in out) throw new Error(out.refused);
+    for (const e of all)
+      expect(remap(kit, out.edits, mark(e))).toBe(mark(e, out.text));
+    expect(out.at).toBe(
+      mark(op.kind === "group" ? "<div>\n" : "<ul", out.text),
+    );
+  };
+  follow({ kind: "group" });
+  follow({ kind: "move", to: mark("<span"), where: "before" });
+  follow({ kind: "move", to: mark("<span"), where: "after" });
+});
+
 test("any of its styles are taken away together, with what else is asked", () => {
   const all = { color: '"red"', height: "1", width: "2", gap: "3" };
   const keys = Object.keys(all) as (keyof typeof all)[];
