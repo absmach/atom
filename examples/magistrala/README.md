@@ -20,18 +20,18 @@ switch Atom to the app, and import the existing data.
 | `migrations/postgres/0003_rules_and_alarms.sql`, `0004_dashboards.sql` | the EE models, then dashboards |
 | `migrations/sqlite/` | the same model from scratch, for `proton test --sql` |
 | `migrations/postgres/0005_agents.sql`, `0006_platform.sql`, `0007_engine_role.sql`, `0008_index_names.sql` | agents, the platform record, the `engine` role, and indexes named after their columns |
-| `access.tests.toml` | 46 cases, run through Cedar, Proton's evaluator, and the SQL on SQLite and Postgres |
+| `access.tests.toml` | 59 cases, run through Cedar, Proton's evaluator, and the SQL on SQLite and Postgres |
 | `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 77 steps |
 | `docker-compose.proton.yaml` | over Magistrala's Compose file: its Atom runs this app |
 | `import-from-magistrala.sql`, `.sh` | moves a running Magistrala's data into the app's tables, once |
 
 ## Results
 
-- **Proofs:** 110 checks, 107 proved, 0 refuted, 3 skipped, each with its
+- **Proofs:** 171 checks, 168 proved, 0 refuted, 3 skipped, each with its
   reason. Operators assign alarms to themselves too: that is how one takes
   an alarm.
-- **Test cases:** all 46 agree across Cedar, the evaluator, SQLite and
-  Postgres. All 80 lists match the evaluator, and hidden fields stay hidden.
+- **Test cases:** all 59 agree across Cedar, the evaluator, SQLite and
+  Postgres. All 100 lists match the evaluator, and hidden fields stay hidden.
 - **Migrations:** both chains give the tables Cedar describes (`proton check --migrations`).
 - **Scenario:** 76 of 76 steps, over HTTP on Postgres. It covers:
   - groups, channels and connections;
@@ -137,6 +137,10 @@ database that ran Atom without an app has `0001_init.sql`, so these run:
 - `0007_engine_role.sql`: the `engine` role. Only a service account that holds
   it raises alarms, and neither the migration nor the import gives it to any:
   do that once, for the rules engine's account.
+- `0012_group_operators.sql`: the `group_operator` role. Who has access follows
+  from the groups, so only its holders make groups and move a device, a channel
+  or a rule from one to another, and only where they may change the record.
+  Operators have it included: nobody loses anything.
 
 **The import is one transaction, and running it again changes nothing.** It
 brings over:

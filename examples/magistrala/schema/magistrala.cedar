@@ -1,10 +1,23 @@
 // Groups: operators see and shape them; others see what they are granted.
 
 permit (principal, action == Action::"read", resource is Group)
-when { principal in resource.workspace.operator };
+when { principal in resource.workspace.group_operator };
 
 permit (principal, action in [Action::"create", Action::"update", Action::"delete"], resource is Group)
-when { principal in resource.workspace.operator };
+when { principal in resource.workspace.group_operator };
+
+// Who has access to what follows from the groups. So only group operators say
+// what is in which: whoever may edit a device or a channel, and nothing more,
+// cannot move it to a group where they have other rights.
+
+permit (principal, action == Action::"update.parent", resource is Group)
+when { principal in resource.workspace.group_operator };
+
+permit (principal, action == Action::"update.group", resource is Device)
+when { resource has tenant && principal in resource.tenant.group_operator };
+
+permit (principal, action == Action::"update.group", resource is Channel)
+when { principal in resource.workspace.group_operator };
 
 // Devices: operators see and manage every device of the workspace; others
 // what they are granted. A device sees itself.

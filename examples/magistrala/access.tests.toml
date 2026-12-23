@@ -10,6 +10,8 @@ Human = [
   { id = 2, name = "otto", tenant = 1 },
   { id = 3, name = "mia", tenant = 1 },
   { id = 4, name = "eve", tenant = 2 },
+  { id = 5, name = "gil", tenant = 1 },
+  { id = 6, name = "pam", tenant = 1 },
 ]
 Group = [
   { id = 10, workspace = 1, name = "plant" },
@@ -68,6 +70,8 @@ Membership = [
   { id = 8, workspace = 2, principal = "device:103", roles = [] },
   { id = 9, workspace = 1, principal = "service:9", roles = ["engine"] },
   { id = 10, workspace = 1, principal = "service:10", roles = ["member"] },
+  { id = 11, workspace = 1, principal = "human:5", roles = ["group_operator"] },
+  { id = 12, workspace = 1, principal = "human:6", roles = ["group_operator"] },
 ]
 
 # Mia sees the plant's channels (line-a's too: it is inside the plant), and
@@ -80,6 +84,12 @@ resource = "Group:10"
 [[grant]]
 grant = "device_manager"
 principal = "human:3"
+resource = "Device:102"
+
+# Pam manages the printer too, and says what is in which group.
+[[grant]]
+grant = "device_manager"
+principal = "human:6"
 resource = "Device:102"
 
 # Otto lets Mia read every alarm of the overheat rule.
@@ -616,3 +626,33 @@ id = 1
 action = "manage_access"
 expect = true
 why = "only admins grant on the whole workspace"
+
+[[case]]
+caller = "human:3"
+tenant = 1
+model = "Device"
+id = 102
+action = "update"
+field = "group"
+expect = false
+why = "managing the printer is no right to move it to another group"
+
+[[case]]
+caller = "human:5"
+tenant = 1
+model = "Device"
+id = 102
+action = "update"
+field = "group"
+expect = false
+why = "nor is saying what is in which group a right to change a device"
+
+[[case]]
+caller = "human:6"
+tenant = 1
+model = "Device"
+id = 102
+action = "update"
+field = "group"
+expect = true
+why = "with both, Pam moves it, and has whatever access the group gives"

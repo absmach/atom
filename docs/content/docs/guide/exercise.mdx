@@ -21,7 +21,7 @@ proton prove "$old"
 
 ```text
 60 cases, 0 failed
-174 checks: 174 proved, 0 refuted, 0 unknown, 0 skipped
+227 checks: 227 proved, 0 refuted, 0 unknown, 0 skipped
 ```
 
 The numbers grow with the example.
@@ -41,7 +41,7 @@ when { principal in resource.marketplace.admin };
 |---|---|
 | `proton test "$new" --sql` | 60 cases, 0 failed |
 | `proton diff "$old" "$new"` | Booking **gained** `read .contactEmail` |
-| `proton prove "$new"` | 173 proved, **1 refuted** |
+| `proton prove "$new"` | 226 proved, **1 refuted** |
 
 The tests pass because none of them is about an admin. The proof does not
 depend on what you thought of:

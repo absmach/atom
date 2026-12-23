@@ -587,7 +587,7 @@
         ],
         [
           "roles",
-          "\"roles\" TEXT[] NOT NULL DEFAULT '{}' CHECK (\"roles\" <@ ARRAY['admin', 'engine', 'member', 'operator']::text[])"
+          "\"roles\" TEXT[] NOT NULL DEFAULT '{}' CHECK (\"roles\" <@ ARRAY['admin', 'engine', 'group_operator', 'member', 'operator']::text[])"
         ],
         [
           "status",
@@ -1113,7 +1113,8 @@
     "0008_index_names.sql": "da0ac9b068b1e093",
     "0009_member_index.sql": "3480ceaa43fe2c93",
     "0010_grant_once.sql": "66990fa4e4f2ac03",
-    "0011_tenant_time_zone.sql": "9e113a652e241ab7"
+    "0011_tenant_time_zone.sql": "9e113a652e241ab7",
+    "0012_group_operators.sql": "f8a7edc7a8b9f1da"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

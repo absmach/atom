@@ -12,7 +12,7 @@ proton prove
 ```
 
 ```text
-174 checks: 174 proved, 0 refuted, 0 unknown, 0 skipped
+227 checks: 227 proved, 0 refuted, 0 unknown, 0 skipped
 ```
 
 | Answer | Means | Do |
@@ -28,7 +28,7 @@ proton prove
 |---|---|---|
 | `writes_imply_reads` | Can anyone change or delete what they cannot read? | A person may delete a record they are not shown |
 | `open_to_members` | Can every member, without a role or a grant, change or delete every record, or do your own actions to it? | `permit` for `delete` with no condition |
-| `no_self_grant` | Can someone who may edit give themselves access that outlives their role? | Editors may set `owner`, and owners read |
+| `no_self_grant` | Can someone who may edit give themselves access that outlives their role, or that comes with the place a record is moved to? | Editors may set `owner`, and owners read |
 | `no_hidden_read` | Does a hidden field show through who sees the record? | A list of patients that depends on a private flag |
 | `no_dead_rules` | Is there a rule that never does anything? | A `permit` that a `forbid` always beats |
 
@@ -56,6 +56,25 @@ members of a project.
 Someone who leaves the team adds themselves to a project first, and goes on
 reading it. Two ways out: let only admins change `members`, or ask for the role
 as well as the membership of the project.
+
+It asks the same of moving a record. Access often comes from what a record is in:
+a grant on a group covers its channels, a project's owner changes its tasks. So
+whoever may set `channel.group` can take a channel to a group where they have
+other rights.
+
+```text
+✗ refuted moving a Channel by `group` cannot grant publish to the mover
+    a caller who may update `group` can move the record to where they have
+    `publish`: give `update.group` a rule that asks for a role
+```
+
+A field with a rule of its own is written only by those whom that rule names.
+People with that role are trusted to decide who has access:
+
+```cedar
+permit (principal, action == Action::"update.group", resource is Channel)
+when { principal in resource.workspace.group_operator };
+```
 
 If you want it like this, say so on the model, with the reason:
 

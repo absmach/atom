@@ -965,7 +965,7 @@ or the clock cannot be stored and are refused.
 |---|---|
 | `writes_imply_reads` | whoever can update or delete a record can read it |
 | `open_to_members` | a member with no role and no grant is refused some record, for update, delete and each action of the app's own |
-| `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles |
+| `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles, and moving a record (its group, its project) gives nothing that comes with the new place, unless a role that `update.<field>` asks for says so |
 | `no_dead_rules` | every allow rule can grant something, and every deny rule takes something away |
 | `no_hidden_read` | a field the caller may not read never decides whether they can read its record, so listing reveals nothing about it |
 
@@ -978,7 +978,7 @@ entity Project in [Workspace] { ... };
 
 ## Examples
 
-- `examples/projects`: the schema above, with seven findings.
+- `examples/projects`: the schema above, with ten findings.
 - `examples/projects-fixed`: the same after the fixes; everything proves.
   `proton diff examples/projects examples/projects-fixed` lists what changed.
 - `examples/fleet`: devices as callers, extending the built-in `Device`.

@@ -15,6 +15,10 @@ forbid (principal, action in [Action::"update.owner", Action::"update.workspace"
 permit (principal, action in [Action::"update.inputChannel", Action::"update.outputs"], resource is Rule)
 when { principal in resource.workspace.operator };
 
+// Its alarms go with a rule: only group operators move one to another group.
+permit (principal, action == Action::"update.group", resource is Rule)
+when { principal in resource.workspace.group_operator };
+
 // Alarms: the rules engine raises them (a service account with the `engine`
 // role); operators see and handle all of them, an assignee hers.
 

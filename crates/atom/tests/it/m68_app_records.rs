@@ -37,9 +37,8 @@ async fn pool() -> atom::db::Database {
                when { principal in resource.workspace.admin };
                forbid (principal, action == Action::"create", resource is Channel)
                when { resource has group && resource.group.name == "closed" };
-               permit (principal, action == Action::"update.group", resource is Channel)
-               when { principal in resource.workspace.operator }
-               unless { resource has group && resource.group.name == "closed" };"#,
+               forbid (principal, action == Action::"update.group", resource is Channel)
+               when { resource has group && resource.group.name == "closed" };"#,
         );
         std::env::set_var(atom_app::APP_DIR, &dir);
         let app = atom_app::atom_project().unwrap_or_else(|e| panic!("{e}"));

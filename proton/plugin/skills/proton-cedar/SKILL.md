@@ -178,6 +178,10 @@ never decides whether its record can be read). The usual fixes:
   current holder write it: `update.owner` / `update.members` when
   `resource.owner == principal`. If role holders must reassign it, that is
   a deliberate exception: ask, then `@skip_no_self_grant("reason")`.
+- **no_self_grant refuted** on a reference (`moving a Channel by group`): access
+  comes with the place, so whoever may set the field takes the record to where
+  they have more. Give the field a rule that asks for a role:
+  `update.group` when `principal in resource.workspace.group_operator`.
 - **open_to_members refuted**: the rule has no condition that any member
   fails. Ask for a role, an owner or a grant. A board that everyone edits on
   purpose says so: ask, then `@skip_open_to_members("reason")`.

@@ -9,7 +9,8 @@
 entity Workspace {
   @unique name: String,
   @includes("operator") admin: Role,
-  @includes("member") operator: Role,
+  @includes("group_operator") operator: Role,
+  @includes("member") group_operator: Role,
   member: Role,
   // Backend services only: the rules engine. People never hold it.
   engine: Role,
