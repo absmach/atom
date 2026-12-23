@@ -1,10 +1,7 @@
 //! Writes that two callers make at once, on an app of these tests' own: of two
 //! who change what they both read, one is told. On PostgreSQL and SQLite.
 
-use std::path::Path;
-
 use axum::http::{Method, StatusCode};
-use proton_core::{migrate::Snapshot, sql};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -38,40 +35,8 @@ permit (principal, action in [Action::"read", Action::"create", Action::"update"
 when { principal in resource.tenant.member };
 "#;
 
-/// Atom's database with these tests' app: Atom's own project, its migrations,
-/// and one more with the models above. The app is the process's: these tests
-/// run in one of their own, as `main.rs` says.
 async fn pool() -> atom::db::Database {
-    static APP: std::sync::Once = std::sync::Once::new();
-    APP.call_once(|| {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("m72_safe_writes-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let atoms = Path::new(env!("CARGO_MANIFEST_DIR")).join("../atom-app/project");
-        crate::common::copy(&atoms, &dir);
-        std::fs::write(dir.join("schema/notes.cedarschema"), MODELS).expect("models");
-        std::fs::write(dir.join("schema/notes.cedar"), RULES).expect("rules");
-        std::env::set_var(atom_app::APP_DIR, &dir);
-        let app = atom_app::atom_project().unwrap_or_else(|e| panic!("{e}"));
-        assert!(
-            app.schema().models.contains_key("Note"),
-            "run this module on its own: another app is loaded"
-        );
-        for folder in ["postgres", "sqlite"] {
-            let dir = dir.join("migrations").join(folder);
-            let at = dir.join("schema.json");
-            let text = std::fs::read_to_string(&at).expect("snapshot");
-            let mut snapshot: Snapshot = serde_json::from_str(&text).expect("snapshot");
-            let made: Vec<String> = (snapshot.behind(app.schema()).into_iter())
-                .map(|change| change.sql)
-                .collect();
-            std::fs::write(dir.join("0100_notes.sql"), made.join("\n")).expect("migration");
-            snapshot.tables = sql::tables(app.schema(), snapshot.dialect);
-            snapshot.principal_view = sql::principal_view(app.schema(), snapshot.dialect);
-            std::fs::write(at, serde_json::to_string(&snapshot).unwrap()).expect("snapshot");
-        }
-    });
-    crate::common::pool().await
+    crate::common::pool_with("Note", MODELS, RULES).await
 }
 
 async fn post(w: &World, token: &str, path: &str, body: Value) -> (StatusCode, Value) {

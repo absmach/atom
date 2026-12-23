@@ -186,7 +186,7 @@ global and joins tenants as a member.
   pir --> list[list + contract<br/>plans: SQL, binds, columns]
   pir --> eval[eval<br/>reference evaluator]
   pir --> smt[smt + verify<br/>proofs with Z3]
-  pir --> rls[rls<br/>Postgres row-level security,<br/>Proton runtime only]`} />
+  pir --> rls[rls<br/>Postgres row-level security,<br/>for logins other than Atom's]`} />
 
 Every check reads the same Policy IR: the SQL generator, the reference
 evaluator and the SMT encoding are three backends of it, and the tests run the

@@ -269,7 +269,7 @@ caller's role (`"member"` for a member with none).
 | `proton db reset [dir]` | wipe the project's development database, which the app runs on, apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
 | `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
-| `proton rls [dir]` | the Postgres row-level security script |
+| `proton rls [dir] [--to <login>]` | the Postgres row-level security script; on Atom, what that login may read |
 | `proton materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |
 | `proton ir [dir]` | the compiled Schema IR as JSON |
 | `proton mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
@@ -946,7 +946,14 @@ own are not in the rules, so declare indexes for them yourself. Studio's **Add t
 next migration creates it. On a connected database, **Explain lists** runs
 every list query through the planner and flags whole-table scans.
 
-**Row-level security** (`proton rls`, Postgres). The same rules enforced by
+**Row-level security on Atom** (`proton rls --to <login>`, Postgres). Lets one
+other database login, such as a reporting tool's, read what the caller it names
+in `atom.caller` and `atom.tenant` may read; membership, roles, platform roles
+and whether the caller is active come from Atom's tables. Everything is in the
+schema `atom_rls`, made anew each time; a model with field read rules is read
+there, with the hidden fields NULL. It is for reading only.
+
+**Row-level security on Proton alone** (`proton rls`, Postgres). The same rules enforced by
 the database on every query, including joins and reports Proton did not
 write: a `SECURITY DEFINER` check function per model and action, a policy
 per table and action, field update rules as a trigger and field read rules

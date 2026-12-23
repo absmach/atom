@@ -69,6 +69,7 @@ mod m70_search;
 mod m71_tenant_context;
 mod m72_safe_writes;
 mod m72_sql_console;
+mod m73_other_logins;
 mod m7_audit;
 mod sqlite_operations;
 mod stateless_runtime;

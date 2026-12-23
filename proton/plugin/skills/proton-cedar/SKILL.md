@@ -333,9 +333,11 @@ access lives in the Cedar policies.
   write a migration. `has` names an index on the field alone, which may be
   enough. On a large Postgres table in use, write it with
   `concurrent_indexes`, so building does not block writes.
-- `rls` is the Postgres row-level security script: the database enforces the
-  rules itself, the application sets `proton.caller`, `proton.caller_kind`
-  and `proton.tenant`. Apply it as the tables' owner.
+- `rls` is the Postgres row-level security script, applied as the tables'
+  owner. On Atom it lets one other login (`to`) read what the caller it names
+  in `atom.caller` and `atom.tenant` may read; apply it again after a rule or
+  model changed. On Proton alone the application sets `proton.caller`,
+  `proton.caller_kind` and `proton.tenant`.
 - `materialize` gives the access tables of `@materialize` models. Suggest
   `@materialize` only when a read rule's paths make lists slow (Studio's
   Explain lists, or deep references and member lists): it costs a refresh on

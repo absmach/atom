@@ -202,23 +202,57 @@ screens.
 > **Note** Leave `total` out when you do not show it. It has to count every row
 > the caller may see.
 
-## Row-level security
+## Other programs on the database
 
-`proton rls` prints a PostgreSQL script that puts the same rules on the tables
-themselves. It is for programs that read the database directly. Atom does not
-need it, and an app on Atom (`runtime = "atom"`) cannot use the script yet: it is
-for projects that run on Proton alone.
+The rules hold for what goes through Atom. A program with a database login of its
+own, such as a reporting tool, goes around Atom, and reads every table its login
+may read. On PostgreSQL, `proton rls` puts the rules on the tables themselves for
+such a login:
+
+```bash
+psql "$ADMIN_URL" -c "CREATE ROLE reporting LOGIN PASSWORD '...'"
+proton rls --to reporting > rls.sql
+psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f rls.sql
+```
+
+`DATABASE_URL` is the address Atom itself connects with. Atom owns the tables, so
+none of this applies to it, and its own requests stay as fast as they were.
+
+The program says who asks, and in which tenant, before it reads:
+
+```sql
+BEGIN;
+SET LOCAL atom.caller = '00000000-0000-4000-8000-00000000000a';
+SET LOCAL atom.tenant = '00000000-0000-4000-8000-000000000001';
+SELECT status, count(*) FROM atom_rls.booking GROUP BY status;
+COMMIT;
+```
+
+- Without a caller it sees nothing. Neither does a caller who is suspended, or
+  who is not in the tenant.
+- A model with fields that some callers may not read, such as `booking` here, is
+  read from the schema `atom_rls`, where those fields are empty. So are Atom's own
+  tables, such as `file_objects`. Every other model is read from its own table.
+- The login can only read. Writes go through Atom, which also keeps events,
+  revisions and checks.
+
+> **Warning** The login chooses the caller, so it can read what any caller may
+> read. Give it to a program you trust to name the right one, not to a person.
+> Give it no other rights: `GRANT SELECT ON ALL TABLES` would show it the hidden
+> fields and the tables Atom keeps passwords' hashes in.
+
+Apply the script again after every deploy that changes a model or a rule: until
+then the login reads by the old rules. `DROP SCHEMA atom_rls CASCADE` undoes it,
+and leaves the login without access.
+
+`proton test --pg` tries it on your test records: every caller, in every tenant, on
+every record, against the rules.
 
 <details>
-<summary>What the script holds</summary>
+<summary>What it costs</summary>
 
-- A policy for each table and action.
-- A trigger and a view for the rules about fields.
-- Functions such as `proton_caller()` and `proton_tenant()`, which read who is
-  asking from settings that your program sets for each transaction.
-
-The owner of a table and superusers pass row-level security. Connect with a
-role that is neither. A script applied by hand has to be applied again after a
-rule changes, or the database is reset.
+A query first collects the ids of every record the caller may read in that model,
+once, and then keeps the rows among them. That suits reports. To look up single
+records by the thousand, use Atom's API.
 
 </details>
