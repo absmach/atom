@@ -1170,7 +1170,9 @@ mod tests {
             stmt.exists(rusqlite::params_from_iter(params)).unwrap()
         };
         let (id, d) = (Value::Int(2), Dialect::Sqlite);
-        assert!(run(&delete_plan(&schema, "Project", &id, &ctx, d).unwrap()));
+        assert!(run(
+            &delete_plan(&schema, "Project", &id, None, &ctx, d).unwrap()
+        ));
         let at: i64 = sb
             .conn
             .query_row("SELECT \"deletedAt\" FROM project", [], |r| r.get(0))
@@ -1183,10 +1185,124 @@ mod tests {
 
         let values = Values::from([("deletedAt".into(), None)]);
         let says = "Project.deletedAt is set when the record is deleted: leave it out";
-        let restore = update_plan(&schema, "Project", &id, &values, &ctx, d);
+        let restore = update_plan(&schema, "Project", &id, &values, None, &ctx, d);
         assert_eq!(restore.unwrap_err(), says);
         let made = create_plan(&schema, "Project", &values, &ctx, d);
         assert_eq!(made.unwrap_err(), says);
+    }
+
+    /// Of two who change what they both read, the second is told, if they may
+    /// change it at all; and each change counts, one of a set too.
+    #[test]
+    fn a_write_is_refused_when_the_record_moved_on() {
+        use proton_core::contract::{AccessContext, Caller, Plan};
+        use proton_core::list::Value;
+        use proton_core::write::{
+            count_plan, delete_plan, moved_plan, update_plan, Changing, Values,
+        };
+        let models = r#"entity User;
+            entity Note { @revision version: Long, title: String, owner: User, readers: Set<User> };"#;
+        let rules = r#"
+            permit (principal, action in [Action::"update", Action::"delete"], resource is Note)
+            when { resource.owner == principal };
+            permit (principal, action == Action::"read", resource is Note);
+            permit (principal, action == Action::"read.version", resource is Note)
+            when { resource.title != "secret" };"#;
+        let source = |name: &str, text: &str| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = proton_core::schema::compile(&[
+            source("schema/app.cedarschema", models),
+            source("schema/app.cedar", rules),
+        ]);
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let world = r#"[fixtures]
+            User = [{ id = 1 }, { id = 2 }]
+            Note = [{ id = 5, title = "a", owner = 1 }]"#;
+        let suite = proton_core::cases::parse(&schema, "t", world).unwrap();
+        let sb = Sandbox::new(&schema).unwrap();
+        sb.load(&schema, &suite).unwrap();
+        let ctx = |id: i64| AccessContext {
+            caller: Caller {
+                kind: "user".into(),
+                id: Value::Int(id),
+            },
+            tenant: None,
+            member: false,
+            roles: Default::default(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 50,
+            clock: Default::default(),
+            platform_roles: Default::default(),
+            context: Default::default(),
+        };
+        let run = |plan: Plan| -> Option<Option<i64>> {
+            let params = plan.binds.iter().map(|b| match &b.value {
+                Some(Value::Int(v)) => Sq::Integer(*v),
+                Some(Value::Text(t)) => Sq::Text(t.clone()),
+                Some(Value::Bool(v)) => Sq::Integer(i64::from(*v)),
+                None => Sq::Null,
+            });
+            let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
+            let mut rows = stmt.query(rusqlite::params_from_iter(params)).unwrap();
+            rows.next().unwrap().map(|r| r.get(0).unwrap())
+        };
+        let (note, d) = (Value::Int(5), Dialect::Sqlite);
+        let titled = |t: &str| Values::from([("title".into(), Some(Value::Text(t.into())))]);
+        let update = |who: i64, title: &str, read: i64| {
+            let plan = update_plan(
+                &schema,
+                "Note",
+                &note,
+                &titled(title),
+                Some(read),
+                &ctx(who),
+                d,
+            );
+            run(plan.unwrap()).is_some()
+        };
+        let moved = |who: i64, read: i64| {
+            let values = titled("b");
+            let what = Changing::Fields(&values);
+            let plan = moved_plan(&schema, "Note", &note, &what, Some(read), &ctx(who), d);
+            run(plan.unwrap().unwrap())
+        };
+        assert!(update(1, "b", 1), "it is as it was read");
+        assert!(!update(1, "c", 1), "it was read before the last write");
+        assert_eq!(moved(1, 1), Some(Some(2)));
+        assert!(!update(2, "c", 2), "not theirs");
+        assert_eq!(moved(2, 1), None, "and they are not told");
+        assert_eq!(moved(1, 2), None, "nobody else wrote it");
+
+        let count = |who: i64, read: i64| {
+            let plan = count_plan(&schema, "Note", &note, "readers", Some(read), &ctx(who), d);
+            run(plan.unwrap().unwrap()).is_some()
+        };
+        assert!(count(1, 2) && !count(1, 2) && !count(2, 3));
+        assert_eq!(moved(1, 2), Some(Some(3)), "a set counts too");
+        assert!(update(1, "secret", 3));
+        assert_eq!(
+            moved(1, 3),
+            Some(None),
+            "told, without a number they may not read"
+        );
+
+        let delete = |read: i64| {
+            let plan = delete_plan(&schema, "Note", &note, Some(read), &ctx(1), d).unwrap();
+            run(plan).is_some()
+        };
+        assert!(!delete(3) && delete(4));
+
+        // It is asked for where it is kept, and only there; a client sets none.
+        let says = |expected, values: &Values, model: &str| {
+            update_plan(&schema, model, &note, values, expected, &ctx(1), d).unwrap_err()
+        };
+        assert!(says(None, &titled("x"), "Note").contains("send the `version` you read"));
+        assert!(says(Some(1), &Values::new(), "User").contains("keeps no revision"));
+        let own = Values::from([("version".into(), Some(Value::Int(9)))]);
+        assert!(says(Some(4), &own, "Note").contains("counts the writes"));
     }
 
     /// No plan that Atom sends gives or changes a record of another tenant, or
@@ -1422,8 +1538,26 @@ mod tests {
                                     "check",
                                 );
                             }
+                            // As if the caller read it before another write.
+                            let read = m.revision().map(|_| 1);
+                            let gone = write::Changing::Gone;
+                            let before = read.map(|_| 0);
+                            if let Some(plan) =
+                                write::moved_plan(schema, &m.name, &v, &gone, before, &ctx, d)
+                                    .unwrap()
+                            {
+                                see(Ok(plan), Some(id), "moved");
+                            }
                             see(
-                                write::update_plan(schema, &m.name, &v, &Values::new(), &ctx, d),
+                                write::update_plan(
+                                    schema,
+                                    &m.name,
+                                    &v,
+                                    &Values::new(),
+                                    read,
+                                    &ctx,
+                                    d,
+                                ),
                                 Some(id),
                                 "update",
                             );
@@ -1459,7 +1593,7 @@ mod tests {
                                 "create",
                             );
                             see(
-                                write::delete_plan(schema, &m.name, &v, &ctx, d),
+                                write::delete_plan(schema, &m.name, &v, read, &ctx, d),
                                 Some(id),
                                 "delete",
                             );
@@ -1775,6 +1909,7 @@ mod tests {
                             &c.model,
                             &Value::Int(c.id),
                             &Values::from([(f.clone(), current)]),
+                            None,
                             &ctx,
                             Dialect::Sqlite,
                         )
@@ -1784,10 +1919,18 @@ mod tests {
                         &c.model,
                         &Value::Int(c.id),
                         &Values::new(),
+                        None,
                         &ctx,
                         Dialect::Sqlite,
                     ),
-                    _ => delete_plan(&schema, &c.model, &Value::Int(c.id), &ctx, Dialect::Sqlite),
+                    _ => delete_plan(
+                        &schema,
+                        &c.model,
+                        &Value::Int(c.id),
+                        None,
+                        &ctx,
+                        Dialect::Sqlite,
+                    ),
                 }
                 .unwrap_or_else(|e| panic!("{example} case {i}: {e}"));
                 let params: Vec<Sq> = plan
@@ -2290,6 +2433,7 @@ mod tests {
                 "Device",
                 &Value::Int(10),
                 &rename,
+                None,
                 &ctx,
                 Dialect::Sqlite
             )
@@ -2309,6 +2453,7 @@ mod tests {
                     "Device",
                     &Value::Int(10),
                     &rename,
+                    None,
                     &writer,
                     Dialect::Sqlite
                 )
@@ -2323,6 +2468,7 @@ mod tests {
                 "Device",
                 &Value::Int(11),
                 &rename,
+                None,
                 &writer,
                 Dialect::Sqlite
             )

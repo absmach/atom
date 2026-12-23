@@ -287,14 +287,16 @@ pub struct Field {
     pub stamp: Option<Stamp>,
 }
 
-/// When the runtime sets a stamped field: as the record is made, each time
-/// it is written, or as it is deleted.
+/// What the runtime sets a field to: the time the record is made, each time
+/// it is written, or when it is deleted; or how often it was written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Stamp {
     Created,
     Updated,
     Deleted,
+    /// `@revision`: 1 on a new record, and one more with each write.
+    Revision,
 }
 
 /// The records of `target` whose reference `field` is this record.
@@ -571,6 +573,13 @@ impl Model {
             .find(|f| f.stamp == Some(Stamp::Deleted))
     }
 
+    /// The field that counts the writes to a record, where it has one.
+    pub fn revision(&self) -> Option<&Field> {
+        self.fields
+            .values()
+            .find(|f| f.stamp == Some(Stamp::Revision))
+    }
+
     /// The fields a search looks through: those marked `@search`, and a
     /// caller's name, which Atom gives every caller, so that people can be
     /// found to choose from.
@@ -760,6 +769,7 @@ impl Resolver {
             self.atom_principals();
         }
         self.check_refs();
+        self.check_revisions();
         self.check_patterns();
         self.check_search();
         self.check_cascades();
@@ -1222,6 +1232,17 @@ impl Resolver {
                                     .at(format!("{path}.{k}")),
                             ),
                         },
+                        "revision" => match &field.ty {
+                            FieldType::Scalar { scalar: Scalar::Int | Scalar::BigInt } if !field.optional && field.default.is_none() => {
+                                field.ty = FieldType::Scalar { scalar: Scalar::BigInt };
+                                field.stamp = Some(Stamp::Revision);
+                                field.default = Some(Lit::Int(1));
+                            }
+                            _ => self.diags.push(
+                                err("P0184", "`@revision` is for a Long that is not optional and has no default: the runtime counts the writes in it")
+                                    .at(format!("{path}.{k}")),
+                            ),
+                        },
                         "on_delete" => match val.as_str() {
                             Some("cascade") => field.cascade = true,
                             _ => self.diags.push(
@@ -1633,6 +1654,30 @@ impl Resolver {
                 scalar: Scalar::Timestamp,
             };
             f.stamp = Some(Stamp::Deleted);
+        }
+    }
+
+    fn check_revisions(&mut self) {
+        for m in self.models.values() {
+            let of = |f: &&Field| f.stamp == Some(Stamp::Revision);
+            let mut all = m.fields.values().filter(of);
+            let Some(first) = all.next() else { continue };
+            let own = m.principal.is_some() || self.tenant.as_ref() == Some(&m.name);
+            let why = match all.next() {
+                Some(_) => "keeps one revision, not two",
+                // Atom's own API writes these too, and would not count.
+                None if own && self.runtime == Runtime::Atom => {
+                    "is also written by Atom, which does not count its writes here"
+                }
+                None => continue,
+            };
+            self.diags.push(
+                err(
+                    "P0184",
+                    format!("`{}` {why}: leave out `@revision`", m.name),
+                )
+                .at(format!("model.{}.fields.{}", m.name, first.name)),
+            );
         }
     }
 

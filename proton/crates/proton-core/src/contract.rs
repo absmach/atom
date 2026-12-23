@@ -2083,9 +2083,16 @@ SELECT"#,
             assert_eq!(omitted, "`slug` must match ^[a-z0-9-]+$");
             let e = crate::write::create_plan(&s, "Shop", &values("Not ok"), &ctx, d).unwrap_err();
             assert_eq!(e, "`slug` must match ^[a-z0-9-]+$");
-            let e =
-                crate::write::update_plan(&s, "Shop", &Value::Int(1), &values("Not ok"), &ctx, d)
-                    .unwrap_err();
+            let e = crate::write::update_plan(
+                &s,
+                "Shop",
+                &Value::Int(1),
+                &values("Not ok"),
+                None,
+                &ctx,
+                d,
+            )
+            .unwrap_err();
             assert_eq!(e, "`slug` must match ^[a-z0-9-]+$");
             assert!(
                 !crate::write::create_plan(&s, "Shop", &values("ok-1"), &ctx, d)
@@ -2138,7 +2145,7 @@ SELECT"#,
             );
             assert_eq!(now(&made), 2, "{made:?}");
             let changed =
-                crate::write::update_plan(&s, "Note", &Value::Int(1), &body(None), &ctx, d)
+                crate::write::update_plan(&s, "Note", &Value::Int(1), &body(None), None, &ctx, d)
                     .unwrap();
             assert!(!changed.sql.contains("\"made\" ="), "{}", changed.sql);
             assert_eq!(now(&changed), 1, "{changed:?}");
@@ -2152,6 +2159,20 @@ SELECT"#,
         }];
         let d = crate::compile(&wrong).diagnostics;
         assert!(d.iter().any(|d| d.code == "P0181"), "{d:?}");
+        // One count of the writes, which nobody gives a value.
+        for wrong in [
+            "entity Note { @revision version: String };",
+            "entity Note { @revision version?: Long };",
+            r#"entity Note { @revision @default("5") version: Long };"#,
+            "entity Note { @revision a: Long, @revision b: Long };",
+        ] {
+            let source = crate::Source {
+                name: "schema/app.cedarschema".into(),
+                text: wrong.into(),
+            };
+            let d = crate::compile(&[source]).diagnostics;
+            assert!(d.iter().any(|d| d.code == "P0184"), "{wrong}: {d:?}");
+        }
     }
 
     #[test]
@@ -2233,6 +2254,7 @@ SELECT"#,
             "Shop",
             &Value::Int(1),
             &zone("Mars/Base"),
+            None,
             &ctx,
             Dialect::Sqlite,
         )
@@ -2243,6 +2265,7 @@ SELECT"#,
             "Shop",
             &Value::Int(1),
             &zone("Europe/Belgrade"),
+            None,
             &ctx,
             Dialect::Sqlite
         )
@@ -2296,10 +2319,12 @@ SELECT"#,
             .unwrap()
             .sql
             .contains("((1 = 0) AND ("));
-        assert!(crate::write::delete_plan(&s, "Project", &id, &reader, d)
-            .unwrap()
-            .sql
-            .contains("((1 = 0) AND ("));
+        assert!(
+            crate::write::delete_plan(&s, "Project", &id, None, &reader, d)
+                .unwrap()
+                .sql
+                .contains("((1 = 0) AND (")
+        );
         let mut writer = ctx(true);
         writer.scopes = Some(
             [Scope {

@@ -389,9 +389,13 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
         });
         // A stamped time defaults to now, so rows not written through a
         // plan (seeds, fixtures) have one too.
-        let default = match (f.stamp.filter(|s| *s != Stamp::Deleted), d) {
-            (Some(_), Dialect::Postgres) => " DEFAULT extract(epoch FROM now())::bigint".into(),
-            (Some(_), Dialect::Sqlite) => " DEFAULT (unixepoch())".into(),
+        let default = match (f.stamp, d) {
+            (Some(Stamp::Created | Stamp::Updated), Dialect::Postgres) => {
+                " DEFAULT extract(epoch FROM now())::bigint".into()
+            }
+            (Some(Stamp::Created | Stamp::Updated), Dialect::Sqlite) => {
+                " DEFAULT (unixepoch())".into()
+            }
             _ => default.unwrap_or_default(),
         };
         let name = f.column.clone();

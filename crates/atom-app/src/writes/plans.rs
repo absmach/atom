@@ -196,7 +196,8 @@ impl App {
         let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         let id = Value::Text(id.to_string());
         let d = crate::dialect(db.kind());
-        let plan = proton_core::write::update_plan(self.schema(), model, &id, values, &ctx, d);
+        let plan =
+            proton_core::write::update_plan(self.schema(), model, &id, values, None, &ctx, d);
         let Some(mut tx) = Self::written("update_sql", tx, plan).await? else {
             return Ok(None);
         };
@@ -239,6 +240,7 @@ impl App {
             self.schema(),
             model,
             &Value::Text(id.to_string()),
+            None,
             &ctx,
             crate::dialect(db.kind()),
         )

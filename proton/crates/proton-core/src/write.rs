@@ -115,14 +115,21 @@ fn stamped(m: &Model, values: &Values, ctx: &AccessContext, new: bool) -> Result
         .keys()
         .find(|f| m.fields.get(*f).is_some_and(|f| f.stamp.is_some()))
     {
-        let when = match m.fields[f].stamp {
-            Some(Stamp::Deleted) => "deleted",
-            _ => "written",
-        };
-        return Err(format!(
-            "{}.{f} is set when the record is {when}: leave it out",
-            m.name
-        ));
+        return Err(match m.fields[f].stamp {
+            Some(Stamp::Revision) => format!(
+                "{}.{f} counts the writes to the record: leave it out, and send the one you \
+                 changed as expected_revision",
+                m.name
+            ),
+            Some(Stamp::Deleted) => format!(
+                "{}.{f} is set when the record is deleted: leave it out",
+                m.name
+            ),
+            _ => format!(
+                "{}.{f} is set when the record is written: leave it out",
+                m.name
+            ),
+        });
     }
     let mut values = values.clone();
     for f in m.fields.values() {
@@ -131,6 +138,46 @@ fn stamped(m: &Model, values: &Values, ctx: &AccessContext, new: bool) -> Result
         }
     }
     Ok(values)
+}
+
+/// The condition that nobody wrote record `t` since the caller read it, and
+/// what to set to count this write. A model with a `@revision` takes the one
+/// that was read with every change; another has none to compare.
+fn unmoved(
+    m: &Model,
+    expected: Option<i64>,
+    params: &mut BTreeMap<String, Param>,
+) -> Result<Option<(String, String)>, String> {
+    let (f, expected) = match (m.revision(), expected) {
+        (Some(f), Some(expected)) => (f, expected),
+        (Some(f), None) => {
+            return Err(format!(
+                "`{}` counts its writes: send the `{}` you read as expected_revision",
+                m.name, f.name
+            ))
+        }
+        (None, Some(_)) => {
+            return Err(format!(
+                "`{}` keeps no revision: leave out expected_revision",
+                m.name
+            ))
+        }
+        (None, None) => return Ok(None),
+    };
+    params.insert(
+        "expected".into(),
+        Param {
+            value: Some(Value::Int(expected)),
+            ty: ColumnType::Scalar {
+                scalar: crate::schema::Scalar::BigInt,
+            },
+        },
+    );
+    let c = ident(&f.column);
+    Ok(Some((
+        format!("t.{c} = :expected"),
+        format!("{c} = t.{c} + 1"),
+    )))
 }
 
 /// Refused when a text in `values` does not have its field's `@pattern`,
@@ -427,13 +474,15 @@ pub fn create_plan(
 }
 
 /// Update record `id` of `model` with `values`, where the caller's update
-/// rule and the update rule of every field written hold on it. An empty
-/// `values` only checks. Returns the id.
+/// rule and the update rule of every field written hold on it, and it is still
+/// at the `expected` revision (see [`unmoved`]). An empty `values` changes
+/// nothing else. Returns the id.
 pub fn update_plan(
     schema: &Schema,
     model_name: &str,
     id: &Value,
     values: &Values,
+    expected: Option<i64>,
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
@@ -444,41 +493,130 @@ pub fn update_plan(
     refuse_move(schema, m, values, ctx)?;
     refuse_unknown_zone(schema, m, values)?;
     let values = &stamped(m, values, ctx, false)?;
-    let mut params = BTreeMap::new();
-    params.insert(
-        "record".into(),
-        Param {
-            value: Some(id.clone()),
-            ty: ColumnType::Id,
-        },
-    );
+    let mut params = BTreeMap::from([record(id)]);
     let cols = assignments(schema, m, values, &mut params)?;
-    let rule = filter(schema, m, Target::Action(Action::Update), ctx, d, "t");
-    let mut rules = vec![unless_managed(schema, m, rule, "t")];
-    for f in values.keys() {
-        rules.push(filter(
-            schema,
-            m,
-            Target::Field(f.clone(), FieldAction::Update),
-            ctx,
-            d,
-            "t",
-        ));
+    let mut rules = vec![may_change(schema, m, &Changing::Fields(values), ctx, d)];
+    let mut set: Vec<String> = (cols.iter())
+        .map(|(c, v)| format!("{} = {v}", ident(c)))
+        .collect();
+    if let Some((same, count)) = unmoved(m, expected, &mut params)? {
+        rules.push(same);
+        set.push(count);
     }
-    let set = if cols.is_empty() {
-        "id = id".to_string()
-    } else {
-        cols.iter()
-            .map(|(c, v)| format!("{} = {v}", ident(c)))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
+    if set.is_empty() {
+        set.push("id = id".into());
+    }
     let text = format!(
-        "UPDATE {} AS t SET {set} WHERE t.id = :record AND ({}) RETURNING id",
+        "UPDATE {} AS t SET {} WHERE t.id = :record AND ({}) RETURNING id",
         ident(&m.table),
+        set.join(", "),
         rules.join(") AND (")
     );
     finish(&text, &params, ctx, d)
+}
+
+/// What a write changes of a record, which says whose rules it needs.
+pub enum Changing<'a> {
+    /// These fields, each with its own rule beside the record's.
+    Fields(&'a Values),
+    /// The members of this set.
+    Set(&'a str),
+    /// All of it: it is deleted.
+    Gone,
+}
+
+/// The rules on record `t` for a write that is `what`, as one condition.
+fn may_change(
+    schema: &Schema,
+    m: &Model,
+    what: &Changing,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> String {
+    let rule = |target| filter(schema, m, target, ctx, d, "t");
+    let field = |f: &str| rule(Target::Field(f.into(), FieldAction::Update));
+    match what {
+        Changing::Fields(values) => {
+            let record = rule(Target::Action(Action::Update));
+            let mut rules = vec![unless_managed(schema, m, record, "t")];
+            rules.extend(values.keys().map(|f| field(f)));
+            format!("({})", rules.join(") AND ("))
+        }
+        Changing::Set(f) => unless_managed(schema, m, field(f), "t"),
+        Changing::Gone => rule(Target::Action(Action::Delete)),
+    }
+}
+
+/// The revision that record `id` is at, for a caller whose write changed
+/// nothing: a row when they may change it, but it moved on from the `expected`
+/// one. The number is NULL when they may not read that field. To run after the
+/// write, in its transaction.
+pub fn moved_plan(
+    schema: &Schema,
+    model_name: &str,
+    id: &Value,
+    what: &Changing,
+    expected: Option<i64>,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Option<Plan>, String> {
+    let m = model(schema, model_name)?;
+    let mut params = BTreeMap::from([record(id)]);
+    let (Some(f), Some((same, _))) = (m.revision(), unmoved(m, expected, &mut params)?) else {
+        return Ok(None);
+    };
+    let read = Target::Field(f.name.clone(), FieldAction::Read);
+    let text = format!(
+        "SELECT CASE WHEN {} THEN t.{} END AS revision FROM {} t \
+         WHERE t.id = :record AND NOT ({same}) AND ({})",
+        filter(schema, m, read, ctx, d, "t"),
+        ident(&f.column),
+        ident(&m.table),
+        may_change(schema, m, what, ctx, d)
+    );
+    let mut plan = finish(&text, &params, ctx, d)?;
+    plan.columns = vec![crate::contract::PlanColumn {
+        name: "revision".into(),
+        model: m.name.clone(),
+        field: f.name.clone(),
+        ty: column(schema, m, &f.name, "revision")?,
+        masked: false,
+    }];
+    Ok(Some(plan))
+}
+
+/// Count a change to set `field` of record `id`, where the caller may make it
+/// and the record is still at the `expected` revision: a row when it did. To
+/// run before [`member_plan`], in its transaction. `None` when the model keeps
+/// no revision.
+pub fn count_plan(
+    schema: &Schema,
+    model_name: &str,
+    id: &Value,
+    field: &str,
+    expected: Option<i64>,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Option<Plan>, String> {
+    let m = model(schema, model_name)?;
+    let mut params = BTreeMap::from([record(id)]);
+    let Some((same, count)) = unmoved(m, expected, &mut params)? else {
+        return Ok(None);
+    };
+    let text = format!(
+        "UPDATE {} AS t SET {count} WHERE t.id = :record AND {same} AND ({}) RETURNING id",
+        ident(&m.table),
+        may_change(schema, m, &Changing::Set(field), ctx, d)
+    );
+    finish(&text, &params, ctx, d).map(Some)
+}
+
+fn record(id: &Value) -> (String, Param) {
+    let id = Param {
+        value: Some(id.clone()),
+        ty: ColumnType::Id,
+    };
+    ("record".into(), id)
 }
 
 /// Whether an update of `values` left record `id` of `model` as the rules
@@ -496,13 +634,7 @@ pub fn update_result_plan(
     d: Dialect,
 ) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
-    let params = BTreeMap::from([(
-        "record".to_string(),
-        Param {
-            value: Some(id.clone()),
-            ty: ColumnType::Id,
-        },
-    )]);
+    let params = BTreeMap::from([record(id)]);
     let entered = values
         .iter()
         .filter(|(f, v)| v.is_some() && m.fields.get(*f).is_some_and(|f| moves(schema, f)))
@@ -520,12 +652,14 @@ pub fn update_result_plan(
 }
 
 /// Delete record `id` of `model` where the caller's delete rule holds: a
-/// soft delete marks the row. Returns the id. Atom's callers and tenants are
+/// soft delete marks the row. It is still at the `expected` revision, as for
+/// [`update_plan`]. Returns the id. Atom's callers and tenants are
 /// refused: a mark alone would leave their credentials to come back with them.
 pub fn delete_plan(
     schema: &Schema,
     model_name: &str,
     id: &Value,
+    expected: Option<i64>,
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
@@ -535,15 +669,13 @@ pub fn delete_plan(
             "{model_name} is Atom's own: delete it through Atom's own API"
         ));
     }
-    let mut params = BTreeMap::new();
-    params.insert(
-        "record".into(),
-        Param {
-            value: Some(id.clone()),
-            ty: ColumnType::Id,
-        },
-    );
-    let rule = filter(schema, m, Target::Action(Action::Delete), ctx, d, "t");
+    let mut params = BTreeMap::from([record(id)]);
+    let mut rule = may_change(schema, m, &Changing::Gone, ctx, d);
+    let mut count = String::new();
+    if let Some((same, one_more)) = unmoved(m, expected, &mut params)? {
+        rule = format!("({rule}) AND {same}");
+        count = format!(", {one_more}");
+    }
     let table = ident(&m.table);
     let text = match &m.soft_delete {
         Some(c) => {
@@ -553,7 +685,7 @@ pub fn delete_plan(
                 (None, Dialect::Sqlite) => "CURRENT_TIMESTAMP",
             };
             format!(
-                "UPDATE {table} AS t SET {} = {now} WHERE t.id = :record AND ({rule}) RETURNING id",
+                "UPDATE {table} AS t SET {} = {now}{count} WHERE t.id = :record AND ({rule}) RETURNING id",
                 ident(c)
             )
         }
@@ -590,14 +722,7 @@ pub fn member_plan(
         return Err(format!("{model_name}.{field} is not a set"));
     };
     let jm = &schema.models[through];
-    let mut params = BTreeMap::new();
-    params.insert(
-        "record".into(),
-        Param {
-            value: Some(id.clone()),
-            ty: ColumnType::Id,
-        },
-    );
+    let mut params = BTreeMap::from([record(id)]);
     params.insert(
         "member".into(),
         Param {
@@ -605,15 +730,7 @@ pub fn member_plan(
             ty: ColumnType::Id,
         },
     );
-    let rule = filter(
-        schema,
-        m,
-        Target::Field(field.to_string(), FieldAction::Update),
-        ctx,
-        d,
-        "t",
-    );
-    let rule = unless_managed(schema, m, rule, "t");
+    let rule = may_change(schema, m, &Changing::Set(field), ctx, d);
     let (join, own, other) = (ident(&jm.table), ident(self_column), ident(target_column));
     let text = if add {
         // The join row is in the record's tenant, when the join model is.
@@ -704,7 +821,15 @@ mod tests {
     fn update(model: &str, field: &str, value: Option<&str>) -> Result<Plan, String> {
         let values = Values::from([(field.into(), value.map(|v| Value::Text(v.into())))]);
         let id = Value::Text("r".into());
-        update_plan(&atom(), model, &id, &values, &admin(), Dialect::Sqlite)
+        update_plan(
+            &atom(),
+            model,
+            &id,
+            &values,
+            None,
+            &admin(),
+            Dialect::Sqlite,
+        )
     }
 
     #[test]
@@ -794,7 +919,7 @@ mod tests {
     #[test]
     fn atoms_callers_and_tenants_are_not_deleted() {
         let id = Value::Text("r".into());
-        let delete = |model| delete_plan(&atom(), model, &id, &admin(), Dialect::Postgres);
+        let delete = |model| delete_plan(&atom(), model, &id, None, &admin(), Dialect::Postgres);
         for model in ["Device", "Human", "Tenant"] {
             let e = delete(model).unwrap_err();
             assert!(e.contains("Atom's own API"), "{model}: {e}");
