@@ -30,7 +30,12 @@ export type Tile = {
   alert?: string;
   /** What it looked like, to show while it is not live. */
   picture?: string | null;
+  /** The app changed since: rather live, when there is room. */
+  dated?: boolean;
 };
+
+/** Whether its picture is as good as the page, to look at. */
+const pictured = (t: Tile) => !!t.picture && !t.dated;
 
 /** What the pointer does on a screen: moves the board, changes elements by
  * hand, uses the app, or points at an element. */
@@ -101,8 +106,11 @@ export class AtomCanvas extends HTMLElement {
   token = "";
   /** The size each screen is drawn at. */
   size: [number, number] = [1280, 800];
-  /** How many screens are live at once; the selected one is one of them. */
-  capacity = 12;
+  /** How many screens are live at once, the selected one among them, where the
+   * others have a picture to show. */
+  capacity = 4;
+  /** How many are, where they have none. */
+  most = 12;
   /** How many load at the same time. */
   loading = 3;
 
@@ -577,8 +585,7 @@ export class AtomCanvas extends HTMLElement {
    * pictures; unless all are live anyway. */
   get distant() {
     return (
-      this.#view.zoom * this.size[0] <= 160 &&
-      this.#tiles.length > this.capacity
+      this.#view.zoom * this.size[0] <= 160 && this.#tiles.length > this.most
     );
   }
 
@@ -612,7 +619,8 @@ export class AtomCanvas extends HTMLElement {
       .filter((c) => c.shown || c.t.key === this.#selected)
       .filter((c) => !this.distant || c.t.key === this.#selected)
       .sort((a, b) => a.far - b.far)
-      .slice(0, this.capacity);
+      .filter((c, i) => i < this.capacity || !pictured(c.t))
+      .slice(0, this.most);
     for (const { t } of wanted) {
       const live = this.#live.get(t.key);
       if (live) live.seen = now;
@@ -628,6 +636,13 @@ export class AtomCanvas extends HTMLElement {
     for (const [key] of this.#live) {
       if (!this.#tiles.some((t) => t.key === key && t.src)) this.#drop(key);
     }
+    // Out of view or far from its middle, a picture does as well. Kept till
+    // there are too many, so that panning back is free.
+    const idle = this.#tiles
+      .filter((t) => pictured(t) && !keep.has(t.key) && this.#live.has(t.key))
+      .sort((a, b) => this.#seen(a.key) - this.#seen(b.key));
+    for (const t of idle.slice(0, Math.max(0, this.#live.size - this.capacity)))
+      this.#drop(t.key);
     const loading = [...this.#live.values()].filter(
       (l) => !l.ready || (l.next && !l.next.drawn),
     ).length;
@@ -635,9 +650,8 @@ export class AtomCanvas extends HTMLElement {
     for (const { t } of wanted) {
       if (room <= 0) break;
       if (this.#live.has(t.key) || !t.src) continue;
-      // No more than `capacity`: those seen longest ago make room, kept till
-      // then so that panning back is free.
-      if (this.#live.size >= this.capacity) {
+      // Those seen longest ago make room.
+      if (this.#live.size >= this.most) {
         const old = [...this.#live]
           .filter(([key]) => !keep.has(key))
           .sort((a, b) => a[1].seen - b[1].seen)[0];
@@ -658,6 +672,10 @@ export class AtomCanvas extends HTMLElement {
       const t = this.#tiles.find((t) => t.key === key);
       if (t && live.stale) live.next = { frame: this.#load(t, live.stale.src) };
     }
+  }
+
+  #seen(key: string) {
+    return this.#live.get(key)?.seen ?? 0;
   }
 
   /** A page of a screen, under what the screen has. */

@@ -101,6 +101,25 @@ describe("the board", () => {
     expect(live(b).length).toBe(2);
   });
 
+  it("keeps few live where the others have a picture that still holds", async () => {
+    const b = board(9);
+    b.loading = 20;
+    const all = b.tiles;
+    const show = async (some: object) => {
+      b.tiles = all.map((t) => ({ ...t, ...some }));
+      await wait(300);
+      for (const f of live(b)) f.dispatchEvent(new Event("load"));
+      await frames();
+      return live(b).length;
+    };
+    const picture = "data:,";
+    expect(await show({ picture })).toBe(4);
+    expect(await show({ picture, dated: true })).toBe(9);
+    // Checked again, their pictures do.
+    expect(await show({ picture })).toBe(4);
+    expect(await show({ picture: null })).toBe(9);
+  });
+
   it("shows a page until the one that takes its place is drawn", async () => {
     const b = board(1);
     await wait(300);

@@ -101,7 +101,12 @@ To write them, go through the list with `change` and `shape` of
 `ask` is for what cannot be changed by hand: the canvas gives the element and
 the wish in words, and the product hands them to an agent.
 
-### A page that loads again
+### Few pages at once
+
+Each live screen is a whole page that runs. Give a tile a `picture`, and only
+the `capacity` (4) nearest the middle are live, the picked one among them; the
+others show theirs. Say `dated` when the app changed since: such a screen, and
+one without a picture, is live too, up to `most` (12).
 
 A screen's page that has to load again, as Vite asks when a file has more in it
 than components, or that gets another `src`, stays in view until the new one is

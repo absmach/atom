@@ -26,6 +26,7 @@ board.token = q.get("token") ?? "";
 board.size = [w, h];
 // How many live pages, and loading at once, for measuring.
 board.capacity = Number(q.get("capacity") ?? board.capacity);
+board.most = Number(q.get("capacity") ?? board.most);
 board.loading = Number(q.get("loading") ?? board.loading);
 board.tiles = (
   JSON.parse(q.get("tiles") ?? "[]") as [string, string, string | null][]

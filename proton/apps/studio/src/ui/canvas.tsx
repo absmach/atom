@@ -143,6 +143,13 @@ export function Canvas({ ui }: { ui: Ui }) {
     navigate(`/ui?view=canvas${to ? `&panel=${to}` : ""}`, { scroll: false });
   const editing = useEditing(board, !!data?.tailwind, chosen);
   const picked = editing.state?.element ?? null;
+  // What is written here makes the pictures old.
+  const client = useQueryClient();
+  const steps = `${editing.state?.undoable} ${editing.state?.redoable}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the steps say when
+  React.useEffect(() => {
+    client.invalidateQueries({ queryKey: ["ui"], exact: true });
+  }, [steps, client]);
   // The element takes the place of the notes.
   const ref = picked?.ref;
   React.useEffect(() => {
@@ -169,6 +176,7 @@ export function Canvas({ ui }: { ui: Ui }) {
         src: s.src,
         why: s.why ?? undefined,
         picture: pictures[s.id] ?? null,
+        dated: ui.made.find((p) => p.name === s.id)?.stands !== "valid",
         alert: found(ui, s.id, chosen),
       })),
     [data, pictures, ui, chosen],
