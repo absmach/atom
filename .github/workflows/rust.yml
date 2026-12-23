@@ -55,6 +55,17 @@ jobs:
           --health-timeout 5s
           --health-retries 5
 
+      # For the live delivery of events (m27).
+      rabbitmq:
+        image: rabbitmq:4-alpine
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 15s
+          --health-timeout 10s
+          --health-retries 8
+
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
@@ -142,6 +153,7 @@ jobs:
           PGPASSWORD: atom
           MAINT_URL: postgres://atom:atom@localhost:5432/atom
           ATOM_TEST_REDIS_URL: redis://localhost:6379/0
+          TEST_AMQP_URL: amqp://guest:guest@localhost:5672/%2f
         run: |
           set -euo pipefail
           command -v psql >/dev/null && command -v redis-cli >/dev/null || {
@@ -169,15 +181,12 @@ jobs:
           for f in crates/atom/tests/it/*.rs; do
             name="$(basename "$f" .rs)"
             [ "$name" = main ] && continue
-            # These two require a real AMQP broker reachable at test time (and,
-            # for the mTLS one, a FluxMQ instance with pre-provisioned
-            # local-principal certs) — infra this job doesn't provision, unlike
-            # every other #[ignore]d test here which needs only the Postgres
-            # service above. "Compile tests" still builds them, so they still
-            # fail CI on a compile error; run them manually per their own
-            # module docs when broker infra is available.
+            # m28 requires a FluxMQ broker with pre-provisioned local-principal
+            # certs, infra this job doesn't provision. "Compile tests" still
+            # builds it, so it still fails CI on a compile error; run it
+            # manually per its own module docs. m42 runs last, below.
             case "$name" in
-              m27_live_amqp_delivery|m28_amqp_mtls_local_principal|m42_pki_pkcs11) continue ;;
+              m28_amqp_mtls_local_principal|m42_pki_pkcs11) continue ;;
             esac
             run_one --test it "$name::"
           done
@@ -194,6 +203,7 @@ jobs:
       - name: Run tests on SQLite (each binary against a fresh database file)
         env:
           ATOM_TEST_REDIS_URL: redis://localhost:6379/0
+          TEST_AMQP_URL: amqp://guest:guest@localhost:5672/%2f
           ATOM_TEST_BACKEND: sqlite
         run: |
           set -euo pipefail
@@ -208,7 +218,7 @@ jobs:
           for f in crates/atom/tests/it/*.rs; do
             name="$(basename "$f" .rs)"
             case "$name" in
-              main|m27_live_amqp_delivery|m28_amqp_mtls_local_principal) continue ;;
+              main|m28_amqp_mtls_local_principal) continue ;;
             esac
             export ATOM_TEST_SQLITE_PATH="${RUNNER_TEMP}/atom-test-${name}.db"
             run_one_sqlite --test it "$name::"
@@ -401,6 +411,12 @@ jobs:
         env:
           ATOM_IMAGE: atom:first-hour
         run: node scripts/first-hour.mjs
+
+      # Atom's explorer and Studio's are two programs on one database.
+      - name: Studio and Atom answer the same
+        env:
+          ATOM_IMAGE: atom:first-hour
+        run: node proton/conformance/run.mjs
 
   # Proton builds and passes its tests on macOS too; the release builds the
   # app there. Z3 is Homebrew's, found through pkg-config.
