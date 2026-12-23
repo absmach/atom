@@ -910,6 +910,18 @@
           "\"business_id\" BLOB NOT NULL"
         ],
         [
+          "cancel_reason",
+          "\"cancel_reason\" TEXT CHECK (length(\"cancel_reason\") BETWEEN 0 AND 500)"
+        ],
+        [
+          "cancelled_at",
+          "\"cancelled_at\" INTEGER"
+        ],
+        [
+          "cancelled_by_id",
+          "\"cancelled_by_id\" BLOB"
+        ],
+        [
           "contact_email",
           "\"contact_email\" TEXT NOT NULL CHECK (length(\"contact_email\") BETWEEN 3 AND 254)"
         ],
@@ -956,10 +968,12 @@
       ],
       "constraints": [
         "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
+        "FOREIGN KEY (\"cancelled_by_id\") REFERENCES \"human\" (id)",
         "FOREIGN KEY (\"customer_id\") REFERENCES \"human\" (id)",
         "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "FOREIGN KEY (\"marketplace_id\", \"service_id\") REFERENCES \"service\" (\"marketplace_id\", id)",
-        "UNIQUE (\"marketplace_id\", id)"
+        "UNIQUE (\"marketplace_id\", id)",
+        "CONSTRAINT \"booking_check\" CHECK (\"starts_at\" < \"ends_at\")"
       ],
       "indexes": [
         [
@@ -973,45 +987,20 @@
         [
           "booking_service_id_ix",
           "CREATE INDEX \"booking_service_id_ix\" ON \"booking\" (\"service_id\");"
+        ],
+        [
+          "booking_no_overlap_ix",
+          "CREATE INDEX \"booking_no_overlap_ix\" ON \"booking\" (\"marketplace_id\", \"business_id\", \"starts_at\");"
+        ],
+        [
+          "booking_no_overlap_insert",
+          "CREATE TRIGGER \"booking_no_overlap_insert\" AFTER INSERT ON \"booking\" WHEN NEW.\"cancelled_at\" IS NULL AND EXISTS (SELECT 1 FROM \"booking\" o WHERE o.id <> NEW.id AND o.\"marketplace_id\" = NEW.\"marketplace_id\" AND o.\"business_id\" = NEW.\"business_id\" AND o.\"starts_at\" < NEW.\"ends_at\" AND NEW.\"starts_at\" < o.\"ends_at\" AND o.\"cancelled_at\" IS NULL) BEGIN SELECT RAISE(ABORT, 'booking_no_overlap'); END;"
+        ],
+        [
+          "booking_no_overlap_update",
+          "CREATE TRIGGER \"booking_no_overlap_update\" AFTER UPDATE OF \"marketplace_id\", \"business_id\", \"starts_at\", \"ends_at\", \"cancelled_at\" ON \"booking\" WHEN NEW.\"cancelled_at\" IS NULL AND EXISTS (SELECT 1 FROM \"booking\" o WHERE o.id <> NEW.id AND o.\"marketplace_id\" = NEW.\"marketplace_id\" AND o.\"business_id\" = NEW.\"business_id\" AND o.\"starts_at\" < NEW.\"ends_at\" AND NEW.\"starts_at\" < o.\"ends_at\" AND o.\"cancelled_at\" IS NULL) BEGIN SELECT RAISE(ABORT, 'booking_no_overlap'); END;"
         ]
       ]
-    },
-    {
-      "name": "cancellation",
-      "columns": [
-        [
-          "id",
-          "id BLOB PRIMARY KEY NOT NULL DEFAULT (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))))"
-        ],
-        [
-          "booking_id",
-          "\"booking_id\" BLOB NOT NULL"
-        ],
-        [
-          "cancelled_by_id",
-          "\"cancelled_by_id\" BLOB NOT NULL"
-        ],
-        [
-          "created_at",
-          "\"created_at\" INTEGER NOT NULL"
-        ],
-        [
-          "marketplace_id",
-          "\"marketplace_id\" BLOB NOT NULL"
-        ],
-        [
-          "reason",
-          "\"reason\" TEXT CHECK (length(\"reason\") BETWEEN 0 AND 500)"
-        ]
-      ],
-      "constraints": [
-        "FOREIGN KEY (\"marketplace_id\", \"booking_id\") REFERENCES \"booking\" (\"marketplace_id\", id)",
-        "UNIQUE (\"marketplace_id\", \"booking_id\")",
-        "FOREIGN KEY (\"cancelled_by_id\") REFERENCES \"human\" (id)",
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
-        "UNIQUE (\"marketplace_id\", id)"
-      ],
-      "indexes": []
     },
     {
       "name": "review",
@@ -1076,7 +1065,8 @@
     "0006_grant_once.sql": "65eebac092b2fb3a",
     "0007_tenant_time_zone.sql": "7f113f828fc2cf74",
     "0008_portable_checks.sql": "9b90c1fae60b5c83",
-    "0009_platform.sql": "549a45cc8c96e40e"
+    "0009_platform.sql": "549a45cc8c96e40e",
+    "0010_cancel_on_the_booking.sql": "dd6bc78cca6b9079"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

@@ -106,6 +106,9 @@ when {
   resource.service.active &&
   resource.business.active &&
   resource.status == BookingStatus::"confirmed" &&
+  !(resource has cancelledAt) &&
+  !(resource has cancelledBy) &&
+  !(resource has cancelReason) &&
   resource.startsAt > context.now &&
   resource.endsAt == resource.startsAt + resource.service.duration
 };
@@ -134,7 +137,11 @@ permit (
     Action::"read.contactName",
     Action::"read.contactEmail",
     Action::"read.contactPhone",
-    Action::"read.note"
+    Action::"read.note",
+    Action::"update.startsAt",
+    Action::"update.endsAt",
+    Action::"update.status",
+    Action::"update.note"
   ],
   resource is Booking in ?resource
 );
@@ -154,29 +161,57 @@ forbid (
   resource is Booking
 );
 
-// Cancellations: everyone sees that a slot was freed; who cancelled and why
-// is for the guest and the owner. The guest cancels their own booking up to
-// 30 minutes before it starts; the owner cancels any of theirs, any time.
+// Cancelling: everyone sees that a slot was freed; who cancelled and why is
+// for the guest and the owner. The guest cancels their own booking up to 30
+// minutes before it starts; the owner cancels any of theirs, any time.
 
-permit (principal, action == Action::"read", resource is Cancellation)
-when { principal in resource.marketplace.member };
-
-permit (principal, action in [Action::"read.cancelledBy", Action::"read.reason"], resource is Cancellation)
-when {
-  resource.booking.customer == principal ||
-  resource.booking.business.owner == principal
-};
-
-permit (principal, action == Action::"create", resource is Cancellation)
+permit (principal, action == Action::"update", resource is Booking)
 when {
   principal in resource.marketplace.member &&
-  resource.cancelledBy == principal &&
-  resource.booking.status == BookingStatus::"confirmed" &&
+  resource.customer == principal &&
+  resource.startsAt > context.now + 1800
+};
+
+// A cancelled booking names who cancelled it, and is closed to everyone else.
+forbid (principal, action == Action::"update", resource is Booking)
+when { resource has cancelledAt || resource has cancelledBy }
+unless {
+  resource has cancelledAt &&
+  resource has cancelledBy && resource.cancelledBy == principal
+};
+
+// Moving a booking, its status and the note stay with the owner and staff.
+permit (
+  principal,
+  action in [
+    Action::"update.startsAt",
+    Action::"update.endsAt",
+    Action::"update.status",
+    Action::"update.note"
+  ],
+  resource is Booking
+)
+when { resource.business.owner == principal };
+
+permit (
+  principal,
+  action in [
+    Action::"update.cancelledAt",
+    Action::"update.cancelledBy",
+    Action::"update.cancelReason"
+  ],
+  resource is Booking
+)
+when {
+  resource.status == BookingStatus::"confirmed" &&
   (
-    (resource.booking.customer == principal && resource.booking.startsAt > context.now + 1800) ||
-    resource.booking.business.owner == principal
+    (resource.customer == principal && resource.startsAt > context.now + 1800) ||
+    resource.business.owner == principal
   )
 };
+
+permit (principal, action in [Action::"read.cancelledBy", Action::"read.cancelReason"], resource is Booking)
+when { resource.customer == principal || resource.business.owner == principal };
 
 // Reviews: everyone reads them. A guest rates a service from 1 to 5, but not
 // one of their own business's. The author edits or deletes their review;

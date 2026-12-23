@@ -48,17 +48,15 @@ Booking = [
   { id = 304, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700090000, endsAt = 1700090600, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000 },
   # Ben, tomorrow.
   { id = 306, marketplace = 1, business = 1, service = 100, customer = 13, startsAt = 1700092000, endsAt = 1700093800, status = "confirmed", contactName = "Ben", contactEmail = "ben@mail.test", createdAt = 1699990000 },
-  # Ben, in 20 minutes.
-  { id = 307, marketplace = 1, business = 1, service = 100, customer = 13, startsAt = 1700001200, endsAt = 1700003000, status = "confirmed", contactName = "Ben", contactEmail = "ben@mail.test", createdAt = 1699990000 },
   # Ana, at the closed business.
   { id = 305, marketplace = 1, business = 2, service = 102, customer = 12, startsAt = 1700086400, endsAt = 1700090000, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000 },
-]
-Cancellation = [
-  { id = 500, marketplace = 1, booking = 300, cancelledBy = 12, reason = "Sick", createdAt = 1700000000 },
-  { id = 501, marketplace = 1, booking = 301, cancelledBy = 12, createdAt = 1700000000 },
-  { id = 502, marketplace = 1, booking = 307, cancelledBy = 10, reason = "Power cut", createdAt = 1700000000 },
-  { id = 503, marketplace = 1, booking = 306, cancelledBy = 12, createdAt = 1700000000 },
-  { id = 504, marketplace = 1, booking = 302, cancelledBy = 10, createdAt = 1700000000 },
+  # Ana's, cancelled: by her, by nobody, in Ben's name, by the owner; and one with
+  # a name but no time.
+  { id = 320, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700190000, endsAt = 1700191800, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000, cancelledAt = 1700000000, cancelledBy = 12, cancelReason = "Sick" },
+  { id = 321, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700200000, endsAt = 1700201800, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000, cancelledAt = 1700000000 },
+  { id = 322, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700210000, endsAt = 1700211800, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000, cancelledAt = 1700000000, cancelledBy = 13 },
+  { id = 323, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700220000, endsAt = 1700221800, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000, cancelledAt = 1700000000, cancelledBy = 10 },
+  { id = 324, marketplace = 1, business = 1, service = 100, customer = 12, startsAt = 1700230000, endsAt = 1700231800, status = "confirmed", contactName = "Ana", contactEmail = "ana@mail.test", createdAt = 1699990000, cancelledBy = 12 },
 ]
 Review = [
   { id = 400, marketplace = 1, service = 100, author = 13, authorName = "Ben", rating = 5, comment = "Best cut in town", createdAt = 1699500000 },
@@ -400,8 +398,9 @@ tenant = 1
 model = "Booking"
 id = 300
 action = "update"
+field = "note"
 expect = false
-why = "guests never move or change a booking"
+why = "guests never change what they booked"
 
 [[case]]
 caller = "human:10"
@@ -428,66 +427,165 @@ why = "a booking never changes hands"
 [[case]]
 caller = "human:12"
 tenant = 1
-model = "Cancellation"
-id = 500
-action = "create"
+model = "Booking"
+id = 300
+action = "update"
+field = "cancelledBy"
 expect = true
-why = "a guest cancels their booking more than 30 minutes ahead"
+why = "guest cancels a day ahead"
 
 [[case]]
 caller = "human:12"
 tenant = 1
-model = "Cancellation"
-id = 501
-action = "create"
-expect = false
-why = "a guest never cancels within 30 minutes of the start"
-
-[[case]]
-caller = "human:10"
-tenant = 1
-model = "Cancellation"
-id = 502
-action = "create"
+model = "Booking"
+id = 300
+action = "update"
+field = "cancelledAt"
 expect = true
-why = "the owner cancels any time"
+why = "guest frees the slot"
 
 [[case]]
 caller = "human:12"
 tenant = 1
-model = "Cancellation"
-id = 503
-action = "create"
+model = "Booking"
+id = 301
+action = "update"
+field = "cancelledBy"
 expect = false
-why = "a guest never cancels another guest's booking"
+why = "guest is too late"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 306
+action = "update"
+field = "cancelledBy"
+expect = false
+why = "guest never cancels another's"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 300
+action = "update"
+field = "startsAt"
+expect = false
+why = "guest does not move a booking"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 300
+action = "update"
+field = "status"
+expect = false
+why = "guest does not set the status"
 
 [[case]]
 caller = "human:10"
 tenant = 1
-model = "Cancellation"
-id = 504
-action = "create"
+model = "Booking"
+id = 301
+action = "update"
+field = "cancelledBy"
+expect = true
+why = "owner cancels any time"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Booking"
+id = 302
+action = "update"
+field = "cancelledBy"
 expect = false
-why = "a completed booking is never cancelled"
+why = "a completed booking is not cancelled"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Booking"
+id = 300
+action = "update"
+field = "startsAt"
+expect = true
+why = "owner moves a booking"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 320
+action = "update"
+expect = true
+why = "a cancelled booking names who cancelled it"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 321
+action = "update"
+expect = false
+why = "a booking is never cancelled without a name"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 322
+action = "update"
+expect = false
+why = "a guest never cancels in another's name"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 324
+action = "update"
+expect = false
+why = "a name without a time cancels nothing"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Booking"
+id = 323
+action = "update"
+expect = false
+why = "a booking the owner cancelled is closed to the guest"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Booking"
+id = 320
+action = "update"
+expect = false
+why = "a booking the guest cancelled is closed to the owner"
 
 [[case]]
 caller = "human:13"
 tenant = 1
-model = "Cancellation"
-id = 500
+model = "Booking"
+id = 320
 action = "read"
-field = "reason"
+field = "cancelledBy"
 expect = false
-why = "guests never see why another guest cancelled"
+why = "others never see who cancelled"
 
 [[case]]
-caller = "human:12"
+caller = "human:13"
 tenant = 1
-model = "Cancellation"
-id = 500
-action = "delete"
-expect = false
-why = "a cancellation is never undone"
+model = "Booking"
+id = 320
+action = "read"
+expect = true
+why = "others see that the slot is free"
 
 # Reviews
 

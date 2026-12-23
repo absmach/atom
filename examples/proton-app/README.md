@@ -22,10 +22,12 @@ search across all of them.
 - **Admins** take down businesses and abusive reviews.
 
 Left to the endpoints, not the policies: that a booking falls in working
-hours and overlaps no other booking or time off; a service's rating, the
-average of its reviews. A booking is cancelled when it has a `Cancellation`;
-update rules cannot yet see the value being written (`new.`), so cancelling
-is a record of its own, whose create rule holds the 30-minute limit.
+hours and outside time off; a service's rating, the average of its reviews.
+
+Two guests never get the same slot: `@no_overlap` on `Booking` has the
+database refuse the second. Cancelling sets `cancelledAt`, which frees the
+slot. An update rule holds before the change and after it, so the rules can
+say both who may cancel and that a cancelled booking names who did.
 
 ## Layout
 

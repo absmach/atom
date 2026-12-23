@@ -5,7 +5,7 @@ description: Define tables, relationships, required fields and record lifecycles
 
 Start with the records your users keep. In a booking marketplace a business
 offers services, a booking refers to one service and a guest, and a
-cancellation refers to one booking. Use a reference for a relationship you
+review refers to one service. Use a reference for a relationship you
 need to query or protect.
 
 ## Project files
@@ -143,7 +143,7 @@ in, give that model a reference: `account?: Human`.
 | A booking has one service | `service: Service` |
 | A project has many members, a person many projects | `@through("ProjectMember") members: Set<Human>` |
 | The notes' tags, stored on the tag rows | `@reverse("note") tags: Set<NoteTag>` |
-| One cancellation at most for a booking | `@unique booking: Booking` |
+| One invoice at most for a booking | `@unique booking: Booking` |
 | An access rule on the parent covers the child | `entity Booking in [Marketplace, Business]` |
 
 ## Deletion

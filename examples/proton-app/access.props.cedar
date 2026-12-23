@@ -56,10 +56,15 @@ when {
   resource.business.active && resource.service.active
 };
 
-@never("guests never move or change a booking, without a grant")
+@never("only the owner moves a booking, without a grant")
 @without_grants
-@as("member")
-permit (principal, action == Action::"update", resource is Booking);
+permit (principal, action == Action::"update.startsAt", resource is Booking)
+when { resource.business.owner != principal };
+
+@never("only the owner says how a booking went, without a grant")
+@without_grants
+permit (principal, action == Action::"update.status", resource is Booking)
+when { resource.business.owner != principal };
 
 @never("nobody but the guest and the owner sees a guest's email, without a grant")
 @without_grants
@@ -79,20 +84,22 @@ when { resource.customer != principal && resource.business.owner != principal };
 // Cancelling
 
 @always("only the guest, 30 minutes or more ahead, or the owner, cancels a booking")
-permit (principal, action == Action::"create", resource is Cancellation)
+permit (principal, action == Action::"update.cancelledAt", resource is Booking)
 when {
-  resource.cancelledBy == principal &&
-  (
-    (resource.booking.customer == principal && resource.booking.startsAt > context.now + 1800) ||
-    resource.booking.business.owner == principal
-  )
+  (resource.customer == principal && resource.startsAt > context.now + 1800) ||
+  resource.business.owner == principal
 };
 
-@never("a cancellation is never undone")
-permit (principal, action == Action::"delete", resource is Cancellation);
+@always("a cancelled booking changes only for who cancelled it")
+permit (principal, action == Action::"update", resource is Booking)
+when {
+  !(resource has cancelledAt) ||
+  (resource has cancelledBy && resource.cancelledBy == principal)
+};
 
-@never("a cancellation is never changed")
-permit (principal, action == Action::"update", resource is Cancellation);
+@never("nobody books a slot that is already cancelled")
+permit (principal, action == Action::"create", resource is Booking)
+when { resource has cancelledAt };
 
 // Reviews
 

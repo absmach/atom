@@ -910,6 +910,18 @@
           "\"business_id\" UUID NOT NULL"
         ],
         [
+          "cancel_reason",
+          "\"cancel_reason\" TEXT CHECK (length(\"cancel_reason\") BETWEEN 0 AND 500)"
+        ],
+        [
+          "cancelled_at",
+          "\"cancelled_at\" BIGINT"
+        ],
+        [
+          "cancelled_by_id",
+          "\"cancelled_by_id\" UUID"
+        ],
+        [
           "contact_email",
           "\"contact_email\" TEXT NOT NULL CHECK (length(\"contact_email\") BETWEEN 3 AND 254)"
         ],
@@ -956,10 +968,13 @@
       ],
       "constraints": [
         "FOREIGN KEY (\"marketplace_id\", \"business_id\") REFERENCES \"business\" (\"marketplace_id\", id)",
+        "FOREIGN KEY (\"cancelled_by_id\") REFERENCES \"human\" (id)",
         "FOREIGN KEY (\"customer_id\") REFERENCES \"human\" (id)",
         "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
         "FOREIGN KEY (\"marketplace_id\", \"service_id\") REFERENCES \"service\" (\"marketplace_id\", id)",
-        "UNIQUE (\"marketplace_id\", id)"
+        "UNIQUE (\"marketplace_id\", id)",
+        "CONSTRAINT \"booking_check\" CHECK (\"starts_at\" < \"ends_at\")",
+        "CONSTRAINT \"booking_no_overlap\" EXCLUDE USING gist (\"marketplace_id\" WITH =, \"business_id\" WITH =, int8range(\"starts_at\", \"ends_at\") WITH &&) WHERE (\"cancelled_at\" IS NULL)"
       ],
       "indexes": [
         [
@@ -975,43 +990,6 @@
           "CREATE INDEX \"booking_service_id_ix\" ON \"booking\" (\"service_id\");"
         ]
       ]
-    },
-    {
-      "name": "cancellation",
-      "columns": [
-        [
-          "id",
-          "id UUID PRIMARY KEY DEFAULT gen_random_uuid()"
-        ],
-        [
-          "booking_id",
-          "\"booking_id\" UUID NOT NULL"
-        ],
-        [
-          "cancelled_by_id",
-          "\"cancelled_by_id\" UUID NOT NULL"
-        ],
-        [
-          "created_at",
-          "\"created_at\" BIGINT NOT NULL"
-        ],
-        [
-          "marketplace_id",
-          "\"marketplace_id\" UUID NOT NULL"
-        ],
-        [
-          "reason",
-          "\"reason\" TEXT CHECK (length(\"reason\") BETWEEN 0 AND 500)"
-        ]
-      ],
-      "constraints": [
-        "FOREIGN KEY (\"marketplace_id\", \"booking_id\") REFERENCES \"booking\" (\"marketplace_id\", id)",
-        "UNIQUE (\"marketplace_id\", \"booking_id\")",
-        "FOREIGN KEY (\"cancelled_by_id\") REFERENCES \"human\" (id)",
-        "FOREIGN KEY (\"marketplace_id\") REFERENCES \"tenants\" (id) ON DELETE CASCADE",
-        "UNIQUE (\"marketplace_id\", id)"
-      ],
-      "indexes": []
     },
     {
       "name": "review",
@@ -1075,7 +1053,8 @@
     "0005_unique_tenant_names.sql": "8a58eb7e355442bd",
     "0006_grant_once.sql": "fc19f9d57f9faebf",
     "0007_tenant_time_zone.sql": "7f113f828fc2cf74",
-    "0008_platform.sql": "1693374ac102996b"
+    "0008_platform.sql": "1693374ac102996b",
+    "0009_cancel_on_the_booking.sql": "98ee4e82c5f1211c"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

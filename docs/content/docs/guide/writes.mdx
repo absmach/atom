@@ -111,6 +111,7 @@ The input is the same JSON.
 | An unknown model or field | A spelling. See `GET /app/models` |
 | "other records still refer to this one" | Delete those first |
 | "`cancelledAt` is set once, and it is set already" | Someone was first. It keeps its value |
+| "this time is taken" | `@no_overlap`: another record holds it. Offer another time |
 | "the record changed since you read it" | Read it again, then send its new revision |
 
 `POST /app/explain` says which rule failed.
@@ -120,6 +121,24 @@ The input is the same JSON.
 A write and its event are kept together, or not at all. Two calls are two
 transactions, and so are two mutations in one GraphQL request.
 
-> **Important** A check followed by a create does not keep a slot free. Someone
-> else can write in between. For a rule about several records, use a unique
-> value or a database transaction of your own, and test two at once.
+### Keep a slot for one person
+
+A check followed by a create does not keep a slot free: someone else can write
+in between. Let the database keep it. In `examples/proton-app`:
+
+```cedar
+@check("startsAt < endsAt")
+@no_overlap("business, startsAt, endsAt unless cancelledAt")
+entity Booking in [Marketplace, Business] {
+  // …
+  @once @type("timestamp") cancelledAt?: Long,
+};
+```
+
+Of any number of guests who book the same time at once, one gets it. The others
+get 409, "this time is taken", which does not say by whom. A booking may start
+as another ends. Setting `cancelledAt` frees the slot, and `@once` keeps it
+cancelled.
+
+For other rules about several records, use `@unique`, or a database transaction
+of your own, and test two at once.

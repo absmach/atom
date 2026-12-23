@@ -261,3 +261,79 @@ async fn a_duration_too_long_to_add_up_is_refused() {
         assert_eq!(page["items"].as_array().map(Vec::len), Some(1), "{page}");
     }
 }
+
+/// A slot goes to one guest, until they cancel. They cancel in their own name,
+/// and it stays cancelled. The table keeps to it for a row put in around Atom.
+#[tokio::test]
+#[ignore]
+async fn a_slot_is_one_guests_until_they_cancel() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let market = w.tenant("Market").await;
+    let (mia, mia_t) = w.person("mia").await;
+    let (ana, ana_t) = w.person("ana").await;
+    let (ben, ben_t) = w.person("ben").await;
+    w.join(market, mia, "provider").await;
+    w.join(market, ana, "member").await;
+    w.join(market, ben, "member").await;
+    let slug = format!("studio-{}", Uuid::new_v4());
+    let studio = json!({ "owner": mia, "slug": slug, "name": "Studio", "category": "hairdresser", "active": true });
+    let studio = create(&w, &mia_t, market, "Business", studio).await;
+    let cut = json!({ "business": studio, "name": "Haircut", "category": "hairdresser", "price": 3000, "duration": 1800 });
+    let cut = create(&w, &mia_t, market, "Service", cut).await;
+
+    let now = chrono::Utc::now().timestamp();
+    let book = |guest: Uuid, starts: i64| {
+        json!({ "business": studio, "service": cut, "customer": guest, "startsAt": starts, "endsAt": starts + 1800,
+            "contactName": "A guest", "contactEmail": "guest@mail.test", "createdAt": now })
+    };
+    let slot = now + 86_400;
+    let anas = create(&w, &ana_t, market, "Booking", book(ana, slot)).await;
+    let bens = json!({ "tenant_id": market, "model": "Booking", "values": book(ben, slot + 900) });
+    let (status, body) = post(&w, &ben_t, "/app/create", bens.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"], "this time is taken", "{body}");
+    let around = "INSERT INTO booking (business_id, contact_email, contact_name, created_at, customer_id, ends_at, marketplace_id, service_id, starts_at)
+                  SELECT business_id, contact_email, contact_name, created_at, customer_id, ends_at + 60, marketplace_id, service_id, starts_at + 60 FROM booking WHERE id = $1";
+    let around = query(around, around).bind(anas).execute(&db).await;
+    assert!(around
+        .unwrap_err()
+        .to_string()
+        .contains("booking_no_overlap"));
+
+    let update = |token: String, id: Uuid, values: Value| {
+        let body = json!({ "tenant_id": market, "model": "Booking", "id": id, "values": values });
+        let w = &w;
+        async move { post(w, &token, "/app/update", body).await }
+    };
+    for (token, values) in [
+        (&ben_t, json!({ "cancelledAt": now, "cancelledBy": ben })),
+        (&ana_t, json!({ "cancelledAt": now })),
+        (&ana_t, json!({ "cancelledAt": now, "cancelledBy": ben })),
+        (
+            &ana_t,
+            json!({ "startsAt": slot + 60, "endsAt": slot + 1860 }),
+        ),
+    ] {
+        let (status, body) = update(token.clone(), anas, values.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{values}: {body}");
+    }
+    let values = json!({ "cancelledAt": now, "cancelledBy": ana, "cancelReason": "Sick" });
+    let (status, body) = update(ana_t.clone(), anas, values).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = update(ana_t.clone(), anas, json!({ "cancelledAt": null })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let (status, body) = post(&w, &ben_t, "/app/create", bens).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+
+    // One in 20 minutes is too close for its guest to cancel, not for the owner.
+    let soon = create(&w, &ana_t, market, "Booking", book(ana, now + 1200)).await;
+    for (token, who, expected) in [
+        (&ana_t, ana, StatusCode::FORBIDDEN),
+        (&mia_t, mia, StatusCode::OK),
+    ] {
+        let values = json!({ "cancelledAt": now, "cancelledBy": who });
+        let (status, body) = update(token.clone(), soon, values).await;
+        assert_eq!(status, expected, "{body}");
+    }
+}
