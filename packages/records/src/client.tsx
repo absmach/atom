@@ -25,6 +25,9 @@ export type RecordsClient = {
   ): Promise<T>;
 };
 
+/** Someone else wrote the record since it was read; nothing was written. */
+export class Moved extends Error {}
+
 export function recordsOver(
   id: string,
   tenant: string | null,
@@ -47,6 +50,10 @@ export function recordsOver(
       });
       const answer = await response.json().catch(() => null);
       if (response.ok) return answer as T;
+      if (response.status === 409 && typeof answer?.revision === "number")
+        throw new Moved(
+          "Someone changed this record meanwhile. Look at it again",
+        );
       throw new Error(
         response.status === 403
           ? "The app's rules do not allow it"
@@ -132,7 +139,12 @@ export function accessQuery(client: RecordsClient, model: string, id: string) {
 export function writeRecord(
   client: RecordsClient,
   path: "create" | "update" | "delete",
-  body: { model: string; id?: string; values?: Record<string, Written> },
+  body: {
+    model: string;
+    id?: string;
+    expected_revision?: number;
+    values?: Record<string, Written>;
+  },
 ) {
   return client.request<{ id: string } | null>(path, {
     body: { ...body, tenant_id: client.tenant },

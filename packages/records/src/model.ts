@@ -10,6 +10,8 @@ export type AppField = {
   required: boolean;
   /** The runtime sets it; a write may not. */
   kept: boolean;
+  /** It counts the writes to the record; a change sends the one it read. */
+  revision?: boolean;
   searched?: boolean;
 };
 
@@ -112,6 +114,13 @@ export const isNumber = (field: AppField) => NUMBERS.includes(field.type);
  * and roles are given to members. */
 export function writable(model: AppModel) {
   return model.fields.filter((f) => !f.tenant && !f.kept && f.type !== "roles");
+}
+
+/** The revision `record` was read at, where its model keeps one. */
+export function revisionOf(model: AppModel, record: AppRecord) {
+  const field = model.fields.find((f) => f.revision);
+  const read = field ? record[field.name] : undefined;
+  return typeof read === "number" ? read : undefined;
 }
 
 export function draftOf(field: AppField, record: AppRecord): string {

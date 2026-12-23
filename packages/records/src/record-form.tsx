@@ -17,7 +17,7 @@ import { Label } from "@atom/ui/label";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import { toast } from "sonner";
-import { readRecord, useRecords, writeRecord } from "./client";
+import { Moved, readRecord, useRecords, writeRecord } from "./client";
 import { FieldInput } from "./field-input";
 import {
   type AppField,
@@ -29,6 +29,7 @@ import {
   fieldLabel,
   namedReferences,
   type RecordAccess,
+  revisionOf,
   type Written,
   writable,
   writtenOf,
@@ -135,25 +136,33 @@ export function EditRecord({
     mutationFn: async () => {
       const values: Record<string, Written> = {};
       for (const f of mine) values[f.name] = writtenOf(f, draft[f.name]);
-      const fresh = await readRecord(client, model.name, record.id);
-      if (!fresh) throw new Error("The record is gone, or no longer yours");
-      const now = drafts(fields, fresh);
-      const others = changed(fields, before, now);
-      if (others.length > 0) {
-        // Theirs fills what this person left alone, and theirs to weigh
-        // where both changed it.
-        const kept = mine.map((f) => [f.name, draft[f.name]]);
-        setBefore(now);
-        setDraft({ ...now, ...Object.fromEntries(kept) });
-        setTheirs(others);
-        return false;
+      for (let tries = 1; ; tries++) {
+        const fresh = await readRecord(client, model.name, record.id);
+        if (!fresh) throw new Error("The record is gone, or no longer yours");
+        const now = drafts(fields, fresh);
+        const others = changed(fields, before, now);
+        if (others.length > 0) {
+          // Theirs fills what this person left alone, and theirs to weigh
+          // where both changed it.
+          const kept = mine.map((f) => [f.name, draft[f.name]]);
+          setBefore(now);
+          setDraft({ ...now, ...Object.fromEntries(kept) });
+          setTheirs(others);
+          return false;
+        }
+        try {
+          await writeRecord(client, "update", {
+            model: model.name,
+            id: record.id,
+            expected_revision: revisionOf(model, fresh),
+            values,
+          });
+          return true;
+        } catch (e) {
+          // Written between the two: see what they did to it.
+          if (!(e instanceof Moved) || tries === 3) throw e;
+        }
       }
-      await writeRecord(client, "update", {
-        model: model.name,
-        id: record.id,
-        values,
-      });
-      return true;
     },
     onSuccess: (saved) => {
       stale();
@@ -214,13 +223,20 @@ export function DeleteRecord({
   const stale = useStale();
   const remove = useMutation({
     mutationFn: () =>
-      writeRecord(client, "delete", { model: model.name, id: record.id }),
+      writeRecord(client, "delete", {
+        model: model.name,
+        id: record.id,
+        expected_revision: revisionOf(model, record),
+      }),
     onSuccess: () => {
       toast.success(`${fieldLabel(model.name)} deleted`);
       stale();
       onDone();
     },
-    onError: (e) => toast.error(e.message),
+    onError: (e) => {
+      toast.error(e.message);
+      if (e instanceof Moved) stale();
+    },
   });
   return (
     <AlertDialog>

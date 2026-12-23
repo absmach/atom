@@ -37,12 +37,16 @@ const model: AppModel = {
 
 afterEach(cleanup);
 
-function edit(now: AppRecord) {
+function edit(now: AppRecord, of = model, race?: AppRecord) {
   const sent: Record<string, unknown>[] = [];
   const done = vi.fn();
   const client = recordsOver("test", "t1", async (path, init) => {
     if (path === "list") return Response.json({ items: [now], total: 1 });
     sent.push(JSON.parse(String(init.body)));
+    if (race && sent.length === 1) {
+      now = race;
+      return Response.json({ error: "it moved", revision: 3 }, { status: 409 });
+    }
     return Response.json({ id: "n1" });
   });
   const may = (name: string, update: boolean) => ({ name, read: true, update });
@@ -50,8 +54,8 @@ function edit(now: AppRecord) {
     <QueryClientProvider client={new QueryClient()}>
       <RecordsProvider value={client}>
         <EditRecord
-          model={model}
-          models={[model]}
+          model={of}
+          models={[of]}
           record={{ id: "n1", title: "One", body: "Text", secret: "x" }}
           access={{
             found: true,
@@ -103,6 +107,20 @@ it("does not write over another's change without saying so", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Save anyway" }));
   await waitFor(() => expect(sent).toHaveLength(1));
   expect(sent[0].values).toEqual({ title: "One!" });
+});
+
+it("shows a change that came between the reading and the saving", async () => {
+  const version = field("version", "bigint", { kept: true, revision: true });
+  const counted = { ...model, fields: [...model.fields, version] };
+  const read = { id: "n1", title: "One", body: "Text", version: 2 };
+  const theirs = { ...read, title: "Theirs", version: 3 };
+  const { sent } = edit(read, counted, theirs);
+  await userEvent.type(screen.getByLabelText("Title"), "!");
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await screen.findByText(/Someone changed this record/);
+  await userEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+  await waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent.map((s) => s.expected_revision)).toEqual([2, 3]);
 });
 
 it("sends each value as its field takes it", () => {
