@@ -1169,6 +1169,14 @@ pub fn select(
     )
 }
 
+/// One field by which records are in others: see [`Lower::edges`].
+struct Edge {
+    target: String,
+    table: String,
+    child: String,
+    parent: String,
+}
+
 /// What a grant may point at: the record (an empty path), a parent held by
 /// a reference (an id), or a parent held by a set (a join table).
 enum Way {
@@ -1689,8 +1697,8 @@ impl<'s> Lower<'s> {
     /// Value of a field path from alias `t`: scalar subqueries for each
     /// reference followed.
     /// A live grant of `grants` to the caller (or a group the caller is in),
-    /// in the record's tenant, on the record or on anything it is in (up to
-    /// four levels of parents held by references, one held by a set).
+    /// in the record's tenant, on the record or on anything it is in, however
+    /// far up, as Cedar's `in` has it.
     ///
     /// The grants of each kind of target are looked up once, apart from the
     /// record (`ANY(ARRAY(...))` on Postgres, `IN (...)` on SQLite), so each
@@ -1715,15 +1723,21 @@ impl<'s> Lower<'s> {
                 path: Vec::new(),
             },
         )];
+        // Along references from model to model. Where records nest in others
+        // of their model the lookup of the grants goes on, down the tree.
         let mut stack: Vec<(&Model, Vec<String>)> = vec![(m, Vec::new())];
+        let mut nested: Vec<(String, Way)> = Vec::new();
         while let Some((cur, path)) = stack.pop() {
-            if path.len() >= 4 {
-                continue;
+            if self.nests(cur) {
+                let expr = match path.is_empty() {
+                    true => format!("{t}.id"),
+                    false => self.path(m, t, &path).v,
+                };
+                let path = path.clone();
+                nested.push((cur.name.clone(), Way::Id { expr, path }));
             }
             for f in crate::cedar::parent_fields(schema, cur) {
                 match &cur.fields[f].ty {
-                    // A model nested in itself (a group in a group) is
-                    // followed by the grant lookup, down the whole tree.
                     FieldType::Ref { target } if *target == cur.name && !path.is_empty() => {}
                     // The tenant is reached directly; the record's tenant
                     // guard already holds its parents in the same one.
@@ -1740,6 +1754,7 @@ impl<'s> Lower<'s> {
                                 path: p.clone(),
                             },
                         ));
+                        // No ring to follow: `check` refuses models in a ring.
                         if *target != cur.name {
                             stack.push((&schema.models[target], p));
                         }
@@ -1774,30 +1789,17 @@ impl<'s> Lower<'s> {
         let gm = &schema.models[crate::schema::GRANT];
         let mut who =
             vec!["(principal_id = :caller AND principal_kind = :caller_kind)".to_string()];
-        if gm.fields.contains_key("group_type") {
+        if let Some(FieldType::Enum { values: named, .. }) =
+            gm.fields.get("group_type").map(|f| &f.ty)
+        {
             for c in schema.models.values().filter(|c| c.principal.is_some()) {
                 let kind = text(c.principal.as_ref().map_or("", |k| k.as_str()));
-                for f in &c.parents {
-                    let (target, test) = match &c.fields[f].ty {
-                        FieldType::Ref { target } => {
-                            let a = self.alias();
-                            (
-                                target,
-                                format!(
-                                    "= (SELECT {a}.{} FROM {} {a} WHERE {a}.id = :caller)",
-                                    ident(&c.fields[f].column),
-                                    ident(&c.table)
-                                ),
-                            )
-                        }
-                        FieldType::Many { target, .. } => {
-                            (target, format!("IN ({})", self.members(c, f, ":caller")))
-                        }
-                        _ => continue,
-                    };
+                let mut in_groups = self.above(c, "= :caller");
+                in_groups.retain(|(g, _)| named.contains(g));
+                for (group, ids) in in_groups {
                     who.push(format!(
-                        "(:caller_kind = {kind} AND group_type = {} AND group_id {test})",
-                        text(target)
+                        "(:caller_kind = {kind} AND group_type = {} AND group_id IN ({ids}))",
+                        text(&group)
                     ));
                 }
             }
@@ -1819,31 +1821,41 @@ impl<'s> Lower<'s> {
             (Some(_), Scope::TenantRoot | Scope::Tenant { .. }) => " AND tenant_id = :tenant",
             _ => "",
         };
-        let ids = |me: &mut Self, model: &str| {
+        let direct = |me: &mut Self, model: &str| {
             let g = me.alias();
-            let mut sub = format!(
+            format!(
                 "SELECT {g}.resource_id FROM {} {g} WHERE {g}.resource_type = {} AND {gives} AND ({who}) AND ({g}.expires_at IS NULL OR {g}.expires_at > :now){tenant}",
                 ident(&gm.table),
                 text(model),
                 who = who.join(" OR "),
-            );
-            // A grant on a group covers the groups nested in it, however deep.
-            let nm = &schema.models[model];
-            for f in &nm.parents {
-                if matches!(&nm.fields[f].ty, FieldType::Ref { target } if *target == nm.name) {
-                    let (d, c) = (me.alias(), me.alias());
-                    sub = format!(
-                        "WITH RECURSIVE {d}(id) AS ({sub} UNION SELECT {c}.id FROM {} {c} JOIN {d} ON {c}.{} = {d}.id) SELECT id FROM {d}",
-                        ident(&nm.table),
-                        ident(&nm.fields[f].column)
-                    );
-                }
-            }
-            sub
+            )
         };
-        let mut ways = Vec::new();
+        // Records nested in one that lies in a granted record of another
+        // model. Last, since it finds the most: the database looks it up only
+        // for a record that no other way gives.
+        let mut found: Vec<(Way, String)> = Vec::new();
         for (model, way) in on {
-            let granted = ids(self, &model);
+            let model = &schema.models[&model];
+            let ids = match way {
+                // Behind a set, all that is above counts.
+                Way::Set { .. } => self.covered(model, &direct),
+                Way::Id { .. } => {
+                    let ids = direct(self, &model.name);
+                    self.nested(model, ids, false)
+                }
+            };
+            found.push((way, ids));
+        }
+        for (model, way) in nested {
+            let model = &schema.models[&model];
+            let above = self.inside(model, &direct);
+            if !above.is_empty() {
+                let ids = self.nested(model, above.join(" UNION "), false);
+                found.push((way, ids));
+            }
+        }
+        let mut ways = Vec::new();
+        for (way, granted) in found {
             let test = self.any(&granted);
             let (sql, ids) = match &way {
                 Way::Id { expr, .. } => (format!("{expr} {test}"), granted),
@@ -1874,24 +1886,105 @@ impl<'s> Lower<'s> {
         ways
     }
 
-    /// The ids in set field `f` of the `m` record whose id is `owner`.
-    fn members(&mut self, m: &Model, f: &str, owner: &str) -> String {
-        let FieldType::Many {
-            through,
-            self_column,
-            target_column,
-            ..
-        } = &m.fields[f].ty
-        else {
-            return "SELECT NULL".into();
+    /// Where `m`'s records say what they are in: the model above, and the
+    /// table with its columns for the record and for what it is in. Not the
+    /// tenant, which every record names itself.
+    fn edges(&self, m: &Model) -> Vec<Edge> {
+        let schema = self.schema;
+        crate::cedar::parent_fields(schema, m)
+            .filter_map(|f| match &m.fields[f].ty {
+                FieldType::Ref { target } => Some(Edge {
+                    target: target.clone(),
+                    table: ident(&m.table),
+                    child: "id".into(),
+                    parent: ident(&m.fields[f].column),
+                }),
+                FieldType::Many {
+                    target,
+                    through,
+                    self_column,
+                    target_column,
+                } => Some(Edge {
+                    target: target.clone(),
+                    table: ident(&schema.models[through].table),
+                    child: ident(self_column),
+                    parent: ident(target_column),
+                }),
+                _ => None,
+            })
+            .filter(|e| schema.tenant.as_deref() != Some(e.target.as_str()))
+            .collect()
+    }
+
+    /// Whether records of `m` can be in other records of `m`.
+    fn nests(&self, m: &Model) -> bool {
+        self.edges(m).iter().any(|e| e.target == m.name)
+    }
+
+    /// The records of `m` that `ids` finds, and those below them in `m`, or
+    /// above them with `up`, however deep. `UNION` ends a loop.
+    fn nested(&mut self, m: &Model, ids: String, up: bool) -> String {
+        let Some(e) = self.edges(m).into_iter().find(|e| e.target == m.name) else {
+            return ids;
         };
-        let a = self.alias();
+        let (d, c) = (self.alias(), self.alias());
+        let (take, by, some) = match up {
+            true => (
+                &e.parent,
+                &e.child,
+                format!(" WHERE {c}.{} IS NOT NULL", e.parent),
+            ),
+            false => (&e.child, &e.parent, String::new()),
+        };
         format!(
-            "SELECT {a}.{} FROM {} {a} WHERE {a}.{} = {owner}",
-            ident(target_column),
-            ident(&self.schema.models[through].table),
-            ident(self_column)
+            "WITH RECURSIVE {d}(id) AS ({ids} UNION SELECT {c}.{take} FROM {} {c} JOIN {d} ON {c}.{by} = {d}.id{some}) SELECT id FROM {d}",
+            e.table
         )
+    }
+
+    /// The records of `m` that a grant covers: those it is on (`direct`), and
+    /// those in a record it covers.
+    fn covered(&mut self, m: &Model, direct: &dyn Fn(&mut Self, &str) -> String) -> String {
+        let mut ids = vec![direct(self, &m.name)];
+        ids.extend(self.inside(m, direct));
+        self.nested(m, ids.join(" UNION "), false)
+    }
+
+    /// The records of `m` in a covered record of another model, by the field
+    /// that says so.
+    fn inside(&mut self, m: &Model, direct: &dyn Fn(&mut Self, &str) -> String) -> Vec<String> {
+        let schema = self.schema;
+        self.edges(m)
+            .into_iter()
+            .filter(|e| e.target != m.name)
+            .map(|e| {
+                let ids = self.covered(&schema.models[&e.target], direct);
+                let a = self.alias();
+                format!(
+                    "SELECT {a}.{} FROM {} {a} WHERE {a}.{} IN ({ids})",
+                    e.child, e.table, e.parent
+                )
+            })
+            .collect()
+    }
+
+    /// Everything the records of `m` are in whose id passes `test`, by model:
+    /// their groups, the groups of those, and so on.
+    fn above(&mut self, m: &Model, test: &str) -> Vec<(String, String)> {
+        let schema = self.schema;
+        let mut out = Vec::new();
+        for e in self.edges(m).into_iter().filter(|e| e.target != m.name) {
+            let a = self.alias();
+            let some = format!(
+                "SELECT {a}.{} FROM {} {a} WHERE {a}.{} {test} AND {a}.{} IS NOT NULL",
+                e.parent, e.table, e.child, e.parent
+            );
+            let group = &schema.models[&e.target];
+            let all = self.nested(group, some, true);
+            out.push((group.name.clone(), all.clone()));
+            out.extend(self.above(group, &format!("IN ({all})")));
+        }
+        out
     }
 
     fn path(&mut self, m: &Model, t: &str, path: &[String]) -> Sv {

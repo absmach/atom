@@ -54,6 +54,36 @@ pub(crate) const TRIMMED: &str = "(?s)^[^[:space:]](.*[^[:space:]])?$";
 pub(crate) const UUID_SHAPED: &str =
     "^([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$";
 
+/// The first ring in `next`, from a name round to itself.
+fn cycle(next: &BTreeMap<String, Vec<String>>) -> Option<Vec<String>> {
+    fn visit<'a>(
+        r: &'a str,
+        next: &'a BTreeMap<String, Vec<String>>,
+        stack: &mut Vec<&'a str>,
+        done: &mut BTreeSet<&'a str>,
+    ) -> Option<Vec<String>> {
+        if let Some(pos) = stack.iter().position(|x| *x == r) {
+            let mut ring: Vec<String> = stack[pos..].iter().map(|s| s.to_string()).collect();
+            ring.push(r.to_string());
+            return Some(ring);
+        }
+        if !done.insert(r) {
+            return None;
+        }
+        stack.push(r);
+        for n in next.get(r).into_iter().flatten() {
+            if let Some(ring) = visit(n, next, stack, done) {
+                return Some(ring);
+            }
+        }
+        stack.pop();
+        None
+    }
+    let mut done = BTreeSet::new();
+    next.keys()
+        .find_map(|r| visit(r, next, &mut Vec::new(), &mut done))
+}
+
 /// A field the compiler adds.
 fn implicit_field(name: &str, ty: FieldType, optional: bool) -> Field {
     Field {
@@ -1746,6 +1776,31 @@ impl Resolver {
             }
             m.parents = fields;
         }
+        // A record may be in others of its own model, to any depth. Between
+        // models a grant is followed one model at a time, so that must end.
+        let above = self
+            .models
+            .values()
+            .map(|m| {
+                let up = m.parents.iter().filter_map(|f| match &m.fields[f].ty {
+                    FieldType::Ref { target } | FieldType::Many { target, .. } => {
+                        (*target != m.name).then(|| target.clone())
+                    }
+                    _ => None,
+                });
+                (m.name.clone(), up.collect())
+            })
+            .collect();
+        if let Some(ring) = cycle(&above) {
+            self.diags.push(
+                err(
+                    "P0183",
+                    format!("models are in each other: {}", ring.join(" in ")),
+                )
+                .at(ring[0].clone())
+                .help("keep one direction as a plain reference, without `in`"),
+            );
+        }
     }
 
     /// With grant templates, the `grants` table their grants are rows of:
@@ -2266,42 +2321,14 @@ impl Resolver {
                 }
             }
         }
-        // Cycle check by depth-first search.
-        fn visit<'a>(
-            r: &'a str,
-            inc: &'a BTreeMap<String, Vec<String>>,
-            stack: &mut Vec<&'a str>,
-            done: &mut BTreeSet<&'a str>,
-        ) -> Option<Vec<String>> {
-            if let Some(pos) = stack.iter().position(|x| *x == r) {
-                let mut cycle: Vec<String> = stack[pos..].iter().map(|s| s.to_string()).collect();
-                cycle.push(r.to_string());
-                return Some(cycle);
-            }
-            if !done.insert(r) {
-                return None;
-            }
-            stack.push(r);
-            for next in inc.get(r).into_iter().flatten() {
-                if let Some(c) = visit(next, inc, stack, done) {
-                    return Some(c);
-                }
-            }
-            stack.pop();
-            None
-        }
-        let mut done = BTreeSet::new();
-        for role in self.role_includes.keys() {
-            if let Some(cycle) = visit(role, &self.role_includes, &mut Vec::new(), &mut done) {
-                self.diags.push(
-                    err(
-                        "P0161",
-                        format!("role inheritance cycle: {}", cycle.join(" -> ")),
-                    )
-                    .at("role_includes"),
-                );
-                break;
-            }
+        if let Some(cycle) = cycle(&self.role_includes) {
+            self.diags.push(
+                err(
+                    "P0161",
+                    format!("role inheritance cycle: {}", cycle.join(" -> ")),
+                )
+                .at("role_includes"),
+            );
         }
         if self.tenant.is_none() && !self.roles.is_empty() {
             self.diags.push(
@@ -2654,6 +2681,30 @@ mod tests {
             };
         "#));
         assert!(c.diagnostics.iter().any(|d| d.code == "P0161"));
+    }
+
+    /// Records may nest in their own model. Two models in each other have no
+    /// top from which a grant could be followed.
+    #[test]
+    fn rejects_models_in_each_other() {
+        let app = |above: &str| {
+            compile(&src(&format!(
+                r#"
+                @tenant entity Org {{ name: String, admin: Role }};
+                entity Shelf{above} {{ org: Org, box?: Box }};
+                entity Box in [Shelf, Box] {{ org: Org, shelf: Shelf, outer?: Box }};
+                "#
+            )))
+        };
+        let c = app("");
+        assert!(c.schema.is_some(), "{:?}", c.diagnostics);
+        let c = app(" in [Box]");
+        let d = c.diagnostics.iter().find(|d| d.code == "P0183");
+        let message = d.map(|d| d.message.as_str());
+        assert_eq!(
+            message,
+            Some("models are in each other: Box in Shelf in Box")
+        );
     }
 
     #[test]
