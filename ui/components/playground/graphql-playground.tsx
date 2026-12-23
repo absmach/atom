@@ -145,6 +145,8 @@ type TypeRef = {
 type SchemaResponse = {
   data?: {
     __schema?: {
+      queryType?: { name: string } | null;
+      mutationType?: { name: string } | null;
       types?: SchemaType[] | null;
     } | null;
   };
@@ -161,6 +163,8 @@ export function GraphqlPlayground() {
   const [operationSearch, setOperationSearch] = useState("");
   const [isRunning, setIsRunning] = useState(false);
   const [isLoadingSchema, setIsLoadingSchema] = useState(false);
+  /** What the schema calls the types that hold its operations. */
+  const [roots, setRoots] = useState<{ query?: string; mutation?: string }>({});
   const [schemaError, setSchemaError] = useState<string | null>(null);
 
   const requestPayload = useMemo(() => {
@@ -218,8 +222,10 @@ const payload = await response.json();`,
   }, [schemaSearch, schemaTypes]);
 
   const groupedOperations = useMemo(() => {
-    const queryType = schemaTypes.find((type) => type.name === "Query");
-    const mutationType = schemaTypes.find((type) => type.name === "Mutation");
+    const queryType = schemaTypes.find((type) => type.name === roots.query);
+    const mutationType = schemaTypes.find(
+      (type) => type.name === roots.mutation,
+    );
     const queries = (queryType?.fields ?? []).map((field) => ({
       field,
       kind: "query" as const,
@@ -241,15 +247,17 @@ const payload = await response.json();`,
         ),
       }))
       .filter((group) => group.entries.length > 0);
-  }, [operationSearch, schemaTypes]);
+  }, [operationSearch, roots, schemaTypes]);
 
   const totalOperationCount = useMemo(() => {
-    const queryType = schemaTypes.find((type) => type.name === "Query");
-    const mutationType = schemaTypes.find((type) => type.name === "Mutation");
+    const queryType = schemaTypes.find((type) => type.name === roots.query);
+    const mutationType = schemaTypes.find(
+      (type) => type.name === roots.mutation,
+    );
     return (
       (queryType?.fields?.length ?? 0) + (mutationType?.fields?.length ?? 0)
     );
-  }, [schemaTypes]);
+  }, [roots, schemaTypes]);
 
   async function executeOperation() {
     const parsedVariables = parseJsonObject(variables);
@@ -327,8 +335,13 @@ const payload = await response.json();`,
             "Schema request failed",
         );
       }
-      const types = payload.data?.__schema?.types ?? [];
+      const schema = payload.data?.__schema;
+      const types = schema?.types ?? [];
       setSchemaTypes(types);
+      setRoots({
+        query: schema?.queryType?.name,
+        mutation: schema?.mutationType?.name,
+      });
       if (types.length === 0) {
         setSchemaError(
           "Introspection returned no types. Set ATOM_GRAPHQL_INTROSPECTION_ENABLED=true and restart Atom.",
