@@ -111,6 +111,31 @@ entity Human {
 };
 ```
 
+### Looking for a User model?
+
+In Atom a user of your app is a `Human`: someone who signs in. There is no
+separate `User` model to make. Add what your app keeps about people, such as a
+phone number, to `Human` as above, and point at it with `owner: Human`.
+
+On your own screens, call them what fits the app: customer, member or guest.
+
+<details>
+<summary>Why Human, and not User or Person</summary>
+
+Devices, services and AI agents call Atom too, so the name says which kind of
+caller a rule is about.
+
+| Name | Why it is, or is not, the one |
+|---|---|
+| `Human` | Says plainly that it is not an agent or a device: `principal is Human`. Apps rarely need the name for something else |
+| `User` | Any caller could be one, an agent too. `user` is also a reserved word in PostgreSQL: `SELECT * FROM user` gives the name of the database role, and no error |
+| `Person` | Apps often need it for people who never sign in, such as a contact, a patient or an employee |
+
+So keep a contact or a patient in a model of its own. If some of them also sign
+in, give that model a reference: `account?: Human`.
+
+</details>
+
 ## Kinds of relationship
 
 | You need | Write |

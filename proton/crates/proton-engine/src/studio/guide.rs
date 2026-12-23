@@ -197,6 +197,9 @@ mod tests {
             ("no_hidden_read", "guide/checks"),
             ("Review markers", "guide/migrations"),
             ("Read Cedar", "guide/cedar"),
+            // What people from other platforms look for.
+            ("User", "guide/models"),
+            ("user model", "guide/models"),
         ] {
             assert_eq!(first(term), expected, "{term}");
         }
