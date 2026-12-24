@@ -30,6 +30,8 @@ export type Project = {
   error: string | null;
   empty: boolean;
   skips_ui: boolean;
+  /** Part of another program's page: see `Embedded`. */
+  embedded: boolean;
   database: "sqlite" | "postgres";
   runtime: string | null;
   diagnostics: Problem[] | null;

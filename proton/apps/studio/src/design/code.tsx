@@ -41,6 +41,7 @@ export function CodeFile({
   names,
   problems,
   goal,
+  readOnly,
   onChange,
   onSave,
 }: {
@@ -51,6 +52,7 @@ export function CodeFile({
   problems: Problem[];
   /** The place to show: another one each time, to go there again. */
   goal: { path: string } | null;
+  readOnly?: boolean;
   onChange: (text: string) => void;
   onSave: (text: string) => void;
 }) {
@@ -104,6 +106,7 @@ export function CodeFile({
   return (
     <CodeEditor
       value={text}
+      readOnly={readOnly}
       onChange={onChange}
       onCreateEditor={setView}
       height="100%"

@@ -122,6 +122,29 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/terminals/{id}/socket", get(terminal::attach))
 }
 
+/// What an embedded Studio answers: what the project says, the checks on it,
+/// and the rows of its database. What changes its files, makes or wipes its
+/// database, or runs an agent, a terminal or the app is not there to ask: all
+/// of that belongs to the program Studio is part of.
+pub fn embedded() -> Router<Arc<App>> {
+    Router::new()
+        .route("/events", get(events))
+        .route("/project", get(project))
+        .route("/files", get(read_file))
+        .route("/studio/view", get(view).put(keep_view))
+        .route("/design", get(design::design))
+        .route("/checks", get(proofs))
+        .route("/matrix", get(matrix))
+        .route("/tests", get(tests))
+        .route("/tests/answers", post(answers))
+        .route("/explain", post(explained))
+        .route("/database", get(tables))
+        .route("/database/query", post(query))
+        .route("/database/access", post(access))
+        .route("/database/state", get(state))
+        .fallback(|| async { StatusCode::NOT_FOUND })
+}
+
 /// Answer with what `work` gives, on a thread that may block.
 pub async fn work<T: Serialize + Send + 'static>(
     app: Arc<App>,
@@ -163,6 +186,7 @@ async fn project(State(app): Shared) -> Answer {
             "database": open.database(),
             "runtime": p.map(|p| p.runtime),
             "skips_ui": open.skips_ui(),
+            "embedded": app.embedded,
             "diagnostics": p.map(|p| &p.diagnostics),
             // What Atom in production refuses the app for, which a run lets
             // pass: each with the optional feature it is part of, if any.

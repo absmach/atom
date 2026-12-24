@@ -72,6 +72,8 @@ struct App {
     /// What changed, for every window: see [`App::tell`].
     news: broadcast::Sender<Value>,
     windows: Option<Arc<dyn Windows>>,
+    /// Part of another program's page: see [`Server::embedded`].
+    embedded: bool,
     terminals: terminal::Terminals,
     /// What tells the rules of one version from another's.
     rules: Kept<u64>,
@@ -251,7 +253,14 @@ pub struct Server {
 impl Server {
     /// Bind the project in `dir` to 127.0.0.1:`port` (0 takes any free port).
     pub async fn bind(dir: PathBuf, port: u16) -> Result<Self> {
-        Self::within(dir, port, None).await
+        Self::start(dir, port, None, false).await
+    }
+
+    /// As [`Server::bind`], for a program that shows Studio in a page of its
+    /// own and passes a person's calls on. It answers only what shows the
+    /// project and works on its rows.
+    pub async fn embedded(dir: PathBuf, port: u16) -> Result<Self> {
+        Self::start(dir, port, None, true).await
     }
 
     /// As [`Server::bind`], for a program with windows.
@@ -259,6 +268,15 @@ impl Server {
         dir: PathBuf,
         port: u16,
         windows: Option<Arc<dyn Windows>>,
+    ) -> Result<Self> {
+        Self::start(dir, port, windows, false).await
+    }
+
+    async fn start(
+        dir: PathBuf,
+        port: u16,
+        windows: Option<Arc<dyn Windows>>,
+        embedded: bool,
     ) -> Result<Self> {
         let dir = dir
             .canonicalize()
@@ -275,6 +293,7 @@ impl Server {
             heard: Mutex::new(Heard::default()),
             news,
             windows,
+            embedded,
             terminals: Default::default(),
             rules: Default::default(),
             matrix: Default::default(),
@@ -305,7 +324,11 @@ impl Server {
             addr,
         });
         let known = middleware::from_fn_with_state(guard.clone(), guard::known);
-        let api = api::routes().with_state(app.clone()).route_layer(known);
+        let routes = match embedded {
+            true => api::embedded(),
+            false => api::routes(),
+        };
+        let api = routes.with_state(app.clone()).route_layer(known);
         let router = Router::new()
             .nest("/api", api)
             .merge(pages::router())

@@ -21,6 +21,7 @@ import {
 } from "@atom/ui/select";
 import { X } from "lucide-react";
 import * as React from "react";
+import { useEmbedded } from "../embedded";
 import { ask } from "../server";
 import { useWork } from "../work";
 import { type Design, type Model, typeText } from "./model";
@@ -66,6 +67,7 @@ const NEW: FieldDraft = {
 
 /** A model's fields. Those the project declares can be changed. */
 export function Fields({ design, model: m }: { design: Design; model: Model }) {
+  const embedded = useEmbedded();
   const { fields: declared = {} } = design.declared[m.name] ?? {};
   const [draft, setDraft] = React.useState(NEW);
   const change = useChange("The model's source is changed");
@@ -76,9 +78,10 @@ export function Fields({ design, model: m }: { design: Design; model: Model }) {
       <ul className="grid font-mono text-xs">
         {Object.values(m.fields).map((f) => {
           const type = declared[f.name];
+          const editable = type && !embedded;
           return (
             <li key={f.name} className="flex min-h-7 items-center gap-2">
-              {type ? (
+              {editable ? (
                 <button
                   type="button"
                   title="Change this field"
@@ -98,14 +101,16 @@ export function Fields({ design, model: m }: { design: Design; model: Model }) {
                   {f.name}
                 </button>
               ) : (
-                <span className="px-1 opacity-60">{f.name}</span>
+                <span className={type ? "px-1" : "px-1 opacity-60"}>
+                  {f.name}
+                </span>
               )}
               <span className="ml-auto min-w-0 truncate text-muted-foreground">
                 {typeText(f.ty)}
                 {f.optional ? "?" : ""}
                 {f.unique ? " unique" : ""}
               </span>
-              {type ? (
+              {editable ? (
                 <Button
                   size="icon-xs"
                   variant="ghost"
@@ -128,7 +133,8 @@ export function Fields({ design, model: m }: { design: Design; model: Model }) {
         })}
       </ul>
       <form
-        className="grid gap-2 rounded-md border p-2"
+        hidden={embedded}
+        className="grid gap-2 rounded-md border p-2 [&[hidden]]:hidden"
         onSubmit={(e) => {
           e.preventDefault();
           change.mutate(
@@ -205,6 +211,7 @@ export function Fields({ design, model: m }: { design: Design; model: Model }) {
 
 /** What a model is searched by, beside its id. */
 export function Indexes({ model: m }: { model: Model }) {
+  const embedded = useEmbedded();
   const [text, setText] = React.useState("");
   const change = useChange("The model's source is changed");
   const fields = text
@@ -219,6 +226,7 @@ export function Indexes({ model: m }: { model: Model }) {
           <li key={of.join()} className="flex items-center justify-between">
             {of.join(", ")}
             <Button
+              hidden={embedded}
               size="icon-xs"
               variant="ghost"
               aria-label={`Remove the index on ${of.join(", ")}`}
@@ -238,7 +246,8 @@ export function Indexes({ model: m }: { model: Model }) {
         ))}
       </ul>
       <form
-        className="flex gap-2"
+        hidden={embedded}
+        className="flex gap-2 [&[hidden]]:hidden"
         onSubmit={(e) => {
           e.preventDefault();
           change.mutate(

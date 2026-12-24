@@ -1,5 +1,6 @@
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Button } from "@atom/ui/button";
+import { cn } from "@atom/ui/cn";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,8 +24,9 @@ import * as React from "react";
 import { toast } from "sonner";
 import { useAgents } from "./agent-context";
 import { useKeepDrafts } from "./design/drafts";
+import { Embedded } from "./embedded";
 import { Mark } from "./mark";
-import { Dot, NextLine, PATHS, type Tab, useNext } from "./next";
+import { Dot, type Next, NextLine, PATHS, type Tab, useNext } from "./next";
 import { type Project, useNews, useProject } from "./project";
 import { ask } from "./server";
 
@@ -72,6 +74,8 @@ const TABS: {
   { tab: "ui", label: "UI", Page: UiTab },
   { tab: "run", label: "Run", Page: RunTab },
 ];
+/** What there is of Studio in another program's page. */
+const EMBEDDED = TABS.filter((t) => !["ui", "run"].includes(t.tab));
 
 /** The tab Studio opens on, loaded: Studio is shown once it is, so that the
  * tab is never first shown empty and then revealed only by React's throttle. */
@@ -83,10 +87,11 @@ const GUIDE = "/guide";
 
 /** The other tabs and the agents' pane, loaded once Studio is shown and has
  * nothing to do, so that going to one does not wait for it. */
-function preloadTheRest() {
+function preloadTheRest(embedded: boolean) {
   const all = () => {
-    for (const t of TABS) t.Page.preload().catch(() => {});
-    AgentPane.preload().catch(() => {});
+    for (const t of embedded ? EMBEDDED : TABS)
+      t.Page.preload().catch(() => {});
+    if (!embedded) AgentPane.preload().catch(() => {});
   };
   if ("requestIdleCallback" in window)
     requestIdleCallback(all, { timeout: 3000 });
@@ -99,11 +104,14 @@ export function Shell() {
   const { data: project, error } = useProject();
   const { pathname, navigate } = useNavigation();
   const { pane, setPane } = useAgents();
-  const { data: next } = useNext();
-  const guide = pathname === GUIDE;
-  React.useEffect(preloadTheRest, []);
+  const embedded = project?.embedded;
+  const { data: next } = useNext(embedded === false);
+  const guide = pathname === GUIDE && !embedded;
+  React.useEffect(() => {
+    if (embedded !== undefined) preloadTheRest(embedded);
+  }, [embedded]);
   const help = React.useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== "F1") return;
+    if (e.key !== "F1" || embedded) return;
     e.preventDefault();
     navigate(GUIDE);
   });
@@ -113,7 +121,8 @@ export function Shell() {
     addEventListener("keydown", hear);
     return () => removeEventListener("keydown", hear);
   }, []);
-  const { tab, Page } = TABS.find((t) => PATHS[t.tab] === pathname) ?? TABS[0];
+  const tabs = embedded ? EMBEDDED : TABS;
+  const { tab, Page } = tabs.find((t) => PATHS[t.tab] === pathname) ?? tabs[0];
 
   if (!project) {
     return error ? (
@@ -125,30 +134,39 @@ export function Shell() {
       </div>
     ) : null;
   }
+  if (embedded) {
+    return (
+      <Embedded value={true}>
+        <div className="flex h-full flex-col">
+          <header className="flex h-11 shrink-0 items-center border-b bg-card px-2">
+            <Tabs tabs={tabs} current={tab} />
+            <div className="ml-auto flex items-center gap-1">
+              {connected ? null : <NotConnected />}
+              <ThemeButton />
+            </div>
+          </header>
+          <main className="min-h-0 grow overflow-auto">
+            <React.Suspense fallback={null}>
+              <Page project={project} />
+            </React.Suspense>
+          </main>
+        </div>
+      </Embedded>
+    );
+  }
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-1 border-b bg-card px-3">
         <Mark className="mr-1" />
         <ProjectMenu project={project} />
-        <nav aria-label="Studio" className="ml-3 flex h-full">
-          {TABS.map((t) => (
-            <Link
-              key={t.tab}
-              href={PATHS[t.tab]}
-              aria-current={t.tab === tab && !guide ? "page" : undefined}
-              className="flex items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground -outline-offset-2 hover:text-foreground aria-[current=page]:border-link aria-[current=page]:text-link"
-            >
-              {t.label}
-              <Dot tone={project.empty ? undefined : next?.tones[t.tab]} />
-            </Link>
-          ))}
-        </nav>
+        <Tabs
+          tabs={tabs}
+          current={guide ? null : tab}
+          tones={project.empty ? undefined : next?.tones}
+          className="ml-3"
+        />
         <div className="ml-auto flex items-center gap-1">
-          {connected ? null : (
-            <output className="px-2 text-xs text-destructive">
-              Not connected
-            </output>
-          )}
+          {connected ? null : <NotConnected />}
           <Button
             size="sm"
             variant="ghost"
@@ -186,6 +204,41 @@ export function Shell() {
         ) : null}
       </div>
     </div>
+  );
+}
+
+function Tabs({
+  tabs,
+  current,
+  tones,
+  className,
+}: {
+  tabs: typeof TABS;
+  current: Tab | null;
+  /** How each stands. */
+  tones?: Next["tones"];
+  className?: string;
+}) {
+  return (
+    <nav aria-label="Studio" className={cn("flex h-full", className)}>
+      {tabs.map((t) => (
+        <Link
+          key={t.tab}
+          href={PATHS[t.tab]}
+          aria-current={t.tab === current ? "page" : undefined}
+          className="flex items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground -outline-offset-2 hover:text-foreground aria-[current=page]:border-link aria-[current=page]:text-link"
+        >
+          {t.label}
+          <Dot tone={tones?.[t.tab]} />
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+function NotConnected() {
+  return (
+    <output className="px-2 text-xs text-destructive">Not connected</output>
   );
 }
 

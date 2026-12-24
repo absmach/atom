@@ -8,6 +8,7 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import * as React from "react";
+import { useEmbedded } from "../embedded";
 import type { Problem, Project, Requirement } from "../project";
 import { ask } from "../server";
 import { useWork } from "../work";
@@ -18,7 +19,7 @@ import { useDrafts } from "./drafts";
 /** A place in the sources: a file's, or the first that has it. */
 export type Goal = { file: string | null; path: string };
 
-/** The files the project is written in, to edit. */
+/** The files the project is written in, to edit where they are Studio's. */
 export function Source({
   project,
   goal,
@@ -27,6 +28,7 @@ export function Source({
   goal: Goal | null;
 }) {
   const { inputs, diagnostics, error } = project;
+  const embedded = useEmbedded();
   const [drafts, setDraft] = useDrafts();
   const [chosen, setChosen] = React.useState<string | null>(null);
   const [asked, setAsked] = React.useState<Goal | null>(null);
@@ -88,15 +90,23 @@ export function Source({
             ))}
           </SelectContent>
         </Select>
-        <Button
-          size="sm"
-          className="ml-auto"
-          title="Ctrl+S"
-          disabled={!draft || save.isPending}
-          onClick={() => save.mutate({ name: file.name, text, was: file.text })}
-        >
-          Save
-        </Button>
+        {embedded ? (
+          <span className="ml-auto text-xs text-muted-foreground">
+            Read only
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            className="ml-auto"
+            title="Ctrl+S"
+            disabled={!draft || save.isPending}
+            onClick={() =>
+              save.mutate({ name: file.name, text, was: file.text })
+            }
+          >
+            Save
+          </Button>
+        )}
         <PaneButtons />
       </div>
       {moved ? (
@@ -122,6 +132,7 @@ export function Source({
           names={names}
           problems={here}
           goal={target}
+          readOnly={embedded}
           onChange={(now) =>
             setDraft(file.name, {
               base: draft?.base ?? file.text,
@@ -129,7 +140,7 @@ export function Source({
             })
           }
           onSave={(now) => {
-            if (now !== file.text)
+            if (now !== file.text && !embedded)
               save.mutate({ name: file.name, text: now, was: file.text });
           }}
         />

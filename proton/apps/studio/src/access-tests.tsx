@@ -21,6 +21,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, X } from "lucide-react";
 import * as React from "react";
 import { type Decision, Failure, TraceTree, useRules } from "./access-rules";
+import { useEmbedded } from "./embedded";
 import { ask } from "./server";
 import { useWork } from "./work";
 
@@ -182,6 +183,7 @@ function TestData({
   callers: [string, string][];
   tenants: [number | null, string][];
 }) {
+  const embedded = useEmbedded();
   const [caller, setCaller] = React.useState(callers[0][0]);
   const [tenant, setTenant] = React.useState(String(tenants[0][0]));
   const [picked, setPicked] = React.useState<{
@@ -256,7 +258,8 @@ function TestData({
             <Why asked={{ ...who, ...picked }} />
           ) : (
             <p className="p-2 text-sm text-muted-foreground">
-              Choose an answer to see why, and to keep it as a test.
+              Choose an answer to see why
+              {embedded ? "" : ", and to keep it as a test"}.
             </p>
           )}
         </div>
@@ -320,6 +323,7 @@ function Why({
     (expect: boolean) => ask("/tests/case", { body: { ...asked, expect } }),
     () => "Kept in access.tests.toml",
   );
+  const embedded = useEmbedded();
   if (error) return <Failure error={error} />;
   if (!data) return null;
   const { allowed, trace } = data.decision;
@@ -338,7 +342,7 @@ function Why({
       {data.cedar.allowed === allowed ? null : (
         <p className="text-sm text-destructive">Cedar answers otherwise.</p>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2" hidden={embedded}>
         <Button
           size="sm"
           disabled={save.isPending}

@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import { toast } from "sonner";
+import { useProject } from "./project";
 import { ask } from "./server";
 import { keepView, loadView } from "./view";
 
@@ -25,7 +26,10 @@ export type Task =
 export const beforeAgents = new Set<() => Promise<unknown>>();
 
 export function useTerminals() {
+  // Another program's page has none: see `Embedded`.
+  const { data: project } = useProject();
   return useQuery({
+    enabled: project?.embedded === false,
     queryKey: ["terminals"],
     queryFn: ({ signal }) => ask<Terminals>("/terminals", { signal }),
   });

@@ -8,10 +8,12 @@ import {
   DropdownMenuTrigger,
 } from "@atom/ui/dropdown-menu";
 import { FlaskConical } from "lucide-react";
+import type * as React from "react";
 import { Changes } from "./access-changes";
 import { Proofs, Roles } from "./access-rules";
 import { Tests } from "./access-tests";
 import { ProjectDatabase } from "./data";
+import { useEmbedded } from "./embedded";
 import type { Project } from "./project";
 import { ask } from "./server";
 import { useView, Views } from "./views";
@@ -24,19 +26,27 @@ const VIEWS = {
   tests: { label: "Tests", View: Tests },
   changes: { label: "Changes", View: Changes },
 };
+type ViewsOf = Record<
+  string,
+  { label: string; View: React.ComponentType<{ project: Project }> }
+>;
+/** What changed is agreed to with the files. */
+const { changes: _, ...EMBEDDED } = VIEWS;
 
 /** Who may do what: asked, listed, proved, tested, and what changed. */
 export function AccessTab({ project }: { project: Project }) {
-  const { View } = useView(VIEWS);
+  const views = useEmbedded() ? EMBEDDED : VIEWS;
+  const { View } = useView<ViewsOf>(views);
   return (
     <div className="grid gap-5 p-5">
-      <Views label="Access" path="/access" views={VIEWS} />
+      <Views label="Access" path="/access" views={views} />
       <View project={project} />
     </div>
   );
 }
 
 function Playground({ project }: { project: Project }) {
+  const embedded = useEmbedded();
   if (project.runtime !== "atom")
     return (
       <p className="text-sm text-muted-foreground">
@@ -48,7 +58,11 @@ function Playground({ project }: { project: Project }) {
     <ProjectDatabase project={project}>
       {() => (
         <AccessPage
-          tools={(asked, access) => <SaveTest asked={asked} access={access} />}
+          tools={
+            embedded
+              ? undefined
+              : (asked, access) => <SaveTest asked={asked} access={access} />
+          }
         />
       )}
     </ProjectDatabase>

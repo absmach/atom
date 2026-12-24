@@ -9,7 +9,7 @@ import { useWork } from "./work";
 
 type Tone = "good" | "wait" | "bad" | "quiet";
 export type Tab = "design" | "data" | "access" | "ui" | "run";
-type Next = {
+export type Next = {
   step: {
     text: string;
     tone: Tone;
@@ -42,8 +42,9 @@ const SAID: Record<Tone, string> = {
 /** The canvas, with what a browser found of its screens beside it. */
 export const CHECK = "?view=canvas&panel=check";
 
-export function useNext() {
+export function useNext(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ["next"],
     queryFn: ({ signal }) => ask<Next>("/next", { signal }),
   });

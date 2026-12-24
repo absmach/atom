@@ -47,6 +47,7 @@ import * as React from "react";
 import { useAgents } from "./agent-context";
 import { copy } from "./copy";
 import { IndexAdvice, Migrations, Seeds } from "./data-pages";
+import { useEmbedded } from "./embedded";
 import type { Project } from "./project";
 import { ask, send } from "./server";
 import { DATABASES, type State, useDatabaseState, useWork } from "./work";
@@ -66,6 +67,7 @@ export function ProjectDatabase({
   children: (state: State) => React.ReactNode;
 }) {
   const { data, error } = useDatabaseState();
+  const embedded = useEmbedded();
   const value = React.useMemo<DatabaseContextValue>(
     () => ({
       client: databaseOver(project.database, (path, init) =>
@@ -81,7 +83,12 @@ export function ProjectDatabase({
     return <p className="p-6 text-sm text-destructive">{error.message}</p>;
   }
   if (!data) return null;
-  if (!data.state) return <NoDatabase state={data} />;
+  if (!data.state)
+    return embedded ? (
+      <p className="p-6 text-sm text-muted-foreground">There is no data yet.</p>
+    ) : (
+      <NoDatabase state={data} />
+    );
   return <DatabaseProvider value={value}>{children(data)}</DatabaseProvider>;
 }
 
@@ -95,6 +102,8 @@ export function DataTab({ project }: { project: Project }) {
 
 function Data({ state: data }: { state: State }) {
   const { search } = useNavigation();
+  // Its tables come and go with the program it is part of.
+  if (useEmbedded()) return <DatabasePage className="h-full" />;
   const page = PAGES[search.get("page") as keyof typeof PAGES];
   const waiting = {
     migrations: data.state?.pending.length ?? 0,

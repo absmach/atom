@@ -1,6 +1,7 @@
 import { Button } from "@atom/ui/button";
 import { X } from "lucide-react";
 import type * as React from "react";
+import { useEmbedded } from "../embedded";
 import { type Design, type Link, links, type Model, rules } from "./model";
 import { Fields, Indexes, RemoveModel } from "./model-edit";
 
@@ -75,6 +76,7 @@ export function ModelCard({
 }) {
   const { out, into } = links(design.models, m);
   const all = rules(m);
+  const embedded = useEmbedded();
   return (
     <Card
       title={m.name}
@@ -118,7 +120,7 @@ export function ModelCard({
       <Part title="Indexes">
         <Indexes key={m.name} model={m} />
       </Part>
-      {design.declared[m.name]?.deletable ? (
+      {design.declared[m.name]?.deletable && !embedded ? (
         <RemoveModel name={m.name} onRemoved={() => onSelect(null)} />
       ) : null}
       {Object.keys(m.skip).length > 0 ? (

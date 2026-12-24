@@ -15,6 +15,10 @@ struct Studio {
 
 /// Serve a small app in a folder of its own.
 async fn studio(name: &str) -> Studio {
+    serving(name, false).await
+}
+
+async fn serving(name: &str, embedded: bool) -> Studio {
     let dir = std::env::temp_dir().join(format!("proton-server-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("schema")).unwrap();
@@ -28,7 +32,10 @@ async fn studio(name: &str) -> Studio {
         "schema/app.cedar",
         "@id(\"read\") permit (principal, action == Action::\"read\", resource is Tag) when { resource.owner == principal };",
     );
-    let server = Server::bind(dir.clone(), 0).await.unwrap();
+    let server = match embedded {
+        true => Server::embedded(dir.clone(), 0).await.unwrap(),
+        false => Server::bind(dir.clone(), 0).await.unwrap(),
+    };
     let studio = Studio {
         addr: server.addr(),
         token: server.token().to_string(),
@@ -101,6 +108,36 @@ async fn only_studio_itself_is_answered() {
     let port = s.addr.port();
     assert_eq!(get(&[&format!("host: evil.test:{port}"), &token]), 403);
     assert_eq!(get(&[&token]), 403);
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_embedded_studio_shows_the_project_and_changes_only_rows() {
+    let s = serving("embedded", true).await;
+    assert_eq!(
+        s.good("GET /api/project", Value::Null).await["embedded"],
+        true
+    );
+    s.good("GET /api/matrix", Value::Null).await;
+    s.good("GET /api/files?name=schema/app.cedar", Value::Null)
+        .await;
+    s.good("GET /api/database/state", Value::Null).await;
+
+    let file = json!({ "name": "schema/app.cedar", "text": "", "was": null });
+    assert_eq!(s.ask("PUT /api/files", file).await.0, 405);
+    let model = json!({ "do": "add_model", "name": "Other" });
+    assert_eq!(s.ask("POST /api/design", model).await.0, 405);
+    for line in [
+        "GET /api/terminals",
+        "POST /api/terminals",
+        "POST /api/run",
+        "POST /api/database/open",
+        "POST /api/database/reset",
+        "POST /api/migrations",
+        "GET /api/projects",
+    ] {
+        assert_eq!(s.ask(line, Value::Null).await.0, 404, "{line}");
+    }
     std::fs::remove_dir_all(&s.dir).unwrap();
 }
 

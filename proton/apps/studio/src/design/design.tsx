@@ -3,6 +3,7 @@ import { Pane } from "@atom/ui/pane";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, FileCode } from "lucide-react";
 import * as React from "react";
+import { useEmbedded } from "../embedded";
 import type { Project } from "../project";
 import { ask } from "../server";
 import { keepView, view } from "../view";
@@ -139,6 +140,7 @@ function Summary({
   design: Design;
   onSelect: (name: string) => void;
 }) {
+  const embedded = useEmbedded();
   const count = design.layout.nodes.length;
   const [open, setOpen] = React.useState(() => view().overview ?? count === 0);
   const show = (overview: boolean) => {
@@ -153,7 +155,7 @@ function Summary({
         variant="outline"
         className="absolute top-2 right-2 h-10 bg-popover"
         aria-expanded={false}
-        title="The roles, and a new model"
+        title={embedded ? "The roles" : "The roles, and a new model"}
         onClick={() => show(true)}
       >
         {title} <ChevronDown />
@@ -174,9 +176,11 @@ function Summary({
           </p>
         ))}
       </Part>
-      <Part title="New model">
-        <NewModel onMade={onSelect} />
-      </Part>
+      {embedded ? null : (
+        <Part title="New model">
+          <NewModel onMade={onSelect} />
+        </Part>
+      )}
     </Card>
   );
 }
