@@ -89,10 +89,16 @@ export function useEditing(
 
 export type Editing = ReturnType<typeof useEditing>;
 
-export function Tools({ of: { editor, board } }: { of: Editing }) {
+export function Tools({
+  of: { editor, board },
+  hidden,
+}: {
+  of: Editing;
+  hidden: boolean;
+}) {
   if (!editor || !board) return null;
   return (
-    <Toolbar editor={editor} board={board}>
+    <Toolbar editor={editor} board={board} hidden={hidden}>
       <span slot="agent">
         <Mark className="size-full" />
       </span>

@@ -349,6 +349,7 @@ abstract class Drawn extends HTMLElement {
 }
 
 const BAR = `
+:host([hidden]) { display: none; }
 :host { font-size: 14px; position: absolute; inset: 0; pointer-events: none; overflow: clip; container-type: inline-size; }
 /* In one place whatever is picked, and however the board is moved: what
    belongs to it stands on it. */
@@ -762,6 +763,16 @@ export class AtomCanvasToolbar extends Drawn {
         at.y + at.height > 0);
     this.#away.hidden = seen;
     this.#away.textContent = `Out of view: ${element?.words || element?.name}`;
+  }
+
+  /** Before the board is locked: a note that is half written goes among the
+   * notes, for its element may be another afterwards. */
+  async keep() {
+    const wish = this.#drafts.get(this.#about)?.trim();
+    if (this.#open !== "note" || !wish) return;
+    this.#drafts.delete(this.#about);
+    this.#annotate(false);
+    await this.editor?.ask(wish, false);
   }
 
   #annotate(open: boolean) {

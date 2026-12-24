@@ -1,10 +1,18 @@
 "use client";
 
 import * as React from "react";
-import type { AtomCanvas, Element, Mode, Pin, Tile, ToPage } from "./board";
+import type {
+  AtomCanvas,
+  Element,
+  Lock,
+  Mode,
+  Pin,
+  Tile,
+  ToPage,
+} from "./board";
 import "./board";
 
-export type { AtomCanvas, Element, Mode, Pin, Tile, ToPage };
+export type { AtomCanvas, Element, Lock, Mode, Pin, Tile, ToPage };
 
 type Events = {
   onSelect?: (key: string | null) => void;
@@ -27,6 +35,7 @@ export const Canvas = React.forwardRef<
     token: string;
     size: [number, number];
     mode: Mode;
+    locked?: Lock;
     pins: Pin[];
     selected: string | null;
     capacity?: number;
@@ -39,6 +48,7 @@ export const Canvas = React.forwardRef<
     token,
     size,
     mode,
+    locked = null,
     pins,
     selected,
     capacity,
@@ -63,6 +73,9 @@ export const Canvas = React.forwardRef<
   React.useLayoutEffect(() => {
     if (el.current) el.current.mode = mode;
   }, [mode]);
+  React.useLayoutEffect(() => {
+    if (el.current) el.current.locked = locked;
+  }, [locked]);
   React.useLayoutEffect(() => {
     if (el.current) el.current.pins = pins;
   }, [pins]);

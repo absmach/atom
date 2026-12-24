@@ -54,10 +54,14 @@ export function useEditorState(editor: Editor | null): State | null {
 export function Toolbar({
   editor,
   board,
+  hidden,
   children,
 }: {
   editor: Editor;
   board: AtomCanvas;
+  /** Put away, for as long as nothing is to be changed: a note that is half
+   * written goes among the notes, and what is not saved is. */
+  hidden?: boolean;
   children?: React.ReactNode;
 }) {
   const el = React.useRef<AtomCanvasToolbar>(null);
@@ -66,7 +70,19 @@ export function Toolbar({
     e?.connect(editor, board);
     return () => e?.disconnect();
   }, [editor, board]);
-  return <atom-canvas-toolbar ref={el}>{children}</atom-canvas-toolbar>;
+  React.useEffect(() => {
+    if (!hidden) return;
+    (async () => {
+      await el.current?.keep();
+      await editor.save();
+      editor.goto("none");
+    })();
+  }, [hidden, editor]);
+  return (
+    <atom-canvas-toolbar ref={el} hidden={hidden}>
+      {children}
+    </atom-canvas-toolbar>
+  );
 }
 
 /** All there is to change of the picked element. */

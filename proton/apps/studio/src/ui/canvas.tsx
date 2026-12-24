@@ -109,6 +109,9 @@ export function Canvas({ ui }: { ui: Ui }) {
   const [selected, setSelected] = React.useState<string | null>(null);
   const [board, setBoard] = React.useState<AtomCanvas | null>(null);
   const [zoom, setZoom] = React.useState(0);
+  // What is changed or noted meanwhile would be on what an agent replaces.
+  const agents = useAgents();
+  const locked = agents.agents === "working";
   const run = useRun();
   const start = useStart();
   const { data, error, isFetching, refetch } = useQuery({
@@ -166,6 +169,7 @@ export function Canvas({ ui }: { ui: Ui }) {
         selector: n.selector,
         label: String(i + 1),
         done: n.state === "done",
+        working: n.state === "taken",
       })),
     [notes],
   );
@@ -269,6 +273,7 @@ export function Canvas({ ui }: { ui: Ui }) {
               key={to}
               size="sm"
               variant={mode === to ? "secondary" : "ghost"}
+              disabled={locked && to !== "move"}
               aria-pressed={mode === to}
               title={title}
               onClick={() => setMode(to)}
@@ -427,6 +432,7 @@ export function Canvas({ ui }: { ui: Ui }) {
                   token={data.token}
                   size={data.size}
                   mode={mode}
+                  locked={!locked ? null : panel === "theme" ? "clear" : "blur"}
                   pins={pins}
                   selected={selected}
                   onSelect={(key) => {
@@ -440,7 +446,23 @@ export function Canvas({ ui }: { ui: Ui }) {
                   onOutdated={() => setOutdated(true)}
                   onPin={() => setListing(true)}
                 />
-                {mode === "edit" ? <Tools of={editing} /> : null}
+                {mode === "edit" ? (
+                  <Tools of={editing} hidden={locked} />
+                ) : null}
+                {locked ? (
+                  <output className="absolute inset-x-0 top-3 z-10 mx-auto flex w-fit items-center gap-3 rounded-full border bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-sm">
+                    The agent is changing the app. You can edit again when it is
+                    done.
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="rounded-full"
+                      onClick={() => agents.setPane(true)}
+                    >
+                      Show the agent
+                    </Button>
+                  </output>
+                ) : null}
               </div>
               {listing ? (
                 <Notes
@@ -454,7 +476,7 @@ export function Canvas({ ui }: { ui: Ui }) {
                     board?.fit(n.screen);
                   }}
                 />
-              ) : mode === "edit" && (picked || !panel) ? (
+              ) : mode === "edit" && !locked && (picked || !panel) ? (
                 <Panel of={editing} />
               ) : null}
             </div>

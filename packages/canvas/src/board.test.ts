@@ -336,6 +336,22 @@ describe("the board", () => {
     }
   });
 
+  it("lets nobody change a screen while it is locked, and goes on as it was", () => {
+    const b = board(2);
+    b.mode = "edit";
+    b.locked = "blur";
+    expect(b.mode).toBe("move");
+    expect(b.dataset.locked).toBe("blur");
+    // What the host asks for meanwhile is for after.
+    b.mode = "use";
+    expect(b.mode).toBe("move");
+    b.locked = "clear";
+    expect(b.dataset.locked).toBe("clear");
+    b.locked = null;
+    expect(b.mode).toBe("use");
+    expect(b.dataset.locked).toBeUndefined();
+  });
+
   it("takes nothing from a page that does not know its token, or is not its own", async () => {
     const b = board(1);
     await wait(300);

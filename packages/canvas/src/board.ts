@@ -46,6 +46,10 @@ const pictured = (t: Tile) => !!t.picture && !t.dated;
  * hand, uses the app, or points at an element. */
 export type Mode = "move" | "edit" | "use" | "point";
 
+/** Nothing is done on the screens but moving about: with them blurred, or
+ * clear, for someone who tries the theme on them. */
+export type Lock = "blur" | "clear" | null;
+
 /** How smooth it was while it moved: frames, those over 20 ms, the worst. */
 export type Smooth = { frames: number; slow: number; worst: number };
 
@@ -89,10 +93,13 @@ const STYLE = `
 .head .alert { color: var(--canvas-alert, #c22f2f); }
 .head .work { color: var(--canvas-accent, #6d5dfc); }
 .head .work::before { content: ""; display: inline-block; width: .55em; height: .55em; margin-right: .4em; border-radius: 50%; background: currentColor; }
-.work { animation: work 1.6s ease-in-out infinite; }
-.over > .work { width: calc(var(--w) * var(--z) * 1px); height: calc(var(--h) * var(--z) * 1px); box-sizing: border-box; border: 2px solid var(--canvas-accent, #6d5dfc); border-radius: 4px; pointer-events: none; }
+.head .work { animation: work 1.6s ease-in-out infinite; }
+.over > .work { width: calc(var(--w) * var(--z) * 1px); height: calc(var(--h) * var(--z) * 1px); overflow: hidden; border-radius: 6px; pointer-events: none; background: color-mix(in srgb, var(--canvas-accent, #6d5dfc) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--canvas-accent, #6d5dfc) 35%, transparent); }
+/* A pane of light that goes over the element, then rests. */
+.over > .work::before { content: ""; position: absolute; inset: -20% auto -20% 0; width: 55%; background: linear-gradient(105deg, transparent, color-mix(in srgb, var(--canvas-accent, #6d5dfc) 14%, transparent) 25%, #ffffff8c 50%, color-mix(in srgb, var(--canvas-accent, #6d5dfc) 20%, transparent) 62%, transparent 88%); backdrop-filter: blur(1.5px); translate: -140%; transform: skewX(-14deg); animation: glass 3.6s ease-in-out infinite; animation-delay: var(--since, 0s); }
 @keyframes work { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .work { animation: none; } }
+@keyframes glass { 0% { translate: -140%; opacity: 0; } 6% { opacity: 1; } 44%, 100% { translate: 240%; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .head .work, .over > .work::before { animation: none; } }
 /* An edge, not a blurred shadow: WebKitGTK draws a hundred of those again
    on every frame of a pan, a slow frame in twenty. */
 .screen { position: absolute; inset: 0; contain: strict; border-radius: 10px; overflow: hidden; background: var(--canvas-card, #fff); box-shadow: 0 0 0 1px var(--canvas-line, #e4e4df); }
@@ -104,6 +111,8 @@ iframe { position: absolute; z-index: 1; inset: 0; will-change: transform; width
 .tile[data-live] .picture, .tile[data-live] .none { display: none; }
 .picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .none { position: absolute; inset: 0; display: grid; place-items: center; padding: 48px; text-align: center; font-size: 28px; color: var(--canvas-muted, #6b6b66); }
+/* An agent is changing the screens: seen, moved about, and nothing more. */
+:host([data-locked="blur"]) .screen { filter: blur(calc(3px / var(--z, 1))) saturate(.85); }
 .cover { position: absolute; z-index: 3; inset: 0; cursor: pointer; }
 .tile[aria-selected="true"][data-mode="use"] .cover, .tile[aria-selected="true"][data-mode="point"] .cover { display: none; }
 .tile[data-mode="edit"] .cover { cursor: var(--cursor, default); }
@@ -144,6 +153,9 @@ export class AtomCanvas extends HTMLElement {
   #live = new Map<string, Live>();
   #selected: string | null = null;
   #mode: Mode = "move";
+  /** The mode it was given, for when it is not locked. */
+  #given: Mode = "move";
+  #locked: Lock = null;
   #pins: Pin[] = [];
   /** Where what is pinned is, by screen. */
   #rects = new Map<string, Record<string, Rect | null>>();
@@ -253,11 +265,32 @@ export class AtomCanvas extends HTMLElement {
     this.#picture();
   }
 
+  /** What is done on the screens now: only moving about while it is locked. */
   get mode() {
     return this.#mode;
   }
 
   set mode(mode: Mode) {
+    this.#given = mode;
+    this.#as(this.#locked ? "move" : mode);
+  }
+
+  get locked() {
+    return this.#locked;
+  }
+
+  /** Let nobody pick, change or use a screen for as long as an agent changes
+   * them: what they did would be on what is about to be replaced. */
+  set locked(locked: Lock) {
+    if (locked === this.#locked) return;
+    this.#locked = locked;
+    if (locked) this.dataset.locked = locked;
+    else delete this.dataset.locked;
+    this.#as(locked ? "move" : this.#given);
+  }
+
+  #as(mode: Mode) {
+    if (mode === this.#mode) return;
     this.#mode = mode;
     for (const node of this.#nodes.values()) node.dataset.mode = mode;
     this.#tell("pick", { on: mode === "point" });
@@ -650,6 +683,7 @@ export class AtomCanvas extends HTMLElement {
       if (off || (!this.hasAttribute("data-zooming") && zoom !== this.#drawn)) {
         this.#drawn = zoom;
         this.#over.style.setProperty("--z", String(zoom));
+        this.#board.style.setProperty("--z", String(zoom));
       }
       this.#over.style.transform = `translate(${x}px, ${y}px) scale(${zoom / this.#drawn})`;
       this.#choose(now);
@@ -1058,7 +1092,7 @@ export class AtomCanvas extends HTMLElement {
         box.style.setProperty("--w", String(Math.min(w, r.x + r.width) - x));
         box.style.setProperty("--h", String(Math.min(h, r.y + r.height) - y));
         // Drawn again, it goes on where it was.
-        box.style.animationDelay = `-${performance.now() % 1600}ms`;
+        box.style.setProperty("--since", `-${performance.now() % 3600}ms`);
         this.#over.append(box);
         continue;
       }
