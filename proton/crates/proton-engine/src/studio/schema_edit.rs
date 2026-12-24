@@ -275,23 +275,6 @@ pub fn remove_attr(src: &str, entity: &str, attr: &str) -> Result<String, String
     Ok(splice(src, r, ""))
 }
 
-pub fn set_optional(src: &str, entity: &str, attr: &str, optional: bool) -> Result<String, String> {
-    let e = find_entity(src, entity)
-        .ok_or_else(|| format!("no editable `entity {entity}` in this file"))?;
-    let body = e
-        .body
-        .ok_or_else(|| format!("`{entity}` declares no attributes here"))?;
-    let a = attributes(src, &body)
-        .into_iter()
-        .find(|a| a.name == attr)
-        .ok_or_else(|| format!("`{attr}` is not declared in `{entity}` here"))?;
-    Ok(match (a.optional, optional) {
-        (false, true) => splice(src, a.mark.clone(), "?"),
-        (true, false) => splice(src, a.mark.clone(), ""),
-        _ => src.to_string(),
-    })
-}
-
 /// Rewrite an attribute's name, optionality and type, and its `@type`
 /// annotation (`type_of` is its value, like `timestamp`, or none); other
 /// annotations stay as they are.
@@ -559,14 +542,6 @@ entity Task {
         // The order of the fields tells two indexes apart.
         assert!(remove_index(&one, "Task", &f(&["due", "title"])).is_err());
         assert!(remove_index(SRC, "Task", &f(&["due"])).is_err());
-    }
-
-    #[test]
-    fn toggles_optional() {
-        let s = set_optional(SRC, "Task", "title", true).unwrap();
-        assert!(s.contains("  title?: String,"));
-        let s = set_optional(&s, "Task", "due", false).unwrap();
-        assert!(s.contains(r#"@type("timestamp") due: Long,"#));
     }
 
     #[test]

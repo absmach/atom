@@ -87,13 +87,6 @@ impl AccessContext {
         roles
     }
 
-    /// Whether the caller's token, if it is scoped, lets it do `target` on
-    /// `model` at all. A field action needs its record action's scope; an
-    /// app's own action (`publish`) one that names it.
-    pub fn scope_allows(&self, model: &str, target: &Target) -> bool {
-        !matches!(self.reach(model, target), Reach::Nothing)
-    }
-
     /// What of `model` the caller's token lets it do `target` on: all of
     /// it, some records, or nothing.
     pub fn reach(&self, model: &str, target: &Target) -> Reach {
@@ -2438,8 +2431,9 @@ SELECT"#,
             "{guard:?}"
         );
         // An app's own action is one no token names.
-        assert!(!reader.scope_allows("Project", &Target::Custom("publish".into())));
-        assert!(open.scope_allows("Project", &Target::Custom("publish".into())));
+        let publish = Target::Custom("publish".into());
+        assert!(matches!(reader.reach("Project", &publish), Reach::Nothing));
+        assert!(!matches!(open.reach("Project", &publish), Reach::Nothing));
     }
 
     #[test]

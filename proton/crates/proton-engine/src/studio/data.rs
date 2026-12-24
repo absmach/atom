@@ -141,29 +141,6 @@ pub fn describe(c: &Change) -> (&'static str, String) {
     (verb, on)
 }
 
-/// A pending change as it would read in the migration file.
-pub fn change_text(c: &Change) -> String {
-    let body = if c.commented {
-        c.sql
-            .lines()
-            .map(|l| {
-                if l.starts_with("--") {
-                    l.to_string()
-                } else {
-                    format!("-- {l}")
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n")
-    } else {
-        c.sql.clone()
-    };
-    match &c.note {
-        Some(n) => format!("-- review: {n}\n{body}"),
-        None => body,
-    }
-}
-
 /// A reason as a sentence, without the marks of code.
 pub fn plain(why: &str) -> String {
     let why = why.replace('`', "");

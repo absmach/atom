@@ -155,38 +155,6 @@ pub fn set_index(ws: &Open, model: &str, fields: &[String], on: bool) -> anyhow:
     write(ws, &file, &text, edited)
 }
 
-/// `Order (shop, status)` as a model and its fields, when they are there and
-/// have no such index yet.
-pub fn typed_index(text: &str, s: &Schema) -> Result<(String, Vec<String>), String> {
-    let (model, fields) = text
-        .split_once('(')
-        .ok_or("write an index as Model (field, field)")?;
-    let name = model.trim();
-    let m = s
-        .models
-        .get(name)
-        .ok_or_else(|| format!("there is no model {name}"))?;
-    let fields: Vec<String> = fields
-        .trim()
-        .trim_end_matches(')')
-        .split(',')
-        .map(|f| f.trim().to_string())
-        .collect();
-    for f in &fields {
-        match m.fields.get(f).map(|f| &f.ty) {
-            None => return Err(format!("{name} has no field {f}")),
-            Some(FieldType::Many { .. }) => {
-                return Err(format!("{name}.{f} is a list, kept in a table of its own"))
-            }
-            Some(_) => {}
-        }
-    }
-    if m.indexes.contains(&fields) {
-        return Err(format!("{name} has that index already"));
-    }
-    Ok((name.to_string(), fields))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,19 +197,5 @@ mod tests {
             "{now}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn an_index_is_typed_as_the_list_shows_it() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
-        let s = proton_core::project::load(&dir).unwrap().schema.unwrap();
-        let (model, fields) = typed_index(" Task ( project,title )", &s).unwrap();
-        assert_eq!(
-            (model.as_str(), &fields[..]),
-            ("Task", &["project".to_string(), "title".into()][..])
-        );
-        for wrong in ["Task", "Tusk (title)", "Task (tytle)", "Task ()"] {
-            assert!(typed_index(wrong, &s).is_err(), "{wrong}");
-        }
     }
 }

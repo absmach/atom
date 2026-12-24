@@ -134,16 +134,7 @@ fn seed_files(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
-pub fn load_from(
-    root: PathBuf,
-    sources: Vec<Source>,
-    props: Option<String>,
-    tests: Option<String>,
-) -> Project {
-    load_for(root, sources, props, tests, Runtime::Proton)
-}
-
-/// [`load_from`] for a given runtime.
+/// The project of these files, for a given runtime.
 pub fn load_for(
     root: PathBuf,
     sources: Vec<Source>,
