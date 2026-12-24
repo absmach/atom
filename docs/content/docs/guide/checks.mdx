@@ -20,7 +20,7 @@ proton prove
 | **proved** | No request can break it | Nothing |
 | **refuted** | Here is one that does | Read the example |
 | **unknown** | The solver gave up in time | Make the rule simpler, or test it |
-| **skipped** | An annotation leaves it out | Read the reason |
+| **skipped** | An annotation leaves it out, or `proton fuzz` tests it instead | Read the reason |
 
 ## Built-in proofs
 
@@ -144,7 +144,8 @@ from your text to the answer:
 |---|---|
 | What Proton reads in your rules is what Cedar reads | Tested: `proton test` asks Cedar about your cases, `proton fuzz` about random records |
 | The SQL says what Proton read, for PostgreSQL and SQLite | Proved: `sql_is_the_rule` |
-| Finding grants, the faster ways to run a list, stored access (`@materialize`), and a request attribute matched with a pattern | Tested: `proton fuzz` |
+| Finding grants, the faster ways to run a list, a request attribute matched with a pattern, and a rule that tells more than ten roles apart | Tested: `proton fuzz` |
+| Lists from stored access (`@materialize`), and what a [scoped token](/guide/operations#access-tokens) takes away | Tested by Proton's own tests, not on your app |
 
 The proofs take this for granted:
 

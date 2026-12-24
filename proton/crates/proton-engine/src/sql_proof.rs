@@ -53,9 +53,8 @@ struct Check<'v, 'a> {
 }
 
 impl Check<'_, '_> {
-    /// With every set of roles that the rule tells apart: how many, and where
-    /// the two differ. `edit` is what a test does to the SQL.
-    fn run(&self, edit: &dyn Fn(String) -> String) -> Read<(usize, Option<Differ>)> {
+    /// What the rule reads of the request.
+    fn tests(&self) -> Vec<Pred> {
         let m = self.m;
         let own = match self.target {
             Target::Action(a) => m.access.action(*a),
@@ -70,11 +69,26 @@ impl Check<'_, '_> {
         for r in own.into_iter().chain(base) {
             (r.allow.iter().chain(&r.deny)).for_each(|p| asked(p, &mut tests));
         }
-        if tests.len() > 10 {
-            return Err(format!("it reads {} roles", tests.len()));
+        tests
+    }
+
+    /// Why this rule is left to `proton fuzz`, if it is.
+    fn only_tested(&self) -> Option<String> {
+        let tests = self.tests();
+        let like = |p: &Pred| matches!(p, Pred::Context { like: true, .. });
+        if tests.iter().any(like) {
+            return Some("it matches a request attribute with a pattern".into());
         }
+        // Every set of them is a proof of its own.
+        (tests.len() > 10).then(|| format!("it tells {} roles and attributes apart", tests.len()))
+    }
+
+    /// With every set of roles that the rule tells apart: how many, and where
+    /// the two differ. `edit` is what a test does to the SQL.
+    fn run(&self, edit: &dyn Fn(String) -> String) -> Read<(usize, Option<Differ>)> {
+        let tests = self.tests();
         let mut sets = 0;
-        for bits in 0..1u32 << tests.len() {
+        'sets: for bits in 0..1u32 << tests.len() {
             let says: Vec<(&Pred, bool)> = (tests.iter().enumerate())
                 .map(|(i, p)| (p, bits >> i & 1 == 1))
                 .collect();
@@ -83,13 +97,11 @@ impl Check<'_, '_> {
                 let key = match p {
                     Pred::HasRole { role } => role.clone(),
                     Pred::PlatformRole { role } => platform_key(role),
-                    Pred::Context { like: true, .. } => {
-                        return Err("it matches a request attribute with a pattern".into())
-                    }
                     Pred::Context { name, value, .. } => {
                         let others = context_key(name, "");
+                        // No request gives an attribute two values.
                         if *yes && held.iter().any(|k: &String| k.starts_with(&others)) {
-                            continue;
+                            continue 'sets;
                         }
                         context_key(name, value)
                     }
@@ -201,11 +213,20 @@ pub fn findings(v: &Verifier) -> Vec<Finding> {
             millis: 0,
         };
         let (targets, mut sets) = (targets(m), 0);
+        let mut tested = Vec::new();
         for (target, d) in
             (targets.iter()).flat_map(|t| [Dialect::Postgres, Dialect::Sqlite].map(|d| (t, d)))
         {
             let on = format!("{} on {d:?}", target_label(target));
-            match (Check { v, m, target, d }).run(&|sql| sql) {
+            let check = Check { v, m, target, d };
+            if let Some(why) = check.only_tested() {
+                let what = format!("{}: {why}", target_label(target));
+                if !tested.contains(&what) {
+                    tested.push(what);
+                }
+                continue;
+            }
+            match check.run(&|sql| sql) {
                 Ok((n, None)) if n > 0 => sets += n,
                 Ok((_, None)) => {
                     finding.status = Status::Unknown;
@@ -229,7 +250,15 @@ pub fn findings(v: &Verifier) -> Vec<Finding> {
             }
         }
         if finding.status == Status::Proved {
-            finding.message = format!("{} rules, {sets} sets of roles", targets.len());
+            let proved = targets.len() - tested.len();
+            finding.message = format!("{proved} rules, {sets} sets of roles");
+            if !tested.is_empty() {
+                finding.status = Status::Skipped;
+                finding.message += &format!(
+                    " proved; left to the tests of `proton fuzz`: {}",
+                    tested.join("; ")
+                );
+            }
         }
         finding.millis = start.elapsed().as_millis() as u64;
         finding
@@ -303,6 +332,48 @@ mod tests {
     #[test]
     fn the_sql_is_the_rule() {
         assert_eq!(differs(&|sql| sql), Ok(vec![]));
+    }
+
+    /// The finding for a `Line` whose `publish` rule holds `when` this.
+    fn publishing(when: &str) -> Finding {
+        let models = r#"
+            @tenant entity Org { name: String };
+            entity User;
+            entity Line in [Org] { org: Org, a: Bool, b: Bool };
+            action "publish" appliesTo { principal: [User], resource: [Line], context: { topic: String } };"#;
+        let rules = format!(
+            "permit (principal, action == Action::\"publish\", resource is Line) when {{ {when} }};"
+        );
+        let of = |name: &str, text: &str| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = proton_core::schema::compile(&[
+            of("schema/app.cedarschema", models),
+            of("schema/app.cedar", &rules),
+        ]);
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let z = proton_z3::Z3::default();
+        let mut found = findings(&Verifier::new(&schema, &z));
+        found.retain(|f| f.model == "Line");
+        found.remove(0)
+    }
+
+    /// An attribute of a request has one value.
+    #[test]
+    fn a_request_attribute_is_not_two_things_at_once() {
+        let f = publishing(
+            r#"(context.topic == "x" && resource.a) || (context.topic == "y" && resource.b)"#,
+        );
+        assert_eq!(f.status, Status::Proved, "{}", f.message);
+    }
+
+    /// What is only tested is said so, and is no fault of the app's.
+    #[test]
+    fn what_is_only_tested_is_skipped() {
+        let f = publishing(r#"context.topic like "x/*" && resource.a"#);
+        assert_eq!(f.status, Status::Skipped, "{}", f.message);
+        assert!(f.message.contains("proton fuzz"), "{}", f.message);
     }
 
     /// What a mistake in the generator would write is found, and whether it
