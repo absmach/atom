@@ -678,8 +678,9 @@ fn world(schema: &Schema, seed: u64, lists: bool, pg: Option<Option<&str>>) -> R
         }
     };
     let written = [Action::Create, Action::Update, Action::Delete];
-    // Of what `writes::compare` tries: nobody writes a membership this way.
-    out.writable = (schema.models.values().filter(|m| !m.membership)).any(|m| {
+    // Of what `writes::compare` tries: no membership, and nothing that holds a set.
+    let tried: BTreeSet<&str> = suite.cases.iter().map(|c| c.model.as_str()).collect();
+    out.writable = (tried.iter().map(|m| &schema.models[*m])).any(|m| {
         let mut rules = written.iter().filter_map(|a| m.access.action(*a));
         !proton_core::write::atoms_own(schema, m) && rules.any(|r| r.allow.is_some())
     });
@@ -827,6 +828,21 @@ pub(crate) mod tests {
                entity Note in [Org] { org: Org, title: String };"#,
             r#"permit (principal, action == Action::"read", resource is Note);
                permit (principal, action == Action::"create", resource is Membership)
+               when { principal in resource.org.admin };"#,
+        ));
+    }
+
+    /// Nor is the model that holds a set drawn: the sets fill it.
+    #[test]
+    fn rules_may_be_about_writing_what_holds_a_set_only() {
+        agrees(&app(
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               entity Membership;
+               entity Note in [Org] { org: Org, @through("Share") readers: Set<User> };
+               entity Share in [Org] { org: Org, note: Note, user: User };"#,
+            r#"permit (principal, action == Action::"read", resource is Note);
+               permit (principal, action in [Action::"create", Action::"delete"], resource is Share)
                when { principal in resource.org.admin };"#,
         ));
     }
