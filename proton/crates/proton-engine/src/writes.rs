@@ -30,7 +30,8 @@ pub struct Written {
     /// Of those, the ones that wrote.
     pub made: usize,
     /// Refused before any statement: a text without its field's pattern, a
-    /// number beyond its limit, a record of Atom's own.
+    /// number beyond its limit, a record of Atom's own, a new one that a key
+    /// of the tables would refuse.
     pub refused: usize,
     pub differ: Vec<WriteDiff>,
     /// By kind (`update`, `put`): how many were made, how many not, and how
@@ -153,6 +154,19 @@ impl On<'_> {
             && matches!(rec.get("managed_by"), Some(Val::Str(by)) if by == "config")
     }
 
+    /// What `f` of `rec` may name, where a key of the tables holds the two
+    /// records to one tenant. The test tables have no such keys.
+    fn keyed(&self, m: &Model, f: &Field, rec: &Record) -> Option<Vec<Val>> {
+        let theirs = self.schema.tied_by_key(m, f)?;
+        let FieldType::Ref { target } = &f.ty else {
+            return None;
+        };
+        let own = self.schema.tenant_field(m).and_then(|f| rec.get(f));
+        let all = self.world.records.get(target).into_iter().flatten();
+        let same = all.filter(|(_, named)| named.get(theirs) == own);
+        Some(same.map(|(id, _)| Val::Int(*id)).collect())
+    }
+
     /// The revision to send, and whether it is the one the record is at.
     fn read_before(&mut self, m: &Model, rec: &Record) -> (Option<i64>, bool) {
         let Some(f) = m.revision() else {
@@ -166,8 +180,9 @@ impl On<'_> {
         (Some(at + i64::from(stale)), !stale)
     }
 
-    /// Up to two fields of `m`, with what some record of the world has there.
-    fn drawn(&mut self, m: &Model) -> Vec<(String, Option<Val>)> {
+    /// Up to two fields of `rec`, with what some record of the world has there,
+    /// or another record of its tenant.
+    fn drawn(&mut self, m: &Model, rec: &Record) -> Vec<(String, Option<Val>)> {
         let records = &self.world.records[&m.name];
         let donors: Vec<&Record> = records.values().collect();
         let tenant = self.schema.tenant_field(m);
@@ -181,7 +196,10 @@ impl On<'_> {
             let (Some(f), Some(donor)) = (self.rng.pick(&fields), self.rng.pick(&donors)) else {
                 break;
             };
-            let v = donor.get(&f.name).cloned();
+            let v = match self.keyed(m, f, rec) {
+                Some(named) => self.rng.pick(&named).cloned(),
+                None => donor.get(&f.name).cloned(),
+            };
             if (v.is_some() || f.optional) && out.iter().all(|(name, _)| *name != f.name) {
                 out.push((f.name.clone(), v));
             }
@@ -191,7 +209,7 @@ impl On<'_> {
 
     fn update(&mut self, m: &Model, id: i64) -> Try {
         let rec = &self.world.records[&m.name][&id];
-        let changes = self.drawn(m);
+        let changes = self.drawn(m, rec);
         let (read, current) = self.read_before(m, rec);
         let values = self.values(&changes);
         let filled = |f: &String| m.fields[f].once && rec.contains_key(f);
@@ -313,6 +331,10 @@ impl On<'_> {
         }
         stamp(m, &mut rec, Stamp::Created, self.req.now);
         stamp(m, &mut rec, Stamp::Updated, self.req.now);
+        let possible = m.fields.values().all(|f| {
+            let named = self.keyed(m, f, &rec).zip(rec.get(&f.name));
+            named.is_none_or(|(may, id)| may.contains(id))
+        });
         let mut after = self.world.clone();
         after.insert(&m.name, NEW, rec);
         let mut values = self.values(&given);
@@ -323,7 +345,8 @@ impl On<'_> {
         Try {
             what: format!("create {} {given:?}", m.name),
             id: None,
-            plan: write::create_plan(self.schema, &m.name, &values, ctx, d),
+            plan: write::create_plan(self.schema, &m.name, &values, ctx, d)
+                .and_then(|plan| possible.then_some(plan).ok_or("a key refuses it".into())),
             allowed: self.may(&after, m, Action::Create, NEW),
             then: None,
         }
