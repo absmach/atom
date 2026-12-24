@@ -246,6 +246,11 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
     let mut gone = record(gone);
     // Only some models take it.
     gone["required"] = json!(["model", "id"]);
+    let mut one = record(
+        json!({ "joins": { "type": "array", "items": { "type": "string" },
+        "description": "Reference fields whose records come along, as `customer.name`" } }),
+    );
+    one["required"] = json!(["model", "id"]);
     let allowed = json!({ "type": "object", "required": ["allowed"], "properties": { "allowed": { "type": "boolean" } } });
     let credentials = json!({ "type": "object", "additionalProperties": false, "required": ["identifier", "secret"],
         "properties": { "identifier": { "type": "string" }, "secret": { "type": "string", "format": "password" } } });
@@ -281,6 +286,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             "/tenants": { "get": operation("tenants", "The tenants the person may see", None, Some(("200", tenants))) },
             "/tenants/{id}/my-roles": { "get": my_roles },
             "/app/list": { "post": operation("list", "The records the person may read, a page at a time", Some(list), Some(("200", page))) },
+            "/app/get": { "post": operation("get", "One record by its id; 404 when it is not there or not theirs to read", Some(one), Some(("200", json!({ "anyOf": any })))) },
             "/app/check": { "post": operation("check", "Whether the person may do an action on a record", Some(record(json!({
                 "action": { "type": "string", "description": "`update`, `delete`, `update.<field>`, `manage_access` (may they share it) or an action of the app's own" } }))), Some(("200", allowed))) },
             "/app/create": { "post": operation("create", "Create a record", Some(per_model("Create", false)), Some(("201", made.clone()))) },

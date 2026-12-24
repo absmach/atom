@@ -138,6 +138,41 @@ async fn of_two_who_change_what_they_both_read_one_is_told() {
 
 #[tokio::test]
 #[ignore]
+async fn one_record_is_read_by_its_id() {
+    let n = Notes::new(false).await;
+    let (_, stranger) = n.w.person("sam").await;
+    let of = |id: &Value| json!({ "tenant_id": n.acme, "model": "Note", "id": id });
+    let get = |token: &str, body: Value| {
+        let (w, token) = (&n.w, token.to_string());
+        async move { post(w, &token, "/app/get", body).await }
+    };
+    let listed = n.read().await;
+    assert_eq!(
+        get(&n.ada, of(&n.note)).await,
+        (StatusCode::OK, listed.clone())
+    );
+
+    // One that is there but not theirs reads as one that is not.
+    let memo = json!({ "tenant_id": n.acme, "model": "Memo", "values": { "title": "a" } });
+    let memo = post(&n.w, &n.ada, "/app/create", memo).await.1["id"].clone();
+    let of_memo = |id: Value| json!({ "tenant_id": n.acme, "model": "Memo", "id": id });
+    assert_eq!(get(&n.ada, of_memo(memo.clone())).await.0, StatusCode::OK);
+    let hidden = get(&n.ben, of_memo(memo)).await;
+    assert_eq!(hidden.0, StatusCode::NOT_FOUND, "{}", hidden.1);
+    assert_eq!(get(&n.ben, of_memo(json!(Uuid::new_v4()))).await, hidden);
+    assert_eq!(get(&stranger, of(&n.note)).await.0, StatusCode::FORBIDDEN);
+    let mut wrong = of(&n.note);
+    wrong["joins"] = json!(["nothing"]);
+    assert_eq!(get(&n.ada, wrong).await.0, StatusCode::BAD_REQUEST);
+
+    let query = "query($input: JSON!) { appGet(input: $input) }";
+    let gql = json!({ "query": query, "variables": { "input": of(&n.note) } });
+    let (_, answer) = post(&n.w, &n.ada, "/graphql", gql).await;
+    assert_eq!(answer["data"]["appGet"], listed, "{answer}");
+}
+
+#[tokio::test]
+#[ignore]
 async fn a_change_of_a_set_and_a_delete_count_too() {
     let n = Notes::new(false).await;
     let reader = |remove: bool| json!({ "field": "readers", "member": n.ben_id, "remove": remove });

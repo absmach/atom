@@ -1297,6 +1297,13 @@ async fn shared_operations_ask_their_callout_once() {
             json!({"tenant_id":id,"model":"Project","total":true,"filters":[],"search":null,"joins":[],"sort":null,"after":null,"limit":10}),
         ),
         (
+            "appGet",
+            "app_get",
+            Method::POST,
+            "/app/get".into(),
+            json!({"tenant_id":id,"model":"Project","id":id,"joins":["owner"]}),
+        ),
+        (
             "appCheck",
             "app_check",
             Method::POST,
@@ -1460,7 +1467,7 @@ async fn shared_operations_ask_their_callout_once() {
         };
         let document = match name {
             "appModels" => "{ appModels }".into(),
-            "appList" | "appCheck" | "appExplain" | "appAccess" | "appListGrants"
+            "appList" | "appGet" | "appCheck" | "appExplain" | "appAccess" | "appListGrants"
             | "appHolders" | "appListMembers" => {
                 format!("query($input: JSON!) {{ {name}(input: $input) }}")
             }

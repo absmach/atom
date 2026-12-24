@@ -27,6 +27,14 @@ pub async fn list(
     Ok(axum::Json(app::list(&state, &auth, req).await?))
 }
 
+pub async fn get(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::GetRequest>,
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(app::get(&state, &auth, req).await?))
+}
+
 pub async fn create_grant(
     State(state): State<AppState>,
     auth: AuthContext,

@@ -298,6 +298,43 @@ paths:
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
+  /app/get:
+    post:
+      tags: [Apps]
+      operationId: appGet
+      summary: One record of a model by its id, as the caller may read it
+      description: >
+        The record as `/app/list` returns it, with the fields the caller may
+        not read as null. One the caller may not read is not found, as one
+        that is not there.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [model, id]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                model: { type: string }
+                id: { type: string, format: uuid }
+                joins: { type: array, items: { type: string }, description: "Reference fields whose records come along" }
+      responses:
+        "200":
+          description: The record
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        "400": { description: "An unknown model or field" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller is not active in the tenant" }
+        "404": { description: "No such record, or not one the caller may read" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /app/check:
     post:
       tags: [Apps]

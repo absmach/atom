@@ -21,7 +21,7 @@ Its experiments are separate from the agreed milestones.
 | --- | --- | --- |
 | [M72](#m72--conditional-writes-and-invariants) · Safe writes | Edit the revision they saw and trust the database to reject invalid records. | Done, 23 December 2026 |
 | [M73](#m73--transactional-application-operations) · Transactions | Make several authorized changes together and safely retry after a lost response. | Not started. Overlapping bookings are refused already |
-| [M74](#m74--complete-the-application-data-api) · Data API | Fetch one record, select related fields, compute summaries and write bounded batches. | Not started |
+| [M74](#m74--complete-the-application-data-api) · Data API | Fetch one record, select related fields, compute summaries and write bounded batches. | One record by its id is read. The rest is not started |
 | [M75](#m75--typed-apis-and-clients) · Clients | Build against the app's actual models and catch mistakes before sending a request. | Not started. OpenAPI exists for generated UIs |
 | [M76](#m76--deployment-and-recovery) · Release | Preview a release on existing data, deploy it and rehearse recovery. | Partly: `proton deploy` refuses missing requirements and wider access that nobody accepted |
 | [M77](#m77--delegated-agents) · Delegation | Give an agent limited authority for a task and trace who authorized each action. | Partly: agents have identities, and tokens can be scoped to an app's own actions |
@@ -36,12 +36,10 @@ compares a running database with the model.
 ### Next
 
 1. The small leftovers below.
-2. The first part of M74: read one record by its id. Every app needs it, and it is
-   small.
-3. M73, led by one real case: publishing moves the active version and records the
+2. M73, led by one real case: publishing moves the active version and records the
    deployment in one transaction.
-4. The rest of M74, then M75 on an API that has settled.
-5. M76 and M77 when an app needs them.
+3. The rest of M74, then M75 on an API that has settled.
+4. M76 and M77 when an app needs them.
 
 Correctness and performance regressions block the affected milestone.
 Existing deployment and credential defects take priority over new features.
@@ -137,8 +135,8 @@ between attempts and recovery after losing the response to a successful commit.
 
 ## M74 · Complete the application data API
 
-- Add a direct read by ID using the same visibility and projection rules as
-  a filtered list. Support field selection and bounded related projections.
+- `/app/get` reads one record by its id, as a filtered list would have it.
+  Support field selection and bounded related projections.
 - Add grouping and aggregates over authorized rows. Prevent a hidden field
   from leaking through filtering, grouping, sorting or counts.
 - Define limits, error reporting and atomicity for bulk create, update and

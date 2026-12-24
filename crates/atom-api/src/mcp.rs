@@ -366,7 +366,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "app_list",
         title: "App list",
-        description: "List authorized records. To fetch one record use an id filter with op eq.",
+        description: "List authorized records, a page at a time. For one record by id, call app_get.",
         input_schema: || {
             app_schema(
                 json!({
@@ -385,6 +385,25 @@ const TOOLS: &[Tool] = &[
         access: Access::Read,
         query: "query McpAppList($input: JSON!) { appList(input: $input) }",
         field: "appList",
+        wrap_input: true,
+    },
+    Tool {
+        name: "app_get",
+        title: "App get",
+        description: "Read one record by id. One you may not read is not found.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "id": uuid("Record id."),
+                "joins": {"type":"array","items":{"type":"string"},"description":"Reference fields whose records come along."}
+                }),
+                &["model", "id"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppGet($input: JSON!) { appGet(input: $input) }",
+        field: "appGet",
         wrap_input: true,
     },
     Tool {

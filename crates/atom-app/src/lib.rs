@@ -33,7 +33,7 @@ use atom_core::db::{Database, DatabaseKind, DbTransaction};
 use atom_core::metrics::AppTimer;
 use proton_core::contract::{self, AccessContext, Plan};
 pub use proton_core::list::ListQuery;
-use proton_core::list::Strategy;
+use proton_core::list::{Filter, Op, Strategy, Value};
 use proton_core::migrate::Snapshot;
 use proton_core::sql::{self, Dialect};
 use proton_core::{Diagnostic, Runtime, Schema, Source};
@@ -479,6 +479,33 @@ impl App {
             None
         };
         Ok((items, count))
+    }
+
+    /// Record `id` of `model` as the caller may read it in `tenant`, with the
+    /// records its reference fields `joins` name: what a list of that one
+    /// record holds. `None` when it is not there or not theirs to read.
+    pub async fn get(
+        &self,
+        db: &Database,
+        caller: impl Into<crate::Who>,
+        tenant: Option<uuid::Uuid>,
+        model: &str,
+        id: uuid::Uuid,
+        joins: Vec<String>,
+    ) -> Result<Option<serde_json::Map<String, serde_json::Value>>, ListError> {
+        let q = ListQuery {
+            model: model.into(),
+            filters: vec![Filter {
+                field: "id".into(),
+                op: Op::Eq,
+                value: Some(Value::Text(id.to_string())),
+                values: Vec::new(),
+            }],
+            joins,
+            limit: Some(1),
+            ..Default::default()
+        };
+        Ok(self.list(db, caller, tenant, &q).await?.pop())
     }
 
     /// How many records of `q.model` the caller may read in `tenant`, filters

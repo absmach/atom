@@ -778,6 +778,7 @@ type QueryRoot {
 	signingKeys: [SigningKey!]!
 	appModels: JSON!
 	appList(input: JSON!): JSON!
+	appGet(input: JSON!): JSON!
 	appListGrants(input: JSON!): JSON!
 	appHolders(input: JSON!): JSON!
 	appListMembers(input: JSON!): JSON!
