@@ -5,6 +5,7 @@ import {
   type Pin,
   type Tile,
 } from "@atom/canvas/react";
+import { Bar } from "@atom/canvas/react-editor";
 import { Button } from "@atom/ui/button";
 import { useNavigation } from "@atom/ui/navigation";
 import {
@@ -16,18 +17,12 @@ import {
 } from "@atom/ui/select";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Hand,
-  Maximize,
   MessageSquare,
-  MousePointer2,
   Palette,
   Play,
-  Pointer,
   RotateCw,
   ScanEye,
   X,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import * as React from "react";
 import { useAgents } from "../agent-context";
@@ -56,11 +51,7 @@ type Screens = {
 
 const ROLE = "proton-canvas-role";
 
-const TOOLS: [Mode, typeof Hand, string, string][] = [
-  ["edit", MousePointer2, "Edit", "Change what you click on a screen (V)"],
-  ["use", Pointer, "Use", "Use the chosen screen as its person would (U)"],
-  ["move", Hand, "Move", "Move the board (H, or hold Space)"],
-];
+const MODES: Mode[] = ["edit", "use", "move"];
 
 /** The board's own parts, in Studio's colors. */
 const THEME = {
@@ -108,7 +99,6 @@ export function Canvas({ ui }: { ui: Ui }) {
   const [mode, setMode] = React.useState<Mode>("edit");
   const [selected, setSelected] = React.useState<string | null>(null);
   const [board, setBoard] = React.useState<AtomCanvas | null>(null);
-  const [zoom, setZoom] = React.useState(0);
   // What is changed or noted meanwhile would be on what an agent replaces.
   const agents = useAgents();
   const locked = agents.agents === "working";
@@ -239,118 +229,6 @@ export function Canvas({ ui }: { ui: Ui }) {
   const denied = !!data?.screens.length && data.screens.every((s) => !s.src);
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b px-3 py-1.5 text-sm">
-        <span className="text-muted-foreground">As</span>
-        <Select value={chosen} onValueChange={chooseRole}>
-          <SelectTrigger size="sm" aria-label="Role">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent position="popper" align="start">
-            {roles.map((r) => (
-              <SelectItem key={r} value={r}>
-                {r}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {data?.person ? (
-          <span className="text-muted-foreground">
-            signed in as {data.person}
-          </span>
-        ) : null}
-        <div className="ml-auto flex items-center gap-1">
-          <Find
-            screens={tiles}
-            selected={selected}
-            onFind={(key) => {
-              setSelected(key);
-              board?.fit(key);
-              board?.focus({ preventScroll: true });
-            }}
-          />
-          {TOOLS.map(([to, Icon, label, title]) => (
-            <Button
-              key={to}
-              size="sm"
-              variant={mode === to ? "secondary" : "ghost"}
-              disabled={locked && to !== "move"}
-              aria-pressed={mode === to}
-              title={title}
-              onClick={() => setMode(to)}
-            >
-              <Icon /> {label}
-            </Button>
-          ))}
-          <Button
-            size="sm"
-            variant={listing ? "secondary" : "ghost"}
-            aria-pressed={listing}
-            title="The notes for the agent (C)"
-            onClick={() => setListing(!listing)}
-          >
-            <MessageSquare /> Notes
-            {notes.some((n) => n.state !== "done")
-              ? ` · ${notes.filter((n) => n.state !== "done").length}`
-              : ""}
-          </Button>
-          <Button
-            size="sm"
-            variant={panel === "theme" ? "secondary" : "ghost"}
-            aria-pressed={panel === "theme"}
-            title="The colors, sizes and fonts of the whole app"
-            onClick={() => setPanel(panel === "theme" ? null : "theme")}
-          >
-            <Palette /> Theme
-          </Button>
-          <Button
-            size="sm"
-            variant={checking ? "secondary" : "ghost"}
-            aria-pressed={checking}
-            title="What a browser finds of each screen"
-            onClick={() => setPanel(checking ? null : "check")}
-          >
-            <ScanEye /> Check
-            {wrong(ui).size ? ` · ${wrong(ui).size}` : ""}
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="Zoom out"
-            disabled={!data}
-            onClick={() => board?.zoom(0.8)}
-          >
-            <ZoomOut />
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="Zoom in"
-            disabled={!data}
-            onClick={() => board?.zoom(1.25)}
-          >
-            <ZoomIn />
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="w-14 tabular-nums"
-            title="The screens at their own size"
-            disabled={!data}
-            onClick={() => board?.zoomTo(1)}
-          >
-            {data ? `${Math.round(zoom * 100)}%` : "–"}
-          </Button>
-          <Button
-            size="icon"
-            variant="ghost"
-            aria-label="Show every screen"
-            disabled={!data}
-            onClick={() => board?.fit()}
-          >
-            <Maximize />
-          </Button>
-        </div>
-      </div>
       <div className="flex min-h-0 grow">
         <div className="flex min-w-0 grow flex-col">
           {error && run.data && !run.data.on ? (
@@ -439,7 +317,6 @@ export function Canvas({ ui }: { ui: Ui }) {
                     setSelected(key);
                     if (!key && mode === "use") setMode("edit");
                   }}
-                  onZoom={setZoom}
                   onView={(v) =>
                     keepView({ boards: { ...view().boards, [chosen]: v } })
                   }
@@ -496,6 +373,86 @@ export function Canvas({ ui }: { ui: Ui }) {
             onClose={() => setPanel(null)}
           />
         ) : null}
+      </div>
+      <div
+        className="@container shrink-0 border-t bg-card px-3 py-2 text-sm"
+        style={THEME}
+      >
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 @5xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="shrink-0 text-muted-foreground">View as</span>
+            <Select value={chosen} onValueChange={chooseRole}>
+              <SelectTrigger size="sm" aria-label="Role">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent position="popper" align="start">
+                {roles.map((r) => (
+                  <SelectItem key={r} value={r}>
+                    {r}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {data?.person ? (
+              <span className="truncate text-muted-foreground">
+                signed in as {data.person}
+              </span>
+            ) : null}
+          </div>
+          <div className="col-span-2 row-start-2 min-w-0 justify-self-center @5xl:col-span-1 @5xl:col-start-2 @5xl:row-start-1">
+            {editing.editor && board ? (
+              <Bar
+                editor={editing.editor}
+                board={board}
+                mode={mode}
+                modes={MODES}
+                onMode={setMode}
+              />
+            ) : null}
+          </div>
+          <div className="flex items-center gap-1 justify-self-end">
+            <Find
+              screens={tiles}
+              selected={selected}
+              onFind={(key) => {
+                setSelected(key);
+                board?.fit(key);
+                board?.focus({ preventScroll: true });
+              }}
+            />
+            <Button
+              size="sm"
+              variant={listing ? "secondary" : "ghost"}
+              aria-pressed={listing}
+              title="The notes for the agent (C)"
+              onClick={() => setListing(!listing)}
+            >
+              <MessageSquare /> Notes
+              {notes.some((n) => n.state !== "done")
+                ? ` · ${notes.filter((n) => n.state !== "done").length}`
+                : ""}
+            </Button>
+            <Button
+              size="sm"
+              variant={panel === "theme" ? "secondary" : "ghost"}
+              aria-pressed={panel === "theme"}
+              title="The colors, sizes and fonts of the whole app"
+              onClick={() => setPanel(panel === "theme" ? null : "theme")}
+            >
+              <Palette /> Theme
+            </Button>
+            <Button
+              size="sm"
+              variant={checking ? "secondary" : "ghost"}
+              aria-pressed={checking}
+              title="What a browser finds of each screen"
+              onClick={() => setPanel(checking ? null : "check")}
+            >
+              <ScanEye /> Check
+              {wrong(ui).size ? ` · ${wrong(ui).size}` : ""}
+            </Button>
+          </div>
+        </div>
       </div>
     </div>
   );
