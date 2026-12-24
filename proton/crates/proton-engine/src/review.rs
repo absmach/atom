@@ -166,6 +166,21 @@ pub fn accept(dir: &Path, id: Option<&str>) -> Result<()> {
     fs::rename(&part, &at).with_context(|| format!("writing {ACCEPTED}"))
 }
 
+/// A person agrees to `agreed`, in the words of [`Held::text`]. What else is
+/// new in who may do what is given back, and then nothing is accepted yet.
+pub fn accept_only(dir: &Path, agreed: &[String]) -> Result<Vec<String>> {
+    let Some(now) = review(dir)? else {
+        accept(dir, None)?;
+        return Ok(Vec::new());
+    };
+    let texts = now.held.into_iter().map(|h| h.text);
+    let more: Vec<String> = texts.filter(|t| !agreed.contains(t)).collect();
+    if more.is_empty() {
+        accept(dir, Some(&now.id))?;
+    }
+    Ok(more)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

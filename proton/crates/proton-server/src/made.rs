@@ -247,14 +247,17 @@ pub async fn parts(State(app): Shared) -> Answer {
 /// Follow the agents and what changes, and go on once none is at work. Ends
 /// with the app, which holds the other end of `news`.
 pub async fn follow(app: Weak<App>, mut news: Receiver<Value>) {
-    let mut busy = Vec::new();
+    let mut busy = (false, Vec::new());
     // What was left when Studio closed may have been finished since.
     let mut due = true;
     // Of its own, so that a run with much to say does not put it off.
     let mut look = tokio::time::interval(LOOK);
     look.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
-        let Some(open) = app.upgrade().map(|a| a.terminals.any()) else {
+        let Some(open) = app
+            .upgrade()
+            .map(|a| a.terminals.any() || a.turns.at_work())
+        else {
             return;
         };
         tokio::select! {
@@ -263,27 +266,27 @@ pub async fn follow(app: Weak<App>, mut news: Receiver<Value>) {
                 Err(RecvError::Lagged(_)) => due = true,
                 Ok(news) => due |= matches!(
                     news["what"].as_str(),
-                    Some("project" | "screens" | "database" | "terminals")
+                    Some("project" | "screens" | "database" | "terminals" | "turns")
                 ) || news["what"] == "run" && says_state(&news["more"]),
             },
             _ = look.tick(), if open || due => {
                 let Some(app) = app.upgrade() else { return };
-                let now = app.terminals.at_work();
+                let now = (app.turns.at_work(), app.terminals.at_work());
                 if now != busy {
                     // One that stopped may have changed the UI, whose source
                     // nobody watches.
-                    if busy.iter().any(|id| !now.contains(id)) {
+                    if busy.0 && !now.0 || busy.1.iter().any(|id| !now.1.contains(id)) {
                         app.tell("screens", Value::Null);
                     }
                     app.tell("terminals", Value::Null);
-                    if now.is_empty() {
+                    if now == (false, Vec::new()) {
                         // What they changed is compared now.
                         app.tell("review", Value::Null);
                     }
                     due = true;
                 }
                 busy = now;
-                if due && busy.is_empty() {
+                if due && busy == (false, Vec::new()) {
                     due = false;
                     // What keeps it is shown with the parts.
                     let _ = tokio::task::spawn_blocking(move || app.go_on()).await;

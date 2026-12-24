@@ -11,6 +11,7 @@ use proton_core::screens::Rules;
 use proton_core::verify::Status;
 use proton_engine::studio::next::{Facts, Tab};
 use proton_engine::studio::{asks, brief, database, drift, next};
+use proton_engine::ui::notes;
 use proton_engine::ui::settings::Settings;
 use proton_engine::ui::test::{Report, Visit};
 use proton_engine::{migrations, reset};
@@ -129,6 +130,50 @@ impl Task {
             &brief::brief(&app.dir, project, Some(&on)),
             &task,
         ))
+    }
+}
+
+impl Task {
+    /// What a person asked for, where the request says more than that.
+    pub fn said(&self) -> String {
+        match self {
+            Self::Said { text } => text.trim().into(),
+            Self::Seed => "Write sample data".into(),
+            Self::MoreRows { model } => format!("Write more sample data for {model}"),
+            Self::AboutTable { table, question } => match asks::about_table(table).get(*question) {
+                Some((asked, _)) => format!("{table}: {asked}"),
+                None => table.clone(),
+            },
+            Self::Squash => "Make the migrations one".into(),
+            Self::Drift => "Bring the migrations in line with the model".into(),
+            Self::Review { what } => format!("Review {what}"),
+            Self::Indexes => "Look at the indexes".into(),
+            Self::FixCheck { id } => format!("Fix the check {id}"),
+            Self::PutBack => "Take back the access that nobody agreed to".into(),
+            Self::BuildUi => "Build the UI".into(),
+            Self::FixUi => "Fix what the browser found in the UI".into(),
+            Self::NameTheme => "Name the values of the UI's theme".into(),
+            Self::SetFonts => "Bundle the fonts".into(),
+            Self::Notes { ids } if ids.len() == 1 => "Do the note on the canvas".into(),
+            Self::Notes { ids } => format!("Do {} notes on the canvas", ids.len()),
+            Self::NewApp => "Build the app as planned".into(),
+        }
+    }
+}
+
+impl App {
+    /// An agent has the task now.
+    pub fn asked(&self, task: &Task) -> Result<()> {
+        match task {
+            Task::NewApp => self.build()?,
+            Task::BuildUi => self.make_ui()?,
+            Task::Notes { ids } => {
+                notes::mark(&self.dir, ids, notes::State::Taken)?;
+                self.tell("notes", Value::Null);
+            }
+            _ => {}
+        }
+        Ok(())
     }
 }
 

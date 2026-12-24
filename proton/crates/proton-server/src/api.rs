@@ -1,6 +1,6 @@
 //! The calls. Those that work do so on a thread that may block.
 
-use crate::{asked, design, files, made, new_app, terminal, ui, App};
+use crate::{asked, design, files, made, new_app, terminal, turns, ui, App};
 use anyhow::{anyhow, ensure, Context as _, Result};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
@@ -116,6 +116,12 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/run", get(running).post(start).delete(stop))
         .route("/run/reset", post(rerun))
         .route("/run/ui", post(show))
+        .route(
+            "/turns",
+            get(turns::list).post(turns::ask).delete(turns::stop),
+        )
+        .route("/turns/{id}/accept", post(turns::accept))
+        .route("/turns/{id}/undo", post(turns::undo))
         .route("/terminals", get(terminal::list).post(terminal::start))
         .route("/terminals/ask", post(terminal::ask))
         .route("/terminals/{id}", delete(terminal::stop))
@@ -312,7 +318,7 @@ async fn proofs(State(app): Shared) -> Answer {
 /// What changed in who may do what since a person last agreed to it.
 async fn review(State(app): Shared) -> Answer {
     work(app, |app| {
-        let working = !app.terminals.at_work().is_empty();
+        let working = app.agent_works();
         Ok(json!({ "working": working, "review": *app.review(&app.open())? }))
     })
     .await

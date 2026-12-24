@@ -15,6 +15,7 @@ mod made;
 mod new_app;
 mod pages;
 mod terminal;
+mod turns;
 mod ui;
 
 use crate::kept::Kept;
@@ -75,6 +76,7 @@ struct App {
     /// Part of another program's page: see [`Server::embedded`].
     embedded: bool,
     terminals: terminal::Terminals,
+    turns: turns::Turns,
     /// What tells the rules of one version from another's.
     rules: Kept<u64>,
     matrix: Kept<Matrix>,
@@ -119,6 +121,11 @@ impl App {
         }
     }
 
+    /// Whether an agent is at work, in a terminal or not.
+    fn agent_works(&self) -> bool {
+        self.turns.at_work() || !self.terminals.at_work().is_empty()
+    }
+
     fn screens(&self) -> MutexGuard<'_, ()> {
         self.screens.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -151,7 +158,7 @@ impl App {
     /// does a new app once the agent has built it. Nothing while an agent is
     /// at work: it is not done.
     fn review(&self, open: &Open) -> Result<Arc<Option<Review>>> {
-        if !self.terminals.at_work().is_empty() {
+        if self.agent_works() {
             return Ok(Arc::new(None));
         }
         let _one = self.accepting.lock().unwrap_or_else(|e| e.into_inner());
@@ -202,7 +209,7 @@ impl App {
     }
 
     /// Say that `what` changed: `project`, `screens`, `database`, `run`,
-    /// `terminals`, `notes`, `review` or `made`, how far a new app is.
+    /// `terminals`, `turns`, `notes`, `review` or `made`, how far a new app is.
     fn tell(&self, what: &str, more: Value) {
         // Nobody listens while no window is open.
         let _ = self.news.send(json!({ "what": what, "more": more }));
@@ -295,6 +302,7 @@ impl Server {
             windows,
             embedded,
             terminals: Default::default(),
+            turns: Default::default(),
             rules: Default::default(),
             matrix: Default::default(),
             review: Default::default(),
@@ -382,6 +390,7 @@ impl Server {
             drop(runner);
             app.conn().take();
             app.terminals.end();
+            app.turns.stop();
         })
         .await?;
         Ok(())

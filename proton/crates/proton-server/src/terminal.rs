@@ -13,7 +13,6 @@ use axum::response::Response;
 use axum::Json;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use proton_engine::studio::agent::{self, Begin, AGENTS};
-use proton_engine::ui::notes;
 use proton_harness::launch::at_work;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -230,6 +229,7 @@ pub struct Request {
 /// Ask an agent for something, in words of Proton's.
 pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
     work(app, move |app| {
+        anyhow::ensure!(!app.turns.at_work(), "an agent is at work on this project");
         // The screens stay as they are asked for until they are being made.
         let _held = matches!(r.task, Task::BuildUi).then(|| app.screens());
         let text = r.task.text(app)?;
@@ -260,15 +260,7 @@ pub async fn ask(State(app): Shared, Json(r): Json<Request>) -> Answer {
             )?,
         };
         // Only now that an agent has it: one that does not start makes nothing.
-        match &r.task {
-            Task::NewApp => app.build()?,
-            Task::BuildUi => app.make_ui()?,
-            Task::Notes { ids } => {
-                notes::mark(&app.dir, ids, notes::State::Taken)?;
-                app.tell("notes", Value::Null);
-            }
-            _ => {}
-        }
+        app.asked(&r.task)?;
         Ok(json!({ "id": id }))
     })
     .await

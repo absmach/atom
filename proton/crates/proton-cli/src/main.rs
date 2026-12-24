@@ -717,23 +717,14 @@ fn agreed(dir: &Path, accept: bool) -> Result<bool> {
     Ok(false)
 }
 
-/// Studio and `proton deploy` compare with what a person accepted last: that
-/// is the project as it is now, unless something else is new in it than what
-/// they just agreed to.
 fn accept_reviewed(dir: &Path, agreed: &[String]) -> Result<()> {
-    use proton_engine::review;
-    let Some(now) = review::review(dir)? else {
-        return review::accept(dir, None);
-    };
-    let more: Vec<_> = (now.held.iter())
-        .filter(|h| !agreed.contains(&h.text))
-        .collect();
+    let more = proton_engine::review::accept_only(dir, agreed)?;
     if more.is_empty() {
-        return review::accept(dir, Some(&now.id));
+        return Ok(());
     }
     println!("Not from this turn, and still to be accepted, in Studio's Access under Changes:");
     for h in more {
-        println!("  {}", h.text);
+        println!("  {h}");
     }
     Ok(())
 }
