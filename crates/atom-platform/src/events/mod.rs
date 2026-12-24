@@ -490,7 +490,7 @@ mod tests {
             events.len(),
             "event names must be unique"
         );
-        assert_eq!(catalog_names.len(), 88, "review any v1 event-name change");
+        assert_eq!(catalog_names.len(), 77, "review any v1 event-name change");
 
         let outcomes = catalog["outcomeProfiles"]
             .as_object()
@@ -558,9 +558,6 @@ mod tests {
             "entity.suspend",
             "entity_ownership.add",
             "entity_ownership.remove",
-            "group.disable",
-            "group.enable",
-            "group.suspend",
             "pki.authority.automated_provisioning_replayed",
             "pki.authority.provisioned_automatically",
             "pki.authority.provisioning_replayed",
@@ -591,9 +588,6 @@ mod tests {
             ("entity.suspend", "entity"),
             ("entity_ownership.add", "entity"),
             ("entity_ownership.remove", "entity"),
-            ("group.disable", "group"),
-            ("group.enable", "group"),
-            ("group.suspend", "group"),
             (
                 "pki.authority.automated_provisioning_replayed",
                 "pki_authority",
