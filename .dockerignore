@@ -13,5 +13,3 @@ ui/test-results
 *.log
 .env
 .env.*
-examples/postman
-docs/archive

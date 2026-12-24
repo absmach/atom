@@ -175,7 +175,6 @@ other. Atom's job is the second bullet.
 - Business logic (subject, scope, profile, issuer, lifecycle, rate-limit, audit): [`src/certs/enrollment/service.rs`](https://github.com/absmach/atom/blob/main/src/certs/enrollment/service.rs).
 - Dedicated TLS listener for enrollment: [`src/certs/enrollment/tls.rs`](https://github.com/absmach/atom/blob/main/src/certs/enrollment/tls.rs).
 - Interop test using an independent EST client: [`tests/m41_pki_est.rs`](https://github.com/absmach/atom/blob/main/tests/m41_pki_est.rs).
-- Historical per-PR design notes are retained in `docs/archive/product-plans`.
 
 Atom does **not** ship an EST client. Devices bring their own — embedded
 firmware, an OS package, or a language library. The integration test uses
