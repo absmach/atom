@@ -52,6 +52,12 @@ export type Smooth = { frames: number; slow: number; worst: number };
 type Live = {
   frame: HTMLIFrameElement;
   ready: boolean;
+  /** Its page is drawn, and seen: until then the picture lies over it. */
+  shown?: boolean;
+  /** It has answered. */
+  heard?: boolean;
+  /** It is out of view, where a browser does not draw it. */
+  away?: boolean;
   /** When it was last in view. */
   seen: number;
   /** It is out of date: what is to be loaded in its place, and as what. */
@@ -75,7 +81,7 @@ const STYLE = `
 .tile { position: absolute; }
 /* Titles and pins, over the board and not on it: they stay the size to read,
    and WebKitGTK would draw them small and stretch them. A zoom under way
-   scales them all; once it ends --z is the board's own. */
+   scales them all a little, between the times --z becomes the board's own. */
 .over { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; pointer-events: none; }
 .over > * { position: absolute; left: calc(var(--x) * var(--z) * 1px); top: calc(var(--y) * var(--z) * 1px); pointer-events: auto; cursor: pointer; }
 .head { width: calc(var(--w) * var(--z) * 1px); translate: 0 -100%; display: flex; align-items: baseline; gap: 8px; padding: 4px 0 6px; font-size: min(13px, calc(80px * var(--z))); font-weight: 500; line-height: 1.4; white-space: nowrap; overflow: hidden; }
@@ -93,15 +99,17 @@ const STYLE = `
 .tile[aria-selected="true"] .screen { outline: 4px solid var(--canvas-accent, #6d5dfc); }
 iframe { position: absolute; z-index: 1; inset: 0; will-change: transform; width: 100%; height: 100%; border: 0; pointer-events: none; background: #fff; }
 .tile[aria-selected="true"][data-mode="use"] iframe, .tile[aria-selected="true"][data-mode="point"] iframe { pointer-events: auto; }
+/* Over a page until that is drawn: it is white before. */
+.picture, .none { z-index: 2; background: var(--canvas-card, #fff); }
 .tile[data-live] .picture, .tile[data-live] .none { display: none; }
 .picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
 .none { position: absolute; inset: 0; display: grid; place-items: center; padding: 48px; text-align: center; font-size: 28px; color: var(--canvas-muted, #6b6b66); }
-.cover { position: absolute; z-index: 2; inset: 0; cursor: pointer; }
+.cover { position: absolute; z-index: 3; inset: 0; cursor: pointer; }
 .tile[aria-selected="true"][data-mode="use"] .cover, .tile[aria-selected="true"][data-mode="point"] .cover { display: none; }
 .tile[data-mode="edit"] .cover { cursor: var(--cursor, default); }
 .tile[data-typing] iframe { pointer-events: auto; }
 .tile[data-typing] .cover { display: none; }
-.shield { position: absolute; inset: 0; display: none; cursor: grab; z-index: 3; }
+.shield { position: absolute; inset: 0; display: none; cursor: grab; z-index: 4; }
 :host([data-panning]) .shield { display: block; }
 :host([data-panning]) .shield:active { cursor: grabbing; }
 .pin { width: 26px; height: 26px; margin: -13px 0 0 -13px; padding: 0; border: 0; border-radius: 50% 50% 50% 4px; background: var(--canvas-accent, #6d5dfc); color: #fff; display: grid; place-items: center; font: 600 12px/1 system-ui, sans-serif; scale: min(1, calc(6 * var(--z))); box-shadow: 0 1px 4px #0004; }
@@ -555,21 +563,30 @@ export class AtomCanvas extends HTMLElement {
       head.append(small);
     }
     const screen = node.querySelector(".screen") as HTMLElement;
-    const had = screen.querySelector(".picture, .none");
+    const had = [...screen.querySelectorAll(".picture, .none")];
     // The same one again would be read anew, and be blank meanwhile.
-    if (t.picture && had?.getAttribute("src") === t.picture) return;
-    had?.remove();
-    const still = t.picture
-      ? Object.assign(document.createElement("img"), {
-          className: "picture",
-          src: t.picture,
-          alt: "",
-        })
-      : Object.assign(document.createElement("div"), {
-          className: "none",
-          textContent: t.src ? "" : (t.why ?? ""),
-        });
-    screen.prepend(still);
+    if (t.picture && had[0]?.getAttribute("src") === t.picture) return;
+    const gone = () => {
+      for (const old of had) old.remove();
+    };
+    if (t.picture) {
+      const still = Object.assign(document.createElement("img"), {
+        className: "picture",
+        // Drawn with the rest of the screen, and not a moment later.
+        decoding: "sync",
+        alt: "",
+      });
+      // Under the one before, till it is there to be seen.
+      still.onload = still.onerror = gone;
+      still.src = t.picture;
+      screen.prepend(still);
+      return;
+    }
+    gone();
+    const none = document.createElement("div");
+    none.className = "none";
+    none.textContent = t.src ? "" : (t.why ?? "");
+    screen.prepend(none);
   }
 
   #drop(key: string) {
@@ -627,8 +644,10 @@ export class AtomCanvas extends HTMLElement {
         this.#emit("zoom", { zoom });
       }
       this.#emit("view", { x, y, zoom });
-      // One property, which titles and pins read: no style per screen.
-      if (!this.hasAttribute("data-zooming") && zoom !== this.#drawn) {
+      // One property, which titles and pins read: no style per screen. In a
+      // zoom it waits until they are visibly too large or small.
+      const off = Math.abs(Math.log(zoom / this.#drawn)) > Math.log(1.2);
+      if (off || (!this.hasAttribute("data-zooming") && zoom !== this.#drawn)) {
         this.#drawn = zoom;
         this.#over.style.setProperty("--z", String(zoom));
       }
@@ -666,6 +685,7 @@ export class AtomCanvas extends HTMLElement {
           at.x + w > view.left &&
           at.y < view.bottom &&
           at.y + h > view.top;
+        this.#cover(t, !shown);
         const far = Math.hypot(
           at.x + w / 2 - middle.x,
           at.y + h / 2 - middle.y,
@@ -742,7 +762,7 @@ export class AtomCanvas extends HTMLElement {
       if (this.#typing || this.#held) return this.#picture();
       const tile = this.#tiles.find((t) => {
         const live = this.#live.get(t.key);
-        return live?.ready && !live.plain && !live.stale && !live.next
+        return live?.shown && !live.plain && !live.stale && !live.next
           ? !pictured(t)
           : false;
       });
@@ -804,14 +824,43 @@ export class AtomCanvas extends HTMLElement {
         setTimeout(() => this.#replace(t.key, frame), 5000);
       } else if (live?.frame === frame) {
         live.ready = true;
-        this.#nodes.get(t.key)?.setAttribute("data-live", "");
-        this.say({ type: "hello" }, t.key);
+        // Under a picture there is time until all is quiet; under none, it is
+        // seen as soon as something may be on it.
+        const behind = t.picture ? {} : { parts: 1 };
+        this.say({ type: "hello", behind }, t.key);
+        // One without the canvas's half never says so.
+        setTimeout(() => !live.heard && this.#show(t.key, live), 1000);
+        setTimeout(() => this.#show(t.key, live), 5000);
         this.#paint();
       }
     });
     frame.src = src;
     this.#nodes.get(t.key)?.querySelector(".screen")?.prepend(frame);
     return frame;
+  }
+
+  /** Take the picture off a page. */
+  #show(key: string, live = this.#live.get(key)) {
+    if (!live || live.shown || this.#live.get(key) !== live) return;
+    live.shown = true;
+    if (!live.away) this.#nodes.get(key)?.setAttribute("data-live", "");
+    this.#picture();
+  }
+
+  /** Have the picture over a page that is `away`, and for a moment after: a
+   * page comes back into view white, before it is drawn there again. */
+  #cover(t: Tile, away: boolean) {
+    const live = this.#live.get(t.key);
+    if (!live || !!live.away === away) return;
+    live.away = away;
+    const node = this.#nodes.get(t.key);
+    if (away) {
+      if (pictured(t)) node?.removeAttribute("data-live");
+    } else
+      setTimeout(() => {
+        if (live.shown && !live.away && this.#live.get(t.key) === live)
+          node?.setAttribute("data-live", "");
+      }, 100);
   }
 
   /** Have another page in a screen's place, and show this one until then. */
@@ -840,6 +889,7 @@ export class AtomCanvas extends HTMLElement {
     live.frame = frame;
     live.next = undefined;
     live.plain = false;
+    this.#show(key);
     if (key === this.#asked?.key) this.#later();
     if (told) this.#greet(key, told);
     this.#paint();
@@ -896,6 +946,7 @@ export class AtomCanvas extends HTMLElement {
     const { key, live, frame } = from;
     // A page of another version would half work: say so, and hear no more.
     if (m.v !== VERSION) {
+      this.#show(key, live);
       if (m.type === "ready")
         this.#emit("outdated", { key, page: m.v ?? null, board: VERSION });
       return;
@@ -915,7 +966,11 @@ export class AtomCanvas extends HTMLElement {
     }
     switch (m.type) {
       case "ready":
+        live.heard = true;
         this.#greet(key, m);
+        break;
+      case "drawn":
+        this.#show(key);
         break;
       case "pictured":
         if (key === this.#asked?.key) this.#answered(m.id, m.picture);
@@ -927,6 +982,8 @@ export class AtomCanvas extends HTMLElement {
         this.style.setProperty("--cursor", m.cursor);
         break;
       case "typing": {
+        // What a hand is on is seen at once.
+        if (m.on) this.#show(key);
         this.#typing = m.on ? key : null;
         this.#nodes.get(key)?.toggleAttribute("data-typing", m.on);
         if (!m.on) this.focus({ preventScroll: true });
@@ -942,6 +999,9 @@ export class AtomCanvas extends HTMLElement {
         break;
       // What was done by hand, for whoever writes it: see `editor.ts`.
       case "selected":
+        if (m.element) this.#show(key);
+        this.#emit(m.type, { ...m, key });
+        break;
       case "box":
       case "resized":
       case "dropped":

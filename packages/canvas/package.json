@@ -19,7 +19,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "sample": "vite sample",
-    "e2e": "node e2e/edit.mjs && node e2e/edit.mjs --later yes && node e2e/templates.mjs && node e2e/drafts.mjs"
+    "e2e": "node e2e/edit.mjs && node e2e/edit.mjs --later yes && node e2e/templates.mjs && node e2e/drafts.mjs && node e2e/flash.mjs"
   },
   "dependencies": {
     "@babel/parser": "^7.29.8"

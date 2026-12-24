@@ -151,6 +151,9 @@ the `capacity` (4) nearest the middle are live, the picked one among them; the
 others show theirs. Say `dated` when the app changed since: such a screen, and
 one without a picture, is live too, up to `most` (12).
 
+The picture lies over a page until that is drawn, and while it is out of view:
+a page is white before a browser draws it.
+
 With `board.pictures = true` the board takes those pictures itself. Give
 `start` the `picture` of `page/picture.js`, and each live screen without one,
 or with a `dated` one, is asked for it when nothing moves. The event `pictured`
@@ -170,3 +173,4 @@ drawn behind it. For another tool than Vite, give `start` a `reloads` as in
   pages that a server draws, with a `Source` of its own, and `drafts.mjs` on a
   finished build that two windows keep drafts over. `edit.mjs --later yes` runs
   the same tests with changes that wait, and those of waiting itself.
+  `flash.mjs` counts the frames in which a screen is blank.

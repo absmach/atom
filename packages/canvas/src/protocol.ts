@@ -127,8 +127,8 @@ export type Snapshot = {
 export type ToPage =
   /** Take a picture of the page; none stops one that is being taken. */
   | { type: "picture"; id: number | null }
-  /** Whose board it is. A page loaded `behind` the one it is to replace says
-   * when it is `drawn`: `parts` is how many elements that one had. */
+  /** Whose board it is. A page loaded `behind` a picture, or the page it is to
+   * replace, says when it is `drawn`: `parts` is how many elements that had. */
   | { type: "hello"; behind?: { parts?: number; scroll?: [number, number] } }
   | { type: "pick"; on: boolean }
   | { type: "pins"; pins: Pin[] }

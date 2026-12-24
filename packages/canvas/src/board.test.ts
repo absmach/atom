@@ -161,6 +161,13 @@ describe("the board", () => {
         },
       });
       f.dispatchEvent(new Event("load"));
+      // Not of a page that is not drawn yet.
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { atom: "canvas", v: VERSION, token: "t0k3n", type: "drawn" },
+          source: f.contentWindow,
+        }),
+      );
     }
     const say = (key: string, id: unknown, picture: string | null) =>
       window.dispatchEvent(
@@ -229,6 +236,7 @@ describe("the board", () => {
     await wait(300);
     const old = live(b)[0];
     old.dispatchEvent(new Event("load"));
+    const lies = () => !b.shadowRoot?.querySelector(".tile[data-live]");
     const say = (from: HTMLIFrameElement, m: object) =>
       window.dispatchEvent(
         new MessageEvent("message", {
@@ -236,6 +244,10 @@ describe("the board", () => {
           source: from.contentWindow,
         }),
       );
+    // White until then: what the screen has lies over it.
+    expect(lies()).toBe(true);
+    say(old, { type: "drawn" });
+    expect(lies()).toBe(false);
     const stale = { type: "stale", parts: 9, scroll: [0, 40] };
     // Not to another site.
     say(old, { ...stale, path: "//evil.test/" });
