@@ -352,7 +352,7 @@ const BAR = `
 :host { font-size: 14px; position: absolute; inset: 0; pointer-events: none; overflow: hidden; container-type: inline-size; }
 /* In one place whatever is picked, and however the board is moved: what
    belongs to it stands on it. */
-.body { position: absolute; left: 0; right: 0; bottom: 12px; padding: 0 8px; display: flex; flex-direction: column-reverse; align-items: center; gap: 8px; }
+.body { position: absolute; inset: 0; padding: 0 8px 12px; display: flex; flex-direction: column-reverse; align-items: center; gap: 8px; }
 .body > *, .away { pointer-events: auto; max-width: 100%; background: var(--canvas-card, #fff); border: 1px solid var(--canvas-line, #e4e4df); border-radius: 14px; box-shadow: 0 1px 2px #0000001a, 0 8px 28px #0000002e; }
 .body > .refused { border-color: var(--canvas-alert, #c22f2f); }
 .bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 5px; }
@@ -380,6 +380,16 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .add span { width: 40px; padding-left: 4px; }
 .pop .swatch { width: 32px; min-height: 32px; }
 .pop .swatch i { width: 18px; height: 18px; }
+/* By the pointer: the few things done most, and what they open. */
+.body > .quick, .body > .by { position: absolute; left: 0; top: 0; }
+.quick { display: flex; align-items: center; gap: 1px; padding: 3px; border-radius: 11px; }
+.quick button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 4px 7px; border: 0; border-radius: 8px; }
+.quick button[data-key="quick remove"]:hover:not(:disabled) { color: var(--canvas-alert, #c22f2f); }
+.quick .ask { padding: 4px 10px; font-size: 13px; font-weight: 600; color: var(--canvas-accent, #6d5dfc); }
+.quick .ask i { display: contents; }
+.quick svg, .quick .ask i > * { display: block; width: 16px; height: 16px; }
+.quick .ask i > * * { display: block; max-width: 100%; max-height: 100%; }
+.quick .ask { white-space: nowrap; }
 .away { position: absolute; top: 12px; left: 50%; translate: -50%; min-height: 0; max-width: min(320px, calc(100% - 16px)); padding: 5px 12px; border-radius: 99px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .away[hidden] { display: none; }
 .away:hover:not(:disabled) { background: var(--canvas-card, #fff); color: var(--canvas-accent, #6d5dfc); }
@@ -395,8 +405,10 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 }
 @media (prefers-reduced-motion: no-preference) {
   .new { animation: grow .18s cubic-bezier(.2, .9, .3, 1.2); transform-origin: 50% 100%; }
+  .quick.new, .by.new { animation-name: open; transform-origin: 0 0; }
 }
 @keyframes grow { from { opacity: 0; transform: translateY(10px) scale(.94); } }
+@keyframes open { from { opacity: 0; transform: scale(.9); } }
 `;
 
 /** What is on a button, in a box of 24. */
@@ -451,6 +463,14 @@ export class AtomCanvasToolbar extends Drawn {
   #rect: Rect | null = null;
   /** The element that `#rect` is of. */
   #at: Picked | null = null;
+  /** Where the small menu is: by the last click on an element, until the
+   * board moves or something else is done. Without one, all is on the bar. */
+  #near: { x: number; y: number; ref?: number; when: number } | null = null;
+  /** A click may be the first of two. */
+  #soon: ReturnType<typeof setTimeout> | undefined;
+  /** A host's own field, and where it was opened. */
+  #held: { el: HTMLElement; at: { x: number; y: number } | null } | null = null;
+  #sizes: ResizeObserver | null = null;
   /** What was there as it was last drawn: only what is new to it moves. */
   #shown = new Set<string>();
   #away = h("button", {
@@ -492,12 +512,52 @@ export class AtomCanvasToolbar extends Drawn {
       },
       { signal },
     );
-    board.addEventListener("view", () => this.#place(), { signal });
-    const sizes = new ResizeObserver(() =>
-      this.dispatchEvent(new Event("size")),
+    let view = JSON.stringify(board.view);
+    board.addEventListener(
+      "view",
+      () => {
+        this.#place();
+        // It is told of a size, or another screen, too.
+        const now = JSON.stringify(board.view);
+        if (view !== now) this.#leave();
+        view = now;
+      },
+      { signal },
     );
-    sizes.observe(this.body);
-    signal.addEventListener("abort", () => sizes.disconnect());
+    board.addEventListener(
+      "pointerdown",
+      (e) => {
+        this.#leave();
+        const on = e.composedPath()[0] as HTMLElement;
+        if (!on.matches?.(".pin")) return;
+        // What a pin opens, opens by it.
+        const r = this.getBoundingClientRect();
+        this.#near = { x: e.clientX - r.x, y: e.clientY - r.y, when: 0 };
+      },
+      { signal },
+    );
+    board.addEventListener(
+      "tap",
+      (e) => {
+        const { x, y } = (e as CustomEvent).detail;
+        clearTimeout(this.#soon);
+        this.#soon = setTimeout(() => {
+          const { element } = editor.state;
+          if (this.#open === "note" && element?.ref === this.#for) return;
+          this.#near = { x, y, when: performance.now() };
+          this.draw();
+        }, 120);
+      },
+      { signal },
+    );
+    const sizes = new ResizeObserver(() => this.#settle());
+    sizes.observe(this);
+    this.#sizes = sizes;
+    signal.addEventListener("abort", () => {
+      sizes.disconnect();
+      clearTimeout(this.#soon);
+      this.#near = this.#held = null;
+    });
     editor.addEventListener("annotate", () => this.#annotate(true), { signal });
     this.shadowRoot?.addEventListener(
       "keydown",
@@ -512,18 +572,87 @@ export class AtomCanvasToolbar extends Drawn {
     return signal;
   }
 
-  /** How much of the canvas's lower edge it takes, for what a host puts on
-   * top of it. `size` is told as that changes. */
-  get height() {
-    return this.body.offsetHeight;
+  /** Have a host's own field stand where the toolbar's would: by the small
+   * menu, or else on the bar. It is to be laid over the board as the toolbar
+   * is, with `position: absolute`. Told again, it is put there again; none,
+   * and it is let go of. */
+  stand(el: HTMLElement | null) {
+    const was = this.#held;
+    if (was && was.el !== el) this.#sizes?.unobserve(was.el);
+    const at = this.#near ?? (was?.el === el ? (was?.at ?? null) : null);
+    this.#held = el && { el, at };
+    if (!el) return;
+    if (was?.el !== el) this.#sizes?.observe(el);
+    this.#settle();
+  }
+
+  /** What is being written stays where it is, and its menu with it. */
+  #leave() {
+    clearTimeout(this.#soon);
+    if (!this.#near || this.#open === "note" || this.#held?.at) return;
+    this.#near = null;
+    this.draw();
+  }
+
+  /** Put what is by the pointer there, in view and clear of the bar. */
+  #settle() {
+    const find = (name: string) =>
+      this.body.querySelector<HTMLElement>(`:scope > .${name}`);
+    const bar = find("bar")?.offsetHeight ?? 0;
+    const { clientWidth: w, clientHeight: hh } = this;
+    const low = hh - (bar && bar + 20);
+    const into = (v: number, size: number, room: number) =>
+      Math.max(8, Math.min(room - size - 8, v));
+    const put = (el: HTMLElement, x: number, below: number, above: number) => {
+      const { offsetWidth: mine, offsetHeight: tall } = el;
+      const y = below + tall <= low - 8 ? below : above - tall;
+      const at = { x: into(x, mine, w), y: into(y, tall, low), tall };
+      Object.assign(el.style, { left: `${at.x}px`, top: `${at.y}px` });
+      return at;
+    };
+    const quick = find("quick");
+    const near = this.#near;
+    let by = near && { x: near.x, y: near.y, tall: 0 };
+    if (quick && near) {
+      // Not over the element's edge, by which it is sized, when that is close.
+      const at = this.#where();
+      const [top, end] = at ? [at.y, at.y + at.height] : [near.y, near.y];
+      const below = end - near.y < 80 ? Math.max(end, near.y + 4) : near.y;
+      const above = near.y - top < 80 ? Math.min(top, near.y - 4) : near.y;
+      by = put(quick, near.x + 8, below + 12, above - 12);
+    }
+    const beside = (el: HTMLElement, at: { x: number; y: number }) => {
+      const on = by ?? { ...at, tall: 0 };
+      put(el, on.x, on.y + on.tall + 8, on.y - 8);
+    };
+    const note = find("by");
+    if (note && near) beside(note, near);
+    if (!this.#held) return;
+    const { el, at } = this.#held;
+    Object.assign(el.style, { translate: "", bottom: "", maxHeight: "" });
+    if (at) return beside(el, at);
+    const bottom = bar ? bar + 20 : 12;
+    Object.assign(el.style, {
+      left: "50%",
+      top: "auto",
+      translate: "-50%",
+      bottom: `${bottom}px`,
+      maxHeight: `min(32rem, calc(100% - ${bottom + 8}px))`,
+    });
+  }
+
+  /** Where the element is on the canvas. */
+  #where() {
+    const { tile, element } = this.editor?.state ?? {};
+    return (
+      tile && element && this.#rect && this.#board?.place(tile, this.#rect)
+    );
   }
 
   /** It stays when the element leaves the view, so it says that this has. */
   #place() {
-    const board = this.#board;
-    const { tile, element } = this.editor?.state ?? {};
-    const rect = this.#rect;
-    const at = board && tile && element && rect && board.place(tile, rect);
+    const { element } = this.editor?.state ?? {};
+    const at = this.#where();
     const seen =
       !at ||
       (at.x < this.clientWidth &&
@@ -605,9 +734,19 @@ export class AtomCanvasToolbar extends Drawn {
     this.#about = about;
     if (element && element !== this.#at) this.#rect = element.rect;
     this.#at = element;
+    const near = this.#near;
+    if (near?.when && element) {
+      near.ref ??= element.ref;
+      // Another is picked, and not by the click: the pointer is elsewhere.
+      if (near.ref !== element.ref) {
+        if (performance.now() - near.when < 400) near.ref = element.ref;
+        else if (this.#open !== "note" && !this.#held?.at) this.#near = null;
+      }
+    }
     // Once it is drawn.
     queueMicrotask(() => {
       this.#place();
+      this.#settle();
       if (!this.#toType) return;
       this.#toType = false;
       this.body.querySelector("textarea")?.focus({ preventScroll: true });
@@ -682,8 +821,25 @@ export class AtomCanvasToolbar extends Drawn {
           ),
         ),
       );
-    const quick = QUICK.flatMap((k) => GROUPS.find((g) => g.key === k) ?? []);
-    const group = quick.find((g) => g.key === this.#open);
+    const looks = QUICK.flatMap((k) => GROUPS.find((g) => g.key === k) ?? []);
+    const group = looks.find((g) => g.key === this.#open);
+    const asks = (part: string, ...inside: Child[]) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "ask",
+          "data-key": part,
+          "aria-expanded": String(this.#open === "note"),
+          title: "Tell the agent what to change here (A)",
+          onclick: () => {
+            const noted = this.#open === "note";
+            this.#annotate(false);
+            if (!noted) editor.annotate();
+          },
+        },
+        ...inside,
+      );
     const bar = () =>
       h(
         "div",
@@ -706,7 +862,7 @@ export class AtomCanvasToolbar extends Drawn {
             () => editor.type(),
           ),
         element.words != null && !also.length && h("hr"),
-        ...quick.map((g) =>
+        ...looks.map((g) =>
           open(
             g.key,
             g.key === "color" ? "Colour" : g.label,
@@ -733,27 +889,58 @@ export class AtomCanvasToolbar extends Drawn {
         ),
         editor.asks && h("hr"),
         editor.asks &&
-          h(
-            "button",
-            {
-              type: "button",
-              class: "ask",
-              "data-key": "annotate",
-              "aria-expanded": String(this.#open === "note"),
-              title: "Tell the agent what to change here (A)",
-              onclick: () => {
-                const noted = this.#open === "note";
-                this.#annotate(false);
-                if (!noted) editor.annotate();
-              },
-            },
+          asks(
+            "annotate",
             h("slot", { name: "agent" }),
             h("slot", { name: "ask" }, "Annotate"),
           ),
       );
+    // A slot shows what it has once: here it is a copy.
+    const own = (slot: string) => this.querySelector(`[slot="${slot}"]`);
+    const mark = own("agent")?.cloneNode(true) as Element | undefined;
+    mark?.removeAttribute("slot");
+    const small = (
+      key: string,
+      label: string,
+      no: string | null | undefined,
+      run: () => void,
+    ) =>
+      h(
+        "button",
+        {
+          type: "button",
+          title: no ? `Not here: ${no}` : label,
+          "aria-label": label,
+          disabled: !!no,
+          "data-key": `quick ${key}`,
+          onclick: run,
+        },
+        glyph(key, element.look),
+      );
+    const quick = () =>
+      h(
+        "div",
+        { class: "quick", role: "group", "aria-label": "At the pointer" },
+        editor.asks &&
+          asks(
+            "quick annotate",
+            mark && h("i", {}, mark),
+            own("ask")?.textContent || "Annotate",
+          ),
+        element.words != null &&
+          !also.length &&
+          small("type", "Edit text", can?.words, () => editor.type()),
+        small("duplicate", "Duplicate", can?.duplicate, () =>
+          editor.duplicate(),
+        ),
+        small("remove", "Delete", can?.remove, () => editor.remove()),
+      );
+    const note = this.#open === "note" && this.#note(editor, about);
+    if (note && this.#near) note.classList.add("by");
     return [
       ["bar", bar()],
-      ["note", this.#open === "note" && this.#note(editor, about)],
+      ["quick", !!this.#near?.when && quick()],
+      ["note", note],
       [
         "add",
         this.#open === "add" &&

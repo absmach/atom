@@ -765,6 +765,7 @@ await on("plain", [
       await t.pick("#first");
       const ask = t.page
         .locator("atom-canvas-toolbar")
+        .getByRole("toolbar")
         .getByRole("button", { name: "Ask for a change" });
       await ask.waitFor();
       const mark = await t.page
@@ -792,7 +793,9 @@ await on("plain", [
       const there = await bar.boundingBox();
       assert(there.y + there.height <= host.y + host.height);
       assert(there.x >= host.x && there.x + there.width <= host.x + host.width);
-      await menu.getByRole("button", { name: "Ask for a change" }).click();
+      await move(1);
+      await move(-1);
+      await bar.getByRole("button", { name: "Ask for a change" }).click();
       await t.page.waitForTimeout(250);
       const note = await menu.getByRole("group", { name: "agent" });
       const above = await note.boundingBox();
@@ -820,6 +823,82 @@ await on("plain", [
       assert(small.height < there.height, "in one row");
       if (show) await t.page.screenshot({ path: join(show, "narrow.png") });
       await t.page.setViewportSize({ width: 1600, height: 1000 });
+      await t.zoom(1);
+    },
+  ],
+  [
+    "a click has a small menu by it, and what is written there stays",
+    async (t) => {
+      const menu = t.page.locator("atom-canvas-toolbar");
+      const quick = menu.getByRole("group", { name: "At the pointer" });
+      const note = menu.getByRole("group", { name: "For the agent" });
+      const bar = menu.getByRole("toolbar");
+      const host = await t.page.locator("atom-canvas").boundingBox();
+      const pan = async (dy) => {
+        await t.page.evaluate((dy) => {
+          const b = document.querySelector("atom-canvas");
+          b.look({ ...b.view, y: b.view.y + dy });
+        }, dy);
+        await t.page.waitForTimeout(150);
+      };
+      const inside = (b) =>
+        b.x >= host.x &&
+        b.y >= host.y &&
+        b.x + b.width <= host.x + host.width &&
+        b.y + b.height <= host.y + host.height;
+      const settled = () => t.page.waitForTimeout(450);
+      for (const x of [0.1, 0.95]) {
+        await t.pick("#first", x);
+        await quick.waitFor();
+        await settled();
+        const [at, b] = [await t.at("#first", x), await quick.boundingBox()];
+        assert(inside(b), JSON.stringify(b));
+        assert(b.y - at[1] > 0 && b.y - at[1] < 40, "by the pointer");
+        assert(b.height < 50 && b.width < 300, "small");
+        const mark = await quick.locator(".ask .mark").boundingBox();
+        assert(mark.width <= 16 && mark.height <= 16, "in the menu's size");
+      }
+      await quick.getByRole("button", { name: "Ask for a change" }).click();
+      await note.waitFor();
+      await t.page.keyboard.type("Larger");
+      await settled();
+      if (show) await t.page.screenshot({ path: join(show, "near.png") });
+      const [q, n] = [await quick.boundingBox(), await note.boundingBox()];
+      assert(inside(n) && n.y >= q.y + q.height && n.y < q.y + q.height + 12);
+      await pan(-150);
+      assert.deepEqual(
+        [await quick.boundingBox(), await note.boundingBox()],
+        [q, n],
+      );
+      // Nothing is written: the menu goes as the board moves.
+      await t.page.keyboard.press("Escape");
+      await note.waitFor({ state: "detached" });
+      await pan(150);
+      await quick.waitFor({ state: "detached" });
+      // Then it is asked on the bar.
+      await bar.getByRole("button", { name: "Ask for a change" }).click();
+      await settled();
+      const [on, under] = [await note.boundingBox(), await bar.boundingBox()];
+      assert(on.y + on.height < under.y && on.y + on.height > under.y - 20);
+      assert.equal(await note.getByRole("textbox").inputValue(), "Larger");
+      await note.getByRole("textbox").fill("");
+      await t.page.keyboard.press("Escape");
+      // The other button picks, and has it too; keys pick without it.
+      await t.page.mouse.click(...(await t.at("#second")), { button: "right" });
+      await quick.waitFor();
+      assert.equal((await t.state()).element.words, "Second words");
+      await settled();
+      await t.page.evaluate(() => globalThis.editor.goto("previous"));
+      await quick.waitFor({ state: "detached" });
+      // Low on the board it is over the pointer, and clear of the bar.
+      await pan(690);
+      await t.pick("#first", 0.3);
+      await quick.waitFor();
+      await settled();
+      const low = await quick.boundingBox();
+      if (show) await t.page.screenshot({ path: join(show, "low.png") });
+      assert(low.y + low.height < (await t.at("#first"))[1], "over it");
+      assert(low.y + low.height < (await bar.boundingBox()).y);
       await t.zoom(1);
     },
   ],
@@ -1091,7 +1170,10 @@ await on("plain", [
       const asked = () => t.page.evaluate(() => globalThis.asked.splice(0));
       const note = t.page.getByLabel("What should change here?");
       const bar = (name) =>
-        t.page.locator("atom-canvas-toolbar").getByRole("button", { name });
+        t.page
+          .locator("atom-canvas-toolbar")
+          .getByRole("toolbar")
+          .getByRole("button", { name });
       await asked();
       await t.pick("li");
       await t.page.keyboard.press("a");
@@ -1119,7 +1201,7 @@ await on("plain", [
       await t.page.evaluate(() => globalThis.editor.look({ padding: "8px" }));
       await t.idle();
       assert.equal(await note.inputValue(), "Larger");
-      await bar("Add to notes").click();
+      await t.page.getByRole("button", { name: "Add to notes" }).click();
       assert.deepEqual(await asked(), [
         { tile: "home", name: "p", wish: "Larger", now: false },
       ]);

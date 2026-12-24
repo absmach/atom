@@ -12,6 +12,7 @@
       main > div { position: relative; flex: 1; min-width: 0; }
       atom-canvas { position: absolute; inset: 0; }
       atom-canvas-inspector { width: 320px; border-left: 1px solid #e4e4df; }
+      .mark { display: block; width: 100%; }
     </style>
   </head>
   <body>
@@ -28,7 +29,8 @@
       <div>
         <atom-canvas aria-label="Screens"></atom-canvas>
         <atom-canvas-toolbar>
-          <svg slot="agent" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="7" fill="none" stroke="currentColor" stroke-width="3" /></svg>
+          <!-- A picture that the page's own styles size, which do not reach into the toolbar. -->
+          <span slot="agent"><img class="mark" alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='400' viewBox='0 0 18 18'%3E%3Ccircle cx='9' cy='9' r='7' fill='none' stroke='%236d5dfc' stroke-width='3'/%3E%3C/svg%3E" /></span>
           <span slot="ask">Ask for a change</span>
         </atom-canvas-toolbar>
         <atom-canvas-comments></atom-canvas-comments>

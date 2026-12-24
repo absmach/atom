@@ -1092,7 +1092,7 @@ export class AtomCanvas extends HTMLElement {
     let drag: { x: number; y: number; id: number } | null = null;
     let moved = false;
     /** The screen a press began on, while it is changed by hand. */
-    let hand: { key: string; id: number } | null = null;
+    let hand: { key: string; id: number; x: number; y: number } | null = null;
     let over: string | null = null;
     let next: { key: string; x: number; y: number; alt: boolean } | null = null;
     // The page hears of a move once a frame.
@@ -1166,7 +1166,7 @@ export class AtomCanvas extends HTMLElement {
         this.focus({ preventScroll: true });
         this.setPointerCapture(e.pointerId);
         if (this.#live.get(key)?.ready) {
-          hand = { key, id: e.pointerId };
+          hand = { key, id: e.pointerId, x: e.clientX, y: e.clientY };
           this.#held = key;
           const add = e.shiftKey;
           this.say({ type: "point", kind: "down", ...at, add }, key);
@@ -1196,9 +1196,26 @@ export class AtomCanvas extends HTMLElement {
       drag = { ...drag, x: e.clientX, y: e.clientY };
       this.#draw();
     });
+    const tap = (e: MouseEvent) => {
+      const r = this.getBoundingClientRect();
+      this.#emit("tap", { x: e.clientX - r.left, y: e.clientY - r.top });
+    };
+    // The other button picks too, and the menu is the board's.
+    this.addEventListener("contextmenu", (e) => {
+      const key = this.#mode === "edit" && this.#pageAt(e.clientX, e.clientY);
+      if (!key) return;
+      e.preventDefault();
+      if (!this.#live.get(key)?.ready || hand) return;
+      const at = this.#inPage(key, e);
+      this.selected = key;
+      this.focus({ preventScroll: true });
+      this.say({ type: "point", kind: "down", ...at }, key);
+      this.say({ type: "point", kind: "up", ...at }, key);
+      tap(e);
+    });
     const release = (e: PointerEvent, kind: "up" | "cancel") => {
       if (hand?.id !== e.pointerId) return false;
-      const { key } = hand;
+      const { key, x, y } = hand;
       hand = null;
       const at = this.#inPage(key, e);
       // The last move, should its frame not have come.
@@ -1206,6 +1223,7 @@ export class AtomCanvas extends HTMLElement {
         this.say({ type: "point", kind: "move", ...at, alt: e.altKey }, key);
       next = null;
       this.say({ type: "point", kind, ...at }, key);
+      if (kind === "up" && Math.hypot(e.clientX - x, e.clientY - y) < 4) tap(e);
       this.#held = null;
       this.#swap(key);
       return true;

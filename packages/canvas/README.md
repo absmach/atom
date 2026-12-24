@@ -63,9 +63,11 @@ make all of them as one step to undo, or none. A `Source` that can make only
 one at a time refuses.
 
 The toolbar stands at the lower edge of the board, in one place however that is
-moved, and what it opens stands on it. A host that puts something of its own
-there, as the field for `annotate`, leaves `toolbar.height` pixels to it, and
-hears `size` when that changes.
+moved, and what it opens stands on it. A click on an element, with either
+button, has a small menu by the pointer too, with what is done most; what an
+agent is told is written there. A host with its own field for `annotate` gives
+it to `toolbar.stand(element)`, which puts it where the toolbar's would be, and
+`toolbar.stand(null)` as it closes.
 
 The toolbar is dressed by the product. Its colours are the `--canvas-…`
 variables, as the board's, and what asks the agent carries the product's own
