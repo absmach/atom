@@ -199,6 +199,7 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     let rest = [
         "/tenants",
         "/invitations",
+        "/memberships",
         "/entities",
         "/access-tokens",
         "/certificates",

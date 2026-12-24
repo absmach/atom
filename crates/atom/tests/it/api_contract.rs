@@ -244,6 +244,7 @@ fn contract_primary_http_middleware_statuses_are_documented() {
                 || path == "/mcp"
                 || path.starts_with("/tenants")
                 || path.starts_with("/invitations")
+                || path.starts_with("/memberships")
                 || path.starts_with("/entities")
                 || path.starts_with("/access-tokens")
                 || path.starts_with("/certificates")
