@@ -116,14 +116,11 @@ pub fn admin_id() -> uuid::Uuid {
 /// what lets a caller manage the tenant and its callers under Atom's app
 /// rules (`crates/atom-app/project`).
 pub async fn make_tenant_admin(pool: &Database, subject: uuid::Uuid, tenant: uuid::Uuid) {
-    db::query(
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
+    db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
          SELECT $1, kind, $2, ARRAY['admin'], 'active' FROM principals WHERE id = $2
-         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = ARRAY['admin'], status = 'active'",
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
+         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = ARRAY['admin'], status = 'active'").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
          SELECT $1, kind, $2, json_array('admin'), 'active' FROM principals WHERE id = $2
-         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = json_array('admin'), status = 'active'",
-    )
+         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = json_array('admin'), status = 'active'")
     .bind(tenant)
     .bind(subject)
     .execute(pool)
@@ -134,7 +131,7 @@ pub async fn make_tenant_admin(pool: &Database, subject: uuid::Uuid, tenant: uui
 /// Give `subject` Atom's platform role `atom-admin`, held outside any
 /// tenant: it runs the platform and reaches every tenant and caller.
 pub async fn make_platform_admin(pool: &Database, subject: uuid::Uuid) {
-    db::query_shared(
+    db::query(
         "INSERT INTO platform_roles (principal_id, role) VALUES ($1, 'atom-admin') ON CONFLICT DO NOTHING",
     )
     .bind(subject)
@@ -146,7 +143,7 @@ pub async fn make_platform_admin(pool: &Database, subject: uuid::Uuid) {
 /// Make `subject` an active member of `tenant` holding no role: it reads the
 /// tenant and what the app's rules give every member.
 pub async fn make_tenant_member(pool: &Database, subject: uuid::Uuid, tenant: uuid::Uuid) {
-    db::query_shared(
+    db::query(
         "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
          SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
          ON CONFLICT (tenant_id, principal_id) DO UPDATE SET status = 'active'",

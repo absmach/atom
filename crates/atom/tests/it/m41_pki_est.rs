@@ -95,10 +95,6 @@ async fn est_adapter_interoperates_and_enforces_the_pr014b_contract() {
                SET ocsp_url = $2, ca_issuers_url = $3,
                    crl_distribution_point_url = $4
                WHERE id = $1"#,
-            r#"UPDATE pki_authorities
-               SET ocsp_url = $2, ca_issuers_url = $3,
-                   crl_distribution_point_url = $4
-               WHERE id = $1"#,
         )
         .bind(provisioned.authority.id)
         .bind(common::pki::OCSP_URL)
@@ -410,10 +406,6 @@ async fn est_adapter_interoperates_and_enforces_the_pr014b_contract() {
            FROM event_outbox
            WHERE event = 'certificate.reenroll'
              AND payload->'details'->>'transport' = 'est'"#,
-        r#"SELECT COUNT(*)
-           FROM event_outbox
-           WHERE event = 'certificate.reenroll'
-             AND payload->'details'->>'transport' = 'est'"#,
     )
     .fetch_one(&pool)
     .await
@@ -433,10 +425,6 @@ async fn est_adapter_interoperates_and_enforces_the_pr014b_contract() {
     .unwrap();
     assert_eq!(no_peer.status, 401, "{}", no_peer.body);
     let reenrollment_events_after: i64 = crate::common::db::query_scalar(
-        r#"SELECT COUNT(*)
-           FROM event_outbox
-           WHERE event = 'certificate.reenroll'
-             AND payload->'details'->>'transport' = 'est'"#,
         r#"SELECT COUNT(*)
            FROM event_outbox
            WHERE event = 'certificate.reenroll'
@@ -495,7 +483,7 @@ async fn est_adapter_interoperates_and_enforces_the_pr014b_contract() {
         fs::read_to_string(&generated_cert_a).unwrap(),
         fs::read_to_string(&generated_cert_b).unwrap()
     );
-    let stored_metadata: Vec<String> = crate::common::db::query_scalar("SELECT metadata::text FROM credentials WHERE entity_id = $1 AND kind = 'certificate'", r#"SELECT atom_text(metadata) FROM credentials WHERE entity_id = $1 AND kind = 'certificate'"#)
+    let stored_metadata: Vec<String> = crate::common::db::query_scalar("SELECT metadata::text FROM credentials WHERE entity_id = $1 AND kind = 'certificate'").on_sqlite(r#"SELECT atom_text(metadata) FROM credentials WHERE entity_id = $1 AND kind = 'certificate'"#)
     .bind(entity)
     .fetch_all(&pool)
     .await
@@ -559,8 +547,8 @@ async fn est_adapter_interoperates_and_enforces_the_pr014b_contract() {
     .unwrap();
     crate::common::db::query(
         "UPDATE credentials SET expires_at = now() - interval '1 second' WHERE id = $1",
-        r#"UPDATE credentials SET expires_at = atom_ts_add(now(), -(1)) WHERE id = $1"#,
     )
+    .on_sqlite(r#"UPDATE credentials SET expires_at = atom_ts_add(now(), -(1)) WHERE id = $1"#)
     .bind(renewed_id)
     .execute(&pool)
     .await
@@ -616,7 +604,7 @@ async fn est_adapter_interoperates_and_enforces_the_pr014b_contract() {
             WHERE true
            ON CONFLICT (scope_kind, scope_id, window_start) DO UPDATE
            SET request_count = EXCLUDED.request_count,
-               updated_at = EXCLUDED.updated_at"#, r#"WITH windows AS (
+               updated_at = EXCLUDED.updated_at"#).on_sqlite(r#"WITH windows AS (
                SELECT step,
                       atom_ts_floor(now(), $3) AS current_start
                  FROM (WITH RECURSIVE series(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM series WHERE i < 1) SELECT i AS step FROM series) AS step
@@ -662,12 +650,6 @@ async fn est_adapter_interoperates_and_enforces_the_pr014b_contract() {
         ("certificate.reenroll", "reenroll", "deny", 2_i64),
     ] {
         let observed: i64 = crate::common::db::query_scalar(
-            r#"SELECT COUNT(*)
-               FROM event_outbox
-               WHERE event = $1
-                 AND payload->>'outcome' = $3
-                 AND payload->'details'->>'transport' = 'est'
-                 AND payload->'details'->>'mode' = $2"#,
             r#"SELECT COUNT(*)
                FROM event_outbox
                WHERE event = $1
@@ -751,11 +733,6 @@ fn path_arg(path: &Path) -> String {
 
 async fn latest_certificate_id(pool: &atom::db::Database, entity_id: Uuid) -> Uuid {
     crate::common::db::query_scalar(
-        r#"SELECT id
-           FROM credentials
-           WHERE entity_id = $1 AND kind = 'certificate'
-           ORDER BY created_at DESC, id DESC
-           LIMIT 1"#,
         r#"SELECT id
            FROM credentials
            WHERE entity_id = $1 AND kind = 'certificate'

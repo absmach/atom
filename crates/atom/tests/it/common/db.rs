@@ -1,5 +1,6 @@
-//! Test-only runner for paired, explicit PostgreSQL/SQLite fixture SQL.
-//! This does not translate SQL and is never linked into the Atom service.
+//! Test-only runner for fixture SQL. A statement runs as given on both
+//! databases, or says what SQLite runs instead with `on_sqlite`. This does not
+//! translate SQL and is never linked into the Atom service.
 #![allow(dead_code)]
 #[path = "db/arg.rs"]
 pub(crate) mod arg;
@@ -137,7 +138,7 @@ fn trace<T>(sql: &str, result: Result<T, sqlx::Error>) -> Result<T, sqlx::Error>
 struct Body {
     sql: String,
     args: Vec<Arg>,
-    sqlite_sql: Vec<String>,
+    sqlite_sql: Option<String>,
     locks_rows: bool,
 }
 
@@ -155,19 +156,12 @@ impl Body {
         Ok(out)
     }
 
-    /// Bind the explicitly supplied native SQLite fixture statement.
-    fn sqlite_prepared(&self) -> Result<Vec<(String, SqliteArguments<'static>)>, sqlx::Error> {
-        let statements = self.sqlite_sql.clone();
-        statements
-            .into_iter()
-            .map(|sql| {
-                let mut out = SqliteArguments::default();
-                for arg in &self.args {
-                    arg.add_sqlite(&mut out).map_err(sqlx::Error::Encode)?;
-                }
-                Ok((sql, out))
-            })
-            .collect()
+    fn sqlite(&self) -> Result<(&str, SqliteArguments<'static>), sqlx::Error> {
+        let mut out = SqliteArguments::default();
+        for arg in &self.args {
+            arg.add_sqlite(&mut out).map_err(sqlx::Error::Encode)?;
+        }
+        Ok((self.sqlite_sql.as_ref().unwrap_or(&self.sql), out))
     }
 
     async fn execute(&self, target: Target<'_>) -> Result<ExecResult, sqlx::Error> {
@@ -179,12 +173,9 @@ impl Body {
                 Ok(ExecResult { rows_affected: res.rows_affected() })
             },
             sqlite(e) => {
-                let mut rows_affected = 0;
-                for (sql, args) in self.sqlite_prepared()? {
-                    let res = trace(&sql, sqlx::query_with(&sql, args).execute(&mut *e).await)?;
-                    rows_affected += res.rows_affected();
-                }
-                Ok(ExecResult { rows_affected })
+                let (sql, args) = self.sqlite()?;
+                let res = trace(sql, sqlx::query_with(sql, args).execute(e).await)?;
+                Ok(ExecResult { rows_affected: res.rows_affected() })
             },
         )
     }
@@ -198,12 +189,9 @@ impl Body {
                 Ok(rows.into_iter().map(Row::Pg).collect())
             },
             sqlite(e) => {
-                let mut out = Vec::new();
-                for (sql, args) in self.sqlite_prepared()? {
-                    let rows = trace(&sql, sqlx::query_with(&sql, args).fetch_all(&mut *e).await)?;
-                    out.extend(rows.into_iter().map(Row::Sqlite));
-                }
-                Ok(out)
+                let (sql, args) = self.sqlite()?;
+                let rows = trace(sql, sqlx::query_with(sql, args).fetch_all(e).await)?;
+                Ok(rows.into_iter().map(Row::Sqlite).collect())
             },
         )
     }
@@ -217,13 +205,9 @@ impl Body {
                 Ok(row.map(Row::Pg))
             },
             sqlite(e) => {
-                for (sql, args) in self.sqlite_prepared()? {
-                    let row = trace(&sql, sqlx::query_with(&sql, args).fetch_optional(&mut *e).await)?;
-                    if let Some(row) = row {
-                        return Ok(Some(Row::Sqlite(row)));
-                    }
-                }
-                Ok(None)
+                let (sql, args) = self.sqlite()?;
+                let row = trace(sql, sqlx::query_with(sql, args).fetch_optional(e).await)?;
+                Ok(row.map(Row::Sqlite))
             },
         )
     }
@@ -236,11 +220,8 @@ impl Body {
                 sqlx::query_as_with::<Postgres, O, _>(&self.sql, args).fetch_all(e).await
             },
             sqlite(e) => {
-                let mut out = Vec::new();
-                for (sql, args) in self.sqlite_prepared()? {
-                    out.extend(trace(&sql, sqlx::query_as_with::<Sqlite, O, _>(&sql, args).fetch_all(&mut *e).await)?);
-                }
-                Ok(out)
+                let (sql, args) = self.sqlite()?;
+                trace(sql, sqlx::query_as_with::<Sqlite, O, _>(sql, args).fetch_all(e).await)
             },
         )
     }
@@ -256,12 +237,8 @@ impl Body {
                 sqlx::query_as_with::<Postgres, O, _>(&self.sql, args).fetch_optional(e).await
             },
             sqlite(e) => {
-                for (sql, args) in self.sqlite_prepared()? {
-                    if let Some(row) = trace(&sql, sqlx::query_as_with::<Sqlite, O, _>(&sql, args).fetch_optional(&mut *e).await)? {
-                        return Ok(Some(row));
-                    }
-                }
-                Ok(None)
+                let (sql, args) = self.sqlite()?;
+                trace(sql, sqlx::query_as_with::<Sqlite, O, _>(sql, args).fetch_optional(e).await)
             },
         )
     }
@@ -277,11 +254,8 @@ impl Body {
                 sqlx::query_scalar_with::<Postgres, O, _>(&self.sql, args).fetch_all(e).await
             },
             sqlite(e) => {
-                let mut out = Vec::new();
-                for (sql, args) in self.sqlite_prepared()? {
-                    out.extend(trace(&sql, sqlx::query_scalar_with::<Sqlite, O, _>(&sql, args).fetch_all(&mut *e).await)?);
-                }
-                Ok(out)
+                let (sql, args) = self.sqlite()?;
+                trace(sql, sqlx::query_scalar_with::<Sqlite, O, _>(sql, args).fetch_all(e).await)
             },
         )
     }
@@ -297,12 +271,8 @@ impl Body {
                 sqlx::query_scalar_with::<Postgres, O, _>(&self.sql, args).fetch_optional(e).await
             },
             sqlite(e) => {
-                for (sql, args) in self.sqlite_prepared()? {
-                    if let Some(row) = trace(&sql, sqlx::query_scalar_with::<Sqlite, O, _>(&sql, args).fetch_optional(&mut *e).await)? {
-                        return Ok(Some(row));
-                    }
-                }
-                Ok(None)
+                let (sql, args) = self.sqlite()?;
+                trace(sql, sqlx::query_scalar_with::<Sqlite, O, _>(sql, args).fetch_optional(e).await)
             },
         )
     }
@@ -312,6 +282,12 @@ macro_rules! builder_methods {
     () => {
         pub fn bind<V: DbArg>(mut self, value: V) -> Self {
             self.body.args.push(value.into_arg());
+            self
+        }
+
+        /// What SQLite runs instead, where it needs SQL of its own.
+        pub fn on_sqlite(mut self, sql: &str) -> Self {
+            self.body.sqlite_sql = Some(sql.to_owned());
             self
         }
 
@@ -328,16 +304,10 @@ pub struct Query {
     body: Body,
 }
 
-/// Execute SQL that is deliberately identical on both backends; no translation.
-pub fn query_shared(sql: &str) -> Query {
-    query(sql, sql)
-}
-
-pub fn query(sql: &str, sqlite: &str) -> Query {
+pub fn query(sql: &str) -> Query {
     Query {
         body: Body {
             sql: sql.to_owned(),
-            sqlite_sql: vec![sqlite.to_owned()],
             ..Body::default()
         },
     }
@@ -374,11 +344,10 @@ pub struct QueryAs<T> {
     _row: PhantomData<fn() -> T>,
 }
 
-pub fn query_as<T: DbRow>(sql: &str, sqlite: &str) -> QueryAs<T> {
+pub fn query_as<T: DbRow>(sql: &str) -> QueryAs<T> {
     QueryAs {
         body: Body {
             sql: sql.to_owned(),
-            sqlite_sql: vec![sqlite.to_owned()],
             ..Body::default()
         },
         _row: PhantomData,
@@ -412,11 +381,10 @@ pub struct QueryScalar<T> {
     _row: PhantomData<fn() -> T>,
 }
 
-pub fn query_scalar<T: DbScalar>(sql: &str, sqlite: &str) -> QueryScalar<T> {
+pub fn query_scalar<T: DbScalar>(sql: &str) -> QueryScalar<T> {
     QueryScalar {
         body: Body {
             sql: sql.to_owned(),
-            sqlite_sql: vec![sqlite.to_owned()],
             ..Body::default()
         },
         _row: PhantomData,

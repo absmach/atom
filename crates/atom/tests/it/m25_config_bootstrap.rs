@@ -18,7 +18,9 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 async fn count_active_credentials(pool: &atom::db::Database, entity_id: Uuid, kind: &str) -> i64 {
-    crate::common::db::query_scalar("SELECT COUNT(*) FROM credentials WHERE entity_id = $1 AND kind = $2 AND status = 'active'", r#"SELECT COUNT(*) FROM credentials WHERE entity_id = $1 AND kind = $2 AND status = 'active'"#)
+    crate::common::db::query_scalar(
+        "SELECT COUNT(*) FROM credentials WHERE entity_id = $1 AND kind = $2 AND status = 'active'",
+    )
     .bind(entity_id)
     .bind(kind)
     .fetch_one(pool)
@@ -72,24 +74,20 @@ async fn bootstrap_creates_entities_and_credentials() {
         .await
         .expect("apply bootstrap");
 
-    let human_kind: String = crate::common::db::query_scalar(
-        "SELECT kind FROM entities WHERE id = $1",
-        r#"SELECT kind FROM entities WHERE id = $1"#,
-    )
-    .bind(human)
-    .fetch_one(&p)
-    .await
-    .expect("human entity exists");
+    let human_kind: String =
+        crate::common::db::query_scalar("SELECT kind FROM entities WHERE id = $1")
+            .bind(human)
+            .fetch_one(&p)
+            .await
+            .expect("human entity exists");
     assert_eq!(human_kind, "human");
 
-    let service_kind: String = crate::common::db::query_scalar(
-        "SELECT kind FROM entities WHERE id = $1",
-        r#"SELECT kind FROM entities WHERE id = $1"#,
-    )
-    .bind(service)
-    .fetch_one(&p)
-    .await
-    .expect("service entity exists");
+    let service_kind: String =
+        crate::common::db::query_scalar("SELECT kind FROM entities WHERE id = $1")
+            .bind(service)
+            .fetch_one(&p)
+            .await
+            .expect("service entity exists");
     assert_eq!(service_kind, "service");
 
     assert_eq!(count_active_credentials(&p, human, "password").await, 1);
@@ -127,14 +125,12 @@ async fn bootstrap_is_idempotent() {
     apply(&p, &signing_keys, &cfg).await.expect("first apply");
     apply(&p, &signing_keys, &cfg).await.expect("second apply");
 
-    let entity_count: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM entities WHERE id = $1",
-        r#"SELECT COUNT(*) FROM entities WHERE id = $1"#,
-    )
-    .bind(human)
-    .fetch_one(&p)
-    .await
-    .expect("count human");
+    let entity_count: i64 =
+        crate::common::db::query_scalar("SELECT COUNT(*) FROM entities WHERE id = $1")
+            .bind(human)
+            .fetch_one(&p)
+            .await
+            .expect("count human");
     assert_eq!(entity_count, 1);
 
     assert_eq!(count_active_credentials(&p, human, "password").await, 1);
@@ -173,10 +169,6 @@ async fn concurrent_identical_bootstrap_reconciles_each_credential_once() {
            FROM credentials
            WHERE id = $1 AND entity_id = $2
              AND kind = 'access_token' AND status = 'active'"#,
-        r#"SELECT COUNT(*)
-           FROM credentials
-           WHERE id = $1 AND entity_id = $2
-             AND kind = 'access_token' AND status = 'active'"#,
     )
     .bind(access_token_id)
     .bind(service)
@@ -209,14 +201,12 @@ async fn bootstrap_human_email_is_canonical_and_semantic_drift_is_rejected() {
     };
 
     apply(&p, &signing_keys, &cfg).await.expect("first apply");
-    let canonical: String = crate::common::db::query_scalar(
-        "SELECT email FROM entity_emails WHERE entity_id = $1",
-        r#"SELECT email FROM entity_emails WHERE entity_id = $1"#,
-    )
-    .bind(human)
-    .fetch_one(&p)
-    .await
-    .expect("canonical email");
+    let canonical: String =
+        crate::common::db::query_scalar("SELECT email FROM entity_emails WHERE entity_id = $1")
+            .bind(human)
+            .fetch_one(&p)
+            .await
+            .expect("canonical email");
     assert_eq!(canonical, normalized_email);
 
     // Reusing an ID with changed stored semantics is not idempotency.
@@ -225,14 +215,12 @@ async fn bootstrap_human_email_is_canonical_and_semantic_drift_is_rejected() {
         .await
         .expect_err("semantic drift");
     assert!(err.to_string().contains("different semantics"));
-    let after: String = crate::common::db::query_scalar(
-        "SELECT email FROM entity_emails WHERE entity_id = $1",
-        r#"SELECT email FROM entity_emails WHERE entity_id = $1"#,
-    )
-    .bind(human)
-    .fetch_one(&p)
-    .await
-    .expect("canonical email after rerun");
+    let after: String =
+        crate::common::db::query_scalar("SELECT email FROM entity_emails WHERE entity_id = $1")
+            .bind(human)
+            .fetch_one(&p)
+            .await
+            .expect("canonical email after rerun");
     assert_eq!(after, normalized_email);
 }
 
@@ -271,14 +259,12 @@ async fn bootstrap_duplicate_human_email_fails_without_inserting_second_entity()
         .await
         .expect_err("duplicate email must fail");
     assert!(err.to_string().contains("email"));
-    let second_exists: bool = crate::common::db::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM entities WHERE id = $1)",
-        r#"SELECT EXISTS (SELECT 1 FROM entities WHERE id = $1)"#,
-    )
-    .bind(second)
-    .fetch_one(&p)
-    .await
-    .expect("second entity lookup");
+    let second_exists: bool =
+        crate::common::db::query_scalar("SELECT EXISTS (SELECT 1 FROM entities WHERE id = $1)")
+            .bind(second)
+            .fetch_one(&p)
+            .await
+            .expect("second entity lookup");
     assert!(!second_exists, "entity and email must roll back together");
 }
 
@@ -294,14 +280,12 @@ async fn bootstrap_does_not_clobber_existing_credentials() {
         .await
         .expect("first apply");
 
-    let original_hash: String = crate::common::db::query_scalar(
-        "SELECT secret_hash FROM credentials WHERE entity_id = $1",
-        r#"SELECT secret_hash FROM credentials WHERE entity_id = $1"#,
-    )
-    .bind(human)
-    .fetch_one(&p)
-    .await
-    .expect("password hash");
+    let original_hash: String =
+        crate::common::db::query_scalar("SELECT secret_hash FROM credentials WHERE entity_id = $1")
+            .bind(human)
+            .fetch_one(&p)
+            .await
+            .expect("password hash");
 
     // A second run declaring a different secret for the same entity must fail
     // closed and leave the config-managed credential unchanged.
@@ -313,14 +297,12 @@ async fn bootstrap_does_not_clobber_existing_credentials() {
         .await
         .expect_err("credential drift must reject bootstrap");
 
-    let after_hash: String = crate::common::db::query_scalar(
-        "SELECT secret_hash FROM credentials WHERE entity_id = $1",
-        r#"SELECT secret_hash FROM credentials WHERE entity_id = $1"#,
-    )
-    .bind(human)
-    .fetch_one(&p)
-    .await
-    .expect("password hash after");
+    let after_hash: String =
+        crate::common::db::query_scalar("SELECT secret_hash FROM credentials WHERE entity_id = $1")
+            .bind(human)
+            .fetch_one(&p)
+            .await
+            .expect("password hash after");
     assert_eq!(
         original_hash, after_hash,
         "existing password must be preserved"
@@ -349,7 +331,7 @@ async fn bootstrap_rejects_one_matching_and_one_drifted_active_singleton_credent
         (drift_password_id, "different-password-123"),
     ] {
         let hash = atom::identity::service::hash_secret(secret.as_bytes()).expect("hash password");
-        crate::common::db::query("INSERT INTO credentials (id, entity_id, kind, secret_hash) VALUES ($1, $2, 'password', $3)", r#"INSERT INTO credentials (id, entity_id, kind, secret_hash) VALUES ($1, $2, 'password', $3)"#)
+        crate::common::db::query("INSERT INTO credentials (id, entity_id, kind, secret_hash) VALUES ($1, $2, 'password', $3)")
         .bind(id)
         .bind(human)
         .bind(hash)
@@ -364,9 +346,6 @@ async fn bootstrap_rejects_one_matching_and_one_drifted_active_singleton_credent
         let hash =
             atom::identity::service::hash_secret(secret.as_bytes()).expect("hash shared key");
         crate::common::db::query(
-            r#"INSERT INTO credentials
-                 (id, entity_id, kind, secret_hash, metadata)
-               VALUES ($1, $2, 'shared_key', $3, $4)"#,
             r#"INSERT INTO credentials
                  (id, entity_id, kind, secret_hash, metadata)
                VALUES ($1, $2, 'shared_key', $3, $4)"#,
@@ -385,26 +364,23 @@ async fn bootstrap_rejects_one_matching_and_one_drifted_active_singleton_credent
         .await
         .expect_err("multiple active password rows must fail");
     assert!(err.to_string().contains("password"));
-    let managed: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM credentials WHERE entity_id = ANY($1) AND managed_by = 'config'", r#"SELECT COUNT(*) FROM credentials WHERE entity_id IN (SELECT unhex(value) FROM json_each($1)) AND managed_by = 'config'"#)
+    let managed: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM credentials WHERE entity_id = ANY($1) AND managed_by = 'config'").on_sqlite(r#"SELECT COUNT(*) FROM credentials WHERE entity_id IN (SELECT unhex(value) FROM json_each($1)) AND managed_by = 'config'"#)
     .bind(vec![human, service])
     .fetch_one(&p)
     .await
     .expect("managed credential count");
     assert_eq!(managed, 0, "failed reconciliation must stamp no credential");
 
-    crate::common::db::query(
-        "UPDATE credentials SET status = 'revoked' WHERE id = $1",
-        r#"UPDATE credentials SET status = 'revoked' WHERE id = $1"#,
-    )
-    .bind(drift_password_id)
-    .execute(&p)
-    .await
-    .expect("revoke drifted password");
+    crate::common::db::query("UPDATE credentials SET status = 'revoked' WHERE id = $1")
+        .bind(drift_password_id)
+        .execute(&p)
+        .await
+        .expect("revoke drifted password");
     let err = apply(&p, &signing_keys, &cfg)
         .await
         .expect_err("multiple active shared-key rows must fail");
     assert!(err.to_string().contains("shared key"));
-    crate::common::db::query("UPDATE credentials SET status = 'revoked' WHERE entity_id = $1 AND kind = 'shared_key' AND metadata->>'description' = 'drift'", r#"UPDATE credentials SET status = 'revoked' WHERE entity_id = $1 AND kind = 'shared_key' AND metadata->>'description' = 'drift'"#)
+    crate::common::db::query("UPDATE credentials SET status = 'revoked' WHERE entity_id = $1 AND kind = 'shared_key' AND metadata->>'description' = 'drift'")
     .bind(service)
     .execute(&p)
     .await

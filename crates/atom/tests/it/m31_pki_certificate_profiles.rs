@@ -55,8 +55,8 @@ async fn stored_profiles_and_pki_core_enforce_the_pr004_contract() {
 
     let empty_key_usages = crate::common::db::query(
         "UPDATE certificate_profiles SET key_usages = '{}'::text[] WHERE id = $1",
-        r#"UPDATE certificate_profiles SET key_usages = '[]' WHERE id = $1"#,
     )
+    .on_sqlite(r#"UPDATE certificate_profiles SET key_usages = '[]' WHERE id = $1"#)
     .bind(client.id())
     .execute(&pool)
     .await
@@ -64,8 +64,8 @@ async fn stored_profiles_and_pki_core_enforce_the_pr004_contract() {
     assert_check_violation(empty_key_usages);
     let empty_extended_key_usages = crate::common::db::query(
         "UPDATE certificate_profiles SET extended_key_usages = '{}'::text[] WHERE id = $1",
-        r#"UPDATE certificate_profiles SET extended_key_usages = '[]' WHERE id = $1"#,
     )
+    .on_sqlite(r#"UPDATE certificate_profiles SET extended_key_usages = '[]' WHERE id = $1"#)
     .bind(client.id())
     .execute(&pool)
     .await
@@ -194,6 +194,8 @@ async fn stored_profiles_and_pki_core_enforce_the_pr004_contract() {
         r#"UPDATE certificate_profiles
            SET permitted_key_algorithms = '[{"algorithm":"ecdsa","sizes":[384]}]'::jsonb
            WHERE id = $1"#,
+    )
+    .on_sqlite(
         r#"UPDATE certificate_profiles
            SET permitted_key_algorithms = '[{"algorithm":"ecdsa","sizes":[384]}]'
            WHERE id = $1"#,
@@ -386,7 +388,7 @@ async fn stored_profiles_and_pki_core_enforce_the_pr004_contract() {
         .unwrap();
     assert_eq!(tenant_override.maximum_ttl_seconds(), 3600);
     let platform_ceiling = profile::profile_by_id(&pool, ceiling_id).await.unwrap();
-    let narrowed_platform = crate::common::db::query("UPDATE certificate_profiles SET default_ttl_seconds = 3000, maximum_ttl_seconds = 3500 WHERE id = $1", r#"UPDATE certificate_profiles SET default_ttl_seconds = 3000, maximum_ttl_seconds = 3500 WHERE id = $1"#)
+    let narrowed_platform = crate::common::db::query("UPDATE certificate_profiles SET default_ttl_seconds = 3000, maximum_ttl_seconds = 3500 WHERE id = $1")
     .bind(ceiling_id)
     .execute(&pool)
     .await
@@ -636,21 +638,18 @@ fn assert_openssl_profile(certificate: &IssuedCertificate) {
 
 async fn create_tenant(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO tenants (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(id)
-    .bind(format!("pki-profile-{id}"))
-    .execute(pool)
-    .await
-    .unwrap();
+    crate::common::db::query("INSERT INTO tenants (id, name) VALUES ($1, $2)")
+        .bind(id)
+        .bind(format!("pki-profile-{id}"))
+        .execute(pool)
+        .await
+        .unwrap();
     id
 }
 
 async fn create_entity(pool: &Database, tenant_id: Option<Uuid>, prefix: &str) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')"#)
+    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')")
     .bind(id)
     .bind(format!("{prefix}-{id}"))
     .bind(tenant_id)
@@ -684,6 +683,8 @@ async fn insert_platform_profile(
             '{"ca":false,"path_len":null}'::jsonb
         )
         "#,
+    )
+    .on_sqlite(
         r#"
         INSERT INTO certificate_profiles (
             id, name, permitted_key_algorithms, default_ttl_seconds,
@@ -736,6 +737,8 @@ async fn insert_tenant_override(
             '{"ca":false,"path_len":null}'::jsonb
         )
         "#,
+    )
+    .on_sqlite(
         r#"
         INSERT INTO certificate_profiles (
             id, tenant_id, base_profile_id, name, permitted_key_algorithms,

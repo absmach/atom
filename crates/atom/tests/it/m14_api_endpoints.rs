@@ -98,19 +98,18 @@ fn endpoint_req(key: &str, path: &str, graphql: &str) -> CreateApiEndpoint {
 
 async fn tenant_manager(pool: &Database) -> (Uuid, Uuid) {
     let tenant_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
-    )
-    .bind(tenant_id)
-    .bind(format!("endpoint-tenant-{tenant_id}"))
-    .execute(pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')")
+        .bind(tenant_id)
+        .bind(format!("endpoint-tenant-{tenant_id}"))
+        .execute(pool)
+        .await
+        .expect("insert tenant");
 
     let entity_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) \
-         VALUES ($1, 'human', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')"#)
+    crate::common::db::query(
+        "INSERT INTO entities (id, kind, name, tenant_id, status) \
+         VALUES ($1, 'human', $2, $3, 'active')",
+    )
     .bind(entity_id)
     .bind(format!("endpoint-manager-{entity_id}"))
     .bind(tenant_id)
@@ -209,14 +208,11 @@ async fn graphql_endpoint_authorization_masks_oracles_and_preserves_missing_resu
     )
     .await
     .expect("create endpoint");
-    let outsider: Uuid = crate::common::db::query_scalar(
-        r#"INSERT INTO entities (kind, name, status, attributes)
+    let outsider: Uuid = crate::common::db::query_scalar(r#"INSERT INTO entities (kind, name, status, attributes)
            VALUES ('human', $1, 'active', '{}')
-           RETURNING id"#,
-        r#"INSERT INTO entities (id, kind, name, status, attributes)
+           RETURNING id"#).on_sqlite(r#"INSERT INTO entities (id, kind, name, status, attributes)
            VALUES (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))), 'human', $1, 'active', '{}')
-           RETURNING id"#,
-    )
+           RETURNING id"#)
     .bind(format!("endpoint-graphql-outsider-{suffix}"))
     .fetch_one(&pool)
     .await
@@ -480,14 +476,12 @@ async fn service_context_management_requires_platform_admin() {
 
     assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
     assert_eq!(response.errors[0].message, "forbidden");
-    let rejected_count: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM api_endpoints WHERE key = $1",
-        r#"SELECT COUNT(*) FROM api_endpoints WHERE key = $1"#,
-    )
-    .bind(&rejected_key)
-    .fetch_one(&pool)
-    .await
-    .expect("count rejected endpoint");
+    let rejected_count: i64 =
+        crate::common::db::query_scalar("SELECT COUNT(*) FROM api_endpoints WHERE key = $1")
+            .bind(&rejected_key)
+            .fetch_one(&pool)
+            .await
+            .expect("count rejected endpoint");
     assert_eq!(rejected_count, 0);
 
     let caller_path = format!("/api/custom/caller-transition-{suffix}");
@@ -636,7 +630,7 @@ async fn custom_endpoint_route_runs_as_caller_and_writes_audit_row() {
     let json: Value = serde_json::from_slice(&body).expect("json");
     assert_eq!(json["data"]["entityId"], common::admin_id().to_string());
 
-    let count: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND status = 'success'", r#"SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND status = 'success'"#)
+    let count: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND status = 'success'")
     .bind(endpoint.id)
     .fetch_one(&pool)
     .await
@@ -687,7 +681,9 @@ async fn custom_endpoint_unauthorized_caller_is_denied_and_audited() {
         .expect("missing response");
     assert_eq!(missing.status(), StatusCode::UNAUTHORIZED);
 
-    let associated: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND status = 'denied'", r#"SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND status = 'denied'"#)
+    let associated: i64 = crate::common::db::query_scalar(
+        "SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND status = 'denied'",
+    )
     .bind(endpoint.id)
     .fetch_one(&pool)
     .await
@@ -700,6 +696,8 @@ async fn custom_endpoint_unauthorized_caller_is_denied_and_audited() {
         r#"SELECT COUNT(*) FROM api_endpoint_executions
            WHERE endpoint_id IS NULL AND caller_entity_id IS NULL AND status = 'denied'
              AND request_summary->>'path' = ANY($1::text[])"#,
+    )
+    .on_sqlite(
         r#"SELECT COUNT(*) FROM api_endpoint_executions
            WHERE endpoint_id IS NULL AND caller_entity_id IS NULL AND status = 'denied'
              AND request_summary->>'path' IN (SELECT value FROM json_each($1))"#,
@@ -717,14 +715,11 @@ async fn custom_endpoint_authenticated_denial_does_not_reveal_path_existence() {
     let pool = common::pool().await;
     let active_keys = active_keys(&pool).await;
     let suffix = Uuid::new_v4();
-    let caller_id: Uuid = crate::common::db::query_scalar(
-        r#"INSERT INTO entities (kind, name, status, attributes)
+    let caller_id: Uuid = crate::common::db::query_scalar(r#"INSERT INTO entities (kind, name, status, attributes)
            VALUES ('human', $1, 'active', '{}')
-           RETURNING id"#,
-        r#"INSERT INTO entities (id, kind, name, status, attributes)
+           RETURNING id"#).on_sqlite(r#"INSERT INTO entities (id, kind, name, status, attributes)
            VALUES (unhex(hex(randomblob(6)) || '4' || substr(hex(randomblob(2)), 2) || substr('89AB', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || hex(randomblob(6))), 'human', $1, 'active', '{}')
-           RETURNING id"#,
-    )
+           RETURNING id"#)
     .bind(format!("endpoint-unprivileged-{suffix}"))
     .fetch_one(&pool)
     .await
@@ -761,7 +756,7 @@ async fn custom_endpoint_authenticated_denial_does_not_reveal_path_existence() {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
     }
 
-    let existing_denial: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND caller_entity_id = $2 AND status = 'denied'", r#"SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND caller_entity_id = $2 AND status = 'denied'"#)
+    let existing_denial: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM api_endpoint_executions WHERE endpoint_id = $1 AND caller_entity_id = $2 AND status = 'denied'")
     .bind(endpoint.id)
     .bind(caller_id)
     .fetch_one(&pool)
@@ -770,9 +765,6 @@ async fn custom_endpoint_authenticated_denial_does_not_reveal_path_existence() {
     assert_eq!(existing_denial, 1);
 
     let missing_denial: i64 = crate::common::db::query_scalar(
-        r#"SELECT COUNT(*) FROM api_endpoint_executions
-           WHERE endpoint_id IS NULL AND caller_entity_id = $1 AND status = 'denied'
-             AND request_summary->>'path' = $2"#,
         r#"SELECT COUNT(*) FROM api_endpoint_executions
            WHERE endpoint_id IS NULL AND caller_entity_id = $1 AND status = 'denied'
              AND request_summary->>'path' = $2"#,

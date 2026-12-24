@@ -45,16 +45,13 @@ async fn send(
 
 async fn tenant(db: &Database, name: &str) -> Uuid {
     let id = Uuid::new_v4();
-    query(
-        "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-        "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-    )
-    .bind(id)
-    // Tenant names are unique: a run leaves its tenants behind.
-    .bind(format!("{name}-{id}"))
-    .execute(db)
-    .await
-    .expect("create tenant");
+    query("INSERT INTO tenants (id, name) VALUES ($1, $2)")
+        .bind(id)
+        // Tenant names are unique: a run leaves its tenants behind.
+        .bind(format!("{name}-{id}"))
+        .execute(db)
+        .await
+        .expect("create tenant");
     id
 }
 
@@ -71,7 +68,7 @@ async fn local_human(db: &Database, tenant: Uuid, name: &str) -> Uuid {
             r#"INSERT INTO "human" (id, name, tenant_id) VALUES ($1, $2, $3)"#,
         ),
     ] {
-        let mut q = query(pg, lite).bind(id);
+        let mut q = query(pg).on_sqlite(lite).bind(id);
         if pg.contains("$2") {
             q = q.bind(name).bind(tenant);
         }
@@ -136,10 +133,7 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
     let other = tenant(&db, "Other").await;
     local_human(&db, acme, "Grace").await;
     local_human(&db, other, "Linus").await;
-    query(
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))",
-    )
+    query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))")
     .bind(acme)
     .bind(ada)
     .execute(&db)
@@ -155,10 +149,7 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
     );
 
     // The tenant's `directory` role does.
-    query(
-        "UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2",
-        "UPDATE tenant_memberships SET roles = json_array('member', 'directory') WHERE tenant_id = $1 AND principal_id = $2",
-    )
+    query("UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2").on_sqlite("UPDATE tenant_memberships SET roles = json_array('member', 'directory') WHERE tenant_id = $1 AND principal_id = $2")
     .bind(acme)
     .bind(ada)
     .execute(&db)
@@ -218,14 +209,11 @@ async fn the_directory_role_lists_the_people_of_a_tenant() {
         (StatusCode::OK, &json!(true)),
         "{body}"
     );
-    query(
-        "UPDATE tenants SET status = 'inactive' WHERE id = $1",
-        "UPDATE tenants SET status = 'inactive' WHERE id = $1",
-    )
-    .bind(acme)
-    .execute(&db)
-    .await
-    .expect("Acme is suspended");
+    query("UPDATE tenants SET status = 'inactive' WHERE id = $1")
+        .bind(acme)
+        .execute(&db)
+        .await
+        .expect("Acme is suspended");
     let (status, body) = send(&state, "/app/list", Some(&token), list(acme)).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     let (status, body) = send(&state, "/app/check", Some(&token), read_acme.clone()).await;

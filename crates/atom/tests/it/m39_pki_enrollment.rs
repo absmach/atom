@@ -271,11 +271,6 @@ async fn native_enrollment_enforces_the_pr014_contract() {
            WHERE event = 'certificate.reenroll'
              AND payload->>'outcome' = 'deny'
              AND payload->'details'->>'transport' = 'native'"#,
-        r#"SELECT COUNT(*)
-           FROM event_outbox
-           WHERE event = 'certificate.reenroll'
-             AND payload->>'outcome' = 'deny'
-             AND payload->'details'->>'transport' = 'native'"#,
     )
     .fetch_one(&pool)
     .await
@@ -300,11 +295,6 @@ async fn native_enrollment_enforces_the_pr014_contract() {
     // endpoint. They are observable through metrics and tracing, but must not
     // let anonymous traffic amplify durable outbox writes.
     let native_denials_after: i64 = crate::common::db::query_scalar(
-        r#"SELECT COUNT(*)
-           FROM event_outbox
-           WHERE event = 'certificate.reenroll'
-             AND payload->>'outcome' = 'deny'
-             AND payload->'details'->>'transport' = 'native'"#,
         r#"SELECT COUNT(*)
            FROM event_outbox
            WHERE event = 'certificate.reenroll'
@@ -366,14 +356,11 @@ async fn native_enrollment_enforces_the_pr014_contract() {
     };
 
     // Runtime lifecycle state remains authoritative after TLS verification.
-    crate::common::db::query(
-        "UPDATE entities SET status = 'inactive' WHERE id = $1",
-        r#"UPDATE entities SET status = 'inactive' WHERE id = $1"#,
-    )
-    .bind(access_entity)
-    .execute(&pool)
-    .await
-    .unwrap();
+    crate::common::db::query("UPDATE entities SET status = 'inactive' WHERE id = $1")
+        .bind(access_entity)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_reenrollment_denied(
         address,
         &server_cert_pem,
@@ -381,23 +368,17 @@ async fn native_enrollment_enforces_the_pr014_contract() {
         "inactive-entity",
     )
     .await;
-    crate::common::db::query(
-        "UPDATE entities SET status = 'active' WHERE id = $1",
-        r#"UPDATE entities SET status = 'active' WHERE id = $1"#,
-    )
-    .bind(access_entity)
-    .execute(&pool)
-    .await
-    .unwrap();
+    crate::common::db::query("UPDATE entities SET status = 'active' WHERE id = $1")
+        .bind(access_entity)
+        .execute(&pool)
+        .await
+        .unwrap();
 
-    crate::common::db::query(
-        "UPDATE tenants SET status = 'frozen' WHERE id = $1",
-        r#"UPDATE tenants SET status = 'frozen' WHERE id = $1"#,
-    )
-    .bind(tenant)
-    .execute(&pool)
-    .await
-    .unwrap();
+    crate::common::db::query("UPDATE tenants SET status = 'frozen' WHERE id = $1")
+        .bind(tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert_reenrollment_denied(
         address,
         &server_cert_pem,
@@ -405,31 +386,27 @@ async fn native_enrollment_enforces_the_pr014_contract() {
         "frozen-tenant",
     )
     .await;
-    crate::common::db::query(
-        "UPDATE tenants SET status = 'active' WHERE id = $1",
-        r#"UPDATE tenants SET status = 'active' WHERE id = $1"#,
-    )
-    .bind(tenant)
-    .execute(&pool)
-    .await
-    .unwrap();
+    crate::common::db::query("UPDATE tenants SET status = 'active' WHERE id = $1")
+        .bind(tenant)
+        .execute(&pool)
+        .await
+        .unwrap();
 
     let original_fingerprint: String = crate::common::db::query_scalar(
         "SELECT metadata->>'fingerprint_sha256' FROM credentials WHERE id = $1",
-        r#"SELECT metadata->>'fingerprint_sha256' FROM credentials WHERE id = $1"#,
     )
     .bind(renewed_credential)
     .fetch_one(&pool)
     .await
     .unwrap();
-    crate::common::db::query("UPDATE credentials SET metadata = jsonb_set(metadata, '{fingerprint_sha256}', to_jsonb($2::text)) WHERE id = $1", r#"UPDATE credentials SET metadata = json_set(metadata, '$.fingerprint_sha256', json(json_quote($2))) WHERE id = $1"#)
+    crate::common::db::query("UPDATE credentials SET metadata = jsonb_set(metadata, '{fingerprint_sha256}', to_jsonb($2::text)) WHERE id = $1").on_sqlite(r#"UPDATE credentials SET metadata = json_set(metadata, '$.fingerprint_sha256', json(json_quote($2))) WHERE id = $1"#)
     .bind(renewed_credential)
     .bind("00".repeat(32))
     .execute(&pool)
     .await
     .unwrap();
     assert_reenrollment_denied(address, &server_cert_pem, &renewed_identity, "unknown-peer").await;
-    crate::common::db::query("UPDATE credentials SET metadata = jsonb_set(metadata, '{fingerprint_sha256}', to_jsonb($2::text)) WHERE id = $1", r#"UPDATE credentials SET metadata = json_set(metadata, '$.fingerprint_sha256', json(json_quote($2))) WHERE id = $1"#)
+    crate::common::db::query("UPDATE credentials SET metadata = jsonb_set(metadata, '{fingerprint_sha256}', to_jsonb($2::text)) WHERE id = $1").on_sqlite(r#"UPDATE credentials SET metadata = json_set(metadata, '$.fingerprint_sha256', json(json_quote($2))) WHERE id = $1"#)
     .bind(renewed_credential)
     .bind(original_fingerprint)
     .execute(&pool)
@@ -438,8 +415,8 @@ async fn native_enrollment_enforces_the_pr014_contract() {
 
     crate::common::db::query(
         "UPDATE credentials SET expires_at = now() - interval '1 second' WHERE id = $1",
-        r#"UPDATE credentials SET expires_at = atom_ts_add(now(), -(1)) WHERE id = $1"#,
     )
+    .on_sqlite(r#"UPDATE credentials SET expires_at = atom_ts_add(now(), -(1)) WHERE id = $1"#)
     .bind(renewed_credential)
     .execute(&pool)
     .await
@@ -492,7 +469,6 @@ async fn native_enrollment_enforces_the_pr014_contract() {
     );
     let expected_threshold: i64 = crate::common::db::query_scalar(
         "SELECT renewal_threshold_seconds FROM certificate_profiles WHERE id = $1",
-        r#"SELECT renewal_threshold_seconds FROM certificate_profiles WHERE id = $1"#,
     )
     .bind(uuid(&first, "profile_id"))
     .fetch_one(&pool)
@@ -595,7 +571,7 @@ async fn native_enrollment_enforces_the_pr014_contract() {
             ..
         })
     ));
-    let rate_count: i64 = crate::common::db::query_scalar("SELECT request_count FROM pki_enrollment_rate_windows WHERE scope_kind = 'entity' AND scope_id = $1 ORDER BY window_start DESC LIMIT 1", r#"SELECT request_count FROM pki_enrollment_rate_windows WHERE scope_kind = 'entity' AND scope_id = $1 ORDER BY window_start DESC LIMIT 1"#)
+    let rate_count: i64 = crate::common::db::query_scalar("SELECT request_count FROM pki_enrollment_rate_windows WHERE scope_kind = 'entity' AND scope_id = $1 ORDER BY window_start DESC LIMIT 1")
     .bind(rate_entity)
     .fetch_one(&pool)
     .await
@@ -604,7 +580,6 @@ async fn native_enrollment_enforces_the_pr014_contract() {
 
     crate::common::db::query(
         "DELETE FROM pki_enrollment_rate_windows WHERE scope_kind = 'tenant' AND scope_id = $1",
-        r#"DELETE FROM pki_enrollment_rate_windows WHERE scope_kind = 'tenant' AND scope_id = $1"#,
     )
     .bind(tenant)
     .execute(&pool)
@@ -935,22 +910,17 @@ fn profile_shape(pem: &str) -> (bool, bool, bool, usize) {
 }
 
 async fn audit_count(pool: &atom::db::Database, event: &str) -> i64 {
-    crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM audit_logs WHERE event = $1",
-        r#"SELECT COUNT(*) FROM audit_logs WHERE event = $1"#,
-    )
-    .bind(event)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    crate::common::db::query_scalar("SELECT COUNT(*) FROM audit_logs WHERE event = $1")
+        .bind(event)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn outbox_count(pool: &atom::db::Database, event: &str) -> i64 {
     crate::common::db::query_scalar(
         "SELECT COUNT(*) FROM event_outbox
          WHERE event = $1 AND payload->>'outcome' = 'allow'",
-        r#"SELECT COUNT(*) FROM event_outbox
-         WHERE event = $1 AND payload->>'outcome' = 'allow'"#,
     )
     .bind(event)
     .fetch_one(pool)

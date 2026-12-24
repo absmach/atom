@@ -111,7 +111,7 @@ async fn login(
 }
 
 async fn active_refresh_token_count(pool: &Database, session_id: Uuid) -> i64 {
-    crate::common::db::query_scalar("SELECT COUNT(*) FROM refresh_tokens WHERE session_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL", r#"SELECT COUNT(*) FROM refresh_tokens WHERE session_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL"#)
+    crate::common::db::query_scalar("SELECT COUNT(*) FROM refresh_tokens WHERE session_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL")
     .bind(session_id)
     .fetch_one(pool)
     .await
@@ -119,14 +119,12 @@ async fn active_refresh_token_count(pool: &Database, session_id: Uuid) -> i64 {
 }
 
 async fn session_revoked(pool: &Database, session_id: Uuid) -> bool {
-    let revoked_at: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
-        "SELECT revoked_at FROM sessions WHERE id = $1",
-        r#"SELECT revoked_at FROM sessions WHERE id = $1"#,
-    )
-    .bind(session_id)
-    .fetch_one(pool)
-    .await
-    .expect("session row");
+    let revoked_at: Option<chrono::DateTime<chrono::Utc>> =
+        crate::common::db::query_scalar("SELECT revoked_at FROM sessions WHERE id = $1")
+            .bind(session_id)
+            .fetch_one(pool)
+            .await
+            .expect("session row");
     revoked_at.is_some()
 }
 
@@ -186,7 +184,6 @@ async fn login_with_refresh_enabled_returns_one_active_refresh_token() {
     let (_, secret_bytes) = parse_refresh_token(&refresh_token).expect("parse issued token");
     let secret_hash: Vec<u8> = crate::common::db::query_scalar(
         "SELECT secret_hash FROM refresh_tokens WHERE session_id = $1",
-        r#"SELECT secret_hash FROM refresh_tokens WHERE session_id = $1"#,
     )
     .bind(response.session_id)
     .fetch_one(&pool)
@@ -239,7 +236,6 @@ async fn exchange_rotates_the_token_and_works_after_access_jwt_expiry() {
     let (consumed_at, replaced_by): (Option<chrono::DateTime<chrono::Utc>>, Option<Uuid>) =
         crate::common::db::query_as(
             "SELECT consumed_at, replaced_by FROM refresh_tokens WHERE id = $1",
-            r#"SELECT consumed_at, replaced_by FROM refresh_tokens WHERE id = $1"#,
         )
         .bind(original_id)
         .fetch_one(&pool)
@@ -504,14 +500,11 @@ async fn logout_revokes_the_family_and_expired_family_is_rejected() {
     let inactive_cfg = refresh_enabled_config(3600, 7200);
     let (inactive_id, inactive_name) = make_device(&pool, make_tenant(&pool).await).await;
     let inactive_login = login(&pool, &keys, &inactive_cfg, &inactive_name).await;
-    crate::common::db::query(
-        "UPDATE entities SET status = 'inactive' WHERE id = $1",
-        r#"UPDATE entities SET status = 'inactive' WHERE id = $1"#,
-    )
-    .bind(inactive_id)
-    .execute(&pool)
-    .await
-    .expect("deactivate entity");
+    crate::common::db::query("UPDATE entities SET status = 'inactive' WHERE id = $1")
+        .bind(inactive_id)
+        .execute(&pool)
+        .await
+        .expect("deactivate entity");
     let inactive = identity_service::exchange_refresh_token(
         &pool,
         &inactive_cfg,
@@ -539,14 +532,11 @@ async fn inactive_tenant_rejects_exchange_with_the_generic_error() {
     let tenant_id = make_tenant(&pool).await;
     let (_, name) = make_device(&pool, tenant_id).await;
     let login_response = login(&pool, &keys, &cfg, &name).await;
-    crate::common::db::query(
-        "UPDATE tenants SET status = 'inactive' WHERE id = $1",
-        r#"UPDATE tenants SET status = 'inactive' WHERE id = $1"#,
-    )
-    .bind(tenant_id)
-    .execute(&pool)
-    .await
-    .expect("deactivate tenant");
+    crate::common::db::query("UPDATE tenants SET status = 'inactive' WHERE id = $1")
+        .bind(tenant_id)
+        .execute(&pool)
+        .await
+        .expect("deactivate tenant");
 
     let err = identity_service::exchange_refresh_token(
         &pool,
@@ -594,14 +584,12 @@ async fn refresh_session_never_truncates_a_refresh_enabled_session() {
     .await
     .expect("legacy refresh_session still works");
 
-    let session_expires_at: chrono::DateTime<chrono::Utc> = crate::common::db::query_scalar(
-        "SELECT expires_at FROM sessions WHERE id = $1",
-        r#"SELECT expires_at FROM sessions WHERE id = $1"#,
-    )
-    .bind(login_response.session_id)
-    .fetch_one(&pool)
-    .await
-    .expect("session row");
+    let session_expires_at: chrono::DateTime<chrono::Utc> =
+        crate::common::db::query_scalar("SELECT expires_at FROM sessions WHERE id = $1")
+            .bind(login_response.session_id)
+            .fetch_one(&pool)
+            .await
+            .expect("session row");
     assert!(
         session_expires_at >= family_deadline - chrono::Duration::seconds(1),
         "refresh_session must never shorten the session below the refresh family's deadline"

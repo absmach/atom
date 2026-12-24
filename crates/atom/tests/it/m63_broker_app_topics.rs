@@ -47,38 +47,29 @@ permit (principal, action == Action::"subscribe", resource is Line) when { princ
 
 async fn person(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
-    query(
-        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-    )
-    .bind(id)
-    .bind(format!("m63-{id}"))
-    .execute(pool)
-    .await
-    .expect("person");
+    query("INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')")
+        .bind(id)
+        .bind(format!("m63-{id}"))
+        .execute(pool)
+        .await
+        .expect("person");
     id
 }
 
 async fn tenant(pool: &Database, alias: &str) -> Uuid {
     let id = Uuid::new_v4();
-    query(
-        "INSERT INTO tenants (id, name, alias) VALUES ($1, $2, $3)",
-        "INSERT INTO tenants (id, name, alias) VALUES ($1, $2, $3)",
-    )
-    .bind(id)
-    .bind(format!("m63-{id}"))
-    .bind(alias)
-    .execute(pool)
-    .await
-    .expect("tenant");
+    query("INSERT INTO tenants (id, name, alias) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(format!("m63-{id}"))
+        .bind(alias)
+        .execute(pool)
+        .await
+        .expect("tenant");
     id
 }
 
 async fn join(pool: &Database, tenant: Uuid, who: Uuid, role: &str) {
-    query(
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY[$3])",
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array($3))",
-    )
+    query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY[$3])").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array($3))")
     .bind(tenant)
     .bind(who)
     .bind(role)
@@ -89,16 +80,13 @@ async fn join(pool: &Database, tenant: Uuid, who: Uuid, role: &str) {
 
 async fn line(pool: &Database, tenant: Uuid, route: &str) -> Uuid {
     let id = Uuid::new_v4();
-    query(
-        "INSERT INTO line (id, tenant_id, route) VALUES ($1, $2, $3)",
-        "INSERT INTO line (id, tenant_id, route) VALUES ($1, $2, $3)",
-    )
-    .bind(id)
-    .bind(tenant)
-    .bind(route)
-    .execute(pool)
-    .await
-    .expect("line");
+    query("INSERT INTO line (id, tenant_id, route) VALUES ($1, $2, $3)")
+        .bind(id)
+        .bind(tenant)
+        .bind(route)
+        .execute(pool)
+        .await
+        .expect("line");
     id
 }
 
@@ -143,7 +131,7 @@ async fn may(b: &BrokerAuth, who: Uuid, action: Action, topic: &str) -> bool {
 async fn app_rules_decide_on_topics_that_address_their_model() {
     let pool = crate::common::pool().await;
     let app = app();
-    crate::common::db::query_shared("DROP TABLE IF EXISTS line")
+    crate::common::db::query("DROP TABLE IF EXISTS line")
         .execute(&pool)
         .await
         .expect("drop");
@@ -152,7 +140,7 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
         .split(";\n")
         .filter(|s| s.contains("\"line\""))
     {
-        crate::common::db::query_shared(statement)
+        crate::common::db::query(statement)
             .execute(&pool)
             .await
             .unwrap_or_else(|e| panic!("{e}: {statement}"));
@@ -173,14 +161,12 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
     join(&pool, other, eve, "admin").await;
     let press = line(&pool, acme, "press").await;
     line(&pool, other, "press").await;
-    let acme_alias: String = crate::common::db::query_scalar(
-        "SELECT alias FROM tenants WHERE id = $1",
-        "SELECT alias FROM tenants WHERE id = $1",
-    )
-    .bind(acme)
-    .fetch_one(&pool)
-    .await
-    .expect("alias");
+    let acme_alias: String =
+        crate::common::db::query_scalar("SELECT alias FROM tenants WHERE id = $1")
+            .bind(acme)
+            .fetch_one(&pool)
+            .await
+            .expect("alias");
 
     // By id: members publish, admins subscribe, outsiders do neither.
     let by_id = broker(&pool, app, "{resource}/{subtopic}", "Line").await;
@@ -303,11 +289,7 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
         let sql = format!("UPDATE {table} SET status = '{status}' WHERE id = $1");
         let pool = pool.clone();
         async move {
-            query(&sql, &sql)
-                .bind(id)
-                .execute(&pool)
-                .await
-                .expect("status");
+            query(&sql).bind(id).execute(&pool).await.expect("status");
         }
     };
     status("entities", "suspended", bob).await;
@@ -327,8 +309,5 @@ async fn app_rules_decide_on_topics_that_address_their_model() {
         "suspended tenant"
     );
 
-    query("DROP TABLE line", "DROP TABLE line")
-        .execute(&pool)
-        .await
-        .expect("drop");
+    query("DROP TABLE line").execute(&pool).await.expect("drop");
 }

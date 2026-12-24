@@ -54,8 +54,10 @@ async fn tenant_purge_succeeds_after_revocation_and_ledger_survives() {
     tx.commit().await.unwrap();
 
     let (ledger_issuer_id, ledger_fingerprint): (Option<Uuid>, Option<String>) =
-        crate::common::db::query_as("SELECT issuer_id, issuer_fingerprint_sha256 FROM certificate_revocations \
-         WHERE credential_id = $1", r#"SELECT issuer_id, issuer_fingerprint_sha256 FROM certificate_revocations WHERE credential_id = $1"#)
+        crate::common::db::query_as(
+            "SELECT issuer_id, issuer_fingerprint_sha256 FROM certificate_revocations \
+         WHERE credential_id = $1",
+        )
         .bind(cert.credential_id)
         .fetch_one(&pool)
         .await
@@ -76,22 +78,23 @@ async fn tenant_purge_succeeds_after_revocation_and_ledger_survives() {
     // aborted with foreign_key_violation and the whole tenant purge rolled back.
     tenants::repo::purge_tenant(&pool, tenant).await.unwrap();
 
-    let authority_count: i64 = crate::common::db::query_scalar(
-        "SELECT count(*) FROM pki_authorities WHERE id = $1",
-        r#"SELECT count(*) FROM pki_authorities WHERE id = $1"#,
-    )
-    .bind(issuer.id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let authority_count: i64 =
+        crate::common::db::query_scalar("SELECT count(*) FROM pki_authorities WHERE id = $1")
+            .bind(issuer.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert_eq!(authority_count, 0, "purge must remove the authority row");
 
-    let (post_issuer_id, post_fingerprint): (Option<Uuid>, Option<String>) = crate::common::db::query_as("SELECT issuer_id, issuer_fingerprint_sha256 FROM certificate_revocations \
-         WHERE credential_id = $1", r#"SELECT issuer_id, issuer_fingerprint_sha256 FROM certificate_revocations WHERE credential_id = $1"#)
-    .bind(cert.credential_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let (post_issuer_id, post_fingerprint): (Option<Uuid>, Option<String>) =
+        crate::common::db::query_as(
+            "SELECT issuer_id, issuer_fingerprint_sha256 FROM certificate_revocations \
+         WHERE credential_id = $1",
+        )
+        .bind(cert.credential_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(
         post_issuer_id.is_none(),
         "FK cascade must clear issuer_id when the authority row is removed"

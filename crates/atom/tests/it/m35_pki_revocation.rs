@@ -193,22 +193,16 @@ async fn issuer_aware_revocation_enforces_the_pr008_contract() {
     let duplicate_a = issue_managed(&pool, &config, tenant_a, entity_a, "duplicate-a").await;
     let duplicate_b = issue_managed(&pool, &config, tenant_b, entity_b, "duplicate-b").await;
     let mut duplicate_tx = pool.clone().begin().await.unwrap();
-    crate::common::db::query(
-        "DROP INDEX IF EXISTS idx_credentials_certificate_serial",
-        r#"DROP INDEX IF EXISTS idx_credentials_certificate_serial"#,
-    )
-    .execute(&mut duplicate_tx)
-    .await
-    .unwrap();
-    crate::common::db::query(
-        "UPDATE credentials SET identifier = $1 WHERE id = $2",
-        r#"UPDATE credentials SET identifier = $1 WHERE id = $2"#,
-    )
-    .bind(&duplicate_a.serial_number)
-    .bind(duplicate_b.credential_id)
-    .execute(&mut duplicate_tx)
-    .await
-    .unwrap();
+    crate::common::db::query("DROP INDEX IF EXISTS idx_credentials_certificate_serial")
+        .execute(&mut duplicate_tx)
+        .await
+        .unwrap();
+    crate::common::db::query("UPDATE credentials SET identifier = $1 WHERE id = $2")
+        .bind(&duplicate_a.serial_number)
+        .bind(duplicate_b.credential_id)
+        .execute(&mut duplicate_tx)
+        .await
+        .unwrap();
     let duplicate_result = service::revoke_certificate_v2_in_tx(
         &mut duplicate_tx,
         service::RevokeCertificateV2 {
@@ -229,14 +223,11 @@ async fn issuer_aware_revocation_enforces_the_pr008_contract() {
         duplicate_b.credential_id
     );
     assert_eq!(
-        crate::common::db::query_scalar::<String>(
-            "SELECT status FROM credentials WHERE id = $1",
-            r#"SELECT status FROM credentials WHERE id = $1"#
-        )
-        .bind(duplicate_a.credential_id)
-        .fetch_one(&mut duplicate_tx)
-        .await
-        .unwrap(),
+        crate::common::db::query_scalar::<String>("SELECT status FROM credentials WHERE id = $1")
+            .bind(duplicate_a.credential_id)
+            .fetch_one(&mut duplicate_tx)
+            .await
+            .unwrap(),
         "active"
     );
     duplicate_tx.rollback().await.unwrap();
@@ -378,14 +369,11 @@ async fn issuer_aware_revocation_enforces_the_pr008_contract() {
     )
     .await
     .unwrap();
-    crate::common::db::query(
-        "UPDATE entities SET status = 'inactive' WHERE id = $1",
-        r#"UPDATE entities SET status = 'inactive' WHERE id = $1"#,
-    )
-    .bind(lifecycle_entity)
-    .execute(&pool)
-    .await
-    .unwrap();
+    crate::common::db::query("UPDATE entities SET status = 'inactive' WHERE id = $1")
+        .bind(lifecycle_entity)
+        .execute(&pool)
+        .await
+        .unwrap();
     assert!(service::resolve_certificate_identity_v2(
         &pool,
         service::ResolveCertificateV2 {
@@ -398,14 +386,11 @@ async fn issuer_aware_revocation_enforces_the_pr008_contract() {
     )
     .await
     .is_err());
-    crate::common::db::query(
-        "UPDATE entities SET status = 'active' WHERE id = $1",
-        r#"UPDATE entities SET status = 'active' WHERE id = $1"#,
-    )
-    .bind(lifecycle_entity)
-    .execute(&pool)
-    .await
-    .unwrap();
+    crate::common::db::query("UPDATE entities SET status = 'active' WHERE id = $1")
+        .bind(lifecycle_entity)
+        .execute(&pool)
+        .await
+        .unwrap();
     set_artifact_clean(
         &pool,
         lifecycle_issuer.id,
@@ -564,14 +549,11 @@ fn errors_contain(errors: &[async_graphql::ServerError], expected: &str) -> bool
 }
 
 async fn certificate_status(pool: &Database, credential_id: Uuid) -> String {
-    crate::common::db::query_scalar(
-        "SELECT status FROM credentials WHERE id = $1",
-        r#"SELECT status FROM credentials WHERE id = $1"#,
-    )
-    .bind(credential_id)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    crate::common::db::query_scalar("SELECT status FROM credentials WHERE id = $1")
+        .bind(credential_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn assert_revocation_row(
@@ -582,9 +564,6 @@ async fn assert_revocation_row(
     actor_entity_id: Option<Uuid>,
 ) {
     let row = crate::common::db::query(
-        r#"SELECT issuer_id, issuer_fingerprint_sha256, serial_number,
-                  reason, actor_entity_id, revoked_at
-             FROM certificate_revocations WHERE credential_id = $1"#,
         r#"SELECT issuer_id, issuer_fingerprint_sha256, serial_number,
                   reason, actor_entity_id, revoked_at
              FROM certificate_revocations WHERE credential_id = $1"#,
@@ -617,11 +596,6 @@ async fn set_artifact_clean(pool: &Database, issuer_id: Uuid, fingerprint: Optio
            VALUES ($1, $2, 0, FALSE)
            ON CONFLICT (issuer_fingerprint_sha256) DO UPDATE
              SET issuer_id = EXCLUDED.issuer_id, dirty = FALSE, updated_at = now()"#,
-        r#"INSERT INTO certificate_crl_state
-              (issuer_fingerprint_sha256, issuer_id, crl_number, dirty)
-           VALUES ($1, $2, 0, FALSE)
-           ON CONFLICT (issuer_fingerprint_sha256) DO UPDATE
-             SET issuer_id = EXCLUDED.issuer_id, dirty = FALSE, updated_at = now()"#,
     )
     .bind(fingerprint)
     .bind(issuer_id)
@@ -631,20 +605,16 @@ async fn set_artifact_clean(pool: &Database, issuer_id: Uuid, fingerprint: Optio
 }
 
 async fn artifact_dirty(pool: &Database, issuer_id: Uuid) -> bool {
-    crate::common::db::query_scalar(
-        "SELECT dirty FROM certificate_crl_state WHERE issuer_id = $1",
-        r#"SELECT dirty FROM certificate_crl_state WHERE issuer_id = $1"#,
-    )
-    .bind(issuer_id)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+    crate::common::db::query_scalar("SELECT dirty FROM certificate_crl_state WHERE issuer_id = $1")
+        .bind(issuer_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
 }
 
 async fn revocation_exists(pool: &Database, credential_id: Uuid) -> bool {
     crate::common::db::query_scalar::<bool>(
         "SELECT EXISTS(SELECT 1 FROM certificate_revocations WHERE credential_id = $1)",
-        r#"SELECT EXISTS(SELECT 1 FROM certificate_revocations WHERE credential_id = $1)"#,
     )
     .bind(credential_id)
     .fetch_one(pool)
@@ -653,7 +623,7 @@ async fn revocation_exists(pool: &Database, credential_id: Uuid) -> bool {
 }
 
 async fn event_count(pool: &Database, event: &str, credential_id: Uuid) -> i64 {
-    crate::common::db::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE event = $1 AND (payload->>'target_id')::uuid = $2", r#"SELECT COUNT(*) FROM event_outbox WHERE event = $1 AND atom_uuid((payload->>'target_id')) = $2"#)
+    crate::common::db::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE event = $1 AND (payload->>'target_id')::uuid = $2").on_sqlite(r#"SELECT COUNT(*) FROM event_outbox WHERE event = $1 AND atom_uuid((payload->>'target_id')) = $2"#)
     .bind(event)
     .bind(credential_id)
     .fetch_one(pool)
@@ -663,9 +633,6 @@ async fn event_count(pool: &Database, event: &str, credential_id: Uuid) -> i64 {
 
 async fn assert_audit_and_outbox(pool: &Database, credential_id: Uuid, issuer_id: Uuid) {
     let audit: Value = crate::common::db::query_scalar(
-        r#"SELECT details FROM audit_logs
-           WHERE event = 'certificate.revoke' AND target_id = $1
-           ORDER BY created_at DESC LIMIT 1"#,
         r#"SELECT details FROM audit_logs
            WHERE event = 'certificate.revoke' AND target_id = $1
            ORDER BY created_at DESC LIMIT 1"#,
@@ -681,6 +648,8 @@ async fn assert_audit_and_outbox(pool: &Database, credential_id: Uuid, issuer_id
         r#"SELECT payload FROM event_outbox
            WHERE event = 'certificate.revoke' AND (payload->>'target_id')::uuid = $1
            ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .on_sqlite(
         r#"SELECT payload FROM event_outbox
            WHERE event = 'certificate.revoke' AND atom_uuid((payload->>'target_id')) = $1
            ORDER BY created_at DESC LIMIT 1"#,
@@ -702,9 +671,6 @@ async fn assert_audit_and_outbox(pool: &Database, credential_id: Uuid, issuer_id
 
 async fn assert_tenant_delete_event(pool: &Database, tenant_id: Uuid, credential_id: Uuid) {
     let payload: Value = crate::common::db::query_scalar(
-        r#"SELECT payload FROM event_outbox
-           WHERE event = 'tenant.delete' AND tenant_id = $1
-           ORDER BY created_at DESC LIMIT 1"#,
         r#"SELECT payload FROM event_outbox
            WHERE event = 'tenant.delete' AND tenant_id = $1
            ORDER BY created_at DESC LIMIT 1"#,

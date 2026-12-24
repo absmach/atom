@@ -17,7 +17,6 @@ async fn human(pool: &atom::db::Database) -> Uuid {
     let id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-        r#"INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')"#,
     )
     .bind(id)
     .bind(format!("m5-human-{id}"))
@@ -31,7 +30,6 @@ async fn device(pool: &atom::db::Database) -> Uuid {
     let id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'device', $2, 'active')",
-        r#"INSERT INTO entities (id, kind, name, status) VALUES ($1, 'device', $2, 'active')"#,
     )
     .bind(id)
     .bind(format!("m5-device-{id}"))

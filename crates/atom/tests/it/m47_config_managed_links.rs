@@ -27,22 +27,21 @@ fn assert_config_conflict(err: AppError) {
 
 async fn tenant(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
-    )
-    .bind(id)
-    .bind(format!("m47-tenant-{id}"))
-    .execute(pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')")
+        .bind(id)
+        .bind(format!("m47-tenant-{id}"))
+        .execute(pool)
+        .await
+        .expect("insert tenant");
     id
 }
 
 async fn entity(pool: &Database, tenant_id: Uuid) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) \
-         VALUES ($1, 'service', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')"#)
+    crate::common::db::query(
+        "INSERT INTO entities (id, kind, name, tenant_id, status) \
+         VALUES ($1, 'service', $2, $3, 'active')",
+    )
     .bind(id)
     .bind(format!("m47-entity-{id}"))
     .bind(tenant_id)
@@ -55,8 +54,6 @@ async fn entity(pool: &Database, tenant_id: Uuid) -> Uuid {
 async fn principal_group(pool: &Database, tenant_id: Uuid, managed: bool) -> Uuid {
     let id = Uuid::new_v4();
     crate::common::db::query(
-        r#"INSERT INTO principal_groups (id, name, tenant_id, managed_by)
-           VALUES ($1, $2, $3, $4)"#,
         r#"INSERT INTO principal_groups (id, name, tenant_id, managed_by)
            VALUES ($1, $2, $3, $4)"#,
     )
@@ -82,7 +79,6 @@ async fn removing_a_tenant_member_keeps_config_owned_memberships() {
     for group in [config_principal, api_principal] {
         crate::common::db::query(
             "INSERT INTO principal_group_members (group_id, entity_id) VALUES ($1, $2)",
-            "INSERT INTO principal_group_members (group_id, entity_id) VALUES ($1, $2)",
         )
         .bind(group)
         .bind(entity_id)
@@ -90,7 +86,7 @@ async fn removing_a_tenant_member_keeps_config_owned_memberships() {
         .await
         .expect("seed principal membership");
     }
-    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2", r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2"#)
+    crate::common::db::query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status) SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2")
     .bind(tenant_id)
     .bind(entity_id)
     .execute(&p)
@@ -103,7 +99,6 @@ async fn removing_a_tenant_member_keeps_config_owned_memberships() {
     );
     let principal_links: Vec<Uuid> = crate::common::db::query_scalar(
         "SELECT group_id FROM principal_group_members WHERE entity_id = $1 ORDER BY group_id",
-        r#"SELECT group_id FROM principal_group_members WHERE entity_id = $1 ORDER BY group_id"#,
     )
     .bind(entity_id)
     .fetch_all(&p)

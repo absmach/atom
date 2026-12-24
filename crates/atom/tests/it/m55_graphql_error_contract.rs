@@ -60,7 +60,7 @@ fn authed_as(entity_id: Uuid, query: impl Into<String>) -> Request {
 
 async fn device(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
-    common::db::query_shared(
+    common::db::query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'device', $2, 'active')",
     )
     .bind(id)

@@ -23,7 +23,7 @@ use uuid::Uuid;
 
 async fn make_entity(pool: &atom::db::Database, name: &str, tenant_id: Option<Uuid>) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')"#)
+    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')")
         .bind(id)
         .bind(name)
         .bind(tenant_id)
@@ -35,15 +35,12 @@ async fn make_entity(pool: &atom::db::Database, name: &str, tenant_id: Option<Uu
 
 async fn make_tenant(pool: &atom::db::Database, name: &str) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO tenants (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(id)
-    .bind(name)
-    .execute(pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name) VALUES ($1, $2)")
+        .bind(id)
+        .bind(name)
+        .execute(pool)
+        .await
+        .expect("insert tenant");
     id
 }
 
@@ -53,7 +50,7 @@ async fn soft_delete_entity_hides_it_and_revokes_access() {
     let pool = common::pool().await;
     let id = make_entity(&pool, &format!("sd-entity-{}", Uuid::new_v4()), None).await;
     let cred_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO credentials (id, entity_id, kind, identifier, status) VALUES ($1, $2, 'access_token', $3, 'active')", r#"INSERT INTO credentials (id, entity_id, kind, identifier, status) VALUES ($1, $2, 'access_token', $3, 'active')"#)
+    crate::common::db::query("INSERT INTO credentials (id, entity_id, kind, identifier, status) VALUES ($1, $2, 'access_token', $3, 'active')")
         .bind(cred_id)
         .bind(id)
         .bind(format!("key-{cred_id}"))
@@ -74,35 +71,28 @@ async fn soft_delete_entity_hides_it_and_revokes_access() {
 
     // Tombstone set; credential revoked; session revoked — all immediately.
     let (status, deleted_at): (String, Option<chrono::DateTime<chrono::Utc>>) =
-        crate::common::db::query_as(
-            "SELECT status, deleted_at FROM entities WHERE id = $1",
-            r#"SELECT status, deleted_at FROM entities WHERE id = $1"#,
-        )
-        .bind(id)
-        .fetch_one(&pool)
-        .await
-        .expect("entity row still present");
+        crate::common::db::query_as("SELECT status, deleted_at FROM entities WHERE id = $1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("entity row still present");
     assert_eq!(status, "inactive", "deleted entities must be disabled");
     assert!(deleted_at.is_some(), "entity should carry a tombstone");
 
-    let cred_status: String = crate::common::db::query_scalar(
-        "SELECT status FROM credentials WHERE id = $1",
-        r#"SELECT status FROM credentials WHERE id = $1"#,
-    )
-    .bind(cred_id)
-    .fetch_one(&pool)
-    .await
-    .expect("credential");
+    let cred_status: String =
+        crate::common::db::query_scalar("SELECT status FROM credentials WHERE id = $1")
+            .bind(cred_id)
+            .fetch_one(&pool)
+            .await
+            .expect("credential");
     assert_eq!(cred_status, "revoked");
 
-    let revoked: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
-        "SELECT revoked_at FROM sessions WHERE id = $1",
-        r#"SELECT revoked_at FROM sessions WHERE id = $1"#,
-    )
-    .bind(session_id)
-    .fetch_one(&pool)
-    .await
-    .expect("session");
+    let revoked: Option<chrono::DateTime<chrono::Utc>> =
+        crate::common::db::query_scalar("SELECT revoked_at FROM sessions WHERE id = $1")
+            .bind(session_id)
+            .fetch_one(&pool)
+            .await
+            .expect("session");
     assert!(revoked.is_some(), "session should be revoked");
 
     assert!(
@@ -156,7 +146,6 @@ async fn deleted_entity_cannot_consume_existing_password_reset_token() {
     let email = format!("{id}@example.com");
     crate::common::db::query(
         "INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)",
-        r#"INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)"#,
     )
     .bind(email_id)
     .bind(id)
@@ -177,6 +166,8 @@ async fn deleted_entity_cannot_consume_existing_password_reset_token() {
         r#"INSERT INTO password_reset_tokens
              (id, entity_id, email_id, secret_hash, expires_at)
            VALUES ($1, $2, $3, $4, now() + interval '1 hour')"#,
+    )
+    .on_sqlite(
         r#"INSERT INTO password_reset_tokens
              (id, entity_id, email_id, secret_hash, expires_at)
            VALUES ($1, $2, $3, $4, atom_ts_add(now(), (3600)))"#,
@@ -210,7 +201,6 @@ async fn deleted_entity_cannot_consume_existing_password_reset_token() {
 
     let consumed_at: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
         "SELECT consumed_at FROM password_reset_tokens WHERE id = $1",
-        r#"SELECT consumed_at FROM password_reset_tokens WHERE id = $1"#,
     )
     .bind(token_id)
     .fetch_one(&pool)
@@ -231,7 +221,6 @@ async fn config_managed_password_cannot_be_reset() {
     let email = format!("{id}@example.com");
     crate::common::db::query(
         "INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)",
-        r#"INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)"#,
     )
     .bind(email_id)
     .bind(id)
@@ -242,8 +231,6 @@ async fn config_managed_password_cannot_be_reset() {
     let managed_id = Uuid::new_v4();
     let managed_hash = service::hash_secret(b"managed-password-123").expect("hash password");
     crate::common::db::query(
-        r#"INSERT INTO credentials (id, entity_id, kind, secret_hash, managed_by)
-           VALUES ($1, $2, 'password', $3, 'config')"#,
         r#"INSERT INTO credentials (id, entity_id, kind, secret_hash, managed_by)
            VALUES ($1, $2, 'password', $3, 'config')"#,
     )
@@ -262,7 +249,6 @@ async fn config_managed_password_cannot_be_reset() {
     .expect("managed reset request remains enumeration-safe");
     let generated_tokens: i64 = crate::common::db::query_scalar(
         "SELECT COUNT(*) FROM password_reset_tokens WHERE entity_id = $1",
-        r#"SELECT COUNT(*) FROM password_reset_tokens WHERE entity_id = $1"#,
     )
     .bind(id)
     .fetch_one(&pool)
@@ -285,6 +271,8 @@ async fn config_managed_password_cannot_be_reset() {
         r#"INSERT INTO password_reset_tokens
              (id, entity_id, email_id, secret_hash, expires_at)
            VALUES ($1, $2, $3, $4, now() + interval '1 hour')"#,
+    )
+    .on_sqlite(
         r#"INSERT INTO password_reset_tokens
              (id, entity_id, email_id, secret_hash, expires_at)
            VALUES ($1, $2, $3, $4, atom_ts_add(now(), (3600)))"#,
@@ -316,10 +304,6 @@ async fn config_managed_password_cannot_be_reset() {
            FROM credentials c
            CROSS JOIN password_reset_tokens reset
            WHERE c.id = $1 AND reset.id = $2"#,
-            r#"SELECT c.status, c.secret_hash, reset.consumed_at
-           FROM credentials c
-           CROSS JOIN password_reset_tokens reset
-           WHERE c.id = $1 AND reset.id = $2"#,
         )
         .bind(managed_id)
         .bind(token_id)
@@ -329,14 +313,12 @@ async fn config_managed_password_cannot_be_reset() {
     assert_eq!(unchanged.0, "active");
     assert_eq!(unchanged.1, managed_hash);
     assert!(unchanged.2.is_none());
-    let revoked_at: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
-        "SELECT revoked_at FROM sessions WHERE id = $1",
-        r#"SELECT revoked_at FROM sessions WHERE id = $1"#,
-    )
-    .bind(session.id)
-    .fetch_one(&pool)
-    .await
-    .expect("session status");
+    let revoked_at: Option<chrono::DateTime<chrono::Utc>> =
+        crate::common::db::query_scalar("SELECT revoked_at FROM sessions WHERE id = $1")
+            .bind(session.id)
+            .fetch_one(&pool)
+            .await
+            .expect("session status");
     assert!(revoked_at.is_none());
 }
 
@@ -364,7 +346,6 @@ async fn email_is_reusable_after_soft_delete() {
     let first = make_entity(&pool, &format!("sd-email-{}", Uuid::new_v4()), None).await;
     crate::common::db::query(
         "INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)",
-        r#"INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)"#,
     )
     .bind(Uuid::new_v4())
     .bind(first)
@@ -380,7 +361,6 @@ async fn email_is_reusable_after_soft_delete() {
     // The email row is tombstoned alongside the entity.
     let deleted_at: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
         "SELECT deleted_at FROM entity_emails WHERE entity_id = $1",
-        r#"SELECT deleted_at FROM entity_emails WHERE entity_id = $1"#,
     )
     .bind(first)
     .fetch_one(&pool)
@@ -395,7 +375,6 @@ async fn email_is_reusable_after_soft_delete() {
     // to the tombstoned entity, so a returning user re-onboards as a new entity.
     let resolved: Option<Uuid> = crate::common::db::query_scalar(
         "SELECT entity_id FROM entity_emails WHERE email = $1 AND deleted_at IS NULL",
-        r#"SELECT entity_id FROM entity_emails WHERE email = $1 AND deleted_at IS NULL"#,
     )
     .bind(&email)
     .fetch_optional(&pool)
@@ -408,7 +387,6 @@ async fn email_is_reusable_after_soft_delete() {
     let second = make_entity(&pool, &format!("sd-email-{}", Uuid::new_v4()), None).await;
     crate::common::db::query(
         "INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)",
-        r#"INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)"#,
     )
     .bind(Uuid::new_v4())
     .bind(second)
@@ -430,7 +408,6 @@ async fn invitation_by_email_does_not_resolve_to_soft_deleted_user() {
     let stale = make_entity(&pool, &format!("sd-inv-stale-{}", Uuid::new_v4()), None).await;
     crate::common::db::query(
         "INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)",
-        r#"INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)"#,
     )
     .bind(Uuid::new_v4())
     .bind(stale)
@@ -582,20 +559,17 @@ async fn purge_physically_removes_expired_tombstones_only() {
     // Tombstone both, but age only `old` past the retention window.
     crate::common::db::query(
         "UPDATE entities SET deleted_at = now() - interval '100 days' WHERE id = $1",
-        r#"UPDATE entities SET deleted_at = atom_ts_add(now(), -(8640000)) WHERE id = $1"#,
     )
+    .on_sqlite(r#"UPDATE entities SET deleted_at = atom_ts_add(now(), -(8640000)) WHERE id = $1"#)
     .bind(old)
     .execute(&pool)
     .await
     .expect("age old");
-    crate::common::db::query(
-        "UPDATE entities SET deleted_at = now() WHERE id = $1",
-        r#"UPDATE entities SET deleted_at = now() WHERE id = $1"#,
-    )
-    .bind(recent)
-    .execute(&pool)
-    .await
-    .expect("tombstone recent");
+    crate::common::db::query("UPDATE entities SET deleted_at = now() WHERE id = $1")
+        .bind(recent)
+        .execute(&pool)
+        .await
+        .expect("tombstone recent");
 
     let cfg = PurgeConfig {
         enabled: true,
@@ -606,27 +580,23 @@ async fn purge_physically_removes_expired_tombstones_only() {
     let mut old_exists = true;
     for _ in 0..20 {
         atom::purge::purge_expired(&pool, cfg).await.expect("purge");
-        old_exists = crate::common::db::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM entities WHERE id = $1)",
-            r#"SELECT EXISTS(SELECT 1 FROM entities WHERE id = $1)"#,
-        )
-        .bind(old)
-        .fetch_one(&pool)
-        .await
-        .expect("check old");
+        old_exists =
+            crate::common::db::query_scalar("SELECT EXISTS(SELECT 1 FROM entities WHERE id = $1)")
+                .bind(old)
+                .fetch_one(&pool)
+                .await
+                .expect("check old");
         if !old_exists {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
-    let recent_exists: bool = crate::common::db::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM entities WHERE id = $1)",
-        r#"SELECT EXISTS(SELECT 1 FROM entities WHERE id = $1)"#,
-    )
-    .bind(recent)
-    .fetch_one(&pool)
-    .await
-    .expect("check recent");
+    let recent_exists: bool =
+        crate::common::db::query_scalar("SELECT EXISTS(SELECT 1 FROM entities WHERE id = $1)")
+            .bind(recent)
+            .fetch_one(&pool)
+            .await
+            .expect("check recent");
     assert!(!old_exists, "expired tombstone must be purged");
     assert!(recent_exists, "tombstone within retention must survive");
 }
@@ -657,6 +627,8 @@ async fn purge_limits_each_table_to_one_configured_batch_per_run() {
                    ELSE now() - interval '1000 days'
                END
                WHERE id = ANY($2)"#,
+        )
+        .on_sqlite(
             r#"UPDATE entities
                SET deleted_at = CASE
                    WHEN id = $1 THEN atom_ts_add(now(), -(86486400))
@@ -675,7 +647,7 @@ async fn purge_limits_each_table_to_one_configured_batch_per_run() {
                 .await
                 .expect("first purge");
             let remaining: i64 =
-                crate::common::db::query_scalar("SELECT COUNT(*) FROM entities WHERE id = ANY($1)", r#"SELECT COUNT(*) FROM entities WHERE id IN (SELECT unhex(value) FROM json_each($1))"#)
+                crate::common::db::query_scalar("SELECT COUNT(*) FROM entities WHERE id = ANY($1)").on_sqlite(r#"SELECT COUNT(*) FROM entities WHERE id IN (SELECT unhex(value) FROM json_each($1))"#)
                     .bind(&ids)
                     .fetch_one(&pool)
                     .await
@@ -699,6 +671,8 @@ async fn purge_limits_each_table_to_one_configured_batch_per_run() {
             .expect("second purge");
         let remaining: i64 = crate::common::db::query_scalar(
             "SELECT COUNT(*) FROM entities WHERE id = ANY($1)",
+        )
+        .on_sqlite(
             r#"SELECT COUNT(*) FROM entities WHERE id IN (SELECT unhex(value) FROM json_each($1))"#,
         )
         .bind(&ids)
@@ -725,7 +699,7 @@ async fn soft_delete_tenant_marks_and_revokes_child_credentials_and_sessions() {
     )
     .await;
     let session_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')", r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, atom_ts_add(now(), (3600)))"#)
+    crate::common::db::query("INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, now() + interval '1 hour')").on_sqlite(r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, atom_ts_add(now(), (3600)))"#)
         .bind(session_id)
         .bind(entity_id)
         .execute(&pool)
@@ -735,8 +709,6 @@ async fn soft_delete_tenant_marks_and_revokes_child_credentials_and_sessions() {
     crate::common::db::query(
         "INSERT INTO credentials (id, entity_id, kind, identifier, status)
          VALUES ($1, $2, 'access_token', $3, 'active')",
-        r#"INSERT INTO credentials (id, entity_id, kind, identifier, status)
-         VALUES ($1, $2, 'access_token', $3, 'active')"#,
     )
     .bind(api_key_id)
     .bind(entity_id)
@@ -749,34 +721,27 @@ async fn soft_delete_tenant_marks_and_revokes_child_credentials_and_sessions() {
         .expect("soft delete tenant");
 
     let (status, deleted_at): (String, Option<chrono::DateTime<chrono::Utc>>) =
-        crate::common::db::query_as(
-            "SELECT status, deleted_at FROM tenants WHERE id = $1",
-            r#"SELECT status, deleted_at FROM tenants WHERE id = $1"#,
-        )
-        .bind(tenant_id)
-        .fetch_one(&pool)
-        .await
-        .expect("tenant row");
+        crate::common::db::query_as("SELECT status, deleted_at FROM tenants WHERE id = $1")
+            .bind(tenant_id)
+            .fetch_one(&pool)
+            .await
+            .expect("tenant row");
     assert_eq!(status, "deleted");
     assert!(deleted_at.is_some());
 
-    let revoked: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
-        "SELECT revoked_at FROM sessions WHERE id = $1",
-        r#"SELECT revoked_at FROM sessions WHERE id = $1"#,
-    )
-    .bind(session_id)
-    .fetch_one(&pool)
-    .await
-    .expect("session");
+    let revoked: Option<chrono::DateTime<chrono::Utc>> =
+        crate::common::db::query_scalar("SELECT revoked_at FROM sessions WHERE id = $1")
+            .bind(session_id)
+            .fetch_one(&pool)
+            .await
+            .expect("session");
     assert!(revoked.is_some(), "child session should be revoked");
-    let api_status: String = crate::common::db::query_scalar(
-        "SELECT status FROM credentials WHERE id = $1",
-        r#"SELECT status FROM credentials WHERE id = $1"#,
-    )
-    .bind(api_key_id)
-    .fetch_one(&pool)
-    .await
-    .expect("api credential");
+    let api_status: String =
+        crate::common::db::query_scalar("SELECT status FROM credentials WHERE id = $1")
+            .bind(api_key_id)
+            .fetch_one(&pool)
+            .await
+            .expect("api credential");
     assert_eq!(api_status, "revoked");
 
     // Tenant is hidden from reads.
@@ -796,7 +761,6 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
     ) -> (Option<chrono::DateTime<chrono::Utc>>, i64) {
         let accepted_at = crate::common::db::query_scalar(
             "SELECT accepted_at FROM tenant_invitations WHERE id = $1",
-            r#"SELECT accepted_at FROM tenant_invitations WHERE id = $1"#,
         )
         .bind(invitation_id)
         .fetch_one(pool)
@@ -804,7 +768,6 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
         .expect("invitation accepted_at");
         let memberships = crate::common::db::query_scalar(
             "SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2",
-            r#"SELECT COUNT(*) FROM tenant_memberships WHERE tenant_id = $1 AND principal_id = $2"#,
         )
         .bind(tenant_id)
         .bind(invitee_id)
@@ -824,6 +787,8 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
         "INSERT INTO tenant_invitations
            (id, tenant_id, invitee_user_id, invited_by, expires_at)
          VALUES ($1, $2, $3, $4, now() + interval '1 hour')",
+    )
+    .on_sqlite(
         r#"INSERT INTO tenant_invitations
            (id, tenant_id, invitee_user_id, invited_by, expires_at)
          VALUES ($1, $2, $3, $4, atom_ts_add(now(), (3600)))"#,
@@ -868,6 +833,8 @@ async fn invitation_acceptance_rejects_deleted_tenant_and_subject_atomically() {
         "INSERT INTO tenant_invitations
            (id, tenant_id, invitee_user_id, invited_by, expires_at)
          VALUES ($1, $2, $3, $4, now() + interval '1 hour')",
+    )
+    .on_sqlite(
         r#"INSERT INTO tenant_invitations
            (id, tenant_id, invitee_user_id, invited_by, expires_at)
          VALUES ($1, $2, $3, $4, atom_ts_add(now(), (3600)))"#,
@@ -990,14 +957,11 @@ async fn tombstoned_tenant_cannot_be_reactivated_or_authorized() {
     );
 
     // Simulate the historical bug shape: status active, tombstone still present.
-    crate::common::db::query(
-        "UPDATE tenants SET status = 'active' WHERE id = $1",
-        r#"UPDATE tenants SET status = 'active' WHERE id = $1"#,
-    )
-    .bind(tenant_id)
-    .execute(&pool)
-    .await
-    .expect("force inconsistent status");
+    crate::common::db::query("UPDATE tenants SET status = 'active' WHERE id = $1")
+        .bind(tenant_id)
+        .execute(&pool)
+        .await
+        .expect("force inconsistent status");
 
     assert!(
         !lists_target().await,
@@ -1020,9 +984,6 @@ async fn purge_tenant_removes_owned_objects_instead_of_orphaning_them() {
         "INSERT INTO pki_enrollment_rate_windows
          (scope_kind, scope_id, window_start, request_count)
          VALUES ('tenant', $1, now(), 1), ('entity', $2, now(), 1)",
-        r#"INSERT INTO pki_enrollment_rate_windows
-         (scope_kind, scope_id, window_start, request_count)
-         VALUES ('tenant', $1, now(), 1), ('entity', $2, now(), 1)"#,
     )
     .bind(tenant_id)
     .bind(entity_id)
@@ -1032,7 +993,6 @@ async fn purge_tenant_removes_owned_objects_instead_of_orphaning_them() {
     let group_id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO principal_groups (id, name, tenant_id) VALUES ($1, $2, $3)",
-        r#"INSERT INTO principal_groups (id, name, tenant_id) VALUES ($1, $2, $3)"#,
     )
     .bind(group_id)
     .bind(format!("sd-purge-grp-{group_id}"))
@@ -1050,10 +1010,9 @@ async fn purge_tenant_removes_owned_objects_instead_of_orphaning_them() {
 
     // Tenant-owned rows must be gone, not relinked to NULL (global).
     for (table, id) in [("principal_groups", group_id)] {
-        let exists: bool = crate::common::db::query_scalar(
-            &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = $1)"),
-            &format!("SELECT EXISTS(SELECT 1 FROM {table} WHERE id = $1)"),
-        )
+        let exists: bool = crate::common::db::query_scalar(&format!(
+            "SELECT EXISTS(SELECT 1 FROM {table} WHERE id = $1)"
+        ))
         .bind(id)
         .fetch_one(&pool)
         .await
@@ -1067,9 +1026,6 @@ async fn purge_tenant_removes_owned_objects_instead_of_orphaning_them() {
         "SELECT COUNT(*) FROM pki_enrollment_rate_windows
          WHERE (scope_kind = 'tenant' AND scope_id = $1)
             OR (scope_kind = 'entity' AND scope_id = $2)",
-        r#"SELECT COUNT(*) FROM pki_enrollment_rate_windows
-         WHERE (scope_kind = 'tenant' AND scope_id = $1)
-            OR (scope_kind = 'entity' AND scope_id = $2)"#,
     )
     .bind(tenant_id)
     .bind(entity_id)

@@ -216,10 +216,7 @@ async fn admins_grant_access_at_runtime() {
     assert!(w.devices(&bob_t, acme).await.is_empty());
 
     // Every change, and every refusal, is in the audit log.
-    let audited: Vec<(String, String)> = crate::common::db::query_as(
-        "SELECT event, outcome FROM audit_logs WHERE tenant_id = $1 AND event LIKE 'app.%' ORDER BY created_at",
-        "SELECT event, outcome FROM audit_logs WHERE tenant_id = $1 AND event LIKE 'app.%' ORDER BY created_at",
-    )
+    let audited: Vec<(String, String)> = crate::common::db::query_as("SELECT event, outcome FROM audit_logs WHERE tenant_id = $1 AND event LIKE 'app.%' ORDER BY created_at")
     .bind(acme)
     .fetch_all(&db)
     .await
@@ -256,14 +253,12 @@ async fn admins_grant_access_at_runtime() {
     );
     // A write through the app's plans counts in the caller's revision, as
     // one through Atom's own API does.
-    let revision: i64 = crate::common::db::query_scalar(
-        "SELECT revision FROM entities WHERE id = $1",
-        "SELECT revision FROM entities WHERE id = $1",
-    )
-    .bind(d1)
-    .fetch_one(&db)
-    .await
-    .unwrap();
+    let revision: i64 =
+        crate::common::db::query_scalar("SELECT revision FROM entities WHERE id = $1")
+            .bind(d1)
+            .fetch_one(&db)
+            .await
+            .unwrap();
     assert_eq!(revision, 2);
     assert_eq!(
         w.send(Method::POST, "/app/update", &carol_t, Some(rename("mine")))
@@ -517,10 +512,7 @@ async fn admins_grant_access_at_runtime() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
     // Writes of records are audited, made and refused, with who wrote what.
-    let audited: Vec<(String, String)> = crate::common::db::query_as(
-        "SELECT outcome, details->>'model' FROM audit_logs WHERE event = 'app.record.update' AND target_id = $1 ORDER BY outcome",
-        "SELECT outcome, details->>'model' FROM audit_logs WHERE event = 'app.record.update' AND target_id = $1 ORDER BY outcome",
-    )
+    let audited: Vec<(String, String)> = crate::common::db::query_as("SELECT outcome, details->>'model' FROM audit_logs WHERE event = 'app.record.update' AND target_id = $1 ORDER BY outcome")
     .bind(d1)
     .fetch_all(&db)
     .await
@@ -533,10 +525,7 @@ async fn admins_grant_access_at_runtime() {
         audited.contains(&("deny".into(), "Device".into())),
         "{audited:?}"
     );
-    let sent: i64 = crate::common::db::query_scalar(
-        "SELECT count(*) FROM event_outbox WHERE event = 'app.record.update' AND payload->>'target_id' = $1",
-        "SELECT count(*) FROM event_outbox WHERE event = 'app.record.update' AND payload->>'target_id' = $1",
-    )
+    let sent: i64 = crate::common::db::query_scalar("SELECT count(*) FROM event_outbox WHERE event = 'app.record.update' AND payload->>'target_id' = $1")
     .bind(d1.to_string())
     .fetch_one(&db)
     .await
@@ -544,19 +533,17 @@ async fn admins_grant_access_at_runtime() {
     assert!(sent > 0, "updates go out as events");
 
     // Purging the tenant takes its grants and roles with it.
-    crate::common::db::query_shared("DELETE FROM tenants WHERE id = $1")
+    crate::common::db::query("DELETE FROM tenants WHERE id = $1")
         .bind(acme)
         .execute(&db)
         .await
         .expect("purge Acme");
-    let left: i64 = crate::common::db::query_scalar(
-        "SELECT count(*) FROM grants WHERE tenant_id = $1",
-        "SELECT count(*) FROM grants WHERE tenant_id = $1",
-    )
-    .bind(acme)
-    .fetch_one(&db)
-    .await
-    .unwrap();
+    let left: i64 =
+        crate::common::db::query_scalar("SELECT count(*) FROM grants WHERE tenant_id = $1")
+            .bind(acme)
+            .fetch_one(&db)
+            .await
+            .unwrap();
     assert_eq!(left, 0);
 }
 
@@ -692,10 +679,7 @@ async fn an_agent_is_a_caller_of_its_own() {
         .as_str()
         .and_then(|id| id.parse().ok())
         .expect("agent id");
-    query(
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, ARRAY['member'])",
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, json_array('member'))",
-    )
+    query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, ARRAY['member'])").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, json_array('member'))")
     .bind(acme)
     .bind(agent)
     .execute(&db)
@@ -779,14 +763,12 @@ async fn writes_do_not_go_around_atoms_own_api() {
         write("/app/update", &ada_t, "Tenant", acme, frozen).await,
         StatusCode::BAD_REQUEST
     );
-    let kept: (Uuid, String, String) = crate::common::db::query_as(
-        "SELECT tenant_id, name, status FROM entities WHERE id = $1",
-        "SELECT tenant_id, name, status FROM entities WHERE id = $1",
-    )
-    .bind(d)
-    .fetch_one(&db)
-    .await
-    .unwrap();
+    let kept: (Uuid, String, String) =
+        crate::common::db::query_as("SELECT tenant_id, name, status FROM entities WHERE id = $1")
+            .bind(d)
+            .fetch_one(&db)
+            .await
+            .unwrap();
     assert_eq!(kept, (acme, "press".into(), "active".into()));
     // Naming the tenant it is in changes nothing, and is fine.
     let same = json!({ "name": "press-1", "tenant": acme });
@@ -842,14 +824,11 @@ async fn writes_do_not_go_around_atoms_own_api() {
     }
 
     // What the bootstrap configuration manages is not changed.
-    query(
-        r#"UPDATE "device" SET managed_by = 'config' WHERE id = $1"#,
-        r#"UPDATE "device" SET managed_by = 'config' WHERE id = $1"#,
-    )
-    .bind(d)
-    .execute(&db)
-    .await
-    .unwrap();
+    query(r#"UPDATE "device" SET managed_by = 'config' WHERE id = $1"#)
+        .bind(d)
+        .execute(&db)
+        .await
+        .unwrap();
     assert_eq!(
         write("/app/update", &ada_t, "Device", d, json!({ "name": "x" })).await,
         StatusCode::FORBIDDEN
@@ -910,7 +889,7 @@ async fn a_write_whose_event_is_not_kept_is_undone() {
                 (SELECT count(*) FROM grants WHERE tenant_id = $1),
                 (SELECT count(*) FROM grant_roles WHERE tenant_id = $1),
                 (SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND event LIKE 'app.%')";
-        crate::common::db::query_as::<(String, i64, i64, i64)>(sql, sql)
+        crate::common::db::query_as::<(String, i64, i64, i64)>(sql)
             .bind(acme)
             .bind(d)
             .fetch_one(&db)

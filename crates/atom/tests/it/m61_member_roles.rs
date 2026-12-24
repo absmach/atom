@@ -38,7 +38,7 @@ fn state(pool: Database) -> AppState {
 
 async fn human(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
-    common::db::query_shared(
+    common::db::query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
     )
     .bind(id)

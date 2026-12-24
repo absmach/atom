@@ -20,7 +20,6 @@ async fn make_tenant(pool: &atom::db::Database, name: &str, alias: &str) -> Uuid
     let id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO tenants (id, name, alias, status) VALUES ($1, $2, $3, 'active')",
-        r#"INSERT INTO tenants (id, name, alias, status) VALUES ($1, $2, $3, 'active')"#,
     )
     .bind(id)
     .bind(name)
@@ -33,7 +32,7 @@ async fn make_tenant(pool: &atom::db::Database, name: &str, alias: &str) -> Uuid
 
 async fn make_entity(pool: &atom::db::Database, tenant_id: Uuid, name: &str) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'device', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'device', $2, $3, 'active')"#)
+    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'device', $2, $3, 'active')")
     .bind(id)
     .bind(name)
     .bind(tenant_id)

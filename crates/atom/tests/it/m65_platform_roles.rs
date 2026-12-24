@@ -43,7 +43,7 @@ fn as_caller(entity_id: Uuid, query: impl Into<String>) -> Request {
 
 async fn human(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
-    common::db::query_shared(
+    common::db::query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
     )
     .bind(id)
@@ -125,7 +125,7 @@ async fn platform_admins_grant_and_revoke_platform_roles() {
     assert!(!schema.execute(as_caller(ada, keys)).await.errors.is_empty());
 
     // A role the bootstrap file provisions changes only there.
-    common::db::query_shared(
+    common::db::query(
         "INSERT INTO platform_roles (principal_id, role, managed_by) VALUES ($1, 'atom-admin', 'config')",
     )
     .bind(bob)
@@ -163,14 +163,12 @@ async fn the_bootstrap_file_provisions_platform_roles() {
             .await
             .expect("apply, again too");
     }
-    let held: Vec<(String, Option<String>)> = common::db::query_as(
-        "SELECT role, managed_by FROM platform_roles WHERE principal_id = $1",
-        "SELECT role, managed_by FROM platform_roles WHERE principal_id = $1",
-    )
-    .bind(ada)
-    .fetch_all(&pool)
-    .await
-    .expect("platform roles");
+    let held: Vec<(String, Option<String>)> =
+        common::db::query_as("SELECT role, managed_by FROM platform_roles WHERE principal_id = $1")
+            .bind(ada)
+            .fetch_all(&pool)
+            .await
+            .expect("platform roles");
     assert_eq!(
         held,
         [("atom-auditor".to_string(), Some("config".to_string()))]

@@ -1395,13 +1395,10 @@ mod tests {
 
     async fn cleanup(pool: &Database, ids: &[Uuid]) {
         for id in ids {
-            let _ = crate::test_db::query(
-                "DELETE FROM tenants WHERE id = $1",
-                r#"DELETE FROM tenants WHERE id = $1"#,
-            )
-            .bind(id)
-            .execute(pool)
-            .await;
+            let _ = crate::test_db::query("DELETE FROM tenants WHERE id = $1")
+                .bind(id)
+                .execute(pool)
+                .await;
         }
     }
 
@@ -1449,15 +1446,12 @@ mod tests {
         .await
         .unwrap());
         remove_tenant_member(&db, tenant.id, user.id).await.unwrap();
-        crate::test_db::query(
-            "UPDATE tenants SET name = $1 WHERE id = $2",
-            "UPDATE tenants SET name = $1 WHERE id = $2",
-        )
-        .bind(unique_name("after"))
-        .bind(tenant.id)
-        .execute(&db)
-        .await
-        .unwrap();
+        crate::test_db::query("UPDATE tenants SET name = $1 WHERE id = $2")
+            .bind(unique_name("after"))
+            .bind(tenant.id)
+            .execute(&db)
+            .await
+            .unwrap();
         let old = list_member_tenants_in(&mut tx, &auth, query())
             .await
             .unwrap();
@@ -1736,8 +1730,6 @@ mod tests {
         let res = crate::test_db::query(
             "INSERT INTO entities (id, kind, name, tenant_id)
              VALUES (gen_random_uuid(), 'service', 'fk-test', $1)",
-            r#"INSERT INTO entities (id, kind, name, tenant_id)
-             VALUES (gen_random_uuid(), 'service', 'fk-test', $1)"#,
         )
         .bind(bogus)
         .execute(&pool)

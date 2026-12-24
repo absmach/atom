@@ -41,12 +41,10 @@ async fn state_with_events_disabled(pool: Database) -> AppState {
 }
 
 async fn build_state(pool: Database, config: Config) -> AppState {
-    let _ = crate::common::db::query(
-        "TRUNCATE TABLE signing_keys CASCADE",
-        r#"DELETE FROM signing_keys"#,
-    )
-    .execute(&pool)
-    .await;
+    let _ = crate::common::db::query("TRUNCATE TABLE signing_keys CASCADE")
+        .on_sqlite(r#"DELETE FROM signing_keys"#)
+        .execute(&pool)
+        .await;
     keys::bootstrap_if_needed(&pool, &config.signing_keys)
         .await
         .expect("bootstrap signing keys");
@@ -84,6 +82,8 @@ async fn outbox_row_for(pool: &Database, event: &str, target_id: Uuid) -> Option
     crate::common::db::query_scalar::<Value>(
         "SELECT payload FROM event_outbox
          WHERE event = $1 AND (payload->>'target_id')::uuid = $2",
+    )
+    .on_sqlite(
         r#"SELECT payload FROM event_outbox
          WHERE event = $1 AND atom_uuid((payload->>'target_id')) = $2"#,
     )
@@ -111,7 +111,6 @@ async fn tenant_create_produces_an_event_even_though_it_is_never_db_audited() {
 
     let audited: Option<Uuid> = crate::common::db::query_scalar(
         "SELECT target_id FROM audit_logs WHERE event = 'tenant.create' AND target_id = $1",
-        r#"SELECT target_id FROM audit_logs WHERE event = 'tenant.create' AND target_id = $1"#,
     )
     .bind(tenant_id)
     .fetch_optional(&pool)
@@ -176,14 +175,11 @@ async fn drop_rejecting_trigger(pool: &Database, name: &str, table: &str) {
 }
 
 async fn action_exists(pool: &Database, action_id: Uuid) -> bool {
-    crate::common::db::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM principal_groups WHERE id = $1)",
-        r#"SELECT EXISTS (SELECT 1 FROM principal_groups WHERE id = $1)"#,
-    )
-    .bind(action_id)
-    .fetch_one(pool)
-    .await
-    .expect("query action existence")
+    crate::common::db::query_scalar("SELECT EXISTS (SELECT 1 FROM principal_groups WHERE id = $1)")
+        .bind(action_id)
+        .fetch_one(pool)
+        .await
+        .expect("query action existence")
 }
 
 /// If outbox insertion fails, the domain mutation must roll back with it. This
@@ -203,15 +199,12 @@ async fn outbox_failure_rolls_back_the_domain_mutation() {
     let action_id = Uuid::new_v4();
     let action_name = format!("m26-atomic-{action_id}");
     let mut tx = pool.clone().begin().await.expect("begin transaction");
-    crate::common::db::query(
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO principal_groups (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(action_id)
-    .bind(&action_name)
-    .execute(&mut tx)
-    .await
-    .expect("insert action in transaction");
+    crate::common::db::query("INSERT INTO principal_groups (id, name) VALUES ($1, $2)")
+        .bind(action_id)
+        .bind(&action_name)
+        .execute(&mut tx)
+        .await
+        .expect("insert action in transaction");
     let result = audit::commit_with_observation(
         tx,
         true,
@@ -228,14 +221,11 @@ async fn outbox_failure_rolls_back_the_domain_mutation() {
     let survived = action_exists(&pool, action_id).await;
 
     drop_rejecting_trigger(&pool, "m26_reject_atomic_test_event", "event_outbox").await;
-    crate::common::db::query(
-        "DELETE FROM principal_groups WHERE id = $1",
-        r#"DELETE FROM principal_groups WHERE id = $1"#,
-    )
-    .bind(action_id)
-    .execute(&pool)
-    .await
-    .expect("clean up test action");
+    crate::common::db::query("DELETE FROM principal_groups WHERE id = $1")
+        .bind(action_id)
+        .execute(&pool)
+        .await
+        .expect("clean up test action");
 
     assert!(
         result.is_err(),
@@ -264,15 +254,12 @@ async fn audit_storage_failure_does_not_fail_the_domain_mutation() {
     let action_id = Uuid::new_v4();
     let action_name = format!("m26-audit-{action_id}");
     let mut tx = pool.clone().begin().await.expect("begin transaction");
-    crate::common::db::query(
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO principal_groups (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(action_id)
-    .bind(&action_name)
-    .execute(&mut tx)
-    .await
-    .expect("insert action in transaction");
+    crate::common::db::query("INSERT INTO principal_groups (id, name) VALUES ($1, $2)")
+        .bind(action_id)
+        .bind(&action_name)
+        .execute(&mut tx)
+        .await
+        .expect("insert action in transaction");
     let result = audit::commit_with_audit(
         &pool,
         tx,
@@ -291,14 +278,11 @@ async fn audit_storage_failure_does_not_fail_the_domain_mutation() {
     let survived = action_exists(&pool, action_id).await;
 
     drop_rejecting_trigger(&pool, "m26_reject_audit_test_event", "audit_logs").await;
-    crate::common::db::query(
-        "DELETE FROM principal_groups WHERE id = $1",
-        r#"DELETE FROM principal_groups WHERE id = $1"#,
-    )
-    .bind(action_id)
-    .execute(&pool)
-    .await
-    .expect("clean up test action");
+    crate::common::db::query("DELETE FROM principal_groups WHERE id = $1")
+        .bind(action_id)
+        .execute(&pool)
+        .await
+        .expect("clean up test action");
 
     result.expect("audit storage failure must not fail the mutation");
     assert!(
@@ -356,7 +340,6 @@ async fn failure_events_publish_even_when_the_tenant_and_actor_do_not_exist() {
     // operator query filter on.
     let (row_tenant, row_actor): (Option<Uuid>, Option<Uuid>) = crate::common::db::query_as(
         "SELECT tenant_id, actor_entity_id FROM event_outbox WHERE event = $1",
-        r#"SELECT tenant_id, actor_entity_id FROM event_outbox WHERE event = $1"#,
     )
     .bind(&event)
     .fetch_one(&pool)
@@ -365,14 +348,11 @@ async fn failure_events_publish_even_when_the_tenant_and_actor_do_not_exist() {
     assert_eq!(row_tenant, Some(missing_tenant));
     assert_eq!(row_actor, Some(missing_actor));
 
-    crate::common::db::query(
-        "DELETE FROM event_outbox WHERE event = $1",
-        r#"DELETE FROM event_outbox WHERE event = $1"#,
-    )
-    .bind(&event)
-    .execute(&pool)
-    .await
-    .expect("clean up test outbox row");
+    crate::common::db::query("DELETE FROM event_outbox WHERE event = $1")
+        .bind(&event)
+        .execute(&pool)
+        .await
+        .expect("clean up test outbox row");
 }
 
 /// Certificate retries rely on a failed nested write leaving the caller's
@@ -384,44 +364,34 @@ async fn failed_savepoint_preserves_the_outer_transaction() {
     let first = Uuid::new_v4();
     let second = Uuid::new_v4();
     let mut outer = pool.begin().await.expect("begin outer transaction");
-    crate::common::db::query(
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-    )
-    .bind(first)
-    .bind(format!("savepoint-{first}"))
-    .execute(&mut outer)
-    .await
-    .expect("outer write");
+    crate::common::db::query("INSERT INTO principal_groups (id, name) VALUES ($1, $2)")
+        .bind(first)
+        .bind(format!("savepoint-{first}"))
+        .execute(&mut outer)
+        .await
+        .expect("outer write");
 
     let mut failed = outer.begin().await.expect("begin retry savepoint");
-    let error = crate::common::db::query(
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-    )
-    .bind(first)
-    .bind(format!("duplicate-{first}"))
-    .execute(&mut failed)
-    .await
-    .expect_err("force unique violation");
+    let error = crate::common::db::query("INSERT INTO principal_groups (id, name) VALUES ($1, $2)")
+        .bind(first)
+        .bind(format!("duplicate-{first}"))
+        .execute(&mut failed)
+        .await
+        .expect_err("force unique violation");
     assert!(atom::error::is_unique_violation(&error));
     failed.rollback().await.expect("rollback failed savepoint");
 
     let mut retry = outer.begin().await.expect("begin next savepoint");
-    crate::common::db::query(
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-    )
-    .bind(second)
-    .bind(format!("savepoint-{second}"))
-    .execute(&mut retry)
-    .await
-    .expect("retry on the same connection");
+    crate::common::db::query("INSERT INTO principal_groups (id, name) VALUES ($1, $2)")
+        .bind(second)
+        .bind(format!("savepoint-{second}"))
+        .execute(&mut retry)
+        .await
+        .expect("retry on the same connection");
     retry.commit().await.expect("release successful savepoint");
     outer.commit().await.expect("commit outer transaction");
 
     let count: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM principal_groups WHERE id IN ($1, $2)",
         "SELECT COUNT(*) FROM principal_groups WHERE id IN ($1, $2)",
     )
     .bind(first)

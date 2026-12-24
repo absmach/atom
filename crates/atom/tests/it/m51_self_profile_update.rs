@@ -89,8 +89,6 @@ async fn global_human(pool: &Database) -> Uuid {
     crate::common::db::query(
         r#"INSERT INTO entities (id, kind, name, tenant_id, status, attributes)
            VALUES ($1, 'human', $2, NULL, 'active', $3)"#,
-        r#"INSERT INTO entities (id, kind, name, tenant_id, status, attributes)
-           VALUES ($1, 'human', $2, NULL, 'active', $3)"#,
     )
     .bind(id)
     .bind(format!("self-profile-{id}"))
@@ -134,14 +132,12 @@ async fn access_tokens_cannot_use_the_session_only_self_profile_path() {
         assert_forbidden(&response, context);
     }
 
-    let attributes: serde_json::Value = crate::common::db::query_scalar(
-        "SELECT attributes FROM entities WHERE id = $1",
-        r#"SELECT attributes FROM entities WHERE id = $1"#,
-    )
-    .bind(caller)
-    .fetch_one(&pool)
-    .await
-    .expect("entity after denied token updates");
+    let attributes: serde_json::Value =
+        crate::common::db::query_scalar("SELECT attributes FROM entities WHERE id = $1")
+            .bind(caller)
+            .fetch_one(&pool)
+            .await
+            .expect("entity after denied token updates");
     assert!(attributes.get("picture").is_none());
 }
 
@@ -152,22 +148,17 @@ async fn self_profile_path_rejects_other_targets_and_non_global_humans() {
     let caller = global_human(&pool).await;
     let other = global_human(&pool).await;
     let tenant_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
-    )
-    .bind(tenant_id)
-    .bind(format!("self-profile-scope-{tenant_id}"))
-    .execute(&pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')")
+        .bind(tenant_id)
+        .bind(format!("self-profile-scope-{tenant_id}"))
+        .execute(&pool)
+        .await
+        .expect("insert tenant");
 
     let tenant_human = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO entities (id, kind, name, tenant_id, status, attributes)
          VALUES ($1, 'human', $2, $3, 'active', '{}')",
-        r#"INSERT INTO entities (id, kind, name, tenant_id, status, attributes)
-         VALUES ($1, 'human', $2, $3, 'active', '{}')"#,
     )
     .bind(tenant_human)
     .bind(format!("tenant-human-{tenant_human}"))
@@ -180,8 +171,6 @@ async fn self_profile_path_rejects_other_targets_and_non_global_humans() {
     crate::common::db::query(
         "INSERT INTO entities (id, kind, name, tenant_id, status, attributes)
          VALUES ($1, 'device', $2, NULL, 'active', '{}')",
-        r#"INSERT INTO entities (id, kind, name, tenant_id, status, attributes)
-         VALUES ($1, 'device', $2, NULL, 'active', '{}')"#,
     )
     .bind(global_device)
     .bind(format!("global-device-{global_device}"))
@@ -218,14 +207,12 @@ async fn self_profile_name_is_normalized_and_cannot_create_login_ambiguity() {
     let pool = common::pool().await;
     let caller = global_human(&pool).await;
     let existing = global_human(&pool).await;
-    let existing_name: String = crate::common::db::query_scalar(
-        "SELECT name FROM entities WHERE id = $1",
-        r#"SELECT name FROM entities WHERE id = $1"#,
-    )
-    .bind(existing)
-    .fetch_one(&pool)
-    .await
-    .expect("existing name");
+    let existing_name: String =
+        crate::common::db::query_scalar("SELECT name FROM entities WHERE id = $1")
+            .bind(existing)
+            .fetch_one(&pool)
+            .await
+            .expect("existing name");
     let schema = build_schema(state(pool.clone()));
 
     let collision = schema
@@ -266,13 +253,11 @@ async fn self_profile_name_is_normalized_and_cannot_create_login_ambiguity() {
         ))
         .await;
     assert!(success.errors.is_empty(), "{:?}", success.errors);
-    let persisted: String = crate::common::db::query_scalar(
-        "SELECT name FROM entities WHERE id = $1",
-        r#"SELECT name FROM entities WHERE id = $1"#,
-    )
-    .bind(caller)
-    .fetch_one(&pool)
-    .await
-    .expect("normalized name");
+    let persisted: String =
+        crate::common::db::query_scalar("SELECT name FROM entities WHERE id = $1")
+            .bind(caller)
+            .fetch_one(&pool)
+            .await
+            .expect("normalized name");
     assert_eq!(persisted, normalized);
 }

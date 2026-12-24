@@ -3688,8 +3688,6 @@ mod tests {
         crate::test_db::query(
             "INSERT INTO entities (id, kind, name, status, attributes)
              VALUES ($1, 'human', $2, 'active', '{}')",
-            r#"INSERT INTO entities (id, kind, name, status, attributes)
-             VALUES ($1, 'human', $2, 'active', '{}')"#,
         )
         .bind(entity_id)
         .bind(format!("oidc-unverified-{entity_id}"))
@@ -3698,7 +3696,6 @@ mod tests {
         .expect("insert entity");
         crate::test_db::query(
             "INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)",
-            r#"INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)"#,
         )
         .bind(Uuid::new_v4())
         .bind(entity_id)
@@ -3722,7 +3719,6 @@ mod tests {
         );
         let links: i64 = crate::test_db::query_scalar(
             "SELECT COUNT(*) FROM oauth_identities WHERE entity_id = $1",
-            r#"SELECT COUNT(*) FROM oauth_identities WHERE entity_id = $1"#,
         )
         .bind(entity_id)
         .fetch_one(&pool)
@@ -3731,7 +3727,6 @@ mod tests {
         assert_eq!(links, 0);
         let verified: bool = crate::test_db::query_scalar(
             "SELECT verified_at IS NOT NULL FROM entity_emails WHERE entity_id = $1",
-            "SELECT verified_at IS NOT NULL FROM entity_emails WHERE entity_id = $1",
         )
         .bind(entity_id)
         .fetch_one(&pool)
@@ -3739,7 +3734,6 @@ mod tests {
         .expect("pending email remains unverified");
         assert!(!verified);
         let codes: i64 = crate::test_db::query_scalar(
-            "SELECT COUNT(*) FROM auth_exchange_codes WHERE entity_id = $1",
             "SELECT COUNT(*) FROM auth_exchange_codes WHERE entity_id = $1",
         )
         .bind(entity_id)
@@ -3794,17 +3788,14 @@ mod tests {
         assert!(oauth_verification(&pool, &recovery, Some("browser"))
             .await
             .is_err());
-        let sessions: i64 = crate::test_db::query_scalar(
-            "SELECT COUNT(*) FROM sessions WHERE entity_id = $1",
-            "SELECT COUNT(*) FROM sessions WHERE entity_id = $1",
-        )
-        .bind(entity_id)
-        .fetch_one(&pool)
-        .await
-        .expect("no recovery session");
+        let sessions: i64 =
+            crate::test_db::query_scalar("SELECT COUNT(*) FROM sessions WHERE entity_id = $1")
+                .bind(entity_id)
+                .fetch_one(&pool)
+                .await
+                .expect("no recovery session");
         assert_eq!(sessions, 0);
         let verified: bool = crate::test_db::query_scalar(
-            "SELECT verified_at IS NOT NULL FROM entity_emails WHERE entity_id = $1",
             "SELECT verified_at IS NOT NULL FROM entity_emails WHERE entity_id = $1",
         )
         .bind(entity_id)
@@ -3824,15 +3815,12 @@ mod tests {
         .await
         .expect("expiring recovery");
         let (id, _) = parse_secret_token(&expiring, "atomv").expect("format");
-        crate::test_db::query(
-            "UPDATE auth_exchange_codes SET expires_at = $2 WHERE id = $1",
-            "UPDATE auth_exchange_codes SET expires_at = $2 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(Utc::now() - Duration::seconds(1))
-        .execute(&pool)
-        .await
-        .expect("expire");
+        crate::test_db::query("UPDATE auth_exchange_codes SET expires_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(Utc::now() - Duration::seconds(1))
+            .execute(&pool)
+            .await
+            .expect("expire");
         assert!(oauth_verification(&pool, &expiring, Some("browser"))
             .await
             .is_err());
@@ -3852,14 +3840,11 @@ mod tests {
         );
         assert_ne!(first.is_ok(), second.is_ok());
 
-        crate::test_db::query(
-            "UPDATE entity_emails SET verified_at = now() WHERE entity_id = $1",
-            r#"UPDATE entity_emails SET verified_at = now() WHERE entity_id = $1"#,
-        )
-        .bind(entity_id)
-        .execute(&pool)
-        .await
-        .expect("verify email");
+        crate::test_db::query("UPDATE entity_emails SET verified_at = now() WHERE entity_id = $1")
+            .bind(entity_id)
+            .execute(&pool)
+            .await
+            .expect("verify email");
         let linked = upsert_oauth_identity(
             &pool,
             "test-provider",
@@ -3891,7 +3876,6 @@ mod tests {
             panic!("a new verified provider identity must not require local verification");
         };
         let verified: bool = crate::test_db::query_scalar(
-            "SELECT verified_at IS NOT NULL FROM entity_emails WHERE entity_id = $1",
             "SELECT verified_at IS NOT NULL FROM entity_emails WHERE entity_id = $1",
         )
         .bind(entity)
@@ -3948,15 +3932,12 @@ mod tests {
             .await
             .expect("expiring code");
         let (id, _) = parse_secret_token(&expired, "atomx").expect("code format");
-        crate::test_db::query(
-            "UPDATE auth_exchange_codes SET expires_at = $2 WHERE id = $1",
-            "UPDATE auth_exchange_codes SET expires_at = $2 WHERE id = $1",
-        )
-        .bind(id)
-        .bind(Utc::now() - Duration::seconds(1))
-        .execute(&pool)
-        .await
-        .expect("expire");
+        crate::test_db::query("UPDATE auth_exchange_codes SET expires_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(Utc::now() - Duration::seconds(1))
+            .execute(&pool)
+            .await
+            .expect("expire");
         assert!(oauth_exchange(&pool, &cfg, &key, &expired, Some("browser"))
             .await
             .is_err());
@@ -4257,14 +4238,11 @@ mod tests {
         let name_of = |entity: Uuid| {
             let pool = pool.clone();
             async move {
-                crate::test_db::query_scalar::<String>(
-                    "SELECT name FROM entities WHERE id = $1",
-                    "SELECT name FROM entities WHERE id = $1",
-                )
-                .bind(entity)
-                .fetch_one(&pool)
-                .await
-                .expect("entity name")
+                crate::test_db::query_scalar::<String>("SELECT name FROM entities WHERE id = $1")
+                    .bind(entity)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("entity name")
             }
         };
         let OAuthIdentityOutcome::Linked(entity) = upsert_oauth_identity(
@@ -4281,14 +4259,11 @@ mod tests {
         };
         assert_eq!(name_of(entity).await, "Ada Lovelace");
 
-        crate::test_db::query(
-            "UPDATE entities SET name = 'Ada Renamed' WHERE id = $1",
-            "UPDATE entities SET name = 'Ada Renamed' WHERE id = $1",
-        )
-        .bind(entity)
-        .execute(&pool)
-        .await
-        .expect("rename");
+        crate::test_db::query("UPDATE entities SET name = 'Ada Renamed' WHERE id = $1")
+            .bind(entity)
+            .execute(&pool)
+            .await
+            .expect("rename");
         let again = upsert_oauth_identity(
             &pool,
             "test-provider",
@@ -4322,10 +4297,7 @@ mod tests {
         let stored_name = |subject: String| {
             let pool = pool.clone();
             async move {
-                crate::test_db::query_scalar::<Option<String>>(
-                    "SELECT profile->>'name' FROM oauth_identities WHERE subject = $1",
-                    "SELECT json_extract(profile, '$.name') FROM oauth_identities WHERE subject = $1",
-                )
+                crate::test_db::query_scalar::<Option<String>>("SELECT profile->>'name' FROM oauth_identities WHERE subject = $1").on_sqlite("SELECT json_extract(profile, '$.name') FROM oauth_identities WHERE subject = $1")
                 .bind(subject)
                 .fetch_one(&pool)
                 .await
@@ -4363,14 +4335,11 @@ mod tests {
         assert_eq!(name_of(entity).await, "Ada Renamed");
 
         // A profile stored before names were kept has no `name` key.
-        crate::test_db::query(
-            "UPDATE oauth_identities SET profile = '{}' WHERE subject = $1",
-            "UPDATE oauth_identities SET profile = '{}' WHERE subject = $1",
-        )
-        .bind(&subject)
-        .execute(&pool)
-        .await
-        .expect("strip stored name");
+        crate::test_db::query("UPDATE oauth_identities SET profile = '{}' WHERE subject = $1")
+            .bind(&subject)
+            .execute(&pool)
+            .await
+            .expect("strip stored name");
         upsert_oauth_identity(
             &pool,
             "test-provider",
@@ -4403,17 +4372,12 @@ mod tests {
         crate::test_db::query(
             "INSERT INTO entities (id, kind, name, status, attributes)
              VALUES ($1, 'human', 'Existing Name', 'active', '{}')",
-            r#"INSERT INTO entities (id, kind, name, status, attributes)
-             VALUES ($1, 'human', 'Existing Name', 'active', '{}')"#,
         )
         .bind(existing)
         .execute(&pool)
         .await
         .expect("insert entity");
-        crate::test_db::query(
-            "INSERT INTO entity_emails (id, entity_id, email, verified_at) VALUES ($1, $2, $3, now())",
-            r#"INSERT INTO entity_emails (id, entity_id, email, verified_at) VALUES ($1, $2, $3, now())"#,
-        )
+        crate::test_db::query("INSERT INTO entity_emails (id, entity_id, email, verified_at) VALUES ($1, $2, $3, now())")
         .bind(Uuid::new_v4())
         .bind(existing)
         .bind(&existing_email)
@@ -4475,14 +4439,11 @@ mod tests {
                 panic!("new identity");
             };
             names.push(
-                crate::test_db::query_scalar::<String>(
-                    "SELECT name FROM entities WHERE id = $1",
-                    "SELECT name FROM entities WHERE id = $1",
-                )
-                .bind(entity)
-                .fetch_one(&pool)
-                .await
-                .expect("entity name"),
+                crate::test_db::query_scalar::<String>("SELECT name FROM entities WHERE id = $1")
+                    .bind(entity)
+                    .fetch_one(&pool)
+                    .await
+                    .expect("entity name"),
             );
         }
         assert_eq!(
@@ -4495,14 +4456,11 @@ mod tests {
         );
 
         // A soft-deleted holder frees its name again.
-        crate::test_db::query(
-            "UPDATE entities SET deleted_at = now() WHERE name = $1",
-            "UPDATE entities SET deleted_at = now() WHERE name = $1",
-        )
-        .bind(&provider_name)
-        .execute(&pool)
-        .await
-        .expect("soft-delete holder");
+        crate::test_db::query("UPDATE entities SET deleted_at = now() WHERE name = $1")
+            .bind(&provider_name)
+            .execute(&pool)
+            .await
+            .expect("soft-delete holder");
         let OAuthIdentityOutcome::Linked(reused) = upsert_oauth_identity(
             &pool,
             "test-provider",
@@ -4515,14 +4473,12 @@ mod tests {
         .expect("sign-up reuses a freed name") else {
             panic!("new identity");
         };
-        let reused_name: String = crate::test_db::query_scalar(
-            "SELECT name FROM entities WHERE id = $1",
-            "SELECT name FROM entities WHERE id = $1",
-        )
-        .bind(reused)
-        .fetch_one(&pool)
-        .await
-        .expect("entity name");
+        let reused_name: String =
+            crate::test_db::query_scalar("SELECT name FROM entities WHERE id = $1")
+                .bind(reused)
+                .fetch_one(&pool)
+                .await
+                .expect("entity name");
         assert_eq!(reused_name, provider_name);
     }
 

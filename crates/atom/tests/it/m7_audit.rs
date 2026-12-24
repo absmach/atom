@@ -35,7 +35,7 @@ async fn tenant(pool: &atom::db::Database) -> Uuid {
 
 async fn human(pool: &atom::db::Database, tenant_id: Option<Uuid>) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')"#)
+    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')")
         .bind(id)
         .bind(format!("m7-human-{id}"))
         .bind(tenant_id)
@@ -67,7 +67,7 @@ async fn audit_write_persists_tenant_id() {
     )
     .await;
 
-    let stored: Uuid = crate::common::db::query_scalar("SELECT tenant_id FROM audit_logs WHERE target_kind = 'entity' AND target_id = $1 AND event = 'm7.test' ORDER BY created_at DESC LIMIT 1", r#"SELECT tenant_id FROM audit_logs WHERE target_kind = 'entity' AND target_id = $1 AND event = 'm7.test' ORDER BY created_at DESC LIMIT 1"#)
+    let stored: Uuid = crate::common::db::query_scalar("SELECT tenant_id FROM audit_logs WHERE target_kind = 'entity' AND target_id = $1 AND event = 'm7.test' ORDER BY created_at DESC LIMIT 1")
     .bind(e)
     .fetch_one(&p)
     .await
@@ -98,7 +98,7 @@ async fn hot_path_allow_skips_db_audit_by_default() {
     )
     .await;
 
-    let details: Option<serde_json::Value> = crate::common::db::query_scalar("SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'entity' AND target_id = $1 AND event = 'auth.login' AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1", r#"SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'entity' AND target_id = $1 AND event = 'auth.login' AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1"#)
+    let details: Option<serde_json::Value> = crate::common::db::query_scalar("SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'entity' AND target_id = $1 AND event = 'auth.login' AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1")
     .bind(entity_id)
     .fetch_optional(&p)
     .await
@@ -129,7 +129,7 @@ async fn hot_path_deny_keeps_db_audit_by_default() {
     )
     .await;
 
-    let details: serde_json::Value = crate::common::db::query_scalar("SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'resource' AND event = 'authz.check' AND outcome = 'deny' ORDER BY created_at DESC LIMIT 1", r#"SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'resource' AND event = 'authz.check' AND outcome = 'deny' ORDER BY created_at DESC LIMIT 1"#)
+    let details: serde_json::Value = crate::common::db::query_scalar("SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'resource' AND event = 'authz.check' AND outcome = 'deny' ORDER BY created_at DESC LIMIT 1")
     .bind(entity_id)
     .fetch_one(&p)
     .await
@@ -162,7 +162,7 @@ async fn hot_path_allow_db_audit_can_be_enabled() {
     )
     .await;
 
-    let details: serde_json::Value = crate::common::db::query_scalar("SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'entity' AND target_id = $1 AND event = 'auth.login' AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1", r#"SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'entity' AND target_id = $1 AND event = 'auth.login' AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1"#)
+    let details: serde_json::Value = crate::common::db::query_scalar("SELECT details FROM audit_logs WHERE actor_entity_id = $1 AND target_kind = 'entity' AND target_id = $1 AND event = 'auth.login' AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1")
     .bind(entity_id)
     .fetch_one(&p)
     .await
@@ -193,7 +193,7 @@ async fn tenant_admins_read_their_tenants_audit() {
         let pool = pool.clone();
         async move {
             let id = Uuid::new_v4();
-            common::db::query_shared(
+            common::db::query(
                 "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
             )
             .bind(id)

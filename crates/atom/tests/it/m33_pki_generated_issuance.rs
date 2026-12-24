@@ -41,6 +41,8 @@ async fn managed_generated_key_issuance_enforces_the_pr006_contract() {
         r#"UPDATE certificate_profiles
            SET permitted_key_algorithms = '[{"algorithm":"ecdsa","sizes":[384]}]'::jsonb
            WHERE tenant_id IS NULL AND name = 'client'"#,
+    )
+    .on_sqlite(
         r#"UPDATE certificate_profiles
            SET permitted_key_algorithms = '[{"algorithm":"ecdsa","sizes":[384]}]'
            WHERE tenant_id IS NULL AND name = 'client'"#,
@@ -181,8 +183,6 @@ async fn managed_generated_key_issuance_enforces_the_pr006_contract() {
         crate::common::db::query_as(
             r#"SELECT issuer_id, metadata, secret_hash, secret_ciphertext
            FROM credentials WHERE id = $1"#,
-            r#"SELECT issuer_id, metadata, secret_hash, secret_ciphertext
-           FROM credentials WHERE id = $1"#,
         )
         .bind(credential_id)
         .fetch_one(&pool)
@@ -200,9 +200,6 @@ async fn managed_generated_key_issuance_enforces_the_pr006_contract() {
         r#"SELECT details FROM audit_logs
            WHERE event = 'certificate.issue' AND target_id = $1
            ORDER BY created_at DESC LIMIT 1"#,
-        r#"SELECT details FROM audit_logs
-           WHERE event = 'certificate.issue' AND target_id = $1
-           ORDER BY created_at DESC LIMIT 1"#,
     )
     .bind(entity_a)
     .fetch_one(&pool)
@@ -213,6 +210,8 @@ async fn managed_generated_key_issuance_enforces_the_pr006_contract() {
            WHERE event = 'certificate.issue'
              AND (payload->>'target_id')::uuid = $1
            ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .on_sqlite(
         r#"SELECT payload FROM event_outbox
            WHERE event = 'certificate.issue'
              AND atom_uuid((payload->>'target_id')) = $1
@@ -282,13 +281,6 @@ async fn managed_generated_key_issuance_enforces_the_pr006_contract() {
         before_events + 1
     );
     let failure: (String, String) = crate::common::db::query_as(
-        r#"SELECT payload->>'outcome', payload->'details'->>'transport'
-           FROM event_outbox
-           WHERE event = 'certificate.issue'
-             AND actor_entity_id = $1
-             AND payload->>'outcome' = 'error'
-           ORDER BY created_at DESC
-           LIMIT 1"#,
         r#"SELECT payload->>'outcome', payload->'details'->>'transport'
            FROM event_outbox
            WHERE event = 'certificate.issue'
@@ -378,7 +370,6 @@ fn assert_generated_key_matches_certificate(private_key_pem: &str, certificate_p
 async fn certificate_count(pool: &Database, entity_id: Uuid) -> i64 {
     crate::common::db::query_scalar(
         "SELECT COUNT(*) FROM credentials WHERE entity_id = $1 AND kind = 'certificate'",
-        r#"SELECT COUNT(*) FROM credentials WHERE entity_id = $1 AND kind = 'certificate'"#,
     )
     .bind(entity_id)
     .fetch_one(pool)
@@ -393,6 +384,8 @@ async fn error_event_count(pool: &Database, event: &str, target_id: Uuid) -> i64
              AND (payload->>'target_id')::uuid = $2
              AND payload->>'outcome' = 'error'
              AND payload->'details'->>'transport' = 'api'"#,
+    )
+    .on_sqlite(
         r#"SELECT COUNT(*) FROM event_outbox
            WHERE event = $1
              AND atom_uuid((payload->>'target_id')) = $2
@@ -421,7 +414,8 @@ async fn event_count(pool: &Database, table: &str, target_id: Uuid) -> i64 {
         "event_outbox" => "SELECT COUNT(*) FROM event_outbox WHERE event = 'certificate.issue' AND atom_uuid(payload->>'target_id') = $1",
         _ => panic!("unsupported event table"),
     };
-    crate::common::db::query_scalar(query, sqlite_query)
+    crate::common::db::query_scalar(query)
+        .on_sqlite(sqlite_query)
         .bind(target_id)
         .fetch_one(pool)
         .await

@@ -4,7 +4,7 @@
 
 use uuid::Uuid;
 
-use crate::common::db::{query, query_shared};
+use crate::common::db::query;
 
 fn app() -> atom_app::App {
     let dir = std::env::temp_dir().join(format!("atom-m70-{}", Uuid::new_v4()));
@@ -46,12 +46,12 @@ fn app() -> atom_app::App {
 async fn tables(db: &atom::db::Database, app: &atom_app::App, models: &[&str]) {
     for model in models.iter().rev() {
         let sql = format!("DROP TABLE IF EXISTS {model}");
-        query_shared(&sql).execute(db).await.expect("drop");
+        query(&sql).execute(db).await.expect("drop");
     }
     for statement in app.ddl(db.kind()).split(";\n").filter(|s| {
         s.contains("CREATE EXTENSION") || models.iter().any(|m| s.contains(&format!(" \"{m}\"")))
     }) {
-        query_shared(statement)
+        query(statement)
             .execute(db)
             .await
             .unwrap_or_else(|e| panic!("{e}: {statement}"));
@@ -64,17 +64,14 @@ async fn member(db: &atom::db::Database) -> (Uuid, Uuid) {
     let tenant = "INSERT INTO tenants (id, name) VALUES ($1, $2)";
     let who = "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')";
     for (sql, id) in [(tenant, acme), (who, ada)] {
-        query(sql, sql)
+        query(sql)
             .bind(id)
             .bind(format!("m70-{id}"))
             .execute(db)
             .await
             .expect("a tenant and a member");
     }
-    query(
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))",
-    )
+    query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))")
     .bind(acme)
     .bind(ada)
     .execute(db)
@@ -97,7 +94,7 @@ async fn a_search_finds_records_by_related_ones() {
     for (name, count) in [("Quiet", 3), ("Crowded", 1200)] {
         let topic = Uuid::new_v4();
         let sql = "INSERT INTO topic (id, tenant_id, name) VALUES ($1, $2, $3)";
-        query(sql, sql)
+        query(sql)
             .bind(topic)
             .bind(acme)
             .bind(name)
@@ -107,7 +104,7 @@ async fn a_search_finds_records_by_related_ones() {
         for n in 0..count {
             stories += 1;
             let sql = "INSERT INTO story (id, tenant_id, topic_id, title) VALUES ($1, $2, $3, $4)";
-            query(sql, sql)
+            query(sql)
                 .bind(Uuid::from_u128(stories))
                 .bind(acme)
                 .bind(topic)
@@ -168,7 +165,7 @@ async fn a_search_finds_marked_text_in_any_case() {
         ("Plain", None, false),
     ] {
         let sql = "INSERT INTO page (id, tenant_id, title, body, sealed, remark) VALUES ($1, $2, $3, $4, $5, 'hidden')";
-        query(sql, sql)
+        query(sql)
             .bind(Uuid::new_v4())
             .bind(acme)
             .bind(title)

@@ -44,10 +44,9 @@ audit, events, endpoints, object coordination, ownership, cleanup, and health.
 
 `crates/atom-core/src/db/` now owns connection pools, transactions/savepoints, migrations,
 SQLite runtime functions, and value codecs. It does not decide domain behavior
-or rewrite SQL. `crates/atom/tests/it/common/db.rs` is a test-only fixture runner that requires
-explicit SQL for both backends; `query_shared` supplies the same unchanged SQL
-to both when a fixture needs no dialect differences. It is never linked into
-the service.
+or rewrite SQL. `crates/atom/tests/it/common/db.rs` is a test-only fixture runner: a
+statement runs unchanged on both backends, or names what SQLite runs instead
+with `on_sqlite`. It is never linked into the service.
 
 ## The contract shape
 
@@ -179,8 +178,8 @@ helpers... where they are useful."
    shared SQL source; do not copy it into each listing adapter.
 4. Add a paired, forward-only migration if the schema changes. Existing applied
    migrations must not be edited.
-5. Run the same behavior tests on both backends. Fixtures supply native SQL
-   explicitly; PostgreSQL-only lock-observation tests must state why they skip
+5. Run the same behavior tests on both backends. Fixtures name
+   SQLite's own SQL where it differs; PostgreSQL-only lock-observation tests must state why they skip
    SQLite. Run `scripts/check-db-boundary.sh` to enforce the boundary and schema
    parity.
 

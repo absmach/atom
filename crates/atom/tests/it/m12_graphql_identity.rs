@@ -74,7 +74,6 @@ async fn entity(pool: &Database, kind: &str) -> Uuid {
     let id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, $2, $3, 'active')",
-        r#"INSERT INTO entities (id, kind, name, status) VALUES ($1, $2, $3, 'active')"#,
     )
     .bind(id)
     .bind(kind)
@@ -210,20 +209,16 @@ async fn access_tokens_are_self_scoped_with_scopes() {
     assert_eq!(pat["name"], name);
 
     let (kind, scoped, status): (CredentialKind, bool, CredentialStatus) =
-        crate::common::db::query_as(
-            "SELECT kind, scoped, status FROM credentials WHERE id = $1",
-            r#"SELECT kind, scoped, status FROM credentials WHERE id = $1"#,
-        )
-        .bind(credential_id)
-        .fetch_one(&pool)
-        .await
-        .expect("credential row");
+        crate::common::db::query_as("SELECT kind, scoped, status FROM credentials WHERE id = $1")
+            .bind(credential_id)
+            .fetch_one(&pool)
+            .await
+            .expect("credential row");
     assert_eq!(kind, CredentialKind::AccessToken);
     assert!(scoped);
     assert_eq!(status, CredentialStatus::Active);
 
     let scopes: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM access_token_scopes WHERE credential_id = $1",
         "SELECT COUNT(*) FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(credential_id)
@@ -386,7 +381,6 @@ async fn replace_access_token_scopes_is_owner_only_and_non_empty() {
 
     let actions: Vec<String> = crate::common::db::query_scalar(
         "SELECT action FROM access_token_scopes WHERE credential_id = $1",
-        "SELECT action FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(credential_id.parse::<Uuid>().expect("uuid"))
     .fetch_all(&pool)
@@ -419,7 +413,9 @@ async fn shared_key_can_be_created_revealed_and_used_for_authentication() {
         .message
         .contains("cannot be created for human entities"));
 
-    let direct_human_insert = crate::common::db::query("INSERT INTO credentials (entity_id, kind, secret_hash) VALUES ($1, 'shared_key', 'hash')", r#"INSERT INTO credentials (entity_id, kind, secret_hash) VALUES ($1, 'shared_key', 'hash')"#)
+    let direct_human_insert = crate::common::db::query(
+        "INSERT INTO credentials (entity_id, kind, secret_hash) VALUES ($1, 'shared_key', 'hash')",
+    )
     .bind(human_id)
     .execute(&pool)
     .await;
@@ -457,7 +453,7 @@ async fn shared_key_can_be_created_revealed_and_used_for_authentication() {
         serde_json::Value,
         Option<Vec<u8>>,
         Option<Vec<u8>>,
-    ) = crate::common::db::query_as("SELECT secret_hash, metadata, secret_ciphertext, secret_lookup_hash FROM credentials WHERE id = $1", r#"SELECT secret_hash, metadata, secret_ciphertext, secret_lookup_hash FROM credentials WHERE id = $1"#)
+    ) = crate::common::db::query_as("SELECT secret_hash, metadata, secret_ciphertext, secret_lookup_hash FROM credentials WHERE id = $1")
     .bind(credential_id.parse::<Uuid>().expect("credential uuid"))
     .fetch_one(&pool)
     .await
@@ -469,13 +465,11 @@ async fn shared_key_can_be_created_revealed_and_used_for_authentication() {
     assert!(!ciphertext.windows(key.len()).any(|w| w == key.as_bytes()));
     assert_eq!(lookup_hash.expect("lookup hash stored").len(), 32);
 
-    let device_kind_change = crate::common::db::query(
-        "UPDATE entities SET kind = 'human' WHERE id = $1",
-        r#"UPDATE entities SET kind = 'human' WHERE id = $1"#,
-    )
-    .bind(device_id)
-    .execute(&pool)
-    .await;
+    let device_kind_change =
+        crate::common::db::query("UPDATE entities SET kind = 'human' WHERE id = $1")
+            .bind(device_id)
+            .execute(&pool)
+            .await;
     let db_err = device_kind_change
         .expect_err("DB constraint should reject changing a shared-key device to non-device");
     // Refused as a check violation, or by the callers' write trigger: a
@@ -537,8 +531,10 @@ async fn shared_key_can_be_created_revealed_and_used_for_authentication() {
     );
 
     // Revealing secret material must leave a durable compliance record.
-    let reveal_audit: serde_json::Value = crate::common::db::query_scalar("SELECT details FROM audit_logs WHERE event = 'credential.reveal' \
-         AND target_id = $1 AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1", r#"SELECT details FROM audit_logs WHERE event = 'credential.reveal' AND target_id = $1 AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1"#)
+    let reveal_audit: serde_json::Value = crate::common::db::query_scalar(
+        "SELECT details FROM audit_logs WHERE event = 'credential.reveal' \
+         AND target_id = $1 AND outcome = 'allow' ORDER BY created_at DESC LIMIT 1",
+    )
     .bind(device_id)
     .fetch_one(&pool)
     .await
@@ -586,6 +582,8 @@ async fn shared_key_can_be_created_revealed_and_used_for_authentication() {
         r#"UPDATE credentials
            SET secret_ciphertext = decode(md5(random()::text), 'hex')
            WHERE id = $1"#,
+    )
+    .on_sqlite(
         r#"UPDATE credentials
            SET secret_ciphertext = unhex(md5(random()))
            WHERE id = $1"#,
@@ -646,7 +644,6 @@ async fn arbitrary_shared_key_uses_indexed_lookup_and_explicit_kind() {
     let (stored_hash, lookup_hash, metadata): (String, Option<Vec<u8>>, serde_json::Value) =
         crate::common::db::query_as(
             "SELECT secret_hash, secret_lookup_hash, metadata FROM credentials WHERE id = $1",
-            r#"SELECT secret_hash, secret_lookup_hash, metadata FROM credentials WHERE id = $1"#,
         )
         .bind(credential_id.parse::<Uuid>().expect("credential uuid"))
         .fetch_one(&pool)
@@ -815,8 +812,8 @@ async fn add_and_remove_ownership() {
     let recorded: Vec<(String, sqlx::types::Json<serde_json::Value>)> =
         crate::common::db::query_as(
             "SELECT event, details FROM audit_logs WHERE target_id = $1 ORDER BY created_at",
-            "SELECT event, details FROM audit_logs WHERE target_id = $1 ORDER BY rowid",
         )
+        .on_sqlite("SELECT event, details FROM audit_logs WHERE target_id = $1 ORDER BY rowid")
         .bind(owned_id)
         .fetch_all(&pool)
         .await
@@ -858,17 +855,14 @@ async fn unscoped_access_token_carries_owner_authority() {
         .to_string();
 
     // Persisted unscoped, with zero ceiling rows.
-    let scoped: bool = crate::common::db::query_scalar(
-        "SELECT scoped FROM credentials WHERE id = $1",
-        r#"SELECT scoped FROM credentials WHERE id = $1"#,
-    )
-    .bind(cred_id)
-    .fetch_one(&pool)
-    .await
-    .expect("scoped");
+    let scoped: bool =
+        crate::common::db::query_scalar("SELECT scoped FROM credentials WHERE id = $1")
+            .bind(cred_id)
+            .fetch_one(&pool)
+            .await
+            .expect("scoped");
     assert!(!scoped, "token must persist as unscoped");
     let scope_rows: i64 = crate::common::db::query_scalar(
-        "SELECT count(*) FROM access_token_scopes WHERE credential_id = $1",
         "SELECT count(*) FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(cred_id)
@@ -936,7 +930,6 @@ async fn access_token_verifier_hmac_and_argon2_fallback() {
     .expect("mint without KEK");
     let (hash, lookup): (Option<String>, Option<Vec<u8>>) = crate::common::db::query_as(
         "SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1",
-        r#"SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1"#,
     )
     .bind(fallback.credential_id)
     .fetch_one(&pool)
@@ -964,7 +957,6 @@ async fn access_token_verifier_hmac_and_argon2_fallback() {
     .expect("mint with KEK");
     let (hash, lookup): (Option<String>, Option<Vec<u8>>) = crate::common::db::query_as(
         "SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1",
-        r#"SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1"#,
     )
     .bind(hmac_minted.credential_id)
     .fetch_one(&pool)
@@ -1018,17 +1010,14 @@ async fn create_access_token_rejects_past_expiry() {
 async fn delegated_mint_audit_row_carries_owner_tenant() {
     let pool = common::pool().await;
     let tenant_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
-    )
-    .bind(tenant_id)
-    .bind(format!("audit-tenant-{tenant_id}"))
-    .execute(&pool)
-    .await
-    .expect("tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')")
+        .bind(tenant_id)
+        .bind(format!("audit-tenant-{tenant_id}"))
+        .execute(&pool)
+        .await
+        .expect("tenant");
     let owner = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, 'service', $2, 'active', $3)", r#"INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, 'service', $2, 'active', $3)"#)
+    crate::common::db::query("INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, 'service', $2, 'active', $3)")
     .bind(owner)
     .bind(format!("audit-owner-{owner}"))
     .bind(tenant_id)
@@ -1050,9 +1039,6 @@ async fn delegated_mint_audit_row_carries_owner_tenant() {
         .expect("uuid");
 
     let audit_tenant: Option<Uuid> = crate::common::db::query_scalar(
-        r#"SELECT tenant_id FROM audit_logs
-           WHERE target_id = $1 AND event = 'credential.create'
-           ORDER BY created_at DESC LIMIT 1"#,
         r#"SELECT tenant_id FROM audit_logs
            WHERE target_id = $1 AND event = 'credential.create'
            ORDER BY created_at DESC LIMIT 1"#,
@@ -1101,7 +1087,6 @@ async fn argon2_access_token_upgrades_to_hmac_on_use() {
 
     let (hash, lookup): (Option<String>, Option<Vec<u8>>) = crate::common::db::query_as(
         "SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1",
-        r#"SELECT secret_hash, secret_lookup_hash FROM credentials WHERE id = $1"#,
     )
     .bind(minted.credential_id)
     .fetch_one(&pool)
@@ -1150,7 +1135,6 @@ async fn access_token_authentication_stamps_last_used_at() {
     let last_used = |pool: Database, id: Uuid| async move {
         crate::common::db::query_scalar::<Option<chrono::DateTime<chrono::Utc>>>(
             "SELECT last_used_at FROM credentials WHERE id = $1",
-            r#"SELECT last_used_at FROM credentials WHERE id = $1"#,
         )
         .bind(id)
         .fetch_one(&pool)
@@ -1270,7 +1254,6 @@ async fn admin_lists_and_manages_delegated_tokens() {
     assert!(replaced.errors.is_empty(), "{:?}", replaced.errors);
     let models: Vec<String> = crate::common::db::query_scalar(
         "SELECT model FROM access_token_scopes WHERE credential_id = $1",
-        "SELECT model FROM access_token_scopes WHERE credential_id = $1",
     )
     .bind(cred_id.parse::<Uuid>().expect("uuid"))
     .fetch_all(&pool)
@@ -1302,19 +1285,14 @@ async fn admin_lists_and_manages_delegated_tokens() {
         )))
         .await;
     assert!(revoked.errors.is_empty(), "{:?}", revoked.errors);
-    let status: String = crate::common::db::query_scalar(
-        "SELECT status FROM credentials WHERE id = $1",
-        r#"SELECT status FROM credentials WHERE id = $1"#,
-    )
-    .bind(cred_id.parse::<Uuid>().expect("uuid"))
-    .fetch_one(&pool)
-    .await
-    .expect("credential");
+    let status: String =
+        crate::common::db::query_scalar("SELECT status FROM credentials WHERE id = $1")
+            .bind(cred_id.parse::<Uuid>().expect("uuid"))
+            .fetch_one(&pool)
+            .await
+            .expect("credential");
     assert_eq!(status, "revoked");
     let delegated: serde_json::Value = crate::common::db::query_scalar(
-        r#"SELECT details FROM audit_logs
-           WHERE target_id = $1 AND event = 'credential.revoke'
-           ORDER BY created_at DESC LIMIT 1"#,
         r#"SELECT details FROM audit_logs
            WHERE target_id = $1 AND event = 'credential.revoke'
            ORDER BY created_at DESC LIMIT 1"#,

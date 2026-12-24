@@ -10,15 +10,12 @@ use crate::common::db::query;
 
 async fn person(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
-    query(
-        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-        "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-    )
-    .bind(id)
-    .bind(format!("m62-{id}"))
-    .execute(pool)
-    .await
-    .expect("person");
+    query("INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')")
+        .bind(id)
+        .bind(format!("m62-{id}"))
+        .execute(pool)
+        .await
+        .expect("person");
     id
 }
 
@@ -63,10 +60,7 @@ async fn proton_decides_on_tenants() {
     .expect("create tenant")
     .id;
     let bob = person(&pool).await;
-    query(
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))",
-    )
+    query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))")
     .bind(tenant)
     .bind(bob)
     .execute(&pool)
@@ -119,10 +113,7 @@ async fn proton_decides_on_tenants() {
 
 async fn caller_in(pool: &Database, kind: &str, tenant: Uuid) -> Uuid {
     let id = Uuid::new_v4();
-    query(
-        "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, $2, $3, 'active', $4)",
-        "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, $2, $3, 'active', $4)",
-    )
+    query("INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, $2, $3, 'active', $4)")
     .bind(id)
     .bind(kind)
     .bind(format!("m62-{kind}-{id}"))
@@ -162,14 +153,12 @@ async fn answers(
             }
             // As credential management asks, for another caller's credentials.
             if who != id {
-                let kind: String = crate::common::db::query_scalar(
-                    "SELECT kind FROM entities WHERE id = $1",
-                    "SELECT kind FROM entities WHERE id = $1",
-                )
-                .bind(*id)
-                .fetch_one(&pool)
-                .await
-                .expect("kind");
+                let kind: String =
+                    crate::common::db::query_scalar("SELECT kind FROM entities WHERE id = $1")
+                        .bind(*id)
+                        .fetch_one(&pool)
+                        .await
+                        .expect("kind");
                 let model = atom::authz::proton::caller_model(&kind).expect("caller model");
                 let check = Check {
                     kind: "credential",
@@ -241,20 +230,14 @@ async fn proton_decides_on_callers_members_and_credentials() {
     .await
     .expect("create tenant")
     .id;
-    query(
-        "UPDATE entities SET tenant_id = $1 WHERE id = $2",
-        "UPDATE entities SET tenant_id = $1 WHERE id = $2",
-    )
-    .bind(tenant)
-    .bind(ada)
-    .execute(&pool)
-    .await
-    .expect("ada's tenant");
+    query("UPDATE entities SET tenant_id = $1 WHERE id = $2")
+        .bind(tenant)
+        .bind(ada)
+        .execute(&pool)
+        .await
+        .expect("ada's tenant");
     let bob = caller_in(&pool, "human", tenant).await;
-    query(
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])",
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))",
-    )
+    query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY['member'])").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array('member'))")
     .bind(tenant)
     .bind(bob)
     .execute(&pool)
@@ -263,10 +246,7 @@ async fn proton_decides_on_callers_members_and_credentials() {
     let device = caller_in(&pool, "device", tenant).await;
     // An agent, a member of the tenant like bob.
     let agent = caller_in(&pool, "agent", tenant).await;
-    query(
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, ARRAY['member'])",
-        "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, json_array('member'))",
-    )
+    query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, ARRAY['member'])").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'agent', $2, json_array('member'))")
     .bind(tenant)
     .bind(agent)
     .execute(&pool)
@@ -298,7 +278,7 @@ async fn proton_decides_on_callers_members_and_credentials() {
 
     // Seeing a tenant's people is a role of its own, `directory`, which only
     // the app's rules know: given it, Bob reads Ada when Proton decides.
-    query("UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2", "UPDATE tenant_memberships SET roles = json_array('member', 'directory') WHERE tenant_id = $1 AND principal_id = $2")
+    query("UPDATE tenant_memberships SET roles = ARRAY['member', 'directory'] WHERE tenant_id = $1 AND principal_id = $2").on_sqlite("UPDATE tenant_memberships SET roles = json_array('member', 'directory') WHERE tenant_id = $1 AND principal_id = $2")
         .bind(tenant)
         .bind(bob)
         .execute(&pool)

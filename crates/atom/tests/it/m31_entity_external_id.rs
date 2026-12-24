@@ -272,8 +272,6 @@ async fn the_schema_enforces_the_trim_and_length_decisions_against_direct_writes
         let err = crate::common::db::query(
             "INSERT INTO entities (kind, name, external_id, tenant_id)
              VALUES ('device', $1, $2, $3)",
-            r#"INSERT INTO entities (kind, name, external_id, tenant_id)
-             VALUES ('device', $1, $2, $3)"#,
         )
         .bind(slug("direct"))
         .bind(&bad)
@@ -735,14 +733,14 @@ async fn the_external_id_filter_uses_the_index_rather_than_scanning() {
     // means something once the table is big enough for the choice to matter.
     crate::common::db::query("INSERT INTO entities (kind, name, external_id, tenant_id)
          SELECT 'device', 'plan-filler-' || g, 'PLAN-FILLER-' || g, $1
-         FROM generate_series(1, 5000) g", r#"INSERT INTO entities (kind, name, external_id, tenant_id)
+         FROM generate_series(1, 5000) g").on_sqlite(r#"INSERT INTO entities (kind, name, external_id, tenant_id)
          SELECT 'device', 'plan-filler-' || g, 'PLAN-FILLER-' || g, $1
          FROM (WITH RECURSIVE series(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM series WHERE i < 5000) SELECT i AS g FROM series) AS g"#)
     .bind(tenant_id)
     .execute(&p)
     .await
     .expect("seed filler entities");
-    crate::common::db::query("ANALYZE device", r#"ANALYZE device"#)
+    crate::common::db::query("ANALYZE device")
         .execute(&p)
         .await
         .expect("analyze");
@@ -751,18 +749,15 @@ async fn the_external_id_filter_uses_the_index_rather_than_scanning() {
     // form and all — testing a hand-simplified query would prove nothing about
     // the resolver.
     let plan = if atom::db::testing::is_sqlite() {
-        let rows = crate::common::db::query(
-            "EXPLAIN QUERY PLAN SELECT e.id
+        let rows = crate::common::db::query("EXPLAIN QUERY PLAN SELECT e.id
              FROM entities e
              WHERE e.deleted_at IS NULL
                AND ($1::uuid IS NULL OR e.tenant_id = $1)
-               AND ($2::text IS NULL OR e.external_id = $2)",
-            r#"EXPLAIN QUERY PLAN SELECT e.id
+               AND ($2::text IS NULL OR e.external_id = $2)").on_sqlite(r#"EXPLAIN QUERY PLAN SELECT e.id
              FROM entities e
              WHERE e.deleted_at IS NULL
                AND $1 IS NULL
-               AND e.id IN (SELECT pi.id FROM principal_info pi WHERE pi.external_id = $2 AND pi.deleted_at IS NULL)"#,
-        )
+               AND e.id IN (SELECT pi.id FROM principal_info pi WHERE pi.external_id = $2 AND pi.deleted_at IS NULL)"#)
         .bind(Option::<Uuid>::None)
         .bind(&serial)
         .fetch_all(&p)
@@ -773,18 +768,15 @@ async fn the_external_id_filter_uses_the_index_rather_than_scanning() {
             .collect::<Vec<_>>()
             .join("\n")
     } else {
-        let plan: Vec<String> = crate::common::db::query_scalar(
-            "EXPLAIN SELECT e.id
+        let plan: Vec<String> = crate::common::db::query_scalar("EXPLAIN SELECT e.id
              FROM entities e
              WHERE e.deleted_at IS NULL
                AND ($1::uuid IS NULL OR e.tenant_id = $1)
-               AND ($2::text IS NULL OR e.id = ANY(ARRAY(SELECT pi.id FROM principal_info pi WHERE pi.external_id = $2 AND pi.deleted_at IS NULL)))",
-            r#"EXPLAIN SELECT e.id
+               AND ($2::text IS NULL OR e.id = ANY(ARRAY(SELECT pi.id FROM principal_info pi WHERE pi.external_id = $2 AND pi.deleted_at IS NULL)))").on_sqlite(r#"EXPLAIN SELECT e.id
              FROM entities e
              WHERE e.deleted_at IS NULL
                AND ($1 IS NULL OR e.tenant_id = $1)
-               AND ($2 IS NULL OR e.external_id = $2)"#,
-        )
+               AND ($2 IS NULL OR e.external_id = $2)"#)
         .bind(Option::<Uuid>::None)
         .bind(&serial)
         .fetch_all(&p)
@@ -797,7 +789,6 @@ async fn the_external_id_filter_uses_the_index_rather_than_scanning() {
     // rows behind for every other test sharing this database.
     crate::common::db::query(
         "DELETE FROM entities WHERE tenant_id = $1 AND name LIKE 'plan-filler-%'",
-        r#"DELETE FROM entities WHERE tenant_id = $1 AND name LIKE 'plan-filler-%'"#,
     )
     .bind(tenant_id)
     .execute(&p)
@@ -825,6 +816,8 @@ async fn latest_outbox_details(pool: &Database, target_id: Uuid, event: &str) ->
          WHERE event = $1 AND payload ->> 'target_id' = $2::text
          ORDER BY created_at DESC
          LIMIT 1",
+    )
+    .on_sqlite(
         r#"SELECT payload -> 'details'
          FROM event_outbox
          WHERE event = $1 AND payload ->> 'target_id' = $2
@@ -922,7 +915,6 @@ async fn rows_written_without_an_external_id_are_untouched_by_the_migration() {
     let id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO entities (id, kind, name, tenant_id) VALUES ($1, 'device', $2, $3)",
-        r#"INSERT INTO entities (id, kind, name, tenant_id) VALUES ($1, 'device', $2, $3)"#,
     )
     .bind(id)
     .bind(slug("legacy"))
@@ -962,13 +954,11 @@ async fn every_pre_existing_entity_survived_the_migration_with_a_null_external_i
 
     // The seeded bootstrap rows (`atom-admin` et al.) predate this column in
     // every existing deployment.
-    let seeded: Option<String> = crate::common::db::query_scalar(
-        "SELECT external_id FROM entities WHERE id = $1",
-        r#"SELECT external_id FROM entities WHERE id = $1"#,
-    )
-    .bind(common::admin_id())
-    .fetch_one(&p)
-    .await
-    .expect("read the seeded admin entity");
+    let seeded: Option<String> =
+        crate::common::db::query_scalar("SELECT external_id FROM entities WHERE id = $1")
+            .bind(common::admin_id())
+            .fetch_one(&p)
+            .await
+            .expect("read the seeded admin entity");
     assert_eq!(seeded, None);
 }

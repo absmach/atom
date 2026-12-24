@@ -46,7 +46,7 @@ fn as_caller(entity_id: Uuid, query: impl Into<String>) -> Request {
 
 async fn human(pool: &Database, tenant: Option<Uuid>) -> Uuid {
     let id = Uuid::new_v4();
-    common::db::query_shared(
+    common::db::query(
         "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, 'human', $2, 'active', $3)",
     )
     .bind(id)
@@ -287,7 +287,7 @@ async fn authorized_object_ids_lists_the_records_a_subject_may_act_on() {
     let mut devices = Vec::new();
     for _ in 0..40 {
         let id = Uuid::new_v4();
-        common::db::query_shared(
+        common::db::query(
             "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, 'device', $2, 'active', $3)",
         )
         .bind(id)
@@ -303,7 +303,7 @@ async fn authorized_object_ids_lists_the_records_a_subject_may_act_on() {
     let mut grants = vec![("device_viewer", "Tenant", tenant)];
     grants.extend(operated.map(|id| ("device_operator", "Device", id)));
     for (template, model, id) in grants {
-        common::db::query_shared(
+        common::db::query(
             r#"INSERT INTO grants (tenant_id, "grant", principal_kind, principal_id, resource_type, resource_id)
                VALUES ($1, $2, 'human', $3, $4, $5)"#,
         )

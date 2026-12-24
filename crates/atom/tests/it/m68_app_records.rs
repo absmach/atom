@@ -108,16 +108,14 @@ async fn a_record_write_whose_event_is_not_kept_is_undone() {
                         (SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND event LIKE 'app.%')"
             )
         };
-        query_as::<(String, String, i64, i64)>(
-            &row(
-                "string_agg(name, ',' ORDER BY name)",
-                "string_agg(d.name, ',' ORDER BY d.name)",
-            ),
-            &row(
-                "group_concat(name, ',' ORDER BY name)",
-                "group_concat(d.name, ',' ORDER BY d.name)",
-            ),
-        )
+        query_as::<(String, String, i64, i64)>(&row(
+            "string_agg(name, ',' ORDER BY name)",
+            "string_agg(d.name, ',' ORDER BY d.name)",
+        ))
+        .on_sqlite(&row(
+            "group_concat(name, ',' ORDER BY name)",
+            "group_concat(d.name, ',' ORDER BY d.name)",
+        ))
         .bind(acme)
         .fetch_one(&db)
         .await
@@ -322,7 +320,7 @@ async fn a_deleted_record_leaves_no_grants_and_no_id_to_take() {
     }
     let grants = || async {
         let sql = "SELECT count(*) FROM grants WHERE tenant_id = $1";
-        let (n,): (i64,) = query_as(sql, sql)
+        let (n,): (i64,) = query_as(sql)
             .bind(acme)
             .fetch_one(&db)
             .await
@@ -525,7 +523,7 @@ async fn a_grant_made_twice_is_one_grant() {
         let id: Uuid = ids[0].as_str().unwrap().parse().unwrap();
         let copy = "INSERT INTO grants (tenant_id, \"grant\", principal_kind, principal_id, group_type, group_id, resource_type, resource_id)
                     SELECT tenant_id, \"grant\", principal_kind, principal_id, group_type, group_id, resource_type, resource_id FROM grants WHERE id = $1";
-        let refused = query(copy, copy).bind(id).execute(&db).await.unwrap_err();
+        let refused = query(copy).bind(id).execute(&db).await.unwrap_err();
         assert!(refused.to_string().contains("grants_once"), "{refused}");
         assert_eq!(grants().await.len(), 2);
         for (id, left) in [(json!(id), 1), (body["id"].clone(), 0)] {

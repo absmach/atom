@@ -69,7 +69,6 @@ async fn active_entity(pool: &Database, kind: &str) -> Uuid {
     let id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, $2, $3, 'active')",
-        r#"INSERT INTO entities (id, kind, name, status) VALUES ($1, $2, $3, 'active')"#,
     )
     .bind(id)
     .bind(kind)
@@ -109,7 +108,6 @@ async fn session_revoke_immediately_rejects_the_next_authentication() {
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     crate::common::db::query(
         "INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)",
-        r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)"#,
     )
     .bind(session_id)
     .bind(entity_id)
@@ -186,7 +184,6 @@ async fn logout_cannot_leave_a_stale_valid_session_cached_during_the_revoke() {
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     crate::common::db::query(
         "INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)",
-        r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)"#,
     )
     .bind(session_id)
     .bind(entity_id)
@@ -241,7 +238,6 @@ async fn logout_cannot_leave_a_stale_valid_session_cached_during_the_revoke() {
                 let revoked_at: Option<chrono::DateTime<chrono::Utc>> =
                     crate::common::db::query_scalar(
                         "SELECT revoked_at FROM sessions WHERE id = $1",
-                        r#"SELECT revoked_at FROM sessions WHERE id = $1"#,
                     )
                     .bind(session_id)
                     .fetch_one(&p_poll)
@@ -293,7 +289,6 @@ async fn entity_deactivation_immediately_rejects_an_existing_valid_session() {
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     crate::common::db::query(
         "INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)",
-        r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)"#,
     )
     .bind(session_id)
     .bind(entity_id)
@@ -460,21 +455,18 @@ async fn replacing_access_token_scopes_applies_to_the_next_decision() {
 
 async fn tenant(pool: &Database) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
-    )
-    .bind(id)
-    .bind(format!("cache-test-tenant-{id}"))
-    .execute(pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')")
+        .bind(id)
+        .bind(format!("cache-test-tenant-{id}"))
+        .execute(pool)
+        .await
+        .expect("insert tenant");
     id
 }
 
 async fn active_entity_in_tenant(pool: &Database, tenant_id: Uuid, kind: &str) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, $2, $3, $4, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, $2, $3, $4, 'active')"#)
+    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, $2, $3, $4, 'active')")
     .bind(id)
     .bind(kind)
     .bind(format!("cache-test-{kind}-{id}"))
@@ -504,7 +496,6 @@ async fn tenant_delete_immediately_rejects_an_existing_session_of_a_member() {
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     crate::common::db::query(
         "INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)",
-        r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)"#,
     )
     .bind(session_id)
     .bind(entity_id)
@@ -579,7 +570,6 @@ async fn disabling_a_tenant_invalidates_its_members_session_cache_entries() {
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     crate::common::db::query(
         "INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)",
-        r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)"#,
     )
     .bind(session_id)
     .bind(entity_id)
@@ -768,7 +758,6 @@ async fn tenant_delete_then_restore_immediately_rejects_a_pre_existing_session()
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     crate::common::db::query(
         "INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)",
-        r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)"#,
     )
     .bind(session_id)
     .bind(entity_id)
@@ -846,7 +835,6 @@ async fn entity_delete_then_restore_immediately_rejects_a_pre_existing_session()
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     crate::common::db::query(
         "INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)",
-        r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)"#,
     )
     .bind(session_id)
     .bind(entity_id)
@@ -1208,7 +1196,6 @@ async fn session_jwt(
     let expires_at = chrono::Utc::now() + chrono::Duration::hours(1);
     crate::common::db::query(
         "INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)",
-        r#"INSERT INTO sessions (id, entity_id, expires_at) VALUES ($1, $2, $3)"#,
     )
     .bind(session_id)
     .bind(entity_id)

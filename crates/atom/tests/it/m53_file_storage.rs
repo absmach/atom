@@ -59,7 +59,7 @@ impl Harness {
         config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32]).unwrap());
         configure(&mut config);
         // Tests run one at a time; each starts with an empty deletion queue.
-        crate::common::db::query("DELETE FROM blob_deletions", "DELETE FROM blob_deletions")
+        crate::common::db::query("DELETE FROM blob_deletions")
             .execute(&pool)
             .await
             .expect("clear queue");
@@ -134,13 +134,10 @@ impl Harness {
     }
 
     async fn queued(&self) -> i64 {
-        crate::common::db::query_scalar(
-            "SELECT COUNT(*) FROM blob_deletions",
-            "SELECT COUNT(*) FROM blob_deletions",
-        )
-        .fetch_one(&self.pool)
-        .await
-        .expect("count queue")
+        crate::common::db::query_scalar("SELECT COUNT(*) FROM blob_deletions")
+            .fetch_one(&self.pool)
+            .await
+            .expect("count queue")
     }
 }
 
@@ -173,17 +170,14 @@ fn id_of(file: &Value) -> Uuid {
 /// A tenant and an entity in it holding `actions` across the tenant.
 async fn tenant_member(pool: &Database, actions: &[&str]) -> (Uuid, Uuid) {
     let tenant_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-    )
-    .bind(tenant_id)
-    .bind(format!("files-tenant-{tenant_id}"))
-    .execute(pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')")
+        .bind(tenant_id)
+        .bind(format!("files-tenant-{tenant_id}"))
+        .execute(pool)
+        .await
+        .expect("insert tenant");
     let entity_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')", "INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')")
+    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')")
     .bind(entity_id)
     .bind(format!("files-member-{entity_id}"))
     .bind(tenant_id)
@@ -697,7 +691,7 @@ async fn the_apps_rules_govern_files() {
     let h = Harness::new(|_| {}).await;
     let (tenant_id, admin) = tenant_member(&h.pool, &["write", "read"]).await;
     let member = Uuid::new_v4();
-    crate::common::db::query_shared(
+    crate::common::db::query(
         "INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')",
     )
     .bind(member)

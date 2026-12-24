@@ -43,7 +43,7 @@ fn state(pool: Database) -> AppState {
 
 async fn entity(pool: &Database, kind: &str, tenant: Option<Uuid>) -> Uuid {
     let id = Uuid::new_v4();
-    common::db::query_shared(
+    common::db::query(
         "INSERT INTO entities (id, kind, name, status, tenant_id) VALUES ($1, $2, $3, 'active', $4)",
     )
     .bind(id)
@@ -183,7 +183,7 @@ async fn callers_list_the_entities_the_app_lets_them_read() {
 
     // Once the tenant is suspended, its admin reads nothing in it, and still
     // sees itself.
-    common::db::query_shared("UPDATE tenants SET status = 'inactive' WHERE id = $1")
+    common::db::query("UPDATE tenants SET status = 'inactive' WHERE id = $1")
         .bind(tenant)
         .execute(&pool)
         .await
@@ -214,7 +214,7 @@ async fn a_caller_in_many_tenants_lists_what_it_may_read_in_each() {
     let mut devices = Vec::new();
     for i in 0..160 {
         let tenant = Uuid::new_v4();
-        common::db::query_shared("INSERT INTO tenants (id, name) VALUES ($1, $2)")
+        common::db::query("INSERT INTO tenants (id, name) VALUES ($1, $2)")
             .bind(tenant)
             .bind(format!("m67-{run}-{i}"))
             .execute(&pool)
@@ -230,7 +230,7 @@ async fn a_caller_in_many_tenants_lists_what_it_may_read_in_each() {
             entity(&pool, "device", Some(tenant)).await,
         );
         if i % 4 == 1 {
-            common::db::query_shared(
+            common::db::query(
                 r#"INSERT INTO grants (tenant_id, "grant", principal_kind, principal_id, resource_type, resource_id)
                    VALUES ($1, 'device_viewer', 'human', $2, 'Device', $3)"#,
             )
@@ -243,7 +243,7 @@ async fn a_caller_in_many_tenants_lists_what_it_may_read_in_each() {
         }
         // An admin of a tenant that is suspended reads nothing in it.
         if i % 8 == 4 {
-            common::db::query_shared("UPDATE tenants SET status = 'inactive' WHERE id = $1")
+            common::db::query("UPDATE tenants SET status = 'inactive' WHERE id = $1")
                 .bind(tenant)
                 .execute(&pool)
                 .await

@@ -25,7 +25,6 @@ async fn make_entity(pool: &Database, name: &str) -> Uuid {
     let id = Uuid::new_v4();
     crate::common::db::query(
         "INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')",
-        r#"INSERT INTO entities (id, kind, name, status) VALUES ($1, 'human', $2, 'active')"#,
     )
     .bind(id)
     .bind(name)
@@ -37,20 +36,19 @@ async fn make_entity(pool: &Database, name: &str) -> Uuid {
 
 async fn make_tenant(pool: &Database, name: &str) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO tenants (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(id)
-    .bind(name)
-    .execute(pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name) VALUES ($1, $2)")
+        .bind(id)
+        .bind(name)
+        .execute(pool)
+        .await
+        .expect("insert tenant");
     id
 }
 
 async fn add_email(pool: &Database, entity_id: Uuid, email: &str) {
-    crate::common::db::query("INSERT INTO entity_emails (id, entity_id, email, verified_at) VALUES ($1, $2, $3, now())", r#"INSERT INTO entity_emails (id, entity_id, email, verified_at) VALUES ($1, $2, $3, now())"#)
+    crate::common::db::query(
+        "INSERT INTO entity_emails (id, entity_id, email, verified_at) VALUES ($1, $2, $3, now())",
+    )
     .bind(Uuid::new_v4())
     .bind(entity_id)
     .bind(email)
@@ -62,7 +60,6 @@ async fn add_email(pool: &Database, entity_id: Uuid, email: &str) {
 async fn add_unverified_email(pool: &Database, entity_id: Uuid, email: &str) {
     crate::common::db::query(
         "INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)",
-        r#"INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)"#,
     )
     .bind(Uuid::new_v4())
     .bind(entity_id)
@@ -83,6 +80,8 @@ async fn insert_user_invitation(
              (id, tenant_id, invitee_user_id, invited_by, expires_at)
            VALUES ($1, $2, $3, $4, now() + interval '1 hour')
            RETURNING id"#,
+    )
+    .on_sqlite(
         r#"INSERT INTO tenant_invitations
              (id, tenant_id, invitee_user_id, invited_by, expires_at)
            VALUES ($1, $2, $3, $4, atom_ts_add(now(), (3600)))
@@ -142,7 +141,8 @@ async fn set_invitation_state(pool: &Database, invitation_id: Uuid, state: &str)
         }
         _ => panic!("unknown invitation state {state}"),
     };
-    crate::common::db::query(query, sqlite_query)
+    crate::common::db::query(query)
+        .on_sqlite(sqlite_query)
         .bind(invitation_id)
         .execute(pool)
         .await
@@ -268,7 +268,6 @@ async fn email_invitation_token_proves_and_records_address_ownership() {
 
     let bound_invitee: Option<Uuid> = crate::common::db::query_scalar(
         "SELECT invitee_user_id FROM tenant_invitations WHERE id = $1",
-        r#"SELECT invitee_user_id FROM tenant_invitations WHERE id = $1"#,
     )
     .bind(invitation_id)
     .fetch_one(&pool)
@@ -304,7 +303,6 @@ async fn email_invitation_token_proves_and_records_address_ownership() {
     );
     let still_unverified: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
         "SELECT verified_at FROM entity_emails WHERE entity_id = $1",
-        r#"SELECT verified_at FROM entity_emails WHERE entity_id = $1"#,
     )
     .bind(claimant)
     .fetch_one(&pool)
@@ -319,7 +317,6 @@ async fn email_invitation_token_proves_and_records_address_ownership() {
 
     let verified_at: Option<chrono::DateTime<chrono::Utc>> = crate::common::db::query_scalar(
         "SELECT verified_at FROM entity_emails WHERE entity_id = $1",
-        r#"SELECT verified_at FROM entity_emails WHERE entity_id = $1"#,
     )
     .bind(claimant)
     .fetch_one(&pool)
@@ -329,7 +326,6 @@ async fn email_invitation_token_proves_and_records_address_ownership() {
 
     let accepted_by: Option<Uuid> = crate::common::db::query_scalar(
         "SELECT accepted_by FROM tenant_invitations WHERE id = $1 AND invitee_user_id = $2",
-        r#"SELECT accepted_by FROM tenant_invitations WHERE id = $1 AND invitee_user_id = $2"#,
     )
     .bind(invitation_id)
     .bind(claimant)
@@ -592,7 +588,8 @@ async fn invitations_are_recorded() {
     let rows = |sql: &'static str, sqlite: &'static str| {
         let pool = &pool;
         async move {
-            query_as::<(String, String, Uuid, Json<Value>)>(sql, sqlite)
+            query_as::<(String, String, Uuid, Json<Value>)>(sql)
+                .on_sqlite(sqlite)
                 .bind(acme)
                 .fetch_all(pool)
                 .await

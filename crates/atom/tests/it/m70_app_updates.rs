@@ -247,7 +247,7 @@ async fn a_duration_too_long_to_add_up_is_refused() {
     let (status, body) = post(&w, &ana_t, "/app/create", book(now + 86_400)).await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     let longest = "UPDATE service SET duration = 9223372036854775807 WHERE id = $1";
-    query(longest, longest)
+    query(longest)
         .bind(cut)
         .execute(&db)
         .await
@@ -295,7 +295,7 @@ async fn a_slot_is_one_guests_until_they_cancel() {
     assert_eq!(body["error"], "this time is taken", "{body}");
     let around = "INSERT INTO booking (business_id, contact_email, contact_name, created_at, customer_id, ends_at, marketplace_id, service_id, starts_at)
                   SELECT business_id, contact_email, contact_name, created_at, customer_id, ends_at + 60, marketplace_id, service_id, starts_at + 60 FROM booking WHERE id = $1";
-    let around = query(around, around).bind(anas).execute(&db).await;
+    let around = query(around).bind(anas).execute(&db).await;
     assert!(around
         .unwrap_err()
         .to_string()
@@ -350,10 +350,7 @@ async fn a_file_is_its_tenants_only() {
     w.join(market, mia, "member").await;
     w.join(other, eve, "admin").await;
     let file = Uuid::new_v4();
-    query(
-        "INSERT INTO file_objects (id, tenant_id, name, storage_key, size_bytes, content_type, sha256) VALUES ($1, $2, 'plan', $3, 1, 'text/plain', 'x')",
-        "INSERT INTO file_objects (id, tenant_id, name, storage_key, size_bytes, content_type, sha256) VALUES ($1, $2, 'plan', $3, 1, 'text/plain', 'x')",
-    )
+    query("INSERT INTO file_objects (id, tenant_id, name, storage_key, size_bytes, content_type, sha256) VALUES ($1, $2, 'plan', $3, 1, 'text/plain', 'x')")
     .bind(file)
     .bind(market)
     .bind(file.to_string())

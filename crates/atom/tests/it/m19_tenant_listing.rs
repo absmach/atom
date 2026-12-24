@@ -23,21 +23,18 @@ fn actx(id: Uuid) -> atom::auth::AuthContext {
 
 async fn make_tenant(pool: &atom::db::Database) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
-    )
-    .bind(id)
-    .bind(format!("m19-{id}"))
-    .execute(pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')")
+        .bind(id)
+        .bind(format!("m19-{id}"))
+        .execute(pool)
+        .await
+        .expect("insert tenant");
     id
 }
 
 async fn make_human(pool: &atom::db::Database, tenant_id: Option<Uuid>) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')"#)
+    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'human', $2, $3, 'active')")
         .bind(id)
         .bind(format!("m19-ent-{id}"))
         .bind(tenant_id)
@@ -97,9 +94,6 @@ async fn add_membership(pool: &atom::db::Database, tenant_id: Uuid, entity_id: U
         "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
          SELECT $1, kind, $2, $3 FROM principals WHERE id = $2
          ON CONFLICT (tenant_id, principal_id) DO UPDATE SET status = EXCLUDED.status",
-        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
-         SELECT $1, kind, $2, $3 FROM principals WHERE id = $2
-         ON CONFLICT (tenant_id, principal_id) DO UPDATE SET status = EXCLUDED.status"#,
     )
     .bind(tenant_id)
     .bind(entity_id)
@@ -197,15 +191,12 @@ async fn membership_does_not_list_non_active_tenant() {
             "an active tenant with active membership must be listed"
         );
 
-        crate::common::db::query(
-            "UPDATE tenants SET status = $2 WHERE id = $1",
-            r#"UPDATE tenants SET status = $2 WHERE id = $1"#,
-        )
-        .bind(target)
-        .bind(status)
-        .execute(&p)
-        .await
-        .expect("set tenant status");
+        crate::common::db::query("UPDATE tenants SET status = $2 WHERE id = $1")
+            .bind(target)
+            .bind(status)
+            .execute(&p)
+            .await
+            .expect("set tenant status");
 
         assert!(
             !visible_tenant_ids(&p, caller).await.contains(&target),

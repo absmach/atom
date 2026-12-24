@@ -42,8 +42,10 @@ async fn credential_create_waits_for_config_slot_ownership_and_then_conflicts() 
     let p = pool().await;
     let tenant_id = active_tenant(&p, "credential-slot").await;
     let entity_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) \
-         VALUES ($1, 'service', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')"#)
+    crate::common::db::query(
+        "INSERT INTO entities (id, kind, name, tenant_id, status) \
+         VALUES ($1, 'service', $2, $3, 'active')",
+    )
     .bind(entity_id)
     .bind(format!("m48-credential-{entity_id}"))
     .bind(tenant_id)
@@ -53,7 +55,7 @@ async fn credential_create_waits_for_config_slot_ownership_and_then_conflicts() 
     let credential_id = Uuid::new_v4();
     let hash =
         identity_service::hash_secret(b"managed-machine-secret").expect("hash managed password");
-    crate::common::db::query("INSERT INTO credentials (id, entity_id, kind, secret_hash) VALUES ($1, $2, 'password', $3)", r#"INSERT INTO credentials (id, entity_id, kind, secret_hash) VALUES ($1, $2, 'password', $3)"#)
+    crate::common::db::query("INSERT INTO credentials (id, entity_id, kind, secret_hash) VALUES ($1, $2, 'password', $3)")
     .bind(credential_id)
     .bind(entity_id)
     .bind(hash)
@@ -70,14 +72,11 @@ async fn credential_create_waits_for_config_slot_ownership_and_then_conflicts() 
         .await
         .expect("lock entity")
         .expect("active entity");
-    crate::common::db::query(
-        "UPDATE credentials SET managed_by = 'config' WHERE id = $1",
-        r#"UPDATE credentials SET managed_by = 'config' WHERE id = $1"#,
-    )
-    .bind(credential_id)
-    .execute(&mut stamp)
-    .await
-    .expect("stage credential ownership");
+    crate::common::db::query("UPDATE credentials SET managed_by = 'config' WHERE id = $1")
+        .bind(credential_id)
+        .execute(&mut stamp)
+        .await
+        .expect("stage credential ownership");
 
     let p2 = p.clone();
     let create = tokio::spawn(async move {
@@ -95,7 +94,7 @@ async fn credential_create_waits_for_config_slot_ownership_and_then_conflicts() 
             .expect("join credential create")
             .expect_err("config-owned slot must reject API create"),
     );
-    let active: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM credentials WHERE entity_id = $1 AND kind = 'password' AND status = 'active'", r#"SELECT COUNT(*) FROM credentials WHERE entity_id = $1 AND kind = 'password' AND status = 'active'"#)
+    let active: i64 = crate::common::db::query_scalar("SELECT COUNT(*) FROM credentials WHERE entity_id = $1 AND kind = 'password' AND status = 'active'")
     .bind(entity_id)
     .fetch_one(&p)
     .await
@@ -109,8 +108,10 @@ async fn shared_key_reveal_waits_for_config_stamp_and_hides_the_secret() {
     let p = pool().await;
     let tenant_id = active_tenant(&p, "shared-key-reveal").await;
     let entity_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) \
-         VALUES ($1, 'service', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')"#)
+    crate::common::db::query(
+        "INSERT INTO entities (id, kind, name, tenant_id, status) \
+         VALUES ($1, 'service', $2, $3, 'active')",
+    )
     .bind(entity_id)
     .bind(format!("m48-shared-key-{entity_id}"))
     .bind(tenant_id)
@@ -140,14 +141,11 @@ async fn shared_key_reveal_waits_for_config_stamp_and_hides_the_secret() {
         .await
         .expect("lock entity")
         .expect("active entity");
-    crate::common::db::query(
-        "UPDATE credentials SET managed_by = 'config' WHERE id = $1",
-        r#"UPDATE credentials SET managed_by = 'config' WHERE id = $1"#,
-    )
-    .bind(shared.credential_id)
-    .execute(&mut stamp)
-    .await
-    .expect("stage shared-key ownership");
+    crate::common::db::query("UPDATE credentials SET managed_by = 'config' WHERE id = $1")
+        .bind(shared.credential_id)
+        .execute(&mut stamp)
+        .await
+        .expect("stage shared-key ownership");
 
     let p2 = p.clone();
     let signing_keys2 = signing_keys.clone();
@@ -172,15 +170,12 @@ async fn shared_key_reveal_waits_for_config_stamp_and_hides_the_secret() {
 
 async fn active_tenant(pool: &Database, label: &str) -> Uuid {
     let id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')",
-        r#"INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')"#,
-    )
-    .bind(id)
-    .bind(format!("m48-{label}-{id}"))
-    .execute(pool)
-    .await
-    .expect("insert tenant");
+    crate::common::db::query("INSERT INTO tenants (id, name, status) VALUES ($1, $2, 'active')")
+        .bind(id)
+        .bind(format!("m48-{label}-{id}"))
+        .execute(pool)
+        .await
+        .expect("insert tenant");
     id
 }
 
@@ -192,22 +187,19 @@ async fn stage_config_stamp(
 ) -> DbTransaction<'static> {
     let mut tx = pool.clone().begin().await.expect("begin bootstrap-like tx");
     if let Some(tenant_id) = tenant_id {
-        crate::common::db::query(
-            "SELECT id FROM tenants WHERE id = $1 FOR UPDATE",
-            r#"SELECT id FROM tenants WHERE id = $1"#,
-        )
-        .locked()
-        .bind(tenant_id)
-        .fetch_one(&mut tx)
-        .await
-        .expect("lock owning tenant");
+        crate::common::db::query("SELECT id FROM tenants WHERE id = $1 FOR UPDATE")
+            .on_sqlite(r#"SELECT id FROM tenants WHERE id = $1"#)
+            .locked()
+            .bind(tenant_id)
+            .fetch_one(&mut tx)
+            .await
+            .expect("lock owning tenant");
     }
     // Count what the update returns: on SQLite a write through a view (the
     // `entities` view) reports no changed rows.
-    let stamped = crate::common::db::query(
-        &format!("UPDATE {table} SET managed_by = 'config' WHERE id = $1 RETURNING id"),
-        &format!("UPDATE {table} SET managed_by = 'config' WHERE id = $1 RETURNING id"),
-    )
+    let stamped = crate::common::db::query(&format!(
+        "UPDATE {table} SET managed_by = 'config' WHERE id = $1 RETURNING id"
+    ))
     .bind(id)
     .fetch_all(&mut tx)
     .await
@@ -263,8 +255,10 @@ async fn row_updates_recheck_config_ownership_inside_the_write_transaction() {
     let owner_tenant = active_tenant(&p, "owned-rows").await;
 
     let entity_id = Uuid::new_v4();
-    crate::common::db::query("INSERT INTO entities (id, kind, name, tenant_id, status) \
-         VALUES ($1, 'service', $2, $3, 'active')", r#"INSERT INTO entities (id, kind, name, tenant_id, status) VALUES ($1, 'service', $2, $3, 'active')"#)
+    crate::common::db::query(
+        "INSERT INTO entities (id, kind, name, tenant_id, status) \
+         VALUES ($1, 'service', $2, $3, 'active')",
+    )
     .bind(entity_id)
     .bind(format!("m48-entity-{entity_id}"))
     .bind(owner_tenant)

@@ -98,7 +98,6 @@ async fn one_person_acts_in_each_marketplace_with_its_roles_only() {
     // What happened is recorded in the marketplace it happened in.
     let (in_b,): (i64,) = crate::common::db::query_as(
         "SELECT count(*) FROM audit_logs WHERE tenant_id = $1 AND event = 'app.record.update'",
-        "SELECT count(*) FROM audit_logs WHERE tenant_id = ?1 AND event = 'app.record.update'",
     )
     .bind(b)
     .fetch_one(&db)
@@ -130,15 +129,12 @@ async fn a_request_without_its_tenant_or_with_another_is_refused() {
 
     // Dee belongs to A: she acts there without naming it, and nowhere else.
     let (dee, _, email) = w.person_and_email("dee").await;
-    query(
-        "UPDATE human SET tenant_id = $1 WHERE id = $2",
-        "UPDATE human SET tenant_id = ?1 WHERE id = ?2",
-    )
-    .bind(a)
-    .bind(dee)
-    .execute(&db)
-    .await
-    .unwrap();
+    query("UPDATE human SET tenant_id = $1 WHERE id = $2")
+        .bind(a)
+        .bind(dee)
+        .execute(&db)
+        .await
+        .unwrap();
     w.join(a, dee, "provider").await;
     w.join(b, dee, "provider").await;
     let (status, dee_t) = w.sign_in(&email, World::PASSWORD).await;
@@ -179,10 +175,7 @@ async fn updates(w: &World, token: &str, tenant: Uuid, id: Uuid) -> bool {
 
 /// How many `event` outbox rows of `outcome` `tenant` holds.
 async fn events(db: &atom::db::Database, tenant: Uuid, event: &str, outcome: &str) -> i64 {
-    let (n,): (i64,) = crate::common::db::query_as(
-        "SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND event = $2 AND payload->>'outcome' = $3",
-        "SELECT count(*) FROM event_outbox WHERE tenant_id = ?1 AND event = ?2 AND payload->>'outcome' = ?3",
-    )
+    let (n,): (i64,) = crate::common::db::query_as("SELECT count(*) FROM event_outbox WHERE tenant_id = $1 AND event = $2 AND payload->>'outcome' = $3")
     .bind(tenant)
     .bind(event)
     .bind(outcome)
@@ -212,20 +205,14 @@ async fn sharing_events_and_suspension_stay_in_their_marketplace() {
     let (_, made) = post(&w, &ivo_t, "/app/create", create(b, business("ivo-b", ivo))).await;
     let ivo_b = made["id"].as_str().unwrap().to_string();
     let (service, booking) = (Uuid::new_v4(), Uuid::new_v4());
-    query(
-        "INSERT INTO service (id, marketplace_id, business_id, name, category, price, duration) VALUES ($1, $2, $3, 'cut', 'barber', 1000, 1800)",
-        "INSERT INTO service (id, marketplace_id, business_id, name, category, price, duration) VALUES (?1, ?2, ?3, 'cut', 'barber', 1000, 1800)",
-    )
+    query("INSERT INTO service (id, marketplace_id, business_id, name, category, price, duration) VALUES ($1, $2, $3, 'cut', 'barber', 1000, 1800)")
     .bind(service)
     .bind(a)
     .bind(mia_a)
     .execute(&db)
     .await
     .unwrap();
-    query(
-        "INSERT INTO booking (id, marketplace_id, business_id, service_id, customer_id, starts_at, ends_at, contact_name, contact_email, created_at) VALUES ($1, $2, $3, $4, $5, 10, 20, 'Mia', 'mia@example.org', 1)",
-        "INSERT INTO booking (id, marketplace_id, business_id, service_id, customer_id, starts_at, ends_at, contact_name, contact_email, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 10, 20, 'Mia', 'mia@example.org', 1)",
-    )
+    query("INSERT INTO booking (id, marketplace_id, business_id, service_id, customer_id, starts_at, ends_at, contact_name, contact_email, created_at) VALUES ($1, $2, $3, $4, $5, 10, 20, 'Mia', 'mia@example.org', 1)")
     .bind(booking)
     .bind(a)
     .bind(mia_a)
@@ -271,10 +258,7 @@ async fn sharing_events_and_suspension_stay_in_their_marketplace() {
 
     // Suspended in A, Mia is an outsider there, as one who never joined:
     // her lists and writes are refused. B goes on as before.
-    query(
-        "UPDATE tenant_memberships SET status = 'suspended' WHERE tenant_id = $1 AND principal_id = $2",
-        "UPDATE tenant_memberships SET status = 'suspended' WHERE tenant_id = ?1 AND principal_id = ?2",
-    )
+    query("UPDATE tenant_memberships SET status = 'suspended' WHERE tenant_id = $1 AND principal_id = $2")
     .bind(a)
     .bind(mia)
     .execute(&db)

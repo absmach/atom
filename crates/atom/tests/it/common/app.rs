@@ -71,13 +71,11 @@ impl World {
     /// Undoes [`Self::refuse_events`].
     pub async fn accept_events(&self, tenant: Uuid) {
         let tag = tenant.simple();
-        query(
-            &format!("DROP FUNCTION refuse_{tag}() CASCADE"),
-            &format!("DROP TRIGGER refuse_{tag}"),
-        )
-        .execute(&self.db)
-        .await
-        .expect("accept events");
+        query(&format!("DROP FUNCTION refuse_{tag}() CASCADE"))
+            .on_sqlite(&format!("DROP TRIGGER refuse_{tag}"))
+            .execute(&self.db)
+            .await
+            .expect("accept events");
     }
 
     /// `method path` with `body`, signed in with `token`; no one when it is
@@ -182,24 +180,18 @@ impl World {
 
     pub async fn tenant(&self, name: &str) -> Uuid {
         let id = Uuid::new_v4();
-        query(
-            "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-            "INSERT INTO tenants (id, name) VALUES ($1, $2)",
-        )
-        .bind(id)
-        // Tenant names are unique: a run leaves its tenants behind.
-        .bind(format!("{name}-{id}"))
-        .execute(&self.db)
-        .await
-        .expect("tenant");
+        query("INSERT INTO tenants (id, name) VALUES ($1, $2)")
+            .bind(id)
+            // Tenant names are unique: a run leaves its tenants behind.
+            .bind(format!("{name}-{id}"))
+            .execute(&self.db)
+            .await
+            .expect("tenant");
         id
     }
 
     pub async fn join(&self, tenant: Uuid, who: Uuid, role: &str) {
-        query(
-            "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY[$3])",
-            "INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array($3))",
-        )
+        query("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, ARRAY[$3])").on_sqlite("INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles) VALUES ($1, 'human', $2, json_array($3))")
         .bind(tenant)
         .bind(who)
         .bind(role)
@@ -210,24 +202,18 @@ impl World {
 
     pub async fn device(&self, tenant: Uuid, name: &str) -> Uuid {
         let id = Uuid::new_v4();
-        query(
-            "INSERT INTO principals (id, kind) VALUES ($1, 'device')",
-            "INSERT INTO principals (id, kind) VALUES ($1, 'device')",
-        )
-        .bind(id)
-        .execute(&self.db)
-        .await
-        .expect("register device");
-        query(
-            r#"INSERT INTO "device" (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-            r#"INSERT INTO "device" (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-        )
-        .bind(id)
-        .bind(name)
-        .bind(tenant)
-        .execute(&self.db)
-        .await
-        .expect("device");
+        query("INSERT INTO principals (id, kind) VALUES ($1, 'device')")
+            .bind(id)
+            .execute(&self.db)
+            .await
+            .expect("register device");
+        query(r#"INSERT INTO "device" (id, name, tenant_id) VALUES ($1, $2, $3)"#)
+            .bind(id)
+            .bind(name)
+            .bind(tenant)
+            .execute(&self.db)
+            .await
+            .expect("device");
         id
     }
 

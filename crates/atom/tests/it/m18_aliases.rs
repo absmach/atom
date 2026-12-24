@@ -250,18 +250,14 @@ async fn database_rejects_uuid_shaped_aliases() {
     let uuid_alias = "465358f9-07f4-4ea0-8cbb-2abc654442bd";
 
     for result in [
-        crate::common::db::query(
-            "INSERT INTO tenants (name, alias) VALUES ($1, $2)",
-            r#"INSERT INTO tenants (name, alias) VALUES ($1, $2)"#,
-        )
-        .bind(slug("bad-tenant"))
-        .bind(uuid_alias)
-        .execute(&p)
-        .await,
+        crate::common::db::query("INSERT INTO tenants (name, alias) VALUES ($1, $2)")
+            .bind(slug("bad-tenant"))
+            .bind(uuid_alias)
+            .execute(&p)
+            .await,
         crate::common::db::query(
             "INSERT INTO entities (kind, name, alias, tenant_id) \
              VALUES ('device', $1, $2, $3)",
-            r#"INSERT INTO entities (kind, name, alias, tenant_id) VALUES ('device', $1, $2, $3)"#,
         )
         .bind(slug("bad-entity"))
         .bind(uuid_alias)

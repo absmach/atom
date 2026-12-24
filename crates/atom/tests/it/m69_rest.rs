@@ -343,7 +343,9 @@ async fn ownership_is_managed_and_recorded() {
               WHERE tenant_id = $1 AND outcome = 'allow' ORDER BY rowid",
         ),
     ] {
-        let rows = query_as::<(String, sqlx::types::Json<Value>)>(sql, sqlite).bind(acme);
+        let rows = query_as::<(String, sqlx::types::Json<Value>)>(sql)
+            .on_sqlite(sqlite)
+            .bind(acme);
         let rows = rows.fetch_all(&db).await.expect(table);
         let rows: Vec<_> = rows
             .into_iter()
@@ -961,7 +963,7 @@ async fn api_endpoints_are_managed_over_rest() {
 
     // Activating by an update checks what enabling checks: a query stored
     // before a rule was added does not go live.
-    crate::common::db::query_shared("UPDATE api_endpoints SET graphql = $1 WHERE id = $2")
+    crate::common::db::query("UPDATE api_endpoints SET graphql = $1 WHERE id = $2")
         .bind("{ __schema { types { name } } }")
         .bind(Uuid::parse_str(&id).unwrap())
         .execute(&db)
@@ -1035,7 +1037,7 @@ async fn the_platform_is_run_over_rest() {
     let theirs = made["id"].as_str().expect("id").to_string();
     let event = format!("rest.audit.{}", Uuid::new_v4().simple());
     for (tenant, outcome) in [(&tenant, "allow"), (&theirs, "deny")] {
-        crate::common::db::query_shared(
+        crate::common::db::query(
             "INSERT INTO audit_logs (tenant_id, event, outcome) VALUES ($1, $2, $3)",
         )
         .bind(Uuid::parse_str(tenant).unwrap())
@@ -1120,6 +1122,8 @@ async fn the_platform_is_run_over_rest() {
         r#"SELECT COUNT(*) FROM event_outbox
            WHERE event = 'platform_role.grant' AND actor_entity_id = $1
              AND payload->>'outcome' = 'deny'"#,
+    )
+    .on_sqlite(
         r#"SELECT COUNT(*) FROM event_outbox
            WHERE event = 'platform_role.grant' AND actor_entity_id = $1
              AND json_extract(payload, '$.outcome') = 'deny'"#,
