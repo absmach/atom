@@ -71,6 +71,16 @@ export function hands(page) {
   const lines = [make("line"), make("line")];
   const grips = GRIPS.map(() => make("grip"));
 
+  /** What was drawn around, and where that was. */
+  let seen = [];
+  /** Draw it again for as long as it moves. */
+  const follow = () => {
+    if (!on || !selected || !page.moved(seen)) return;
+    draw();
+    requestAnimationFrame(follow);
+  };
+  setInterval(follow, 200);
+
   const put = (d, r) => {
     if (!r) {
       d.style.display = "none";
@@ -87,6 +97,11 @@ export function hands(page) {
   const rectOf = (el) => {
     const { x, y, width, height } = el.getBoundingClientRect();
     return { x, y, width, height };
+  };
+  const seenAt = (el) => {
+    const r = rectOf(el);
+    seen.push([el, r]);
+    return r;
   };
   /** Whether a width and a height mean anything to it. */
   const sizable = (el) =>
@@ -120,7 +135,7 @@ export function hands(page) {
       ...els.map((e) => {
         const d = document.createElement("div");
         d.className = name;
-        put(d, rectOf(e));
+        put(d, seenAt(e));
         return d;
       }),
     );
@@ -133,11 +148,12 @@ export function hands(page) {
       drawnAt = zoom;
       host.style.setProperty("--k", String(1 / zoom));
     }
-    const r = on && selected ? rectOf(selected) : null;
+    seen = [];
+    const r = on && selected ? seenAt(selected) : null;
     put(
       over,
       on && hovered && hovered !== selected && !gesture?.moved
-        ? rectOf(hovered)
+        ? seenAt(hovered)
         : null,
     );
     put(box, r);

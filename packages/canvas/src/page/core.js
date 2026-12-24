@@ -326,17 +326,28 @@ export function start(
     });
   };
 
+  /** Whether any of these is not where it was: a theme that is tried, a font
+   * or a picture that has loaded moves them, and no event tells of it. */
+  const moved = (seen) =>
+    seen.some(([el, was]) => {
+      const r = el.getBoundingClientRect();
+      return ["x", "y", "width", "height"].some((k) => r[k] !== was[k]);
+    });
+
   // Where each pinned element is now, at most once a frame.
   let queued = false;
+  let pinned = [];
   const place = () => {
     if (queued || !pins.length) return;
     queued = true;
     requestAnimationFrame(() => {
       queued = false;
       const rects = {};
+      pinned = [];
       for (const pin of pins) {
         const el = find(pin);
         const r = el?.getClientRects().length && el.getBoundingClientRect();
+        if (r) pinned.push([el, r]);
         rects[pin.key] = r
           ? { x: r.x, y: r.y, width: r.width, height: r.height }
           : null;
@@ -377,6 +388,7 @@ export function start(
     true,
   );
   addEventListener("scroll", place, true);
+  setInterval(() => moved(pinned) && place(), 250);
   // A pinch, or Ctrl and the wheel, zooms the board, not the page.
   addEventListener(
     "wheel",
@@ -478,6 +490,7 @@ export function start(
     untry,
     forget: () => tried.clear(),
     left: () => left,
+    moved,
   });
   const over = drafts?.({
     all,

@@ -824,6 +824,36 @@ await on("plain", [
     },
   ],
   [
+    "what is drawn around an element goes with it, whatever moved that",
+    async (t) => {
+      await t.page.evaluate(() =>
+        document.querySelector("atom-canvas").addEventListener("box", (e) => {
+          globalThis.box = e.detail.rect;
+        }),
+      );
+      await t.pick("#second");
+      const top = () =>
+        t.home
+          .locator("#second")
+          .evaluate((e) => e.getBoundingClientRect().top);
+      const was = await top();
+      // In the sheet, as a theme is tried: no observer hears of that.
+      const css = async (text) => {
+        await t.home.locator("body").evaluate((_, text) => {
+          const sheet = new CSSStyleSheet();
+          sheet.replaceSync(text);
+          document.adoptedStyleSheets = [sheet];
+        }, text);
+        await t.page.waitForTimeout(900);
+      };
+      await css("#first { margin-bottom: 57px; transition: margin 300ms }");
+      const now = await top();
+      assert(now > was + 20, `${was} ${now}`);
+      assert.equal(await t.page.evaluate(() => globalThis.box.y), now);
+      await css("");
+    },
+  ],
+  [
     "a component that hands on its props is styled where it is used",
     async (t) => {
       await t.pick("button");
