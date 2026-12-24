@@ -12,11 +12,15 @@ import type { Editor, State } from "./editor";
 import { type Choice, GROUPS, type Group } from "./looks";
 import { PIECES } from "./source";
 
-type Child = Node | string | null | undefined | false;
+export type Child = Node | string | null | undefined | false;
 type Props = Record<string, unknown>;
 
 /** An element: `on…` listens, the rest are attributes. */
-function h(tag: string, props: Props = {}, ...children: Child[]): HTMLElement {
+export function h(
+  tag: string,
+  props: Props = {},
+  ...children: Child[]
+): HTMLElement {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (v == null || v === false) continue;
@@ -230,7 +234,7 @@ function refusal(editor: Editor): HTMLElement | null {
 }
 
 /** Draws itself again as the editor changes, and keeps what is typed in it. */
-abstract class Drawn extends HTMLElement {
+export abstract class Drawn extends HTMLElement {
   protected editor: Editor | null = null;
   protected body = h("div", { class: "body" });
   #off: AbortController | null = null;
@@ -421,10 +425,17 @@ const GLYPHS: Record<string, string> = {
   add: "M12 5v14M5 12h14",
   group: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z",
   duplicate: "M9 9h11v11H9zM5 15H4V4h11v1",
+  less: "M6 12h12",
+  undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
+  redo: "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
+  paste: "M9 4h6v3H9zM9 5H6v15h12V5h-3",
+  edit: "M5 4l14 6-6 2-2 6z",
+  use: "M8 5l11 7-11 7z",
+  move: "M12 4v16M4 12h16M9 7l3-3 3 3M9 17l3 3 3-3M7 9l-3 3 3 3M17 9l3 3-3 3",
   remove: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5",
 };
 
-function glyph(key: string, look: Record<string, string>): Element {
+export function glyph(key: string, look: Record<string, string> = {}): Element {
   if (key === "backgroundColor") {
     const now = look[key];
     const none = !now || toHex(now) === null || /, ?0\)$/.test(now);

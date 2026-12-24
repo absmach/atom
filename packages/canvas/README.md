@@ -71,6 +71,16 @@ is moved, and close as something else is pressed. A host with its own field for
 toolbar's would be, closes it on the toolbar's `leave` event, and tells
 `toolbar.stand(null)` once it has.
 
+`<atom-canvas-bar>`, or `Bar` in React, is for the foot of the board: zoom,
+undo, copy and paste, and whether the screens are edited or played.
+`bar.connect(editor, board)` is all it needs. It asks for another mode with a
+`mode` event, and the host sets `bar.mode` and `board.mode`; a host that keeps
+the steps itself says with `bar.steps` whether there are any.
+
+While an agent changes the screens, `board.locked = "blur"` leaves them only to
+be looked at, and `"clear"` does so without the blur. The `Toolbar` for React
+takes `hidden` meanwhile, which first keeps a note that is half written.
+
 The toolbar is dressed by the product. Its colours are the `--canvas-…`
 variables, as the board's, and what asks the agent carries the product's own
 mark and, if it wants another than “Annotate”, its own word:

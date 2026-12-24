@@ -1,7 +1,9 @@
 "use client";
 
 import * as React from "react";
-import type { AtomCanvas } from "./board";
+import type { AtomCanvasBar } from "./bar";
+import "./bar";
+import type { AtomCanvas, Mode } from "./board";
 import { Editor, type Options, type State } from "./editor";
 import type { AtomCanvasInspector, AtomCanvasToolbar } from "./inspector";
 import "./inspector";
@@ -85,6 +87,44 @@ export function Toolbar({
   );
 }
 
+/** At the foot of the board: what is done with it as a whole. */
+export function Bar({
+  editor,
+  board,
+  mode,
+  modes,
+  onMode,
+}: {
+  editor: Editor;
+  board: AtomCanvas;
+  mode: Mode;
+  /** Those that can be chosen; the same array each time. */
+  modes?: Mode[];
+  onMode: (mode: Mode) => void;
+}) {
+  const el = React.useRef<AtomCanvasBar>(null);
+  const chosen = React.useRef(onMode);
+  chosen.current = onMode;
+  React.useEffect(() => {
+    const e = el.current;
+    e?.connect(editor, board);
+    return () => e?.disconnect();
+  }, [editor, board]);
+  React.useLayoutEffect(() => {
+    if (!el.current) return;
+    el.current.mode = mode;
+    if (modes) el.current.modes = modes;
+  }, [mode, modes]);
+  React.useEffect(() => {
+    const e = el.current;
+    const heard = (ev: Event) =>
+      chosen.current((ev as CustomEvent<{ mode: Mode }>).detail.mode);
+    e?.addEventListener("mode", heard);
+    return () => e?.removeEventListener("mode", heard);
+  }, []);
+  return <atom-canvas-bar ref={el} />;
+}
+
 /** All there is to change of the picked element. */
 export function Inspector({ editor }: { editor: Editor }) {
   const el = React.useRef<AtomCanvasInspector>(null);
@@ -102,6 +142,10 @@ declare module "react" {
       "atom-canvas-toolbar": React.DetailedHTMLProps<
         React.HTMLAttributes<AtomCanvasToolbar>,
         AtomCanvasToolbar
+      >;
+      "atom-canvas-bar": React.DetailedHTMLProps<
+        React.HTMLAttributes<AtomCanvasBar>,
+        AtomCanvasBar
       >;
       "atom-canvas-inspector": React.DetailedHTMLProps<
         React.HTMLAttributes<AtomCanvasInspector>,

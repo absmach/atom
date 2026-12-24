@@ -14,6 +14,7 @@
     "./colour": "./src/colour.ts",
     "./editor": "./src/editor.ts",
     "./inspector": "./src/inspector.ts",
+    "./bar": "./src/bar.ts",
     "./comments": "./src/comments.ts"
   },
   "scripts": {

@@ -287,6 +287,7 @@ export class AtomCanvas extends HTMLElement {
     if (locked) this.dataset.locked = locked;
     else delete this.dataset.locked;
     this.#as(locked ? "move" : this.#given);
+    this.#emit("locked", { locked });
   }
 
   #as(mode: Mode) {
