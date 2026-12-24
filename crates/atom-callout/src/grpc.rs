@@ -98,18 +98,7 @@ async fn build_channel(
             .context("apply gRPC TLS config")?;
     }
 
-    endpoint.connect_lazy().pipe_ok()
-}
-
-/// Tiny helper so `.connect_lazy()` (which returns `Channel`, not `Result`)
-/// can compose in the `?` chain above.
-trait PipeOk<T> {
-    fn pipe_ok(self) -> Result<T>;
-}
-impl PipeOk<Channel> for Channel {
-    fn pipe_ok(self) -> Result<Channel> {
-        Ok(self)
-    }
+    Ok(endpoint.connect_lazy())
 }
 
 fn envelope_to_proto(req: &CalloutRequest) -> Result<ProtoRequest> {

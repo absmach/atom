@@ -770,18 +770,8 @@ impl Sandbox {
     pub fn list_cases(&self, schema: &Schema, suite: &Suite) -> Result<Vec<ListCheck>> {
         let mut out = Vec::new();
         for c in &suite.lists {
-            let req = cases::list_request(schema, suite, c);
-            let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
-            let q = proton_core::list::ListQuery {
-                model: c.model.clone(),
-                search: c.search.clone(),
-                filters: c.filters.clone(),
-                limit: Some(proton_core::list::MAX_LIMIT),
-                ..Default::default()
-            };
-            let member = Some(req.member);
-            let l = proton_core::list::list_as(schema, &q, Some(&roles), member, Dialect::Sqlite)
-                .map_err(anyhow::Error::msg)?;
+            let (req, l) =
+                cases::list_query(schema, suite, c, Dialect::Sqlite).map_err(anyhow::Error::msg)?;
             let mut listed: Vec<i64> = self
                 .listed(schema, &l, &req, suite.now)?
                 .iter()

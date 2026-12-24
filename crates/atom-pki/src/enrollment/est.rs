@@ -57,17 +57,7 @@ impl FromRequestParts<AppState> for EstReenrollmentPeer {
         parts: &mut Parts,
         _state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let peer = parts
-            .extensions
-            .get::<VerifiedPeerCertificate>()
-            .cloned()
-            .map(Self);
-        let Some(peer) = peer else {
-            let error = AppError::unauthorized("a verified client certificate is required");
-            super::observe_missing_peer("est", &error);
-            return Err(error.into());
-        };
-        Ok(peer)
+        Ok(Self(super::reenrollment_peer(parts, "est")?))
     }
 }
 

@@ -43,6 +43,20 @@ pub struct AuditMeta<'a> {
     pub event: &'a str,
 }
 
+impl<'a> AuditMeta<'a> {
+    fn event(&self, outcome: AuditOutcome, details: Value) -> AuditEvent<'a> {
+        AuditEvent {
+            actor_entity_id: self.actor_entity_id,
+            tenant_id: self.tenant_id,
+            target_kind: Some(self.target_kind),
+            target_id: self.target_id,
+            event: self.event,
+            outcome,
+            details,
+        }
+    }
+}
+
 /// Emit a structured tracing line for an operation (level keyed to outcome), so
 /// both DB-audited events and observability-only operations are tailable in
 /// stdout logs. Called from [`write`] (alongside the DB insert) and from the
@@ -153,9 +167,13 @@ pub async fn write_hot_path(
 /// transactional with their triggering mutation, and this does not change
 /// that).
 pub async fn write(pool: &Database, events_enabled: bool, event: AuditEvent<'_>) {
-    log_audit_event(&event);
+    write_event(pool, events_enabled, &event).await;
+}
 
-    if let Err(e) = write_and_enqueue(pool, events_enabled, &event).await {
+async fn write_event(pool: &Database, events_enabled: bool, event: &AuditEvent<'_>) {
+    log_audit_event(event);
+
+    if let Err(e) = write_and_enqueue(pool, events_enabled, event).await {
         crate::metrics::record_audit_failure();
         tracing::error!("audit write failed event={}: {e}", event.event);
     }
@@ -178,37 +196,11 @@ pub async fn commit_with_audit(
     events_enabled: bool,
     event: &AuditEvent<'_>,
 ) -> Result<(), crate::error::AppError> {
-    if events_enabled {
-        crate::events::enqueue(
-            &mut tx,
-            events_enabled,
-            event.actor_entity_id,
-            event.tenant_id,
-            event.target_kind,
-            event.target_id,
-            event.event,
-            outcome_str(&event.outcome),
-            &event.details,
-        )
-        .await?;
-    }
+    enqueue(&mut tx, events_enabled, event).await?;
     tx.commit()
         .await
         .map_err(crate::error::AppError::Database)?;
-    write(
-        pool,
-        false,
-        AuditEvent {
-            actor_entity_id: event.actor_entity_id,
-            tenant_id: event.tenant_id,
-            target_kind: event.target_kind,
-            target_id: event.target_id,
-            event: event.event,
-            outcome: event.outcome.clone(),
-            details: event.details.clone(),
-        },
-    )
-    .await;
+    write_event(pool, false, event).await;
     Ok(())
 }
 
@@ -221,31 +213,8 @@ pub async fn observe_in_tx(
     meta: &AuditMeta<'_>,
     details: &Value,
 ) -> Result<(), crate::error::AppError> {
-    let event = AuditEvent {
-        actor_entity_id: meta.actor_entity_id,
-        tenant_id: meta.tenant_id,
-        target_kind: Some(meta.target_kind),
-        target_id: meta.target_id,
-        event: meta.event,
-        outcome: AuditOutcome::Allow,
-        details: details.clone(),
-    };
-
-    if events_enabled {
-        crate::events::enqueue(
-            tx,
-            events_enabled,
-            event.actor_entity_id,
-            event.tenant_id,
-            event.target_kind,
-            event.target_id,
-            event.event,
-            outcome_str(&event.outcome),
-            &event.details,
-        )
-        .await?;
-    }
-    Ok(())
+    let event = meta.event(AuditOutcome::Allow, details.clone());
+    enqueue(tx, events_enabled, &event).await
 }
 
 /// Atomically commits a non-DB-audited mutation and its outbox event, then
@@ -298,20 +267,7 @@ pub async fn commit_observed_with_cache_and_audit<T>(
     let commit_result = tx.commit().await.map_err(crate::error::AppError::Database);
     crate::cache::invalidate::end_all(cache, leases).await;
     if commit_result.is_ok() {
-        write(
-            pool,
-            false,
-            AuditEvent {
-                actor_entity_id: event.actor_entity_id,
-                tenant_id: event.tenant_id,
-                target_kind: event.target_kind,
-                target_id: event.target_id,
-                event: event.event,
-                outcome: event.outcome,
-                details: event.details,
-            },
-        )
-        .await;
+        write(pool, false, event).await;
     }
     commit_result.map(|_| value)
 }
@@ -319,15 +275,7 @@ pub async fn commit_observed_with_cache_and_audit<T>(
 /// Emits an audit log tracing line for a successful non-audited operation (observe path)
 /// after its database transaction has successfully committed.
 pub fn log_observe_allow(meta: &AuditMeta<'_>, details: &Value) {
-    let event = AuditEvent {
-        actor_entity_id: meta.actor_entity_id,
-        tenant_id: meta.tenant_id,
-        target_kind: Some(meta.target_kind),
-        target_id: meta.target_id,
-        event: meta.event,
-        outcome: AuditOutcome::Allow,
-        details: details.clone(),
-    };
+    let event = meta.event(AuditOutcome::Allow, details.clone());
     log_audit_event(&event);
 }
 
@@ -344,34 +292,32 @@ pub async fn observe_error(
     if let Value::Object(ref mut map) = merged {
         map.insert("error".to_string(), Value::String(err.to_string()));
     }
-    let event = AuditEvent {
-        actor_entity_id: meta.actor_entity_id,
-        tenant_id: meta.tenant_id,
-        target_kind: Some(meta.target_kind),
-        target_id: meta.target_id,
-        event: meta.event,
-        outcome,
-        details: merged,
-    };
+    let event = meta.event(outcome, merged);
     log_audit_event(&event);
 
-    if events_enabled {
-        if let Err(e) = crate::events::enqueue(
-            pool,
-            events_enabled,
-            event.actor_entity_id,
-            event.tenant_id,
-            event.target_kind,
-            event.target_id,
-            event.event,
-            outcome_str(&event.outcome),
-            &event.details,
-        )
-        .await
-        {
-            tracing::error!("failed to enqueue error domain event {}: {e}", event.event);
-        }
+    if let Err(e) = enqueue(pool, events_enabled, &event).await {
+        tracing::error!("failed to enqueue error domain event {}: {e}", event.event);
     }
+}
+
+/// Enqueue `event` for the broker, when events are published at all.
+async fn enqueue<'e>(
+    executor: impl crate::db::IntoTarget<'e>,
+    events_enabled: bool,
+    event: &AuditEvent<'_>,
+) -> Result<(), crate::error::AppError> {
+    crate::events::enqueue(
+        executor,
+        events_enabled,
+        event.actor_entity_id,
+        event.tenant_id,
+        event.target_kind,
+        event.target_id,
+        event.event,
+        outcome_str(&event.outcome),
+        &event.details,
+    )
+    .await
 }
 
 async fn insert_audit_log<'e, E>(
@@ -408,18 +354,7 @@ async fn write_and_enqueue(
 
     insert_audit_log(&mut tx, event).await?;
 
-    crate::events::enqueue(
-        &mut tx,
-        events_enabled,
-        event.actor_entity_id,
-        event.tenant_id,
-        event.target_kind,
-        event.target_id,
-        event.event,
-        outcome_str(&event.outcome),
-        &event.details,
-    )
-    .await?;
+    enqueue(&mut tx, events_enabled, event).await?;
 
     tx.commit().await.map_err(crate::error::AppError::Database)
 }

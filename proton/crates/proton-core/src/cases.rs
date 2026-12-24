@@ -4,8 +4,10 @@
 use crate::cedar::{asked_by, CedarDecision, Engine};
 use crate::diag::Diagnostic;
 use crate::eval::{parse_principal, Decision, Ent, Evaluator, Grant, Record, Request, Val, World};
+use crate::list::{list_as, ListQuery, ListSql, MAX_LIMIT};
 use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Schema, Scope};
+use crate::sql::Dialect;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use toml::Value;
@@ -590,6 +592,26 @@ pub fn list_request(schema: &Schema, suite: &Suite, c: &ListCase) -> Request {
         platform_roles: c.platform_roles.iter().cloned().collect(),
         ..asked(schema, suite, &c.caller, c.tenant)
     }
+}
+
+/// The request a list case makes, and the query that answers it.
+pub fn list_query(
+    schema: &Schema,
+    suite: &Suite,
+    c: &ListCase,
+    dialect: Dialect,
+) -> Result<(Request, ListSql), String> {
+    let req = list_request(schema, suite, c);
+    let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
+    let q = ListQuery {
+        model: c.model.clone(),
+        search: c.search.clone(),
+        filters: c.filters.clone(),
+        limit: Some(MAX_LIMIT),
+        ..Default::default()
+    };
+    let l = list_as(schema, &q, Some(&roles), Some(req.member), dialect)?;
+    Ok((req, l))
 }
 
 /// Whether record `id` (`rec`) of `model` passes `f`, as the list query has

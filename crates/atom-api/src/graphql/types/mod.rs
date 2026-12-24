@@ -94,16 +94,6 @@ pub enum GqlTenantOrderField {
 }
 
 #[derive(Enum, Copy, Clone, Eq, PartialEq)]
-#[graphql(
-    name = "CreateActionAssignmentRuleDecision",
-    rename_items = "snake_case"
-)]
-pub enum GqlCreateActionAssignmentRuleDecision {
-    Allow,
-    Deny,
-}
-
-#[derive(Enum, Copy, Clone, Eq, PartialEq)]
 #[graphql(name = "CredentialKind", rename_items = "snake_case")]
 pub enum GqlCredentialKind {
     Password,

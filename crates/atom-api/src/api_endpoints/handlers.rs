@@ -34,22 +34,11 @@ pub async fn custom_endpoint(
     let path = format!("/api/custom/{path}");
     let method = method.as_str().to_string();
     let caller = match bearer_token(&headers) {
-        Ok(token) => match authenticate_token(&state, token).await {
-            Ok(auth) => auth,
-            Err(err) => {
-                record_execution(
-                    &state,
-                    None,
-                    None,
-                    "denied",
-                    request_summary(&method, &path, json!({})),
-                    json!({}),
-                    Some(err.to_string()),
-                )
-                .await;
-                return Err(err);
-            }
-        },
+        Ok(token) => authenticate_token(&state, token).await,
+        Err(err) => Err(err),
+    };
+    let caller = match caller {
+        Ok(caller) => caller,
         Err(err) => {
             record_execution(
                 &state,
@@ -122,7 +111,7 @@ pub async fn custom_endpoint(
         return Err(err);
     }
 
-    let result = execute_endpoint(EndpointExecutionRequest {
+    execute_endpoint(EndpointExecutionRequest {
         schema: &schema,
         state: &state,
         endpoint: &endpoint,
@@ -133,12 +122,8 @@ pub async fn custom_endpoint(
         headers: &headers,
         body,
     })
-    .await;
-
-    match result {
-        Ok(value) => Ok(Json(value)),
-        Err(err) => Err(err),
-    }
+    .await
+    .map(Json)
 }
 
 struct EndpointExecutionRequest<'a> {

@@ -124,18 +124,6 @@ pub async fn login_password(
     identifier: &str,
     secret: &str,
 ) -> Result<LoginResponse, AppError> {
-    login_password_with_tenant(pool, cfg, primary_key, identifier, secret, None, None).await
-}
-
-pub async fn login_password_with_tenant(
-    pool: &Database,
-    cfg: &Config,
-    primary_key: &LoadedKey,
-    identifier: &str,
-    secret: &str,
-    tenant_id: Option<Uuid>,
-    tenant_alias: Option<&str>,
-) -> Result<LoginResponse, AppError> {
     login_credential_with_tenant(
         pool,
         cfg,
@@ -143,8 +131,8 @@ pub async fn login_password_with_tenant(
         CredentialLoginRequest {
             identifier,
             secret,
-            tenant_id,
-            tenant_alias,
+            tenant_id: None,
+            tenant_alias: None,
             kind: CredentialKind::Password,
         },
     )

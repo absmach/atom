@@ -41,17 +41,7 @@ impl FromRequestParts<AppState> for ReenrollmentPeer {
         parts: &mut Parts,
         _state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let peer = parts
-            .extensions
-            .get::<VerifiedPeerCertificate>()
-            .cloned()
-            .map(Self);
-        let Some(peer) = peer else {
-            let error = AppError::unauthorized("a verified client certificate is required");
-            super::observe_missing_peer("native", &error);
-            return Err(error);
-        };
-        Ok(peer)
+        super::reenrollment_peer(parts, "native").map(Self)
     }
 }
 

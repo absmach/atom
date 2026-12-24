@@ -10,6 +10,21 @@ pub mod repo;
 pub mod service;
 pub mod tls;
 
+/// The verified client certificate of a re-enrollment, or a refusal that is
+/// observed here: a handler never runs for an extractor that fails.
+fn reenrollment_peer(
+    parts: &axum::http::request::Parts,
+    transport: &'static str,
+) -> Result<tls::VerifiedPeerCertificate, crate::error::AppError> {
+    let peer = parts.extensions.get::<tls::VerifiedPeerCertificate>();
+    peer.cloned().ok_or_else(|| {
+        let error =
+            crate::error::AppError::unauthorized("a verified client certificate is required");
+        observe_missing_peer(transport, &error);
+        error
+    })
+}
+
 fn observe_missing_peer(transport: &'static str, error: &crate::error::AppError) {
     crate::metrics::record_pki_enrollment_peer_rejection(transport);
     tracing::debug!(

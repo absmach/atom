@@ -269,23 +269,8 @@ impl PgSandbox {
         use proton_core::list::Value;
         let mut out = Vec::new();
         for c in &suite.lists {
-            let req = cases::list_request(schema, suite, c);
-            let roles = schema.role_closure(&req.roles.iter().cloned().collect::<Vec<_>>());
-            let q = proton_core::list::ListQuery {
-                model: c.model.clone(),
-                search: c.search.clone(),
-                filters: c.filters.clone(),
-                limit: Some(proton_core::list::MAX_LIMIT),
-                ..Default::default()
-            };
-            let l = proton_core::list::list_as(
-                schema,
-                &q,
-                Some(&roles),
-                Some(req.member),
-                Dialect::Postgres,
-            )
-            .map_err(anyhow::Error::msg)?;
+            let (req, l) = cases::list_query(schema, suite, c, Dialect::Postgres)
+                .map_err(anyhow::Error::msg)?;
             let kind = schema
                 .models
                 .get(&req.caller.model)

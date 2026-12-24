@@ -102,13 +102,6 @@ pub struct BlobMeta {
     pub last_modified: Option<DateTime<Utc>>,
 }
 
-/// What an adapter can do beyond the required operations.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Capabilities {
-    /// [`BlobStore::presign_get`] returns a provider URL.
-    pub presign: bool,
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum BlobError {
     #[error("blob {0} not found")]
@@ -120,8 +113,6 @@ pub enum BlobError {
     /// The body stream a caller supplied failed; the write is abandoned.
     #[error("upload interrupted: {0}")]
     Body(String),
-    #[error("{0} is not supported by this storage backend")]
-    Unsupported(&'static str),
     /// The backend could not be reached or refused the request.
     #[error("storage backend error: {0}")]
     Backend(String),
@@ -139,7 +130,7 @@ impl From<BlobError> for AppError {
             BlobError::Body(message) => {
                 AppError::bad_request(format!("upload interrupted: {message}"))
             }
-            BlobError::InvalidKey(_) | BlobError::Unsupported(_) | BlobError::Backend(_) => {
+            BlobError::InvalidKey(_) | BlobError::Backend(_) => {
                 tracing::error!(error = %err, "file storage failed");
                 AppError::ServiceUnavailable("file storage is unavailable".into())
             }
@@ -153,10 +144,6 @@ impl From<BlobError> for AppError {
 pub trait BlobStore: Send + Sync + 'static {
     /// A short, log-safe name for the backend (`"memory"`, `"s3"`, ...).
     fn name(&self) -> &'static str;
-
-    fn capabilities(&self) -> Capabilities {
-        Capabilities::default()
-    }
 
     /// Writes `body` under `key`, replacing anything there. A failed body
     /// stream must leave no partial blob visible under `key`.
@@ -182,16 +169,6 @@ pub trait BlobStore: Send + Sync + 'static {
 
     /// Removes every blob under `prefix`, returning how many were removed.
     async fn delete_prefix(&self, prefix: &BlobKey) -> Result<u64, BlobError>;
-
-    /// A time-limited URL the provider itself serves. Optional; see
-    /// [`Capabilities::presign`].
-    async fn presign_get(
-        &self,
-        _key: &BlobKey,
-        _ttl: std::time::Duration,
-    ) -> Result<url::Url, BlobError> {
-        Err(BlobError::Unsupported("presigned URLs"))
-    }
 }
 
 /// Hands out the store a tenant's files live in.
