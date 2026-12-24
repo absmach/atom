@@ -2,6 +2,7 @@
 mod postgres;
 mod sqlite;
 use super::*;
+use crate::db::{on_pool, on_tx};
 
 #[derive(sqlx::FromRow)]
 pub(super) struct EmailToken {
@@ -119,20 +120,30 @@ pub(super) async fn entity_tenant(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<Option<Option<Uuid>>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::entity_tenant(p, entity_id).await,
-        Database::Sqlite(d) => sqlite::entity_tenant(&d.pool, entity_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar::<_, Option<Uuid>>(
+        r#"SELECT tenant_id FROM entities WHERE id = $1"#
+    )
+    .bind(entity_id)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn active_login_entity(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::active_login_entity(p, entity_id).await,
-        Database::Sqlite(d) => sqlite::active_login_entity(&d.pool, entity_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT e.id
+           FROM entities e
+           LEFT JOIN tenants t ON t.id = e.tenant_id
+           WHERE e.id = $1
+             AND e.status = 'active'
+             AND e.deleted_at IS NULL
+             AND (e.tenant_id IS NULL OR (t.deleted_at IS NULL AND t.status = 'active'))"#,
+    )
+    .bind(entity_id)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn recent_failed_logins(
@@ -141,14 +152,10 @@ pub(super) async fn recent_failed_logins(
     tenant_id: Option<Uuid>,
     window_seconds: String,
 ) -> Result<i64, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::recent_failed_logins(p, identifier, tenant_id, window_seconds).await
-        }
-        Database::Sqlite(d) => {
-            sqlite::recent_failed_logins(&d.pool, identifier, tenant_id, window_seconds).await
-        }
-    }
+    on_pool!(
+        pool,
+        recent_failed_logins(identifier, tenant_id, window_seconds)
+    )
 }
 
 pub(super) async fn record_login_attempt(
@@ -157,14 +164,16 @@ pub(super) async fn record_login_attempt(
     tenant_id: Option<Uuid>,
     success: bool,
 ) -> Result<u64, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::record_login_attempt(p, identifier, tenant_id, success).await
-        }
-        Database::Sqlite(d) => {
-            sqlite::record_login_attempt(&d.pool, identifier, tenant_id, success).await
-        }
-    }
+    on_pool!(pool, |pool| sqlx::query(
+        r#"INSERT INTO auth_login_attempts (identifier, tenant_id, success)
+           VALUES ($1, $2, $3)"#,
+    )
+    .bind(identifier)
+    .bind(tenant_id)
+    .bind(success)
+    .execute(pool)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) async fn insert_signup_entity(
@@ -174,14 +183,10 @@ pub(super) async fn insert_signup_entity(
     name: &str,
     attributes: &Value,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::insert_signup_entity(c, entity_id, kind, name, attributes).await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::insert_signup_entity(c, entity_id, kind, name, attributes).await
-        }
-    }
+    on_tx!(
+        conn,
+        insert_signup_entity(entity_id, kind, name, attributes)
+    )
 }
 
 pub(super) async fn insert_signup_email(
@@ -190,14 +195,16 @@ pub(super) async fn insert_signup_email(
     entity_id: Uuid,
     email: &str,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::insert_signup_email(c, email_id, entity_id, email).await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::insert_signup_email(c, email_id, entity_id, email).await
-        }
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"INSERT INTO entity_emails (id, entity_id, email)
+           VALUES ($1, $2, $3)"#,
+    )
+    .bind(email_id)
+    .bind(entity_id)
+    .bind(email)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) async fn insert_signup_password(
@@ -208,63 +215,76 @@ pub(super) async fn insert_signup_password(
     email: &str,
     password_hash: &str,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::insert_signup_password(
-                c,
-                credential_id,
-                entity_id,
-                kind,
-                email,
-                password_hash,
-            )
-            .await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::insert_signup_password(c, credential_id, entity_id, kind, email, password_hash)
-                .await
-        }
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"INSERT INTO credentials (id, entity_id, kind, identifier, secret_hash)
+           VALUES ($1, $2, $3, $4, $5)"#,
+    )
+    .bind(credential_id)
+    .bind(entity_id)
+    .bind(kind)
+    .bind(email)
+    .bind(password_hash)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) async fn verification_token(
     pool: &Database,
     token_id: Uuid,
 ) -> Result<EmailToken, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::verification_token(p, token_id).await,
-        Database::Sqlite(d) => sqlite::verification_token(&d.pool, token_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, EmailToken>(
+        r#"SELECT entity_id, email_id, secret_hash, expires_at, consumed_at
+           FROM email_verification_tokens
+           WHERE id = $1"#,
+    )
+    .bind(token_id)
+    .fetch_one(pool)
+    .await)
 }
 
 pub(super) async fn consume_verification_token(
     conn: &mut DbTransaction<'_>,
     token_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::consume_verification_token(c, token_id).await,
-        DbTransaction::Sqlite(c) => sqlite::consume_verification_token(c, token_id).await,
-    }
+    on_tx!(conn, |conn| {
+        sqlx::query(r#"UPDATE email_verification_tokens SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL"#).bind(token_id).execute(&mut *conn).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) async fn verify_canonical_email(
     conn: &mut DbTransaction<'_>,
     email_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::verify_canonical_email(c, email_id).await,
-        DbTransaction::Sqlite(c) => sqlite::verify_canonical_email(c, email_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"UPDATE entity_emails SET verified_at = now(), updated_at = now() WHERE id = $1"#
+    )
+    .bind(email_id)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) async fn unverified_email_owner(
     pool: &Database,
     email: &str,
 ) -> Result<Option<EmailOwner>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::unverified_email_owner(p, email).await,
-        Database::Sqlite(d) => sqlite::unverified_email_owner(&d.pool, email).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, EmailOwner>(
+        r#"SELECT ee.id AS email_id, ee.entity_id
+           FROM entity_emails ee
+           JOIN entities e ON e.id = ee.entity_id
+           LEFT JOIN tenants t ON t.id = e.tenant_id
+           WHERE lower(ee.email) = lower($1)
+             AND ee.deleted_at IS NULL
+             AND ee.verified_at IS NULL
+             AND e.kind = 'human'
+             AND e.status = 'active'
+             AND e.deleted_at IS NULL
+             AND (e.tenant_id IS NULL OR (t.status = 'active' AND t.deleted_at IS NULL))"#,
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn insert_verification_token(
@@ -275,30 +295,39 @@ pub(super) async fn insert_verification_token(
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<u64, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::insert_verification_token(
-                p, token_id, entity_id, email_id, token_hash, expires_at,
-            )
-            .await
-        }
-        Database::Sqlite(d) => {
-            sqlite::insert_verification_token(
-                &d.pool, token_id, entity_id, email_id, token_hash, expires_at,
-            )
-            .await
-        }
-    }
+    on_pool!(
+        pool,
+        insert_verification_token(token_id, entity_id, email_id, token_hash, expires_at)
+    )
 }
 
 pub(super) async fn password_reset_email_owner(
     pool: &Database,
     email: &str,
 ) -> Result<Option<EmailOwner>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::password_reset_email_owner(p, email).await,
-        Database::Sqlite(d) => sqlite::password_reset_email_owner(&d.pool, email).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, EmailOwner>(
+        r#"SELECT ee.id AS email_id, ee.entity_id
+           FROM entity_emails ee
+           JOIN entities e ON e.id = ee.entity_id
+           LEFT JOIN tenants t ON t.id = e.tenant_id
+           WHERE lower(ee.email) = lower($1)
+             AND ee.deleted_at IS NULL
+             AND e.kind = 'human'
+             AND e.status = 'active'
+             AND e.deleted_at IS NULL
+             AND (e.tenant_id IS NULL OR (t.status = 'active' AND t.deleted_at IS NULL))
+             AND NOT EXISTS (
+                   SELECT 1
+                   FROM credentials c
+                   WHERE c.entity_id = e.id
+                     AND c.kind = 'password'
+                     AND c.status = 'active'
+                     AND c.managed_by = 'config'
+             )"#,
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn insert_password_reset_token(
@@ -309,67 +338,69 @@ pub(super) async fn insert_password_reset_token(
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<u64, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::insert_password_reset_token(
-                p, token_id, entity_id, email_id, token_hash, expires_at,
-            )
-            .await
-        }
-        Database::Sqlite(d) => {
-            sqlite::insert_password_reset_token(
-                &d.pool, token_id, entity_id, email_id, token_hash, expires_at,
-            )
-            .await
-        }
-    }
+    on_pool!(
+        pool,
+        insert_password_reset_token(token_id, entity_id, email_id, token_hash, expires_at)
+    )
 }
 
 pub(super) async fn password_reset_token(
     pool: &Database,
     token_id: Uuid,
 ) -> Result<EmailToken, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::password_reset_token(p, token_id).await,
-        Database::Sqlite(d) => sqlite::password_reset_token(&d.pool, token_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, EmailToken>(
+        r#"SELECT entity_id, email_id, secret_hash, expires_at, consumed_at
+           FROM password_reset_tokens
+           WHERE id = $1"#,
+    )
+    .bind(token_id)
+    .fetch_one(pool)
+    .await)
 }
 
 pub(super) async fn email_address(pool: &Database, email_id: Uuid) -> Result<String, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::email_address(p, email_id).await,
-        Database::Sqlite(d) => sqlite::email_address(&d.pool, email_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar::<_, String>(
+        r#"SELECT email FROM entity_emails WHERE id = $1"#
+    )
+    .bind(email_id)
+    .fetch_one(pool)
+    .await)
 }
 
 pub(super) async fn active_session_ids(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::active_session_ids(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::active_session_ids(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id FROM sessions WHERE entity_id = $1 AND revoked_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .fetch_all(&mut *conn)
+    .await)
 }
 
 pub(super) async fn consume_password_reset_token(
     conn: &mut DbTransaction<'_>,
     token_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::consume_password_reset_token(c, token_id).await,
-        DbTransaction::Sqlite(c) => sqlite::consume_password_reset_token(c, token_id).await,
-    }
+    on_tx!(conn, |conn| {
+        sqlx::query(r#"UPDATE password_reset_tokens SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL"#).bind(token_id).execute(&mut *conn).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) async fn revoke_passwords(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::revoke_passwords(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::revoke_passwords(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"UPDATE credentials
+           SET status = 'revoked'
+           WHERE entity_id = $1 AND kind = 'password' AND status = 'active'"#,
+    )
+    .bind(entity_id)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) async fn insert_replacement_password(
@@ -380,30 +411,18 @@ pub(super) async fn insert_replacement_password(
     email: &str,
     password_hash: String,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::insert_replacement_password(
-                c,
-                credential_id,
-                entity_id,
-                kind,
-                email,
-                password_hash,
-            )
-            .await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::insert_replacement_password(
-                c,
-                credential_id,
-                entity_id,
-                kind,
-                email,
-                password_hash,
-            )
-            .await
-        }
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"INSERT INTO credentials (id, entity_id, kind, identifier, secret_hash)
+           VALUES ($1, $2, $3, $4, $5)"#,
+    )
+    .bind(credential_id)
+    .bind(entity_id)
+    .bind(kind)
+    .bind(email)
+    .bind(password_hash)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 /// End the entity's sessions, all but `keep`.
@@ -412,67 +431,73 @@ pub(super) async fn revoke_other_sessions(
     entity_id: Uuid,
     keep: Option<Uuid>,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::revoke_other_sessions(c, entity_id, keep).await,
-        DbTransaction::Sqlite(c) => sqlite::revoke_other_sessions(c, entity_id, keep).await,
-    }
+    on_tx!(conn, revoke_other_sessions(entity_id, keep))
 }
 
 pub(super) async fn revoke_sessions(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::revoke_sessions(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::revoke_sessions(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"UPDATE sessions SET revoked_at = now() WHERE entity_id = $1 AND revoked_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) async fn invalidate_email_changes(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::invalidate_email_changes(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::invalidate_email_changes(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| {
+        sqlx::query(r#"UPDATE email_change_tokens SET consumed_at = now() WHERE entity_id = $1 AND consumed_at IS NULL"#).bind(entity_id).execute(&mut *conn).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) async fn session_created_at(
     pool: &Database,
     session_id: Uuid,
 ) -> Result<DateTime<Utc>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::session_created_at(p, session_id).await,
-        Database::Sqlite(d) => sqlite::session_created_at(&d.pool, session_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar::<_, DateTime<Utc>>(
+        r#"SELECT created_at FROM sessions WHERE id = $1"#
+    )
+    .bind(session_id)
+    .fetch_one(pool)
+    .await)
 }
 
 pub(super) async fn current_email(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::current_email(p, entity_id).await,
-        Database::Sqlite(d) => sqlite::current_email(&d.pool, entity_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar::<_, String>(
+        r#"SELECT email FROM entity_emails WHERE entity_id = $1 AND deleted_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn email_is_taken(pool: &Database, new_email: &str) -> Result<bool, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::email_is_taken(p, new_email).await,
-        Database::Sqlite(d) => sqlite::email_is_taken(&d.pool, new_email).await,
-    }
+    on_pool!(pool, |pool| {
+        sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (SELECT 1 FROM entity_emails WHERE lower(email) = lower($1) AND deleted_at IS NULL)"#,
+    )
+    .bind(new_email)
+    .fetch_one(pool)
+    .await
+    })
 }
 
 pub(super) async fn supersede_email_changes(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::supersede_email_changes(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::supersede_email_changes(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| {
+        sqlx::query(r#"UPDATE email_change_tokens SET consumed_at = now() WHERE entity_id = $1 AND consumed_at IS NULL"#).bind(entity_id).execute(&mut *conn).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) struct InsertEmailChange<'a> {
@@ -489,60 +514,66 @@ pub(super) async fn insert_email_change(
     conn: &mut DbTransaction<'_>,
     input: InsertEmailChange<'_>,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::insert_email_change(c, input).await,
-        DbTransaction::Sqlite(c) => sqlite::insert_email_change(c, input).await,
-    }
+    on_tx!(conn, insert_email_change(input))
 }
 
 pub(super) async fn email_change_token(
     pool: &Database,
     token_id: Uuid,
 ) -> Result<EmailChangeToken, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::email_change_token(p, token_id).await,
-        Database::Sqlite(d) => sqlite::email_change_token(&d.pool, token_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, EmailChangeToken>(
+        r#"SELECT entity_id, current_email, new_email, secret_hash, expires_at, consumed_at
+           FROM email_change_tokens
+           WHERE id = $1"#,
+    )
+    .bind(token_id)
+    .fetch_one(pool)
+    .await)
 }
 
 pub(super) async fn lock_current_email(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<Option<(Uuid, String)>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::lock_current_email(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::lock_current_email(c, entity_id).await,
-    }
+    on_tx!(conn, |conn, locking| {
+        sqlx::query_as::<_, (Uuid, String)>(&format!(
+            r#"SELECT id, email FROM entity_emails WHERE entity_id = $1 AND deleted_at IS NULL {}"#,
+            locking("FOR UPDATE")
+        ))
+        .bind(entity_id)
+        .fetch_optional(&mut *conn)
+        .await
+    })
 }
 
 pub(super) async fn consume_email_change(
     conn: &mut DbTransaction<'_>,
     token_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::consume_email_change(c, token_id).await,
-        DbTransaction::Sqlite(c) => sqlite::consume_email_change(c, token_id).await,
-    }
+    on_tx!(conn, |conn| {
+        sqlx::query(r#"UPDATE email_change_tokens SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL"#).bind(token_id).execute(&mut *conn).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) async fn consume_other_email_changes(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::consume_other_email_changes(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::consume_other_email_changes(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| {
+        sqlx::query(r#"UPDATE email_change_tokens SET consumed_at = now() WHERE entity_id = $1 AND consumed_at IS NULL"#).bind(entity_id).execute(&mut *conn).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) async fn entity_email_mirror(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<EntityEmailMirror, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::entity_email_mirror(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::entity_email_mirror(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query_as::<_, EntityEmailMirror>(
+        r#"SELECT attributes, external_id FROM entities WHERE id = $1"#,
+    )
+    .bind(entity_id)
+    .fetch_one(&mut *conn)
+    .await)
 }
 
 pub(super) async fn email_collision(
@@ -550,10 +581,16 @@ pub(super) async fn email_collision(
     new_email: &str,
     entity_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::email_collision(c, new_email, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::email_collision(c, new_email, entity_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query_scalar::<_, bool>(
+        r#"SELECT EXISTS (
+             SELECT 1 FROM entity_emails
+             WHERE lower(email) = lower($1) AND deleted_at IS NULL AND entity_id != $2
+         )"#,
+    )
+    .bind(new_email)
+    .bind(entity_id)
+    .fetch_one(&mut *conn)
+    .await)
 }
 
 pub(super) async fn change_canonical_email(
@@ -561,12 +598,9 @@ pub(super) async fn change_canonical_email(
     email_id: Uuid,
     new_email: &str,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::change_canonical_email(c, email_id, new_email).await
-        }
-        DbTransaction::Sqlite(c) => sqlite::change_canonical_email(c, email_id, new_email).await,
-    }
+    on_tx!(conn, |conn| {
+        sqlx::query(r#"UPDATE entity_emails SET email = $2, verified_at = now(), updated_at = now() WHERE id = $1"#).bind(email_id).bind(new_email).execute(&mut *conn).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) async fn change_password_identifier(
@@ -574,14 +608,9 @@ pub(super) async fn change_password_identifier(
     entity_id: Uuid,
     new_email: &str,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::change_password_identifier(c, entity_id, new_email).await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::change_password_identifier(c, entity_id, new_email).await
-        }
-    }
+    on_tx!(conn, |conn| {
+        sqlx::query(r#"UPDATE credentials SET identifier = $2 WHERE entity_id = $1 AND kind = 'password' AND status = 'active'"#).bind(entity_id).bind(new_email).execute(&mut *conn).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) async fn change_email_mirror(
@@ -589,30 +618,32 @@ pub(super) async fn change_email_mirror(
     entity_id: Uuid,
     updated: Value,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::change_email_mirror(c, entity_id, updated).await,
-        DbTransaction::Sqlite(c) => sqlite::change_email_mirror(c, entity_id, updated).await,
-    }
+    on_tx!(conn, change_email_mirror(entity_id, updated))
 }
 
 pub(super) async fn email_change_sessions(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::email_change_sessions(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::email_change_sessions(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id FROM sessions WHERE entity_id = $1 AND revoked_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .fetch_all(&mut *conn)
+    .await)
 }
 
 pub(super) async fn revoke_email_change_sessions(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::revoke_email_change_sessions(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::revoke_email_change_sessions(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"UPDATE sessions SET revoked_at = now() WHERE entity_id = $1 AND revoked_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) struct InsertOauthState<'a> {
@@ -630,40 +661,37 @@ pub(super) async fn insert_oauth_state(
     pool: &Database,
     input: InsertOauthState<'_>,
 ) -> Result<u64, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::insert_oauth_state(p, input).await,
-        Database::Sqlite(d) => sqlite::insert_oauth_state(&d.pool, input).await,
-    }
+    on_pool!(pool, insert_oauth_state(input))
 }
 
 pub(super) async fn exchange_code(
     pool: &Database,
     code_id: Uuid,
 ) -> Result<ExchangeCode, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::exchange_code(p, code_id).await,
-        Database::Sqlite(d) => sqlite::exchange_code(&d.pool, code_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, ExchangeCode>(
+        r#"SELECT entity_id, secret_hash, expires_at, consumed_at, client_state, email
+           FROM auth_exchange_codes
+           WHERE id = $1"#,
+    )
+    .bind(code_id)
+    .fetch_one(pool)
+    .await)
 }
 
 pub(super) async fn consume_exchange_code(
     pool: &Database,
     code_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::consume_exchange_code(p, code_id).await,
-        Database::Sqlite(d) => sqlite::consume_exchange_code(&d.pool, code_id).await,
-    }
+    on_pool!(pool, |pool| {
+        sqlx::query(r#"UPDATE auth_exchange_codes SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL"#).bind(code_id).execute(pool).await.map(|r|r.rows_affected())
+    })
 }
 
 pub(super) async fn email_verification_status(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<EmailVerificationStatus, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::email_verification_status(p, entity_id).await,
-        Database::Sqlite(d) => sqlite::email_verification_status(&d.pool, entity_id).await,
-    }
+    on_pool!(pool, email_verification_status(entity_id))
 }
 
 pub(super) async fn canonical_login_identity(
@@ -671,10 +699,7 @@ pub(super) async fn canonical_login_identity(
     email: &str,
     tenant_id: Option<Uuid>,
 ) -> Result<Option<CanonicalLoginIdentity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::canonical_login_identity(p, email, tenant_id).await,
-        Database::Sqlite(d) => sqlite::canonical_login_identity(&d.pool, email, tenant_id).await,
-    }
+    on_pool!(pool, canonical_login_identity(email, tenant_id))
 }
 
 pub(super) async fn password_credential(
@@ -684,14 +709,10 @@ pub(super) async fn password_credential(
     status: CredentialStatus,
     identifier: Option<&str>,
 ) -> Result<Option<SecretCredential>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::password_credential(p, entity_id, kind, status, identifier).await
-        }
-        Database::Sqlite(d) => {
-            sqlite::password_credential(&d.pool, entity_id, kind, status, identifier).await
-        }
-    }
+    on_pool!(
+        pool,
+        password_credential(entity_id, kind, status, identifier)
+    )
 }
 
 pub(super) async fn shared_key_by_id(
@@ -701,14 +722,23 @@ pub(super) async fn shared_key_by_id(
     kind: CredentialKind,
     status: CredentialStatus,
 ) -> Result<Option<SecretCredential>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::shared_key_by_id(p, credential_id, entity_id, kind, status).await
-        }
-        Database::Sqlite(d) => {
-            sqlite::shared_key_by_id(&d.pool, credential_id, entity_id, kind, status).await
-        }
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, SecretCredential>(
+        r#"SELECT c.id, c.secret_hash
+           FROM credentials c
+           JOIN entities e ON e.id = c.entity_id
+           WHERE c.id = $1
+             AND c.entity_id = $2
+             AND c.kind = $3
+             AND c.status = $4
+             AND e.kind <> 'human'
+             AND (c.expires_at IS NULL OR c.expires_at > now())"#,
+    )
+    .bind(credential_id)
+    .bind(entity_id)
+    .bind(kind)
+    .bind(status)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn shared_keys_by_digest(
@@ -718,14 +748,24 @@ pub(super) async fn shared_keys_by_digest(
     status: CredentialStatus,
     lookup_hash: &[u8],
 ) -> Result<Vec<SecretCredential>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::shared_keys_by_digest(p, entity_id, kind, status, lookup_hash).await
-        }
-        Database::Sqlite(d) => {
-            sqlite::shared_keys_by_digest(&d.pool, entity_id, kind, status, lookup_hash).await
-        }
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, SecretCredential>(
+        r#"SELECT c.id, c.secret_hash
+           FROM credentials c
+           JOIN entities e ON e.id = c.entity_id
+           WHERE c.entity_id = $1
+             AND c.kind = $2
+             AND c.status = $3
+             AND c.secret_lookup_hash = $4
+             AND e.kind <> 'human'
+             AND (c.expires_at IS NULL OR c.expires_at > now())
+           ORDER BY c.created_at DESC"#,
+    )
+    .bind(entity_id)
+    .bind(kind)
+    .bind(status)
+    .bind(lookup_hash)
+    .fetch_all(pool)
+    .await)
 }
 
 pub(super) async fn legacy_shared_keys(
@@ -734,10 +774,23 @@ pub(super) async fn legacy_shared_keys(
     kind: CredentialKind,
     status: CredentialStatus,
 ) -> Result<Vec<SecretCredential>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::legacy_shared_keys(p, entity_id, kind, status).await,
-        Database::Sqlite(d) => sqlite::legacy_shared_keys(&d.pool, entity_id, kind, status).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, SecretCredential>(
+        r#"SELECT c.id, c.secret_hash
+           FROM credentials c
+           JOIN entities e ON e.id = c.entity_id
+           WHERE c.entity_id = $1
+             AND c.kind = $2
+             AND c.status = $3
+             AND c.secret_lookup_hash IS NULL
+             AND e.kind <> 'human'
+             AND (c.expires_at IS NULL OR c.expires_at > now())
+           ORDER BY c.created_at DESC"#,
+    )
+    .bind(entity_id)
+    .bind(kind)
+    .bind(status)
+    .fetch_all(pool)
+    .await)
 }
 
 pub(super) async fn login_entity_in_tenant(
@@ -745,20 +798,29 @@ pub(super) async fn login_entity_in_tenant(
     entity_id: Uuid,
     tenant_id: Uuid,
 ) -> Result<Option<StoredLoginIdentity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::login_entity_in_tenant(p, entity_id, tenant_id).await,
-        Database::Sqlite(d) => sqlite::login_entity_in_tenant(&d.pool, entity_id, tenant_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, StoredLoginIdentity>(
+        r#"SELECT id, tenant_id, status
+                     FROM entities
+                     WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn login_entity_by_id(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<Option<StoredLoginIdentity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::login_entity_by_id(p, entity_id).await,
-        Database::Sqlite(d) => sqlite::login_entity_by_id(&d.pool, entity_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, StoredLoginIdentity>(
+        r#"SELECT id, tenant_id, status
+                         FROM entities
+                         WHERE id = $1 AND deleted_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn login_entities_by_tenant_name(
@@ -766,24 +828,30 @@ pub(super) async fn login_entities_by_tenant_name(
     identifier: &str,
     tenant_id: Uuid,
 ) -> Result<Vec<StoredLoginIdentity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::login_entities_by_tenant_name(p, identifier, tenant_id).await
-        }
-        Database::Sqlite(d) => {
-            sqlite::login_entities_by_tenant_name(&d.pool, identifier, tenant_id).await
-        }
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, StoredLoginIdentity>(
+        r#"SELECT id, tenant_id, status
+                 FROM entities
+                 WHERE name = $1 AND tenant_id = $2 AND deleted_at IS NULL"#,
+    )
+    .bind(identifier)
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await)
 }
 
 pub(super) async fn login_entities_by_name(
     pool: &Database,
     identifier: &str,
 ) -> Result<Vec<StoredLoginIdentity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::login_entities_by_name(p, identifier).await,
-        Database::Sqlite(d) => sqlite::login_entities_by_name(&d.pool, identifier).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, StoredLoginIdentity>(
+        r#"SELECT id, tenant_id, status
+                 FROM entities
+                 WHERE name = $1 AND deleted_at IS NULL
+                 LIMIT 2"#,
+    )
+    .bind(identifier)
+    .fetch_all(pool)
+    .await)
 }
 
 pub(super) async fn login_entities_by_alias(
@@ -791,30 +859,41 @@ pub(super) async fn login_entities_by_alias(
     alias: String,
     tenant_id: Uuid,
 ) -> Result<Vec<StoredLoginIdentity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::login_entities_by_alias(p, alias, tenant_id).await,
-        Database::Sqlite(d) => sqlite::login_entities_by_alias(&d.pool, alias, tenant_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, StoredLoginIdentity>(
+        r#"SELECT id, tenant_id, status
+                 FROM entities
+                 WHERE lower(alias) = $1 AND tenant_id = $2 AND deleted_at IS NULL"#,
+    )
+    .bind(alias)
+    .bind(tenant_id)
+    .fetch_all(pool)
+    .await)
 }
 
 pub(super) async fn login_tenant_by_id(
     pool: &Database,
     tenant_id: Uuid,
 ) -> Result<Option<StoredTenant>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::login_tenant_by_id(p, tenant_id).await,
-        Database::Sqlite(d) => sqlite::login_tenant_by_id(&d.pool, tenant_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, StoredTenant>(
+        r#"SELECT id, status FROM tenants WHERE id = $1 AND deleted_at IS NULL"#,
+    )
+    .bind(tenant_id)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn login_tenant_by_alias(
     pool: &Database,
     tenant_alias: String,
 ) -> Result<Option<StoredTenant>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::login_tenant_by_alias(p, tenant_alias).await,
-        Database::Sqlite(d) => sqlite::login_tenant_by_alias(&d.pool, tenant_alias).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, StoredTenant>(
+        r#"SELECT id, status
+                 FROM tenants
+                 WHERE lower(alias) = $1 AND deleted_at IS NULL"#,
+    )
+    .bind(tenant_alias)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn insert_email_token(
@@ -825,16 +904,10 @@ pub(super) async fn insert_email_token(
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::insert_email_token(c, token_id, entity_id, email_id, token_hash, expires_at)
-                .await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::insert_email_token(c, token_id, entity_id, email_id, token_hash, expires_at)
-                .await
-        }
-    }
+    on_tx!(
+        conn,
+        insert_email_token(token_id, entity_id, email_id, token_hash, expires_at)
+    )
 }
 
 pub(super) async fn oauth_state(
@@ -842,20 +915,28 @@ pub(super) async fn oauth_state(
     state_id: Uuid,
     provider: &str,
 ) -> Result<StoredOAuthState, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::oauth_state(p, state_id, provider).await,
-        Database::Sqlite(d) => sqlite::oauth_state(&d.pool, state_id, provider).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, StoredOAuthState>(
+        r#"SELECT state_hash, pkce_verifier, nonce, return_to, expires_at, consumed_at, client_state
+           FROM oauth_login_states
+           WHERE id = $1 AND provider = $2"#,
+    )
+    .bind(state_id)
+    .bind(provider)
+    .fetch_one(pool)
+    .await)
 }
 
 pub(super) async fn consume_oauth_state(
     pool: &Database,
     state_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::consume_oauth_state(p, state_id).await,
-        Database::Sqlite(d) => sqlite::consume_oauth_state(&d.pool, state_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query(
+        r#"UPDATE oauth_login_states SET consumed_at = now() WHERE id = $1 AND consumed_at IS NULL"#
+    )
+    .bind(state_id)
+    .execute(pool)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 /// The picture the entity's most recently refreshed provider identity offered.
@@ -863,10 +944,7 @@ pub(super) async fn latest_oauth_picture(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::latest_oauth_picture(p, entity_id).await,
-        Database::Sqlite(d) => sqlite::latest_oauth_picture(&d.pool, entity_id).await,
-    }
+    on_pool!(pool, latest_oauth_picture(entity_id))
 }
 
 pub(super) async fn linked_oauth_entity(
@@ -874,10 +952,13 @@ pub(super) async fn linked_oauth_entity(
     provider: &str,
     subject: &str,
 ) -> Result<Option<OAuthEntity>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::linked_oauth_entity(c, provider, subject).await,
-        DbTransaction::Sqlite(c) => sqlite::linked_oauth_entity(c, provider, subject).await,
-    }
+    on_tx!(conn, |conn| sqlx::query_as::<_, OAuthEntity>(
+        r#"SELECT entity_id FROM oauth_identities WHERE provider = $1 AND subject = $2"#,
+    )
+    .bind(provider)
+    .bind(subject)
+    .fetch_optional(&mut *conn)
+    .await)
 }
 
 pub(super) async fn update_oauth_identity(
@@ -887,34 +968,31 @@ pub(super) async fn update_oauth_identity(
     email: &str,
     profile: Value,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::update_oauth_identity(c, provider, subject, email, profile).await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::update_oauth_identity(c, provider, subject, email, profile).await
-        }
-    }
+    on_tx!(
+        conn,
+        update_oauth_identity(provider, subject, email, profile)
+    )
 }
 
 pub(super) async fn lock_oauth_email(
     conn: &mut DbTransaction<'_>,
     email: &str,
 ) -> Result<Option<OAuthEmail>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::lock_oauth_email(c, email).await,
-        DbTransaction::Sqlite(c) => sqlite::lock_oauth_email(c, email).await,
-    }
+    on_tx!(conn, lock_oauth_email(email))
 }
 
 pub(super) async fn oauth_entity_name_taken(
     conn: &mut DbTransaction<'_>,
     name: &str,
 ) -> Result<bool, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::oauth_entity_name_taken(c, name).await,
-        DbTransaction::Sqlite(c) => sqlite::oauth_entity_name_taken(c, name).await,
-    }
+    on_tx!(conn, |conn| sqlx::query_scalar::<_, i64>(
+        r#"SELECT COUNT(*) FROM entities
+           WHERE name = $1 AND tenant_id IS NULL AND deleted_at IS NULL"#,
+    )
+    .bind(name)
+    .fetch_one(&mut *conn)
+    .await
+    .map(|count| count > 0))
 }
 
 pub(super) async fn insert_oauth_entity(
@@ -923,10 +1001,7 @@ pub(super) async fn insert_oauth_entity(
     kind: EntityKind,
     name: &str,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::insert_oauth_entity(c, entity_id, kind, name).await,
-        DbTransaction::Sqlite(c) => sqlite::insert_oauth_entity(c, entity_id, kind, name).await,
-    }
+    on_tx!(conn, insert_oauth_entity(entity_id, kind, name))
 }
 
 pub(super) async fn insert_verified_oauth_email(
@@ -935,14 +1010,16 @@ pub(super) async fn insert_verified_oauth_email(
     entity_id: Uuid,
     email: &str,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::insert_verified_oauth_email(c, email_id, entity_id, email).await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::insert_verified_oauth_email(c, email_id, entity_id, email).await
-        }
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"INSERT INTO entity_emails (id, entity_id, email, verified_at)
+                   VALUES ($1, $2, $3, now())"#,
+    )
+    .bind(email_id)
+    .bind(entity_id)
+    .bind(email)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) struct InsertOauthIdentity<'a> {
@@ -958,10 +1035,7 @@ pub(super) async fn insert_oauth_identity(
     conn: &mut DbTransaction<'_>,
     input: InsertOauthIdentity<'_>,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::insert_oauth_identity(c, input).await,
-        DbTransaction::Sqlite(c) => sqlite::insert_oauth_identity(c, input).await,
-    }
+    on_tx!(conn, insert_oauth_identity(input))
 }
 
 pub(super) async fn insert_exchange_code(
@@ -973,32 +1047,17 @@ pub(super) async fn insert_exchange_code(
     client_state: Option<&str>,
     email: Option<&str>,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::insert_exchange_code(
-                c,
-                code_id,
-                entity_id,
-                code_hash,
-                expires_at,
-                client_state,
-                email,
-            )
-            .await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::insert_exchange_code(
-                c,
-                code_id,
-                entity_id,
-                code_hash,
-                expires_at,
-                client_state,
-                email,
-            )
-            .await
-        }
-    }
+    on_tx!(
+        conn,
+        insert_exchange_code(
+            code_id,
+            entity_id,
+            code_hash,
+            expires_at,
+            client_state,
+            email
+        )
+    )
 }
 
 pub(super) async fn active_password_hashes(
@@ -1007,24 +1066,34 @@ pub(super) async fn active_password_hashes(
     kind: CredentialKind,
     status: CredentialStatus,
 ) -> Result<Vec<PasswordHashRecord>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::active_password_hashes(c, entity_id, kind, status).await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::active_password_hashes(c, entity_id, kind, status).await
-        }
-    }
+    on_tx!(conn, |conn| sqlx::query_as::<_, PasswordHashRecord>(
+        r#"SELECT secret_hash
+           FROM credentials
+           WHERE entity_id = $1
+             AND kind = $2
+             AND status = $3"#,
+    )
+    .bind(entity_id)
+    .bind(kind)
+    .bind(status)
+    .fetch_all(&mut *conn)
+    .await)
 }
 
 pub(super) async fn password_identifier(
     conn: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::password_identifier(c, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::password_identifier(c, entity_id).await,
-    }
+    on_tx!(conn, |conn| sqlx::query_scalar::<_, String>(
+        r#"SELECT email
+           FROM entity_emails
+           WHERE entity_id = $1 AND deleted_at IS NULL
+           ORDER BY verified_at DESC NULLS LAST, created_at DESC
+           LIMIT 1"#,
+    )
+    .bind(entity_id)
+    .fetch_optional(&mut *conn)
+    .await)
 }
 
 pub(super) async fn revoke_unmanaged_passwords(
@@ -1034,14 +1103,21 @@ pub(super) async fn revoke_unmanaged_passwords(
     status: CredentialStatus,
     status4: CredentialStatus,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::revoke_unmanaged_passwords(c, entity_id, kind, status, status4).await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::revoke_unmanaged_passwords(c, entity_id, kind, status, status4).await
-        }
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"UPDATE credentials
+           SET status = $3
+           WHERE entity_id = $1
+             AND kind = $2
+             AND status = $4
+             AND managed_by IS DISTINCT FROM 'config'"#,
+    )
+    .bind(entity_id)
+    .bind(kind)
+    .bind(status)
+    .bind(status4)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) async fn insert_changed_password(
@@ -1052,14 +1128,18 @@ pub(super) async fn insert_changed_password(
     identifier: Option<String>,
     hash: String,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => {
-            postgres::insert_changed_password(c, id, entity_id, kind, identifier, hash).await
-        }
-        DbTransaction::Sqlite(c) => {
-            sqlite::insert_changed_password(c, id, entity_id, kind, identifier, hash).await
-        }
-    }
+    on_tx!(conn, |conn| sqlx::query(
+        r#"INSERT INTO credentials (id, entity_id, kind, identifier, secret_hash)
+           VALUES ($1, $2, $3, $4, $5)"#,
+    )
+    .bind(id)
+    .bind(entity_id)
+    .bind(kind)
+    .bind(identifier)
+    .bind(hash)
+    .execute(&mut *conn)
+    .await
+    .map(|r| r.rows_affected()))
 }
 
 pub(super) struct InsertSharedKey<'a> {
@@ -1080,10 +1160,7 @@ pub(super) async fn insert_shared_key(
     conn: &mut DbTransaction<'_>,
     input: InsertSharedKey<'_>,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::insert_shared_key(c, input).await,
-        DbTransaction::Sqlite(c) => sqlite::insert_shared_key(c, input).await,
-    }
+    on_tx!(conn, insert_shared_key(input))
 }
 
 pub(super) async fn lock_managed_credential(
@@ -1091,10 +1168,24 @@ pub(super) async fn lock_managed_credential(
     entity_id: Uuid,
     kind: CredentialKind,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::lock_managed_credential(c, entity_id, kind).await,
-        DbTransaction::Sqlite(c) => sqlite::lock_managed_credential(c, entity_id, kind).await,
-    }
+    on_tx!(conn, |conn, locking| {
+        sqlx::query_scalar::<_, Uuid>(&format!(
+            r#"SELECT id
+           FROM credentials
+           WHERE entity_id = $1
+             AND kind = $2
+             AND status = 'active'
+             AND managed_by = 'config'
+           ORDER BY id
+           LIMIT 1
+           {}"#,
+            locking("FOR UPDATE")
+        ))
+        .bind(entity_id)
+        .bind(kind)
+        .fetch_optional(&mut *conn)
+        .await
+    })
 }
 
 pub(super) async fn reveal_shared_key(
@@ -1103,14 +1194,7 @@ pub(super) async fn reveal_shared_key(
     entity_id: Uuid,
     kind: CredentialKind,
 ) -> Result<RecoverableSharedKey, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => {
-            postgres::reveal_shared_key(p, credential_id, entity_id, kind).await
-        }
-        Database::Sqlite(d) => {
-            sqlite::reveal_shared_key(&d.pool, credential_id, entity_id, kind).await
-        }
-    }
+    on_pool!(pool, reveal_shared_key(credential_id, entity_id, kind))
 }
 
 pub(super) async fn lock_credential_owner(
@@ -1118,10 +1202,18 @@ pub(super) async fn lock_credential_owner(
     cred_id: Uuid,
     entity_id: Uuid,
 ) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::lock_credential_owner(c, cred_id, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::lock_credential_owner(c, cred_id, entity_id).await,
-    }
+    on_tx!(conn, |conn, locking| {
+        sqlx::query_as::<_, (String, Option<String>)>(&format!(
+            r#"SELECT kind, managed_by FROM credentials
+         WHERE id = $1 AND entity_id = $2
+         {}"#,
+            locking("FOR UPDATE")
+        ))
+        .bind(cred_id)
+        .bind(entity_id)
+        .fetch_optional(&mut *conn)
+        .await
+    })
 }
 
 pub(super) async fn revoke_credential(
@@ -1129,18 +1221,20 @@ pub(super) async fn revoke_credential(
     cred_id: Uuid,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match conn {
-        DbTransaction::Postgres(c) => postgres::revoke_credential(c, cred_id, entity_id).await,
-        DbTransaction::Sqlite(c) => sqlite::revoke_credential(c, cred_id, entity_id).await,
-    }
+    on_tx!(conn, revoke_credential(cred_id, entity_id))
 }
 
 pub(super) async fn credentials(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<Vec<CredentialSummary>, sqlx::Error> {
-    match pool {
-        Database::Postgres(p) => postgres::credentials(p, entity_id).await,
-        Database::Sqlite(d) => sqlite::credentials(&d.pool, entity_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, CredentialSummary>(
+        r#"SELECT id, kind, identifier, status, expires_at, created_at, managed_by
+         FROM credentials
+         WHERE entity_id = $1
+         ORDER BY created_at DESC"#,
+    )
+    .bind(entity_id)
+    .fetch_all(pool)
+    .await)
 }

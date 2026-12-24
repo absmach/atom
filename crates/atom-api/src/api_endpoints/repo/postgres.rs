@@ -1,5 +1,6 @@
 //! Native postgres API endpoint storage.
 
+use super::{endpoint_db_err, API_ENDPOINT_COLS, API_ENDPOINT_EXECUTION_COLS};
 use serde_json::Value;
 use sqlx::{PgConnection as Connection, PgPool as Database};
 use uuid::Uuid;
@@ -7,26 +8,10 @@ use uuid::Uuid;
 use crate::{
     error::{db_err, AppError},
     models::api_endpoint::{
-        ApiEndpoint, ApiEndpointExecution, ApiEndpointExecutionList, ApiEndpointList,
-        CreateApiEndpoint, ListApiEndpointExecutions, ListApiEndpoints, UpdateApiEndpoint,
+        ApiEndpoint, ApiEndpointExecution, ApiEndpointList, CreateApiEndpoint, ListApiEndpoints,
+        UpdateApiEndpoint,
     },
 };
-
-const API_ENDPOINT_COLS: &str = "id, tenant_id, key, name, description, method, path, operation_kind, graphql, auth_mode, service_entity_id, variables_mapping, request_schema, response_mapping, status, created_by, updated_by, created_at, updated_at";
-const API_ENDPOINT_EXECUTION_COLS: &str = "id, endpoint_id, caller_entity_id, status, request_summary, response_summary, error, created_at";
-
-pub(super) async fn get_api_endpoint(pool: &Database, id: Uuid) -> Result<ApiEndpoint, AppError> {
-    sqlx::query_as::<_, ApiEndpoint>(&format!(
-        "SELECT {API_ENDPOINT_COLS} FROM api_endpoints WHERE id = $1",
-    ))
-    .bind(id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| match e {
-        sqlx::Error::RowNotFound => AppError::not_found(format!("api endpoint {id} not found")),
-        other => endpoint_db_err(other),
-    })
-}
 
 pub(super) async fn list_api_endpoints(
     pool: &Database,
@@ -71,27 +56,6 @@ pub(super) async fn list_api_endpoints(
     Ok(ApiEndpointList { items, total })
 }
 
-pub(super) async fn find_api_endpoint(
-    pool: &Database,
-    method: &str,
-    path: &str,
-) -> Result<ApiEndpoint, AppError> {
-    sqlx::query_as::<_, ApiEndpoint>(&format!(
-        r#"SELECT {API_ENDPOINT_COLS} FROM api_endpoints
-           WHERE method = $1 AND path = $2 AND status = 'active'"#,
-    ))
-    .bind(method)
-    .bind(path)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| match e {
-        sqlx::Error::RowNotFound => {
-            AppError::not_found(format!("custom endpoint {path} not found"))
-        }
-        other => endpoint_db_err(other),
-    })
-}
-
 pub(super) async fn record_api_endpoint_execution(
     pool: &Database,
     endpoint_id: Option<Uuid>,
@@ -117,38 +81,6 @@ pub(super) async fn record_api_endpoint_execution(
     .fetch_one(pool)
     .await
     .map_err(endpoint_db_err)
-}
-
-pub(super) async fn list_api_endpoint_executions(
-    pool: &Database,
-    params: ListApiEndpointExecutions,
-) -> Result<ApiEndpointExecutionList, AppError> {
-    let limit = params.limit.clamp(1, 100);
-    let offset = params.offset.max(0);
-
-    let items = sqlx::query_as::<_, ApiEndpointExecution>(&format!(
-        r#"SELECT {API_ENDPOINT_EXECUTION_COLS} FROM api_endpoint_executions
-           WHERE endpoint_id = $1
-           ORDER BY created_at DESC
-           LIMIT $2 OFFSET $3"#,
-    ))
-    .bind(params.endpoint_id)
-    .bind(limit)
-    .bind(offset)
-    .fetch_all(pool)
-    .await
-    .map_err(endpoint_db_err)?;
-
-    let total: i64 = sqlx::query_scalar(
-        r#"SELECT COUNT(*) FROM api_endpoint_executions
-           WHERE endpoint_id = $1"#,
-    )
-    .bind(params.endpoint_id)
-    .fetch_one(pool)
-    .await
-    .map_err(db_err)?;
-
-    Ok(ApiEndpointExecutionList { items, total })
 }
 
 pub(super) async fn insert_endpoint(
@@ -234,47 +166,4 @@ pub(super) async fn update_endpoint(
         sqlx::Error::RowNotFound => AppError::not_found(format!("api endpoint {id} not found")),
         other => endpoint_db_err(other),
     })
-}
-
-pub(super) async fn set_status(
-    conn: &mut Connection,
-    id: Uuid,
-    status: &str,
-    actor_id: Option<Uuid>,
-) -> Result<ApiEndpoint, AppError> {
-    sqlx::query_as::<_, ApiEndpoint>(&format!(
-        r#"UPDATE api_endpoints
-           SET status = $2, updated_by = $3, updated_at = now()
-           WHERE id = $1
-           RETURNING {API_ENDPOINT_COLS}"#,
-    ))
-    .bind(id)
-    .bind(status)
-    .bind(actor_id)
-    .fetch_one(conn)
-    .await
-    .map_err(|e| match e {
-        sqlx::Error::RowNotFound => AppError::not_found(format!("api endpoint {id} not found")),
-        other => endpoint_db_err(other),
-    })
-}
-fn endpoint_db_err(err: sqlx::Error) -> AppError {
-    if crate::error::is_unique_violation(&err) {
-        return AppError::conflict("api endpoint key or active method/path already exists");
-    }
-    db_err(err)
-}
-
-pub(super) async fn service_identity(
-    pool: &Database,
-    id: Uuid,
-) -> Result<super::ServiceIdentity, AppError> {
-    sqlx::query_as::<_, super::ServiceIdentity>(
-        "SELECT e.tenant_id, e.status AS entity_status, t.status AS tenant_status
-         FROM entities e LEFT JOIN tenants t ON t.id = e.tenant_id WHERE e.id = $1",
-    )
-    .bind(id)
-    .fetch_one(pool)
-    .await
-    .map_err(db_err)
 }

@@ -10,10 +10,13 @@
 mod postgres;
 mod sqlite;
 
-use crate::db::Database;
+use crate::db::{on_pool, on_tx, Database};
 use uuid::Uuid;
 
-use crate::{db::DbTransaction, error::AppError};
+use crate::{
+    db::DbTransaction,
+    error::{db_err, AppError},
+};
 
 /// Reject a mutation attempt on a row that was provisioned from the bootstrap
 /// YAML. Returns:
@@ -27,10 +30,23 @@ pub async fn ensure_not_config_managed(
     table: &'static str,
     id: Uuid,
 ) -> Result<(), AppError> {
-    let managed_by = match pool {
-        Database::Postgres(pool) => postgres::marker(pool, table, id).await?,
-        Database::Sqlite(db) => sqlite::marker(&db.pool, table, id).await?,
+    let sql = match table {
+        "entities" => "SELECT managed_by FROM entities WHERE id = $1",
+        "credentials" => "SELECT managed_by FROM credentials WHERE id = $1",
+        "tenants" => "SELECT managed_by FROM tenants WHERE id = $1",
+        "principal_groups" => "SELECT managed_by FROM principal_groups WHERE id = $1",
+        "groups" => "SELECT managed_by FROM groups WHERE id = $1",
+        _ => {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "ensure_not_config_managed called with unknown table {table}"
+            )))
+        }
     };
+    let managed_by: Option<Option<String>> = on_pool!(pool, |pool| sqlx::query_scalar(sql)
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(db_err))?;
     match managed_by {
         None => Err(AppError::not_found(format!(
             "{singular} {id} not found",
@@ -60,10 +76,7 @@ pub(crate) async fn ensure_not_config_managed_in_tx(
     // `groups` is a UNION view and cannot be row-locked. Link owners always
     // have a concrete physical type, so transactional callers must name that
     // table explicitly.
-    let managed_by = match tx {
-        DbTransaction::Postgres(conn) => postgres::locked_marker(conn, table, id).await?,
-        DbTransaction::Sqlite(conn) => sqlite::locked_marker(conn, table, id).await?,
-    };
+    let managed_by = on_tx!(tx, locked_marker(table, id))?;
     reject_config_managed(table, id, managed_by)
 }
 

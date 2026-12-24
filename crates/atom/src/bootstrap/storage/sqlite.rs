@@ -13,22 +13,6 @@ pub(super) async fn stamp_access_token(
         .map(|result| result.rows_affected())
 }
 
-pub(super) async fn access_token_state(
-    conn: &mut sqlx::SqliteConnection,
-    cred_id: Uuid,
-) -> Result<AccessTokenState, sqlx::Error> {
-    sqlx::query_as::<_, AccessTokenState>(
-        r#"SELECT entity_id, kind, status, identifier, secret_hash,
-                  secret_lookup_hash, scoped, expires_at IS NULL AS no_expiry,
-                  metadata
-           FROM credentials
-           WHERE id = $1"#,
-    )
-    .bind(cred_id)
-    .fetch_one(&mut *conn)
-    .await
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn insert_access_token(
     conn: &mut sqlx::SqliteConnection,
@@ -204,58 +188,6 @@ pub(super) async fn stamp_tenant(
         .execute(&mut *conn)
         .await
         .map(|result| result.rows_affected())
-}
-
-pub(super) async fn tenant_matches(
-    conn: &mut sqlx::SqliteConnection,
-    tenant_id: Uuid,
-    tenant_name: &str,
-    alias: &Option<String>,
-    tenant_status: &TenantStatus,
-    _tenant_tags: &[String],
-    _attributes: &Value,
-) -> Result<Option<bool>, sqlx::Error> {
-    // Tenants keep no tags or attributes any more.
-    sqlx::query_scalar::<_, bool>(
-        r#"SELECT name = $2
-                  AND alias IS NOT DISTINCT FROM $3
-                  AND status = $4
-                  AND deleted_at IS NULL
-           FROM tenants
-           WHERE id = $1"#,
-    )
-    .bind(tenant_id)
-    .bind(tenant_name)
-    .bind(alias)
-    .bind(tenant_status)
-    .fetch_optional(&mut *conn)
-    .await
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn insert_tenant(
-    conn: &mut sqlx::SqliteConnection,
-    tenant_id: Uuid,
-    tenant_name: &str,
-    alias: &Option<String>,
-    tenant_status: &TenantStatus,
-    _tenant_tags: &[String],
-    _attributes: &Value,
-    managed_by_config: &str,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO tenants (id, name, alias, status, managed_by)
-           VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (id) DO NOTHING"#,
-    )
-    .bind(tenant_id)
-    .bind(tenant_name)
-    .bind(alias)
-    .bind(tenant_status)
-    .bind(managed_by_config)
-    .execute(&mut *conn)
-    .await
-    .map(|result| result.rows_affected())
 }
 
 pub(super) async fn lock_configuration_tables(

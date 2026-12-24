@@ -1,7 +1,7 @@
 mod postgres;
 mod sqlite;
 
-use crate::db::Database;
+use crate::db::{on_pool, on_tx, Database};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -37,6 +37,7 @@ pub struct BulkCandidate {
     pub tenant_id: Option<Uuid>,
 }
 
+use crate::error::db_err;
 /// The rows the certificate gauges are refreshed from; defined beside them.
 pub use crate::metrics::{AuthorityMetricRow, ExpiryMetricRow};
 
@@ -49,14 +50,7 @@ pub async fn due_certificate_windows(
     expiry_warning_secs: u64,
     limit: i64,
 ) -> Result<Vec<CertificateWindowCandidate>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::due_certificate_windows(conn, now, expiry_warning_secs, limit).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::due_certificate_windows(conn, now, expiry_warning_secs, limit).await
-        }
-    }
+    on_tx!(tx, due_certificate_windows(now, expiry_warning_secs, limit))
 }
 
 pub async fn due_authority_windows(
@@ -65,14 +59,7 @@ pub async fn due_authority_windows(
     warning_secs: u64,
     limit: i64,
 ) -> Result<Vec<AuthorityWindowCandidate>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::due_authority_windows(conn, now, warning_secs, limit).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::due_authority_windows(conn, now, warning_secs, limit).await
-        }
-    }
+    on_tx!(tx, due_authority_windows(now, warning_secs, limit))
 }
 
 pub async fn claim_notification(
@@ -82,55 +69,61 @@ pub async fn claim_notification(
     window_kind: &str,
     window_at: DateTime<Utc>,
 ) -> Result<bool, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::claim_notification(conn, subject_kind, subject_id, window_kind, window_at)
-                .await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::claim_notification(conn, subject_kind, subject_id, window_kind, window_at).await
-        }
-    }
+    on_tx!(
+        tx,
+        claim_notification(subject_kind, subject_id, window_kind, window_at)
+    )
 }
 
 pub async fn expiry_metrics(
     tx: &mut DbTransaction<'_>,
     now: DateTime<Utc>,
 ) -> Result<Vec<ExpiryMetricRow>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::expiry_metrics(conn, now).await,
-        DbTransaction::Sqlite(conn) => sqlite::expiry_metrics(conn, now).await,
-    }
+    on_tx!(tx, expiry_metrics(now))
 }
 
 pub async fn authority_metrics(
     tx: &mut DbTransaction<'_>,
     now: DateTime<Utc>,
 ) -> Result<Vec<AuthorityMetricRow>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::authority_metrics(conn, now).await,
-        DbTransaction::Sqlite(conn) => sqlite::authority_metrics(conn, now).await,
-    }
+    on_tx!(tx, authority_metrics(now))
 }
 
 pub async fn selector_tenant_id(
     pool: &Database,
     selector: BulkRevocationSelector,
 ) -> Result<Option<Uuid>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::selector_tenant_id(pool, selector).await,
-        Database::Sqlite(db) => sqlite::selector_tenant_id(&db.pool, selector).await,
-    }
+    on_pool!(pool, |pool| match selector {
+        BulkRevocationSelector::Tenant(tenant_id) => sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM tenants WHERE id = $1 AND deleted_at IS NULL",
+        )
+        .bind(tenant_id)
+        .fetch_one(pool)
+        .await
+        .map(Some)
+        .map_err(db_err),
+        BulkRevocationSelector::Issuer(issuer_id) => {
+            sqlx::query_scalar("SELECT tenant_id FROM pki_authorities WHERE id = $1")
+                .bind(issuer_id)
+                .fetch_one(pool)
+                .await
+                .map_err(db_err)
+        }
+        BulkRevocationSelector::PrincipalGroup(group_id) => sqlx::query_scalar(
+            "SELECT tenant_id FROM principal_groups WHERE id = $1 AND deleted_at IS NULL",
+        )
+        .bind(group_id)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err),
+    })
 }
 
 /// Database-clock cutoff used to freeze the membership of a paginated bulk
 /// operation. Credential creation also uses the database clock, avoiding
 /// process/DB clock skew at the page boundary.
 pub async fn bulk_snapshot_at(pool: &Database) -> Result<DateTime<Utc>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::bulk_snapshot_at(pool).await,
-        Database::Sqlite(db) => sqlite::bulk_snapshot_at(&db.pool).await,
-    }
+    on_pool!(pool, bulk_snapshot_at())
 }
 
 pub async fn bulk_candidates(
@@ -140,19 +133,9 @@ pub async fn bulk_candidates(
     snapshot_at: &DateTime<Utc>,
     limit: i64,
 ) -> Result<Vec<BulkCandidate>, AppError> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::bulk_candidates(pool, selector, after, snapshot_at, limit).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::bulk_candidates(&db.pool, selector, after, snapshot_at, limit).await
-        }
-    }
+    on_pool!(pool, bulk_candidates(selector, after, snapshot_at, limit))
 }
 
 pub(crate) async fn claim_sweep(tx: &mut DbTransaction<'_>) -> Result<bool, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::claim_sweep(conn).await,
-        DbTransaction::Sqlite(conn) => sqlite::claim_sweep(conn).await,
-    }
+    on_tx!(tx, claim_sweep())
 }

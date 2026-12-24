@@ -3,8 +3,9 @@ mod postgres;
 mod sql;
 mod sqlite;
 use super::{KeyStorageValues, SigningKeyStorageSummary};
+use crate::error::db_err;
 use crate::{
-    db::{Database, DbTransaction, IntoTarget, Target},
+    db::{on_db, on_pool, on_tx, Database, DbTransaction, IntoTarget},
     error::AppError,
 };
 use chrono::{DateTime, Utc};
@@ -35,12 +36,10 @@ pub(super) async fn active_keys<'e, E>(executor: E) -> Result<Vec<StoredKey>, Ap
 where
     E: IntoTarget<'e>,
 {
-    match executor.into_target() {
-        Target::PoolPostgres(conn) => postgres::active_keys(conn).await,
-        Target::ConnectionPostgres(conn) => postgres::active_keys(conn).await,
-        Target::PoolSqlite(conn) => sqlite::active_keys(conn).await,
-        Target::ConnectionSqlite(conn) => sqlite::active_keys(conn).await,
-    }
+    on_db!(executor, |executor| sqlx::query_as(sql::ACTIVE_KEYS)
+        .fetch_all(executor)
+        .await
+        .map_err(db_err))
 }
 
 pub(super) async fn insert_primary<'e, E>(
@@ -52,39 +51,48 @@ pub(super) async fn insert_primary<'e, E>(
 where
     E: IntoTarget<'e>,
 {
-    match executor.into_target() {
-        Target::PoolPostgres(conn) => {
-            postgres::insert_primary(conn, kid, public_pem, storage).await
-        }
-        Target::ConnectionPostgres(conn) => {
-            postgres::insert_primary(conn, kid, public_pem, storage).await
-        }
-        Target::PoolSqlite(conn) => sqlite::insert_primary(conn, kid, public_pem, storage).await,
-        Target::ConnectionSqlite(conn) => {
-            sqlite::insert_primary(conn, kid, public_pem, storage).await
-        }
-    }
+    on_db!(executor, |executor| {
+        sqlx::query(sql::INSERT_PRIMARY)
+            .bind(kid)
+            .bind(public_pem)
+            .bind(storage.plaintext)
+            .bind(storage.ciphertext)
+            .bind(storage.nonce)
+            .bind(storage.key_id)
+            .bind(storage.encryption_alg)
+            .execute(executor)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    })
 }
 
 pub(super) async fn primary_count(pool: &Database) -> Result<i64, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::primary_count(pool).await,
-        Database::Sqlite(db) => sqlite::primary_count(&db.pool).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar(sql::PRIMARY_COUNT)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err))
 }
 
 pub(super) async fn demote_active(tx: &mut DbTransaction<'_>) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::demote_active(conn).await,
-        DbTransaction::Sqlite(conn) => sqlite::demote_active(conn).await,
-    }
+    on_tx!(tx, |conn| {
+        sqlx::query(sql::RETIRE_STANDBY)
+            .execute(&mut *conn)
+            .await
+            .map_err(db_err)?;
+        sqlx::query(sql::DEMOTE_PRIMARY)
+            .execute(conn)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    })
 }
 
 pub(super) async fn legacy_keys(pool: &Database) -> Result<Vec<(String, String)>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::legacy_keys(pool).await,
-        Database::Sqlite(db) => sqlite::legacy_keys(&db.pool).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as(sql::LEGACY_KEYS)
+        .fetch_all(pool)
+        .await
+        .map_err(db_err))
 }
 
 pub(super) async fn encrypt_legacy(
@@ -95,26 +103,27 @@ pub(super) async fn encrypt_legacy(
     key_id: &str,
     algorithm: &str,
 ) -> Result<(), AppError> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::encrypt_legacy(pool, kid, ciphertext, nonce, key_id, algorithm).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::encrypt_legacy(&db.pool, kid, ciphertext, nonce, key_id, algorithm).await
-        }
-    }
+    on_pool!(pool, |pool| {
+        sqlx::query(sql::ENCRYPT_LEGACY)
+            .bind(kid)
+            .bind(ciphertext)
+            .bind(nonce)
+            .bind(key_id)
+            .bind(algorithm)
+            .execute(pool)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    })
 }
 
 pub(super) async fn metadata(pool: &Database) -> Result<Vec<KeyMetadata>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::metadata(pool).await,
-        Database::Sqlite(db) => sqlite::metadata(&db.pool).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as(sql::KEY_METADATA)
+        .fetch_all(pool)
+        .await
+        .map_err(db_err))
 }
 
 pub(super) async fn storage_summary(pool: &Database) -> Result<SigningKeyStorageSummary, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::storage_summary(pool).await,
-        Database::Sqlite(db) => sqlite::storage_summary(&db.pool).await,
-    }
+    on_pool!(pool, storage_summary())
 }

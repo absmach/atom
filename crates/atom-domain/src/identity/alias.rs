@@ -1,10 +1,7 @@
 //! Resolving an entity's alias path to its UUIDs.
 
-mod postgres;
-mod sqlite;
-
 use crate::{
-    db::Database,
+    db::{on_pool, Database},
     error::{db_err, AppError},
 };
 use uuid::Uuid;
@@ -35,18 +32,23 @@ pub async fn resolve_alias(
         .filter(|alias| !alias.is_empty());
     let tenant_id = match (tenant_id, tenant_alias, global) {
         (Some(id), None, false) => Some(
-            match pool {
-                Database::Postgres(pool) => postgres::active_tenant(pool, id).await,
-                Database::Sqlite(lite) => sqlite::active_tenant(&lite.pool, id).await,
-            }
+            on_pool!(pool, |pool| sqlx::query_scalar(
+                "SELECT id FROM tenants WHERE id = $1 AND status = 'active' AND deleted_at IS NULL",
+            )
+            .bind(id)
+            .fetch_optional(pool)
+            .await)
             .map_err(db_err)?
             .ok_or_else(|| AppError::not_found(format!("active tenant {id} not found")))?,
         ),
         (None, Some(alias), false) => Some(
-            match pool {
-                Database::Postgres(pool) => postgres::active_tenant_by_alias(pool, alias).await,
-                Database::Sqlite(lite) => sqlite::active_tenant_by_alias(&lite.pool, alias).await,
-            }
+            on_pool!(pool, |pool| sqlx::query_scalar(
+                "SELECT id FROM tenants
+         WHERE lower(alias) = lower($1) AND status = 'active' AND deleted_at IS NULL",
+            )
+            .bind(alias)
+            .fetch_optional(pool)
+            .await)
             .map_err(db_err)?
             .ok_or_else(|| AppError::not_found(format!("tenant alias '{alias}' not found")))?,
         ),
@@ -62,10 +64,18 @@ pub async fn resolve_alias(
     if object_alias.is_empty() {
         return Err(AppError::bad_request("object_alias must not be empty"));
     }
-    let object_id = match pool {
-        Database::Postgres(pool) => postgres::entity(pool, tenant_id, &object_alias).await,
-        Database::Sqlite(lite) => sqlite::entity(&lite.pool, tenant_id, &object_alias).await,
-    }
+    let object_id = on_pool!(pool, |pool| {
+        let tenant: Option<Uuid> = tenant_id;
+        let alias: &str = &object_alias;
+        sqlx::query_scalar(
+            "SELECT id FROM entities
+         WHERE tenant_id IS NOT DISTINCT FROM $1 AND lower(alias) = $2 AND deleted_at IS NULL",
+        )
+        .bind(tenant)
+        .bind(alias)
+        .fetch_optional(pool)
+        .await
+    })
     .map_err(db_err)?;
     let object_id = object_id.ok_or_else(|| {
         let scope = tenant_id

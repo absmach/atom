@@ -5,16 +5,16 @@
 
 use std::collections::HashSet;
 
-mod postgres;
 mod sql;
-mod sqlite;
 
-use crate::db::{Database, IntoTarget};
+use crate::db::Database;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::db::on_db;
+use crate::error::db_err;
 use crate::{db::DbTransaction, error::AppError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -192,14 +192,28 @@ pub async fn load_subject<'e, E>(executor: E, entity_id: Uuid) -> Result<StoredS
 where
     E: crate::db::IntoTarget<'e>,
 {
-    Ok(match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => postgres::load_subject(conn, entity_id).await?,
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::load_subject(conn, entity_id).await?
-        }
-        crate::db::Target::PoolSqlite(conn) => sqlite::load_subject(conn, entity_id).await?,
-        crate::db::Target::ConnectionSqlite(conn) => sqlite::load_subject(conn, entity_id).await?,
-    })
+    Ok(on_db!(executor, |executor| sqlx::query_as::<
+        _,
+        StoredSubject,
+    >(sql::LOAD_SUBJECT)
+    .bind(entity_id)
+    .fetch_one(executor)
+    .await
+    .map_err(db_err))?)
+}
+
+async fn resolve_profile<'e>(
+    executor: impl crate::db::IntoTarget<'e>,
+    tenant_id: Option<Uuid>,
+    name: &str,
+) -> Result<ProfileRow, AppError> {
+    let query = sql::resolve_profile();
+    on_db!(executor, |conn| sqlx::query_as(&query)
+        .bind(name)
+        .bind(tenant_id)
+        .fetch_one(conn)
+        .await
+        .map_err(db_err))
 }
 
 /// Resolve a tenant override when one exists, otherwise the platform profile.
@@ -210,20 +224,7 @@ pub async fn resolve_for_subject(
     subject: &StoredSubject,
     name: &str,
 ) -> Result<CertificateProfile, AppError> {
-    let row = match pool.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::resolve_profile(conn, subject.tenant_id, name).await?
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::resolve_profile(conn, subject.tenant_id, name).await?
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::resolve_profile(conn, subject.tenant_id, name).await?
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::resolve_profile(conn, subject.tenant_id, name).await?
-        }
-    };
+    let row = resolve_profile(pool, subject.tenant_id, name).await?;
     let profile = CertificateProfile::try_from(row)?;
 
     if let Some(base_profile_id) = profile.base_profile_id {
@@ -241,20 +242,7 @@ pub async fn resolve_for_subject_in_tx(
     subject: &StoredSubject,
     name: &str,
 ) -> Result<CertificateProfile, AppError> {
-    let row = match tx.exec().into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::resolve_profile(conn, subject.tenant_id, name).await?
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::resolve_profile(conn, subject.tenant_id, name).await?
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::resolve_profile(conn, subject.tenant_id, name).await?
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::resolve_profile(conn, subject.tenant_id, name).await?
-        }
-    };
+    let row = resolve_profile(tx.exec(), subject.tenant_id, name).await?;
     let profile = CertificateProfile::try_from(row)?;
     if let Some(base_profile_id) = profile.base_profile_id {
         let base = profile_by_id(tx, base_profile_id).await?;
@@ -270,16 +258,12 @@ pub async fn profile_by_id<'e, E>(
 where
     E: crate::db::IntoTarget<'e>,
 {
-    let row = match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => postgres::profile_by_id(conn, profile_id).await?,
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::profile_by_id(conn, profile_id).await?
-        }
-        crate::db::Target::PoolSqlite(conn) => sqlite::profile_by_id(conn, profile_id).await?,
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::profile_by_id(conn, profile_id).await?
-        }
-    };
+    let query = sql::profile_by_id();
+    let row: ProfileRow = on_db!(executor, |conn| sqlx::query_as(&query)
+        .bind(profile_id)
+        .fetch_one(conn)
+        .await
+        .map_err(db_err))?;
     CertificateProfile::try_from(row)
 }
 

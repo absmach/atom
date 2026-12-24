@@ -1,64 +1,11 @@
 //! Native sqlite authority storage; key and certificate policy stays shared.
 use super::{
-    ActiveAuthorityInsert, AuthorityKind, AuthorityRecord, AuthorityStatus, CompletedAuthority,
-    DiscoveryUrls, EncryptedKeyRequirement, LeafIssuerReadiness, PendingAuthorityInsert,
+    ActiveAuthorityInsert, AuthorityRecord, CompletedAuthority, DiscoveryUrls, LeafIssuerReadiness,
+    AUTHORITY_COLUMNS,
 };
 use crate::error::{db_err, AppError};
-use sqlx::{Sqlite as Driver, SqliteConnection as Connection, SqlitePool as Database};
+use sqlx::{SqliteConnection as Connection, SqlitePool as Database};
 use uuid::Uuid;
-
-const AUTHORITY_COLUMNS: &str = r#"
-    id,
-    tenant_id,
-    parent_id,
-    kind,
-    version,
-    status,
-    issuance_enabled,
-    subject,
-    serial_number,
-    fingerprint_sha256,
-    subject_key_id,
-    authority_key_id,
-    certificate_pem,
-    chain_pem,
-    not_before,
-    not_after,
-    key_backend,
-    key_reference,
-    encrypted_private_key,
-    private_key_nonce,
-    wrapped_dek,
-    wrapped_dek_nonce,
-    key_encryption_key_id,
-    encryption_algorithm,
-    provisioning_mode,
-    csr_pem,
-    failure_reason,
-    ocsp_url,
-    ca_issuers_url,
-    crl_distribution_point_url,
-    created_at,
-    updated_at,
-    activated_at,
-    retiring_at,
-    retired_at
-"#;
-
-pub(super) async fn fetch_authority_by_id<'e, E>(
-    executor: E,
-    authority_id: Uuid,
-) -> Result<AuthorityRecord, AppError>
-where
-    E: sqlx::Executor<'e, Database = Driver>,
-{
-    let query = format!("SELECT {AUTHORITY_COLUMNS} FROM pki_authorities WHERE id = $1");
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .bind(authority_id)
-        .fetch_one(executor)
-        .await
-        .map_err(db_err)
-}
 
 pub(super) async fn lock_active_leaf_issuer_for_scope(
     tx: &mut Connection,
@@ -93,25 +40,6 @@ pub(super) async fn lock_active_leaf_issuer_for_scope(
         })
 }
 
-pub(super) async fn lock_authority_for_certificate_authentication(
-    tx: &mut Connection,
-    authority_id: Uuid,
-) -> Result<AuthorityRecord, AppError> {
-    let query = format!(
-        r#"
-        SELECT {AUTHORITY_COLUMNS}
-        FROM pki_authorities
-        WHERE id = $1
-
-        "#
-    );
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .bind(authority_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_err)
-}
-
 pub(super) async fn leaf_issuer_readiness(
     pool: &Database,
 ) -> Result<LeafIssuerReadiness, AppError> {
@@ -137,144 +65,9 @@ pub(super) async fn leaf_issuer_readiness(
     .map_err(db_err)
 }
 
-pub(super) async fn encrypted_key_requirements(
-    pool: &Database,
-) -> Result<Vec<EncryptedKeyRequirement>, AppError> {
-    sqlx::query_as::<_, EncryptedKeyRequirement>(
-        r#"SELECT DISTINCT key_encryption_key_id, encryption_algorithm
-           FROM pki_authorities
-           WHERE key_backend = 'encrypted_database'
-           ORDER BY key_encryption_key_id, encryption_algorithm"#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn pkcs11_authorities(pool: &Database) -> Result<Vec<AuthorityRecord>, AppError> {
-    let query = format!(
-        "SELECT {AUTHORITY_COLUMNS} FROM pki_authorities WHERE key_backend = 'pkcs11' ORDER BY id"
-    );
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .fetch_all(pool)
-        .await
-        .map_err(db_err)
-}
-
-pub(super) async fn kms_authority_count(pool: &Database) -> Result<i64, AppError> {
-    sqlx::query_scalar("SELECT count(*) FROM pki_authorities WHERE key_backend = 'kms'")
-        .fetch_one(pool)
-        .await
-        .map_err(db_err)
-}
-
 pub(super) async fn lock_provisioning(_tx: &mut Connection) -> Result<(), AppError> {
     // The caller's BEGIN IMMEDIATE serializes all SQLite writers.
     Ok(())
-}
-
-pub(super) async fn lock_active_tenant(
-    tx: &mut Connection,
-    tenant_id: Uuid,
-) -> Result<(), AppError> {
-    sqlx::query_scalar::<_, Uuid>(
-        "SELECT id FROM tenants WHERE id = $1 AND status = 'active' AND deleted_at IS NULL",
-    )
-    .bind(tenant_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db_err)?;
-    Ok(())
-}
-
-pub(super) async fn authority_by_id_for_update(
-    tx: &mut Connection,
-    authority_id: Uuid,
-) -> Result<AuthorityRecord, AppError> {
-    let query = format!("SELECT {AUTHORITY_COLUMNS} FROM pki_authorities WHERE id = $1");
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .bind(authority_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(db_err)
-}
-
-pub(super) async fn authority_by_fingerprint(
-    tx: &mut Connection,
-    fingerprint_sha256: &str,
-) -> Result<Option<AuthorityRecord>, AppError> {
-    let query =
-        format!("SELECT {AUTHORITY_COLUMNS} FROM pki_authorities WHERE fingerprint_sha256 = $1");
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .bind(fingerprint_sha256)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_err)
-}
-
-pub(super) async fn next_authority_version(
-    tx: &mut Connection,
-    kind: AuthorityKind,
-    tenant_id: Option<Uuid>,
-) -> Result<i32, AppError> {
-    sqlx::query_scalar(
-        r#"SELECT COALESCE(MAX(version), 0) + 1
-           FROM pki_authorities
-           WHERE kind = $1 AND tenant_id IS NOT DISTINCT FROM $2"#,
-    )
-    .bind(kind)
-    .bind(tenant_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn pending_authority_for_scope(
-    tx: &mut Connection,
-    kind: AuthorityKind,
-    tenant_id: Option<Uuid>,
-) -> Result<Option<AuthorityRecord>, AppError> {
-    let query = format!(
-        r#"SELECT {AUTHORITY_COLUMNS}
-           FROM pki_authorities
-           WHERE kind = $1
-             AND tenant_id IS NOT DISTINCT FROM $2
-             AND status IN ('provisioning', 'pending_signature')
-           ORDER BY version DESC
-           LIMIT 1
-          "#
-    );
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .bind(kind)
-        .bind(tenant_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_err)
-}
-
-pub(super) async fn active_authority_for_scope(
-    tx: &mut Connection,
-    kind: AuthorityKind,
-    tenant_id: Option<Uuid>,
-) -> Result<Option<AuthorityRecord>, AppError> {
-    let query = format!(
-        r#"SELECT {AUTHORITY_COLUMNS}
-           FROM pki_authorities
-           WHERE kind = $1
-             AND tenant_id IS NOT DISTINCT FROM $2
-             AND status = 'active'
-             AND not_before <= now()
-             AND not_after > now()
-           ORDER BY version DESC
-           LIMIT 1
-          "#
-    );
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .bind(kind)
-        .bind(tenant_id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_err)
 }
 
 pub(super) async fn insert_root_authority(
@@ -282,7 +75,7 @@ pub(super) async fn insert_root_authority(
     id: Uuid,
     version: i32,
     completed: &CompletedAuthority,
-) -> Result<AuthorityRecord, AppError> {
+) -> Result<(), AppError> {
     sqlx::query(
         r#"INSERT INTO pki_authorities (
                id, kind, version, status, issuance_enabled, subject,
@@ -317,13 +110,13 @@ pub(super) async fn insert_root_authority(
     .execute(&mut *tx)
     .await
     .map_err(db_err)?;
-    authority_by_id_for_update(tx, id).await
+    Ok(())
 }
 
 pub(super) async fn insert_active_authority(
     tx: &mut Connection,
     input: &ActiveAuthorityInsert<'_>,
-) -> Result<AuthorityRecord, AppError> {
+) -> Result<(), AppError> {
     let key = input.key.columns();
     let (ocsp_url, ca_issuers_url, crl_distribution_point_url) = input
         .discovery
@@ -400,47 +193,7 @@ pub(super) async fn insert_active_authority(
     .execute(&mut *tx)
     .await
     .map_err(db_err)?;
-    authority_by_id_for_update(tx, input.id).await
-}
-
-pub(super) async fn insert_pending_authority(
-    tx: &mut Connection,
-    input: &PendingAuthorityInsert<'_>,
-) -> Result<AuthorityRecord, AppError> {
-    let key = input.key.columns();
-    sqlx::query(
-        r#"INSERT INTO pki_authorities (
-               id, tenant_id, parent_id, kind, version, status,
-               issuance_enabled, subject, key_backend, key_reference,
-               encrypted_private_key, private_key_nonce, wrapped_dek,
-               wrapped_dek_nonce, key_encryption_key_id, encryption_algorithm,
-               provisioning_mode, csr_pem
-           ) VALUES (
-               $1, $2, $3, $4, $5, 'pending_signature',
-               false, $6, $7, $8, $9,
-               $10, $11, $12, $13, $14, $15, $16
-           )"#,
-    )
-    .bind(input.id)
-    .bind(input.tenant_id)
-    .bind(input.parent_id)
-    .bind(input.kind)
-    .bind(input.version)
-    .bind(input.subject)
-    .bind(key.backend)
-    .bind(key.key_reference)
-    .bind(key.encrypted_private_key)
-    .bind(key.private_key_nonce)
-    .bind(key.wrapped_dek)
-    .bind(key.wrapped_dek_nonce)
-    .bind(key.key_encryption_key_id)
-    .bind(key.encryption_algorithm)
-    .bind(input.provisioning_mode)
-    .bind(input.csr_pem)
-    .execute(&mut *tx)
-    .await
-    .map_err(db_err)?;
-    authority_by_id_for_update(tx, input.id).await
+    Ok(())
 }
 
 pub(super) async fn activate_authority(
@@ -449,7 +202,7 @@ pub(super) async fn activate_authority(
     completed: &CompletedAuthority,
     issuance_enabled: bool,
     discovery: Option<&DiscoveryUrls>,
-) -> Result<AuthorityRecord, AppError> {
+) -> Result<(), AppError> {
     let (ocsp_url, ca_issuers_url, crl_distribution_point_url) = discovery
         .map(|urls| {
             (
@@ -497,77 +250,7 @@ pub(super) async fn activate_authority(
     .execute(&mut *tx)
     .await
     .map_err(db_err)?;
-    authority_by_id_for_update(tx, authority_id).await
-}
-
-pub(super) async fn mark_authority_failed(
-    tx: &mut Connection,
-    authority_id: Uuid,
-    reason: &str,
-) -> Result<AuthorityRecord, AppError> {
-    sqlx::query(
-        r#"UPDATE pki_authorities
-           SET status = 'failed', issuance_enabled = false,
-               failure_reason = $2, updated_at = now()
-           WHERE id = $1 AND status IN ('provisioning', 'pending_signature')"#,
-    )
-    .bind(authority_id)
-    .bind(reason)
-    .execute(&mut *tx)
-    .await
-    .map_err(db_err)?;
-    authority_by_id_for_update(tx, authority_id).await
-}
-
-pub(super) async fn retire_other_active_authorities(
-    tx: &mut Connection,
-    authority_id: Uuid,
-    kind: AuthorityKind,
-    tenant_id: Option<Uuid>,
-) -> Result<Vec<Uuid>, AppError> {
-    sqlx::query_scalar(
-        r#"UPDATE pki_authorities
-           SET status = 'retiring', issuance_enabled = false,
-               retiring_at = now(), updated_at = now()
-           WHERE id <> $1
-             AND kind = $2
-             AND tenant_id IS NOT DISTINCT FROM $3
-             AND status = 'active'
-           RETURNING id"#,
-    )
-    .bind(authority_id)
-    .bind(kind)
-    .bind(tenant_id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn transition_authority(
-    tx: &mut Connection,
-    authority_id: Uuid,
-    from: AuthorityStatus,
-    to: AuthorityStatus,
-) -> Result<AuthorityRecord, AppError> {
-    let result = sqlx::query(
-        r#"UPDATE pki_authorities
-           SET status = $3,
-               issuance_enabled = false,
-               retiring_at = CASE WHEN $3 = 'retiring' THEN COALESCE(retiring_at, now()) ELSE retiring_at END,
-               retired_at = CASE WHEN $3 = 'retired' THEN COALESCE(retired_at, now()) ELSE retired_at END,
-               updated_at = now()
-           WHERE id = $1 AND status = $2"#,
-    )
-    .bind(authority_id)
-    .bind(from)
-    .bind(to)
-    .execute(&mut *tx)
-    .await
-    .map_err(db_err)?;
-    if result.rows_affected() != 1 {
-        return Err(AppError::conflict("authority lifecycle state changed"));
-    }
-    authority_by_id_for_update(tx, authority_id).await
+    Ok(())
 }
 
 pub(super) async fn list_authorities(
@@ -582,24 +265,6 @@ pub(super) async fn list_authorities(
     );
     sqlx::query_as::<_, AuthorityRecord>(&query)
         .bind(tenant_id)
-        .fetch_all(pool)
-        .await
-        .map_err(db_err)
-}
-
-pub(super) async fn trust_bundle_authorities(
-    pool: &Database,
-) -> Result<Vec<AuthorityRecord>, AppError> {
-    let query = format!(
-        r#"SELECT {AUTHORITY_COLUMNS}
-           FROM pki_authorities
-           WHERE status IN ('active', 'retiring', 'retired')
-             AND certificate_pem IS NOT NULL
-             AND chain_pem IS NOT NULL
-           ORDER BY CASE kind WHEN 'root' THEN 0 ELSE 1 END,
-                    tenant_id NULLS FIRST, kind, version DESC"#
-    );
-    sqlx::query_as::<_, AuthorityRecord>(&query)
         .fetch_all(pool)
         .await
         .map_err(db_err)

@@ -3,7 +3,7 @@ mod postgres;
 mod sqlite;
 use crate::{
     audit::AuditEvent,
-    db::{Database, IntoTarget, Target},
+    db::{on_db, on_pool, Database, IntoTarget},
     error::AppError,
 };
 use chrono::{DateTime, Utc};
@@ -12,12 +12,7 @@ pub(super) async fn append<'e, E>(executor: E, event: &AuditEvent<'_>) -> Result
 where
     E: IntoTarget<'e>,
 {
-    match executor.into_target() {
-        Target::PoolPostgres(conn) => postgres::append(conn, event).await,
-        Target::ConnectionPostgres(conn) => postgres::append(conn, event).await,
-        Target::PoolSqlite(conn) => sqlite::append(conn, event).await,
-        Target::ConnectionSqlite(conn) => sqlite::append(conn, event).await,
-    }
+    on_db!(executor, append(event))
 }
 
 pub(super) async fn purge_batch(
@@ -25,8 +20,5 @@ pub(super) async fn purge_batch(
     cutoff: DateTime<Utc>,
     batch_size: i64,
 ) -> Result<u64, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::purge_batch(pool, cutoff, batch_size).await,
-        Database::Sqlite(db) => sqlite::purge_batch(&db.pool, cutoff, batch_size).await,
-    }
+    on_pool!(pool, purge_batch(cutoff, batch_size))
 }

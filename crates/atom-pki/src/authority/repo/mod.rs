@@ -1,7 +1,7 @@
 mod postgres;
 mod sqlite;
 
-use crate::db::Database;
+use crate::db::{on_db, on_pool, on_tx, Database};
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
@@ -11,6 +11,45 @@ use super::{
     key_provider::ManagedAuthorityKey, AuthorityKeyBackend, AuthorityKind, AuthorityRecord,
     AuthorityStatus,
 };
+use crate::error::db_err;
+
+const AUTHORITY_COLUMNS: &str = r#"
+    id,
+    tenant_id,
+    parent_id,
+    kind,
+    version,
+    status,
+    issuance_enabled,
+    subject,
+    serial_number,
+    fingerprint_sha256,
+    subject_key_id,
+    authority_key_id,
+    certificate_pem,
+    chain_pem,
+    not_before,
+    not_after,
+    key_backend,
+    key_reference,
+    encrypted_private_key,
+    private_key_nonce,
+    wrapped_dek,
+    wrapped_dek_nonce,
+    key_encryption_key_id,
+    encryption_algorithm,
+    provisioning_mode,
+    csr_pem,
+    failure_reason,
+    ocsp_url,
+    ca_issuers_url,
+    crl_distribution_point_url,
+    created_at,
+    updated_at,
+    activated_at,
+    retiring_at,
+    retired_at
+"#;
 
 const PROVISIONING_ADVISORY_LOCK_ID: i64 = 0x4154_4f4d_504b_4933;
 
@@ -53,20 +92,14 @@ pub async fn fetch_authority_by_id<'e, E>(
 where
     E: crate::db::IntoTarget<'e>,
 {
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::fetch_authority_by_id(conn, authority_id).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::fetch_authority_by_id(conn, authority_id).await
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::fetch_authority_by_id(conn, authority_id).await
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::fetch_authority_by_id(conn, authority_id).await
-        }
-    }
+    on_db!(executor, |executor| {
+        let query = format!("SELECT {AUTHORITY_COLUMNS} FROM pki_authorities WHERE id = $1");
+        sqlx::query_as::<_, AuthorityRecord>(&query)
+            .bind(authority_id)
+            .fetch_one(executor)
+            .await
+            .map_err(db_err)
+    })
 }
 
 /// Select and lock the active issuer used by one issuance transaction.
@@ -77,14 +110,7 @@ pub async fn lock_active_leaf_issuer_for_scope(
     tx: &mut DbTransaction<'_>,
     tenant_id: Option<Uuid>,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_active_leaf_issuer_for_scope(conn, tenant_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::lock_active_leaf_issuer_for_scope(conn, tenant_id).await
-        }
-    }
+    on_tx!(tx, lock_active_leaf_issuer_for_scope(tenant_id))
 }
 
 /// Hold a shared lock while an already-issued certificate is used as renewal
@@ -94,14 +120,22 @@ pub async fn lock_authority_for_certificate_authentication(
     tx: &mut DbTransaction<'_>,
     authority_id: Uuid,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_authority_for_certificate_authentication(conn, authority_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::lock_authority_for_certificate_authentication(conn, authority_id).await
-        }
-    }
+    on_tx!(tx, |tx, locking| {
+        let query = format!(
+            r#"
+        SELECT {AUTHORITY_COLUMNS}
+        FROM pki_authorities
+        WHERE id = $1
+        {}
+        "#,
+            locking("FOR SHARE")
+        );
+        sqlx::query_as::<_, AuthorityRecord>(&query)
+            .bind(authority_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(db_err)
+    })
 }
 
 /// Return the active issuer count and the key backends used by authorities that
@@ -109,10 +143,7 @@ pub async fn lock_authority_for_certificate_authentication(
 /// while an active-but-disabled or out-of-window issuer remains an error. The
 /// single non-secret snapshot avoids both a second query and a cross-query race.
 pub async fn leaf_issuer_readiness(pool: &Database) -> Result<LeafIssuerReadiness, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::leaf_issuer_readiness(pool).await,
-        Database::Sqlite(db) => sqlite::leaf_issuer_readiness(&db.pool).await,
-    }
+    on_pool!(pool, leaf_issuer_readiness())
 }
 
 /// Return only non-secret metadata needed to validate the encrypted CA provider
@@ -121,27 +152,39 @@ pub async fn leaf_issuer_readiness(pool: &Database) -> Result<LeafIssuerReadines
 pub async fn encrypted_key_requirements(
     pool: &Database,
 ) -> Result<Vec<EncryptedKeyRequirement>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::encrypted_key_requirements(pool).await,
-        Database::Sqlite(db) => sqlite::encrypted_key_requirements(&db.pool).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, EncryptedKeyRequirement>(
+        r#"SELECT DISTINCT key_encryption_key_id, encryption_algorithm
+           FROM pki_authorities
+           WHERE key_backend = 'encrypted_database'
+           ORDER BY key_encryption_key_id, encryption_algorithm"#,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(db_err))
 }
 
 /// Return PKCS#11-backed authorities for fail-closed startup validation. The
 /// selected rows contain public certificate metadata and opaque references;
 /// they cannot contain encrypted or plaintext private-key bytes by constraint.
 pub async fn pkcs11_authorities(pool: &Database) -> Result<Vec<AuthorityRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::pkcs11_authorities(pool).await,
-        Database::Sqlite(db) => sqlite::pkcs11_authorities(&db.pool).await,
-    }
+    on_pool!(pool, |pool| {
+        let query = format!(
+        "SELECT {AUTHORITY_COLUMNS} FROM pki_authorities WHERE key_backend = 'pkcs11' ORDER BY id"
+    );
+        sqlx::query_as::<_, AuthorityRecord>(&query)
+            .fetch_all(pool)
+            .await
+            .map_err(db_err)
+    })
 }
 
 pub async fn kms_authority_count(pool: &Database) -> Result<i64, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::kms_authority_count(pool).await,
-        Database::Sqlite(db) => sqlite::kms_authority_count(&db.pool).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar(
+        "SELECT count(*) FROM pki_authorities WHERE key_backend = 'kms'"
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(db_err))
 }
 
 pub struct PendingAuthorityInsert<'a> {
@@ -169,46 +212,54 @@ pub struct CompletedAuthority {
 }
 
 pub async fn lock_provisioning(tx: &mut DbTransaction<'_>) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lock_provisioning(conn).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_provisioning(conn).await,
-    }
+    on_tx!(tx, lock_provisioning())
 }
 
 pub async fn lock_active_tenant(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lock_active_tenant(conn, tenant_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_active_tenant(conn, tenant_id).await,
-    }
+    on_tx!(tx, |tx, locking| {
+        sqlx::query_scalar::<_, Uuid>(&format!(
+            "SELECT id FROM tenants WHERE id = $1 AND status = 'active' AND deleted_at IS NULL {}",
+            locking("FOR UPDATE")
+        ))
+        .bind(tenant_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    })
 }
 
 pub async fn authority_by_id_for_update(
     tx: &mut DbTransaction<'_>,
     authority_id: Uuid,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::authority_by_id_for_update(conn, authority_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::authority_by_id_for_update(conn, authority_id).await,
-    }
+    on_tx!(tx, |conn, locking| sqlx::query_as(&format!(
+        "SELECT {AUTHORITY_COLUMNS} FROM pki_authorities WHERE id = $1 {}",
+        locking("FOR UPDATE")
+    ))
+    .bind(authority_id)
+    .fetch_one(conn)
+    .await
+    .map_err(db_err))
 }
 
 pub async fn authority_by_fingerprint(
     tx: &mut DbTransaction<'_>,
     fingerprint_sha256: &str,
 ) -> Result<Option<AuthorityRecord>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::authority_by_fingerprint(conn, fingerprint_sha256).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::authority_by_fingerprint(conn, fingerprint_sha256).await
-        }
-    }
+    on_tx!(tx, |tx| {
+        let query = format!(
+            "SELECT {AUTHORITY_COLUMNS} FROM pki_authorities WHERE fingerprint_sha256 = $1"
+        );
+        sqlx::query_as::<_, AuthorityRecord>(&query)
+            .bind(fingerprint_sha256)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_err)
+    })
 }
 
 pub async fn next_authority_version(
@@ -216,12 +267,16 @@ pub async fn next_authority_version(
     kind: AuthorityKind,
     tenant_id: Option<Uuid>,
 ) -> Result<i32, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::next_authority_version(conn, kind, tenant_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::next_authority_version(conn, kind, tenant_id).await,
-    }
+    on_tx!(tx, |tx| sqlx::query_scalar(
+        r#"SELECT COALESCE(MAX(version), 0) + 1
+           FROM pki_authorities
+           WHERE kind = $1 AND tenant_id IS NOT DISTINCT FROM $2"#,
+    )
+    .bind(kind)
+    .bind(tenant_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(db_err))
 }
 
 pub async fn pending_authority_for_scope(
@@ -229,14 +284,25 @@ pub async fn pending_authority_for_scope(
     kind: AuthorityKind,
     tenant_id: Option<Uuid>,
 ) -> Result<Option<AuthorityRecord>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::pending_authority_for_scope(conn, kind, tenant_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::pending_authority_for_scope(conn, kind, tenant_id).await
-        }
-    }
+    on_tx!(tx, |tx, locking| {
+        let query = format!(
+            r#"SELECT {AUTHORITY_COLUMNS}
+           FROM pki_authorities
+           WHERE kind = $1
+             AND tenant_id IS NOT DISTINCT FROM $2
+             AND status IN ('provisioning', 'pending_signature')
+           ORDER BY version DESC
+           LIMIT 1
+           {}"#,
+            locking("FOR UPDATE")
+        );
+        sqlx::query_as::<_, AuthorityRecord>(&query)
+            .bind(kind)
+            .bind(tenant_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_err)
+    })
 }
 
 pub async fn active_authority_for_scope(
@@ -244,14 +310,27 @@ pub async fn active_authority_for_scope(
     kind: AuthorityKind,
     tenant_id: Option<Uuid>,
 ) -> Result<Option<AuthorityRecord>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::active_authority_for_scope(conn, kind, tenant_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::active_authority_for_scope(conn, kind, tenant_id).await
-        }
-    }
+    on_tx!(tx, |tx, locking| {
+        let query = format!(
+            r#"SELECT {AUTHORITY_COLUMNS}
+           FROM pki_authorities
+           WHERE kind = $1
+             AND tenant_id IS NOT DISTINCT FROM $2
+             AND status = 'active'
+             AND not_before <= now()
+             AND not_after > now()
+           ORDER BY version DESC
+           LIMIT 1
+           {}"#,
+            locking("FOR UPDATE")
+        );
+        sqlx::query_as::<_, AuthorityRecord>(&query)
+            .bind(kind)
+            .bind(tenant_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(db_err)
+    })
 }
 
 pub async fn active_root(tx: &mut DbTransaction<'_>) -> Result<AuthorityRecord, AppError> {
@@ -274,14 +353,8 @@ pub async fn insert_root_authority(
     version: i32,
     completed: &CompletedAuthority,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::insert_root_authority(conn, id, version, completed).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::insert_root_authority(conn, id, version, completed).await
-        }
-    }
+    on_tx!(tx, insert_root_authority(id, version, completed))?;
+    authority_by_id_for_update(tx, id).await
 }
 
 pub struct ActiveAuthorityInsert<'a> {
@@ -305,20 +378,51 @@ pub async fn insert_active_authority(
     tx: &mut DbTransaction<'_>,
     input: &ActiveAuthorityInsert<'_>,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::insert_active_authority(conn, input).await,
-        DbTransaction::Sqlite(conn) => sqlite::insert_active_authority(conn, input).await,
-    }
+    on_tx!(tx, insert_active_authority(input))?;
+    authority_by_id_for_update(tx, input.id).await
 }
 
 pub async fn insert_pending_authority(
     tx: &mut DbTransaction<'_>,
     input: &PendingAuthorityInsert<'_>,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::insert_pending_authority(conn, input).await,
-        DbTransaction::Sqlite(conn) => sqlite::insert_pending_authority(conn, input).await,
-    }
+    on_tx!(tx, |tx| {
+        let key = input.key.columns();
+        sqlx::query(
+            r#"INSERT INTO pki_authorities (
+               id, tenant_id, parent_id, kind, version, status,
+               issuance_enabled, subject, key_backend, key_reference,
+               encrypted_private_key, private_key_nonce, wrapped_dek,
+               wrapped_dek_nonce, key_encryption_key_id, encryption_algorithm,
+               provisioning_mode, csr_pem
+           ) VALUES (
+               $1, $2, $3, $4, $5, 'pending_signature',
+               false, $6, $7, $8, $9,
+               $10, $11, $12, $13, $14, $15, $16
+           )"#,
+        )
+        .bind(input.id)
+        .bind(input.tenant_id)
+        .bind(input.parent_id)
+        .bind(input.kind)
+        .bind(input.version)
+        .bind(input.subject)
+        .bind(key.backend)
+        .bind(key.key_reference)
+        .bind(key.encrypted_private_key)
+        .bind(key.private_key_nonce)
+        .bind(key.wrapped_dek)
+        .bind(key.wrapped_dek_nonce)
+        .bind(key.key_encryption_key_id)
+        .bind(key.encryption_algorithm)
+        .bind(input.provisioning_mode)
+        .bind(input.csr_pem)
+        .execute(&mut *tx)
+        .await
+        .map(drop)
+        .map_err(db_err)
+    })?;
+    authority_by_id_for_update(tx, input.id).await
 }
 
 pub async fn activate_authority(
@@ -328,16 +432,11 @@ pub async fn activate_authority(
     issuance_enabled: bool,
     discovery: Option<&DiscoveryUrls>,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::activate_authority(conn, authority_id, completed, issuance_enabled, discovery)
-                .await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::activate_authority(conn, authority_id, completed, issuance_enabled, discovery)
-                .await
-        }
-    }
+    on_tx!(
+        tx,
+        activate_authority(authority_id, completed, issuance_enabled, discovery)
+    )?;
+    authority_by_id_for_update(tx, authority_id).await
 }
 
 pub async fn mark_authority_failed(
@@ -345,14 +444,21 @@ pub async fn mark_authority_failed(
     authority_id: Uuid,
     reason: &str,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::mark_authority_failed(conn, authority_id, reason).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::mark_authority_failed(conn, authority_id, reason).await
-        }
-    }
+    on_tx!(tx, |tx| {
+        sqlx::query(
+            r#"UPDATE pki_authorities
+           SET status = 'failed', issuance_enabled = false,
+               failure_reason = $2, updated_at = now()
+           WHERE id = $1 AND status IN ('provisioning', 'pending_signature')"#,
+        )
+        .bind(authority_id)
+        .bind(reason)
+        .execute(&mut *tx)
+        .await
+        .map(drop)
+        .map_err(db_err)
+    })?;
+    authority_by_id_for_update(tx, authority_id).await
 }
 
 pub async fn retire_other_active_authorities(
@@ -361,14 +467,22 @@ pub async fn retire_other_active_authorities(
     kind: AuthorityKind,
     tenant_id: Option<Uuid>,
 ) -> Result<Vec<Uuid>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::retire_other_active_authorities(conn, authority_id, kind, tenant_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::retire_other_active_authorities(conn, authority_id, kind, tenant_id).await
-        }
-    }
+    on_tx!(tx, |tx| sqlx::query_scalar(
+        r#"UPDATE pki_authorities
+           SET status = 'retiring', issuance_enabled = false,
+               retiring_at = now(), updated_at = now()
+           WHERE id <> $1
+             AND kind = $2
+             AND tenant_id IS NOT DISTINCT FROM $3
+             AND status = 'active'
+           RETURNING id"#,
+    )
+    .bind(authority_id)
+    .bind(kind)
+    .bind(tenant_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(db_err))
 }
 
 pub async fn transition_authority(
@@ -377,29 +491,50 @@ pub async fn transition_authority(
     from: AuthorityStatus,
     to: AuthorityStatus,
 ) -> Result<AuthorityRecord, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::transition_authority(conn, authority_id, from, to).await
+    on_tx!(tx, |tx| {
+        let result = sqlx::query(
+        r#"UPDATE pki_authorities
+           SET status = $3,
+               issuance_enabled = false,
+               retiring_at = CASE WHEN $3 = 'retiring' THEN COALESCE(retiring_at, now()) ELSE retiring_at END,
+               retired_at = CASE WHEN $3 = 'retired' THEN COALESCE(retired_at, now()) ELSE retired_at END,
+               updated_at = now()
+           WHERE id = $1 AND status = $2"#,
+    )
+    .bind(authority_id)
+    .bind(from)
+    .bind(to)
+    .execute(&mut *tx)
+    .await
+    .map_err(db_err)?;
+        if result.rows_affected() != 1 {
+            return Err(AppError::conflict("authority lifecycle state changed"));
         }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::transition_authority(conn, authority_id, from, to).await
-        }
-    }
+    });
+    authority_by_id_for_update(tx, authority_id).await
 }
 
 pub async fn list_authorities(
     pool: &Database,
     tenant_id: Option<Uuid>,
 ) -> Result<Vec<AuthorityRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::list_authorities(pool, tenant_id).await,
-        Database::Sqlite(db) => sqlite::list_authorities(&db.pool, tenant_id).await,
-    }
+    on_pool!(pool, list_authorities(tenant_id))
 }
 
 pub async fn trust_bundle_authorities(pool: &Database) -> Result<Vec<AuthorityRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::trust_bundle_authorities(pool).await,
-        Database::Sqlite(db) => sqlite::trust_bundle_authorities(&db.pool).await,
-    }
+    on_pool!(pool, |pool| {
+        let query = format!(
+            r#"SELECT {AUTHORITY_COLUMNS}
+           FROM pki_authorities
+           WHERE status IN ('active', 'retiring', 'retired')
+             AND certificate_pem IS NOT NULL
+             AND chain_pem IS NOT NULL
+           ORDER BY CASE kind WHEN 'root' THEN 0 ELSE 1 END,
+                    tenant_id NULLS FIRST, kind, version DESC"#
+        );
+        sqlx::query_as::<_, AuthorityRecord>(&query)
+            .fetch_all(pool)
+            .await
+            .map_err(db_err)
+    })
 }

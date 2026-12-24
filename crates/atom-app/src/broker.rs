@@ -11,6 +11,7 @@ use proton_core::sql::ident;
 use uuid::Uuid;
 
 use crate::{App, ListError};
+use atom_core::db::on_pool;
 
 impl App {
     /// Fail unless broker topics can address `model`: it exists, `field`
@@ -54,10 +55,7 @@ impl App {
         let m = &self.schema().models[model];
         let column = field.map(|f| ident(&m.fields[f].column));
         let column = column.as_deref();
-        let rows = match db {
-            Database::Postgres(pool) => postgres::locate(pool, m, column, value, tenant).await?,
-            Database::Sqlite(lite) => sqlite::locate(&lite.pool, m, column, value, tenant).await?,
-        };
+        let rows = on_pool!(db, locate(m, column, value, tenant))?;
         Ok(match rows.as_slice() {
             [one] => Some(*one),
             _ => None,

@@ -12,6 +12,8 @@ use crate::config::DbPoolConfig;
 
 mod codecs;
 mod connection;
+#[macro_use]
+mod dispatch;
 pub mod native;
 pub mod sqlite;
 mod sqlite_functions;
@@ -20,6 +22,7 @@ pub mod testing;
 
 pub use codecs::{sqlite_timestamp, TextList, TextListOf, UuidList};
 pub use connection::{ConnectionRef, DbExecutor, IntoTarget, Target};
+pub use dispatch::{on_db, on_pool, on_tx};
 pub use sqlite::SqliteDb;
 
 /// Identifies which storage backend a [`Database`] is backed by. `DATABASE_URL`'s

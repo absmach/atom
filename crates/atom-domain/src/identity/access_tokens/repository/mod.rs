@@ -2,8 +2,10 @@
 mod postgres;
 mod sqlite;
 use super::ListAccessTokens;
+use crate::error::db_err;
+use crate::models::enums::CredentialKind;
 use crate::{
-    db::{Database, DbTransaction},
+    db::{on_pool, on_tx, Database, DbTransaction},
     error::AppError,
     models::token::{AccessTokenScope, AccessTokenSummary},
 };
@@ -29,10 +31,7 @@ pub(super) async fn insert_token(
     tx: &mut DbTransaction<'_>,
     input: NewToken,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::insert_token(conn, input).await,
-        DbTransaction::Sqlite(conn) => sqlite::insert_token(conn, input).await,
-    }
+    on_tx!(tx, insert_token(input))
 }
 
 pub(super) async fn lock_active_token(
@@ -40,22 +39,24 @@ pub(super) async fn lock_active_token(
     entity_id: Uuid,
     cred_id: Uuid,
 ) -> Result<Option<(bool, Option<String>)>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_active_token(conn, entity_id, cred_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::lock_active_token(conn, entity_id, cred_id).await,
-    }
+    on_tx!(tx, |conn, locking| {
+        sqlx::query_as(&format!("SELECT scoped, managed_by FROM credentials WHERE id = $1 AND entity_id = $2 AND kind = 'access_token' AND status = 'active' {}", locking("FOR UPDATE")))
+        .bind(cred_id).bind(entity_id).fetch_optional(conn).await.map_err(db_err)
+    })
 }
 
 pub(super) async fn clear_scopes(
     tx: &mut DbTransaction<'_>,
     cred_id: Uuid,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::clear_scopes(conn, cred_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::clear_scopes(conn, cred_id).await,
-    }
+    on_tx!(tx, |conn| {
+        sqlx::query("DELETE FROM access_token_scopes WHERE credential_id = $1")
+            .bind(cred_id)
+            .execute(conn)
+            .await
+            .map_err(db_err)?;
+        Ok(())
+    })
 }
 
 pub(super) async fn insert_scope(
@@ -63,10 +64,29 @@ pub(super) async fn insert_scope(
     cred_id: Uuid,
     scope: &AccessTokenScope,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::insert_scope(conn, cred_id, scope).await,
-        DbTransaction::Sqlite(conn) => sqlite::insert_scope(conn, cred_id, scope).await,
-    }
+    on_tx!(tx, |conn| {
+        sqlx::query(
+            "INSERT INTO access_token_scopes (credential_id, model, action, tenant_id, record_id)
+         VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(cred_id)
+        .bind(&scope.model)
+        .bind(&scope.action)
+        .bind(scope.tenant_id)
+        .bind(scope.record_id)
+        .execute(conn)
+        .await
+        .map_err(|error| {
+            if crate::error::is_check_violation(&error)
+                || crate::error::is_foreign_key_violation(&error)
+            {
+                AppError::bad_request("invalid access token scope")
+            } else {
+                AppError::Database(error)
+            }
+        })?;
+        Ok(())
+    })
 }
 
 pub(super) async fn lock_token_owner(
@@ -74,10 +94,10 @@ pub(super) async fn lock_token_owner(
     entity_id: Uuid,
     cred_id: Uuid,
 ) -> Result<Option<Option<String>>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lock_token_owner(conn, entity_id, cred_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_token_owner(conn, entity_id, cred_id).await,
-    }
+    on_tx!(tx, |conn, locking| {
+        sqlx::query_scalar(&format!("SELECT managed_by FROM credentials WHERE id = $1 AND entity_id = $2 AND kind = 'access_token' {}", locking("FOR UPDATE")))
+        .bind(cred_id).bind(entity_id).fetch_optional(conn).await.map_err(db_err)
+    })
 }
 
 pub(super) async fn revoke(
@@ -85,10 +105,7 @@ pub(super) async fn revoke(
     entity_id: Uuid,
     cred_id: Uuid,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::revoke(conn, entity_id, cred_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::revoke(conn, entity_id, cred_id).await,
-    }
+    on_tx!(tx, revoke(entity_id, cred_id))
 }
 
 pub(super) async fn list_access_tokens(
@@ -96,15 +113,17 @@ pub(super) async fn list_access_tokens(
     entity_id: Uuid,
     params: ListAccessTokens,
 ) -> Result<(Vec<AccessTokenSummary>, i64), AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::list_access_tokens(pool, entity_id, params).await,
-        Database::Sqlite(db) => sqlite::list_access_tokens(&db.pool, entity_id, params).await,
-    }
+    on_pool!(pool, list_access_tokens(entity_id, params))
 }
 
 pub(super) async fn access_token_owner(pool: &Database, cred_id: Uuid) -> Result<Uuid, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::access_token_owner(pool, cred_id).await,
-        Database::Sqlite(db) => sqlite::access_token_owner(&db.pool, cred_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar(
+        r#"SELECT entity_id FROM credentials WHERE id = $1 AND kind = $2"#
+    )
+    .bind(cred_id)
+    .bind(CredentialKind::AccessToken)
+    .fetch_optional(pool)
+    .await
+    .map_err(db_err)?
+    .ok_or_else(|| AppError::not_found("access token not found")))
 }

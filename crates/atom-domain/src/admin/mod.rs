@@ -5,7 +5,7 @@ mod postgres;
 mod sqlite;
 
 use crate::{
-    db::Database,
+    db::{on_pool, Database},
     error::{db_err, AppError},
     models::{
         access::{
@@ -25,10 +25,7 @@ pub async fn audit_logs(
     params: crate::models::access::AuditQuery,
     allowed_tenant_ids: Option<Vec<Uuid>>,
 ) -> Result<AuditLogResponse, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::audit_logs(pool, params, allowed_tenant_ids).await,
-        Database::Sqlite(db) => sqlite::audit_logs(&db.pool, params, allowed_tenant_ids).await,
-    }
+    on_pool!(pool, audit_logs(params, allowed_tenant_ids))
 }
 
 /// Credentials expiring within `params.days`, or expired already.
@@ -36,8 +33,5 @@ pub async fn expiring_credentials(
     pool: &Database,
     params: ExpiringCredentialsQuery,
 ) -> Result<ExpiringCredentialsResponse, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::expiring_credentials(pool, params).await,
-        Database::Sqlite(db) => sqlite::expiring_credentials(&db.pool, params).await,
-    }
+    on_pool!(pool, expiring_credentials(params))
 }

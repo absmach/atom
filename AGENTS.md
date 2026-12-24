@@ -112,7 +112,7 @@ lists what falls short of this today.
 - **HTTP framework:** Axum 0.7
 - **APIs:** See `crates/atom-api/src/` for GraphQL, REST, app routes,
   MCP tools and gRPC services. Check operation coverage in each interface.
-- **Database:** PostgreSQL or SQLite via sqlx 0.8.6, selected by `DATABASE_URL`. Private per-domain adapters execute native SQL for each backend (dynamic `query`/`query_as`; the `macros` feature is enabled only for `migrate!` — query macros are not used, so no compile-time DB is required). SQLite uses persistent local storage and permits one Atom process per database.
+- **Database:** PostgreSQL or SQLite via sqlx 0.8.6, selected by `DATABASE_URL`. A query that both understand is written once, in `on_db!`, `on_pool!` or `on_tx!`; private per-domain adapters execute native SQL where they differ (dynamic `query`/`query_as`; the `macros` feature is enabled only for `migrate!` — query macros are not used, so no compile-time DB is required). SQLite uses persistent local storage and permits one Atom process per database.
 - **Auth:** argon2 (password hashing); keyed HMAC-SHA256 under the deployment KEK for access-token and shared-key verification (argon2 fallback for access tokens without a KEK); **ES256** JWTs via `p256` with `kid` rotation + JWKS (tokens carry identity/session, never permissions)
 - **PKI:** `rcgen`/`ring`/`ocsp`/`x509-parser` (certificate issuance, CSR, renewal, CRL, OCSP)
 - **Runtime:** Tokio (full features)
@@ -263,7 +263,9 @@ packages/            — React components the console and Atom Studio share; one
 
 ## Database, lifecycle and events
 
-- Keep domain SQL in private PostgreSQL and SQLite adapters. Use
+- Write a query that both databases understand once, in the domain's module,
+  with `on_db!`, `on_pool!` or `on_tx!` (`atom-core/src/db/dispatch.rs`). Keep
+  SQL that differs in private PostgreSQL and SQLite adapters. Use
   `db_err()` and the portable violation helpers in atom-core. Run
   `scripts/check-db-boundary.sh` for changes to repository boundaries.
   Keep authorized query generation in Proton.

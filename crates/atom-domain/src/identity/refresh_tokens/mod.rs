@@ -13,7 +13,7 @@ use uuid::Uuid;
 use crate::{
     config::SigningKeyConfig,
     crypto,
-    db::{Database, DbTransaction},
+    db::{on_tx, Database, DbTransaction},
     error::{db_err, AppError},
 };
 
@@ -44,14 +44,10 @@ pub async fn create_refresh_token_family_in_tx(
 ) -> Result<String, AppError> {
     let (secret, digest) = new_secret(signing_keys)?;
     let token_id = Uuid::new_v4();
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::insert_family(conn, token_id, session_id, &digest, family_expires_at).await?
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::insert_family(conn, token_id, session_id, &digest, family_expires_at).await?
-        }
-    }
+    on_tx!(
+        tx,
+        insert_family(token_id, session_id, &digest, family_expires_at)
+    )?;
     Ok(crate::auth::make_refresh_token(token_id, &secret))
 }
 
@@ -95,10 +91,17 @@ pub(crate) async fn lookup_refresh_token_owner(
     tx: &mut DbTransaction<'_>,
     token_id: Uuid,
 ) -> Result<Option<RefreshTokenOwner>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lookup_refresh_token_owner(conn, token_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lookup_refresh_token_owner(conn, token_id).await,
-    }
+    on_tx!(tx, |tx| sqlx::query_as::<_, RefreshTokenOwner>(
+        r#"SELECT rt.session_id, s.entity_id, e.tenant_id
+           FROM refresh_tokens rt
+           JOIN sessions s ON s.id = rt.session_id
+           JOIN entities e ON e.id = s.entity_id
+           WHERE rt.id = $1"#,
+    )
+    .bind(token_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_err))
 }
 
 /// Look up `token_id` and lock both its row and its parent session's row
@@ -114,14 +117,7 @@ pub(crate) async fn lock_refresh_token_for_exchange(
     tx: &mut DbTransaction<'_>,
     token_id: Uuid,
 ) -> Result<Option<LockedRefreshToken>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_refresh_token_for_exchange(conn, token_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::lock_refresh_token_for_exchange(conn, token_id).await
-        }
-    }
+    on_tx!(tx, lock_refresh_token_for_exchange(token_id))
 }
 
 /// Consume `old_id` and insert its replacement in one statement pair, inside
@@ -135,30 +131,16 @@ pub(crate) async fn consume_and_rotate_in_tx(
     new_secret_hash: &[u8],
     family_expires_at: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::consume_and_rotate_in_tx(
-                conn,
-                old_id,
-                new_id,
-                session_id,
-                new_secret_hash,
-                family_expires_at,
-            )
-            .await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::consume_and_rotate_in_tx(
-                conn,
-                old_id,
-                new_id,
-                session_id,
-                new_secret_hash,
-                family_expires_at,
-            )
-            .await
-        }
-    }
+    on_tx!(
+        tx,
+        consume_and_rotate_in_tx(
+            old_id,
+            new_id,
+            session_id,
+            new_secret_hash,
+            family_expires_at
+        )
+    )
 }
 
 /// Replay/reuse response: revoke the parent session (idempotent — a no-op if
@@ -170,10 +152,23 @@ pub(crate) async fn revoke_family_in_tx(
     tx: &mut DbTransaction<'_>,
     session_id: Uuid,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::revoke_family_in_tx(conn, session_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::revoke_family_in_tx(conn, session_id).await,
-    }
+    on_tx!(tx, |tx| {
+        sqlx::query("UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
+            .bind(session_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_err)?;
+        sqlx::query(
+            r#"UPDATE refresh_tokens
+           SET revoked_at = now()
+           WHERE session_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL"#,
+        )
+        .bind(session_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    })
 }
 
 /// Distinct from `purge::PURGE_ADVISORY_LOCK_ID`: an unrelated cleanup job
@@ -189,10 +184,7 @@ const REFRESH_TOKEN_CLEANUP_ADVISORY_LOCK_ID: i64 = 0x4154_4f4d_5254_434c;
 /// deadlocking on the same unordered `DELETE`.
 pub async fn purge_expired(pool: &Database, batch_size: i64) -> Result<u64, AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let removed = match &mut tx {
-        DbTransaction::Postgres(conn) => postgres::purge_expired(conn, batch_size).await?,
-        DbTransaction::Sqlite(conn) => sqlite::purge_expired(conn, batch_size).await?,
-    };
+    let removed = on_tx!(&mut tx, purge_expired(batch_size))?;
     tx.commit().await.map_err(db_err)?;
     Ok(removed)
 }

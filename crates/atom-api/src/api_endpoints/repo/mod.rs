@@ -2,7 +2,7 @@
 mod postgres;
 mod sqlite;
 
-use crate::db::Database;
+use crate::db::{on_pool, on_tx, Database};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -13,6 +13,17 @@ use crate::{
         CreateApiEndpoint, ListApiEndpointExecutions, ListApiEndpoints, UpdateApiEndpoint,
     },
 };
+
+const API_ENDPOINT_COLS: &str = "id, tenant_id, key, name, description, method, path, operation_kind, graphql, auth_mode, service_entity_id, variables_mapping, request_schema, response_mapping, status, created_by, updated_by, created_at, updated_at";
+
+fn endpoint_db_err(err: sqlx::Error) -> AppError {
+    if crate::error::is_unique_violation(&err) {
+        return AppError::conflict("api endpoint key or active method/path already exists");
+    }
+    db_err(err)
+}
+
+const API_ENDPOINT_EXECUTION_COLS: &str = "id, endpoint_id, caller_entity_id, status, request_summary, response_summary, error, created_at";
 
 pub async fn create_api_endpoint(
     pool: &Database,
@@ -52,14 +63,7 @@ pub async fn create_api_endpoint_with_audit(
 
     let id = Uuid::new_v4();
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let endpoint = match &mut tx {
-        crate::db::DbTransaction::Postgres(conn) => {
-            postgres::insert_endpoint(conn, id, req, actor_id).await?
-        }
-        crate::db::DbTransaction::Sqlite(conn) => {
-            sqlite::insert_endpoint(conn, id, req, actor_id).await?
-        }
-    };
+    let endpoint = on_tx!(&mut tx, insert_endpoint(id, req, actor_id))?;
     crate::audit::commit_with_observation(
         tx,
         events_enabled,
@@ -77,10 +81,16 @@ pub async fn create_api_endpoint_with_audit(
 }
 
 pub async fn get_api_endpoint(pool: &Database, id: Uuid) -> Result<ApiEndpoint, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::get_api_endpoint(pool, id).await,
-        Database::Sqlite(db) => sqlite::get_api_endpoint(&db.pool, id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, ApiEndpoint>(&format!(
+        "SELECT {API_ENDPOINT_COLS} FROM api_endpoints WHERE id = $1",
+    ))
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::RowNotFound => AppError::not_found(format!("api endpoint {id} not found")),
+        other => endpoint_db_err(other),
+    }))
 }
 
 /// The endpoints matching `params`; with `in_tenants`, only those of these
@@ -93,10 +103,7 @@ pub async fn list_api_endpoints(
     if let Some(status) = params.status.as_deref() {
         validate_status(status)?;
     }
-    match pool {
-        Database::Postgres(pool) => postgres::list_api_endpoints(pool, params, in_tenants).await,
-        Database::Sqlite(db) => sqlite::list_api_endpoints(&db.pool, params, in_tenants).await,
-    }
+    on_pool!(pool, list_api_endpoints(params, in_tenants))
 }
 
 pub async fn update_api_endpoint(
@@ -158,14 +165,7 @@ pub async fn update_api_endpoint_with_audit(
     req.response_mapping = req.response_mapping.map(json_object_or_default);
 
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let endpoint = match &mut tx {
-        crate::db::DbTransaction::Postgres(conn) => {
-            postgres::update_endpoint(conn, id, req, actor_id).await?
-        }
-        crate::db::DbTransaction::Sqlite(conn) => {
-            sqlite::update_endpoint(conn, id, req, actor_id).await?
-        }
-    };
+    let endpoint = on_tx!(&mut tx, update_endpoint(id, req, actor_id))?;
     crate::audit::commit_with_observation(
         tx,
         events_enabled,
@@ -240,10 +240,23 @@ pub async fn find_api_endpoint(
     path: &str,
 ) -> Result<ApiEndpoint, AppError> {
     let method = normalize_method(method)?;
-    match pool {
-        Database::Postgres(pool) => postgres::find_api_endpoint(pool, &method, path).await,
-        Database::Sqlite(db) => sqlite::find_api_endpoint(&db.pool, &method, path).await,
-    }
+    on_pool!(pool, |pool| {
+        let method: &str = &method;
+        sqlx::query_as::<_, ApiEndpoint>(&format!(
+            r#"SELECT {API_ENDPOINT_COLS} FROM api_endpoints
+           WHERE method = $1 AND path = $2 AND status = 'active'"#,
+        ))
+        .bind(method)
+        .bind(path)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| match e {
+            sqlx::Error::RowNotFound => {
+                AppError::not_found(format!("custom endpoint {path} not found"))
+            }
+            other => endpoint_db_err(other),
+        })
+    })
 }
 
 pub async fn record_api_endpoint_execution(
@@ -258,42 +271,51 @@ pub async fn record_api_endpoint_execution(
     validate_execution_status(status)?;
     let request_summary = json_object_or_default(request_summary);
     let response_summary = json_object_or_default(response_summary);
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::record_api_endpoint_execution(
-                pool,
-                endpoint_id,
-                caller_entity_id,
-                status,
-                request_summary,
-                response_summary,
-                error,
-            )
-            .await
-        }
-        Database::Sqlite(db) => {
-            sqlite::record_api_endpoint_execution(
-                &db.pool,
-                endpoint_id,
-                caller_entity_id,
-                status,
-                request_summary,
-                response_summary,
-                error,
-            )
-            .await
-        }
-    }
+    on_pool!(
+        pool,
+        record_api_endpoint_execution(
+            endpoint_id,
+            caller_entity_id,
+            status,
+            request_summary,
+            response_summary,
+            error
+        )
+    )
 }
 
 pub async fn list_api_endpoint_executions(
     pool: &Database,
     params: ListApiEndpointExecutions,
 ) -> Result<ApiEndpointExecutionList, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::list_api_endpoint_executions(pool, params).await,
-        Database::Sqlite(db) => sqlite::list_api_endpoint_executions(&db.pool, params).await,
-    }
+    on_pool!(pool, |pool| {
+        let limit = params.limit.clamp(1, 100);
+        let offset = params.offset.max(0);
+
+        let items = sqlx::query_as::<_, ApiEndpointExecution>(&format!(
+            r#"SELECT {API_ENDPOINT_EXECUTION_COLS} FROM api_endpoint_executions
+           WHERE endpoint_id = $1
+           ORDER BY created_at DESC
+           LIMIT $2 OFFSET $3"#,
+        ))
+        .bind(params.endpoint_id)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+        .map_err(endpoint_db_err)?;
+
+        let total: i64 = sqlx::query_scalar(
+            r#"SELECT COUNT(*) FROM api_endpoint_executions
+           WHERE endpoint_id = $1"#,
+        )
+        .bind(params.endpoint_id)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)?;
+
+        Ok(ApiEndpointExecutionList { items, total })
+    })
 }
 
 async fn set_api_endpoint_status_with_audit(
@@ -306,14 +328,21 @@ async fn set_api_endpoint_status_with_audit(
 ) -> Result<ApiEndpoint, AppError> {
     validate_status(status)?;
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let endpoint = match &mut tx {
-        crate::db::DbTransaction::Postgres(conn) => {
-            postgres::set_status(conn, id, status, actor_id).await?
-        }
-        crate::db::DbTransaction::Sqlite(conn) => {
-            sqlite::set_status(conn, id, status, actor_id).await?
-        }
-    };
+    let endpoint = on_tx!(&mut tx, |conn| sqlx::query_as::<_, ApiEndpoint>(&format!(
+        r#"UPDATE api_endpoints
+           SET status = $2, updated_by = $3, updated_at = now()
+           WHERE id = $1
+           RETURNING {API_ENDPOINT_COLS}"#,
+    ))
+    .bind(id)
+    .bind(status)
+    .bind(actor_id)
+    .fetch_one(conn)
+    .await
+    .map_err(|e| match e {
+        sqlx::Error::RowNotFound => AppError::not_found(format!("api endpoint {id} not found")),
+        other => endpoint_db_err(other),
+    }))?;
     crate::audit::commit_with_observation(
         tx,
         events_enabled,
@@ -533,8 +562,12 @@ pub(crate) async fn service_identity(
     pool: &Database,
     id: Uuid,
 ) -> Result<ServiceIdentity, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::service_identity(pool, id).await,
-        Database::Sqlite(db) => sqlite::service_identity(&db.pool, id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, ServiceIdentity>(
+        "SELECT e.tenant_id, e.status AS entity_status, t.status AS tenant_status
+         FROM entities e LEFT JOIN tenants t ON t.id = e.tenant_id WHERE e.id = $1",
+    )
+    .bind(id)
+    .fetch_one(pool)
+    .await
+    .map_err(db_err))
 }

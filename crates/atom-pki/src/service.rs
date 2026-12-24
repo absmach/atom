@@ -917,7 +917,7 @@ async fn revoke_entity_certificates_v2_in_tx_inner(
         .await?
         .ok_or_else(|| AppError::not_found("entity not found"))?;
     let reason = normalize_revocation_reason(reason.as_deref().or(Some("entity_revoked")))?;
-    let certs = repo::active_entity_certificates(&mut *tx, entity_id).await?;
+    let certs = repo::active_entity_certificates(tx, entity_id).await?;
     let mut credential_ids = Vec::with_capacity(certs.len());
     let mut issuer_ids = Vec::new();
     for cert in certs {

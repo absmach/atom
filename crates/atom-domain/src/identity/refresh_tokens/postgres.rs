@@ -1,26 +1,10 @@
 //! Native postgres refresh-token storage. All writes use the caller connection.
 
-use super::{LockedRefreshToken, RefreshTokenOwner};
+use super::LockedRefreshToken;
 use crate::error::{db_err, AppError};
 use chrono::{DateTime, Utc};
 use sqlx::PgConnection as Connection;
 use uuid::Uuid;
-pub(super) async fn lookup_refresh_token_owner(
-    tx: &mut Connection,
-    token_id: Uuid,
-) -> Result<Option<RefreshTokenOwner>, AppError> {
-    sqlx::query_as::<_, RefreshTokenOwner>(
-        r#"SELECT rt.session_id, s.entity_id, e.tenant_id
-           FROM refresh_tokens rt
-           JOIN sessions s ON s.id = rt.session_id
-           JOIN entities e ON e.id = s.entity_id
-           WHERE rt.id = $1"#,
-    )
-    .bind(token_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(db_err)
-}
 
 pub(super) async fn lock_refresh_token_for_exchange(
     tx: &mut Connection,
@@ -70,27 +54,6 @@ pub(super) async fn consume_and_rotate_in_tx(
     .bind(session_id)
     .bind(new_secret_hash)
     .bind(family_expires_at)
-    .execute(&mut *tx)
-    .await
-    .map_err(db_err)?;
-    Ok(())
-}
-
-pub(super) async fn revoke_family_in_tx(
-    tx: &mut Connection,
-    session_id: Uuid,
-) -> Result<(), AppError> {
-    sqlx::query("UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
-        .bind(session_id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_err)?;
-    sqlx::query(
-        r#"UPDATE refresh_tokens
-           SET revoked_at = now()
-           WHERE session_id = $1 AND consumed_at IS NULL AND revoked_at IS NULL"#,
-    )
-    .bind(session_id)
     .execute(&mut *tx)
     .await
     .map_err(db_err)?;

@@ -8,14 +8,11 @@
 //! the access context of every decision (`atom_app::ListError::Inactive`).
 //! What the app has no model of, or no rule for, is refused.
 
-mod postgres;
-mod sqlite;
-
 use uuid::Uuid;
 
 use crate::{
     auth::AuthContext,
-    db::{Database, DbTransaction},
+    db::{on_pool, Database, DbTransaction},
     error::AppError,
 };
 
@@ -89,10 +86,12 @@ impl Check<'static> {
         id: Uuid,
         action: &'static str,
     ) -> Result<Option<Self>, AppError> {
-        let found = match pool {
-            Database::Postgres(pool) => postgres::caller(pool, id).await,
-            Database::Sqlite(lite) => sqlite::caller(&lite.pool, id).await,
-        }
+        let found: Option<(String, Option<Uuid>)> = on_pool!(pool, |pool| sqlx::query_as(
+            "SELECT kind, tenant_id FROM entities WHERE id = $1"
+        )
+        .bind(id)
+        .fetch_optional(pool)
+        .await)
         .map_err(|e| AppError::Internal(e.into()))?;
         Ok(found.and_then(|(kind, tenant)| {
             Some(Self {
@@ -179,10 +178,12 @@ pub async fn require_endpoint(
     id: Uuid,
     call: bool,
 ) -> Result<(), AppError> {
-    let found = match pool {
-        Database::Postgres(pool) => postgres::endpoint_tenant(pool, id).await,
-        Database::Sqlite(lite) => sqlite::endpoint_tenant(&lite.pool, id).await,
-    }
+    let found = on_pool!(pool, |pool| sqlx::query_scalar(
+        "SELECT tenant_id FROM api_endpoints WHERE id = $1"
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await)
     .map_err(|e| AppError::Internal(e.into()))?;
     let check = match (found, call) {
         (Some(Some(t)), true) => Check::tenant(auth, t, "call_endpoints"),

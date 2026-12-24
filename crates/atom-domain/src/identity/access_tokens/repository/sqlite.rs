@@ -19,61 +19,6 @@ pub(super) async fn insert_token(conn: &mut Connection, input: NewToken) -> Resu
     Ok(())
 }
 
-pub(super) async fn lock_active_token(
-    conn: &mut Connection,
-    entity_id: Uuid,
-    cred_id: Uuid,
-) -> Result<Option<(bool, Option<String>)>, AppError> {
-    sqlx::query_as("SELECT scoped, managed_by FROM credentials WHERE id = $1 AND entity_id = $2 AND kind = 'access_token' AND status = 'active'")
-        .bind(cred_id).bind(entity_id).fetch_optional(conn).await.map_err(db_err)
-}
-
-pub(super) async fn clear_scopes(conn: &mut Connection, cred_id: Uuid) -> Result<(), AppError> {
-    sqlx::query("DELETE FROM access_token_scopes WHERE credential_id = $1")
-        .bind(cred_id)
-        .execute(conn)
-        .await
-        .map_err(db_err)?;
-    Ok(())
-}
-
-pub(super) async fn insert_scope(
-    conn: &mut Connection,
-    cred_id: Uuid,
-    scope: &AccessTokenScope,
-) -> Result<(), AppError> {
-    sqlx::query(
-        "INSERT INTO access_token_scopes (credential_id, model, action, tenant_id, record_id)
-         VALUES ($1, $2, $3, $4, $5)",
-    )
-    .bind(cred_id)
-    .bind(&scope.model)
-    .bind(&scope.action)
-    .bind(scope.tenant_id)
-    .bind(scope.record_id)
-    .execute(conn)
-    .await
-    .map_err(|error| {
-        if crate::error::is_check_violation(&error)
-            || crate::error::is_foreign_key_violation(&error)
-        {
-            AppError::bad_request("invalid access token scope")
-        } else {
-            AppError::Database(error)
-        }
-    })?;
-    Ok(())
-}
-
-pub(super) async fn lock_token_owner(
-    conn: &mut Connection,
-    entity_id: Uuid,
-    cred_id: Uuid,
-) -> Result<Option<Option<String>>, AppError> {
-    sqlx::query_scalar("SELECT managed_by FROM credentials WHERE id = $1 AND entity_id = $2 AND kind = 'access_token'")
-        .bind(cred_id).bind(entity_id).fetch_optional(conn).await.map_err(db_err)
-}
-
 pub(super) async fn revoke(
     conn: &mut Connection,
     entity_id: Uuid,
@@ -166,16 +111,6 @@ pub(super) async fn list_access_tokens(
         })
         .collect::<Result<Vec<_>, AppError>>()?;
     Ok((items, total))
-}
-
-pub(super) async fn access_token_owner(pool: &Database, cred_id: Uuid) -> Result<Uuid, AppError> {
-    sqlx::query_scalar(r#"SELECT entity_id FROM credentials WHERE id = $1 AND kind = $2"#)
-        .bind(cred_id)
-        .bind(CredentialKind::AccessToken)
-        .fetch_optional(pool)
-        .await
-        .map_err(db_err)?
-        .ok_or_else(|| AppError::not_found("access token not found"))
 }
 
 async fn load_access_token_scopes(

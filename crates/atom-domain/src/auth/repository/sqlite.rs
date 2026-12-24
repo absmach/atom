@@ -33,24 +33,6 @@ pub(super) async fn load_session_entity_tenant(
     })
 }
 
-/// Read only the mutable token state, never its secret verifier.
-pub(super) async fn active_token(
-    conn: &mut sqlx::SqliteConnection,
-    id: Uuid,
-    entity: Uuid,
-) -> Result<Option<ActiveToken>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT c.scoped, e.tenant_id, c.expires_at FROM credentials c
-         JOIN entities e ON e.id = c.entity_id
-         WHERE c.id = $1 AND c.entity_id = $2 AND c.kind = 'access_token'
-           AND c.status = 'active' AND e.deleted_at IS NULL AND e.status = 'active'",
-    )
-    .bind(id)
-    .bind(entity)
-    .fetch_optional(conn)
-    .await
-}
-
 pub(super) async fn load_credential_row(
     pool: &sqlx::SqlitePool,
     cred_id: Uuid,
@@ -91,19 +73,6 @@ pub(super) async fn load_credential_row(
     })
 }
 
-pub(super) async fn upgrade_verifier(
-    pool: &sqlx::SqlitePool,
-    cred_id: Uuid,
-    digest: &[u8],
-) -> Result<(), AppError> {
-    sqlx::query("UPDATE credentials SET secret_lookup_hash = $1, secret_hash = NULL WHERE id = $2")
-        .bind(digest)
-        .bind(cred_id)
-        .execute(pool)
-        .await
-        .map_err(db_err)?;
-    Ok(())
-}
 pub(super) async fn touch_usage(pool: &sqlx::SqlitePool, cred_id: Uuid) -> Result<(), AppError> {
     sqlx::query("UPDATE credentials SET last_used_at = now() WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < atom_ts_add(now(), -300))")
         .bind(cred_id).execute(pool).await.map_err(db_err)?;

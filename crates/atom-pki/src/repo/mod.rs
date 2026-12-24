@@ -1,12 +1,13 @@
 mod postgres;
 mod sqlite;
 
-use crate::db::Database;
+use crate::db::{on_db, on_pool, on_tx, Database};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sqlx::FromRow;
 use uuid::Uuid;
 
+use crate::error::db_err;
 use crate::{db::DbTransaction, error::AppError};
 
 #[derive(Debug, Clone, FromRow)]
@@ -104,16 +105,22 @@ pub async fn entity_tenant_id<'e, E>(executor: E, entity_id: Uuid) -> Result<Opt
 where
     E: crate::db::IntoTarget<'e>,
 {
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => postgres::entity_tenant_id(conn, entity_id).await,
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::entity_tenant_id(conn, entity_id).await
-        }
-        crate::db::Target::PoolSqlite(conn) => sqlite::entity_tenant_id(conn, entity_id).await,
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::entity_tenant_id(conn, entity_id).await
-        }
-    }
+    on_db!(executor, |executor| sqlx::query_scalar(
+        r#"
+        SELECT e.tenant_id
+        FROM entities e
+        LEFT JOIN tenants t ON t.id = e.tenant_id
+        WHERE e.id = $1
+          AND e.status = 'active'
+          AND e.deleted_at IS NULL
+          AND (e.tenant_id IS NULL OR (t.status = 'active' AND t.deleted_at IS NULL))
+        "#,
+    )
+    .bind(entity_id)
+    .fetch_optional(executor)
+    .await
+    .map_err(AppError::Database)?
+    .ok_or_else(|| AppError::not_found("entity not found")))
 }
 
 pub async fn insert_managed_certificate_credential(
@@ -124,30 +131,16 @@ pub async fn insert_managed_certificate_credential(
     metadata: Value,
     expires_at: DateTime<Utc>,
 ) -> Result<Uuid, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::insert_managed_certificate_credential(
-                conn,
-                entity_id,
-                issuer_id,
-                serial_number,
-                metadata,
-                expires_at,
-            )
-            .await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::insert_managed_certificate_credential(
-                conn,
-                entity_id,
-                issuer_id,
-                serial_number,
-                metadata,
-                expires_at,
-            )
-            .await
-        }
-    }
+    on_tx!(
+        tx,
+        insert_managed_certificate_credential(
+            entity_id,
+            issuer_id,
+            serial_number,
+            metadata,
+            expires_at
+        )
+    )
 }
 
 pub async fn claim_certificate_issuance_request(
@@ -156,26 +149,45 @@ pub async fn claim_certificate_issuance_request(
     request_key_hash: &str,
     request_fingerprint_sha256: &str,
 ) -> Result<CertificateIssuanceRequestClaim, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::claim_certificate_issuance_request(
-                conn,
-                entity_id,
-                request_key_hash,
-                request_fingerprint_sha256,
-            )
-            .await
+    on_tx!(tx, |tx, locking| {
+        let request_id = Uuid::new_v4();
+        let inserted = sqlx::query_scalar::<_, Uuid>(
+            r#"
+        INSERT INTO certificate_issuance_requests (
+            id, entity_id, request_key_hash, request_fingerprint_sha256
+        )
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (entity_id, request_key_hash) DO NOTHING
+        RETURNING id
+        "#,
+        )
+        .bind(request_id)
+        .bind(entity_id)
+        .bind(request_key_hash)
+        .bind(request_fingerprint_sha256)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::Database)?;
+        if inserted.is_some() {
+            return Ok(CertificateIssuanceRequestClaim::New { request_id });
         }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::claim_certificate_issuance_request(
-                conn,
-                entity_id,
-                request_key_hash,
-                request_fingerprint_sha256,
-            )
-            .await
-        }
-    }
+
+        let existing = sqlx::query_as::<_, (String, Option<Uuid>)>(&format!(
+            r#"
+        SELECT request_fingerprint_sha256, credential_id
+        FROM certificate_issuance_requests
+        WHERE entity_id = $1 AND request_key_hash = $2
+        {}
+        "#,
+            locking("FOR UPDATE")
+        ))
+        .bind(entity_id)
+        .bind(request_key_hash)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        existing_issuance_claim(existing, request_fingerprint_sha256)
+    })
 }
 
 pub async fn complete_certificate_issuance_request(
@@ -183,14 +195,27 @@ pub async fn complete_certificate_issuance_request(
     request_id: Uuid,
     credential_id: Uuid,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::complete_certificate_issuance_request(conn, request_id, credential_id).await
+    on_tx!(tx, |tx| {
+        let completed = sqlx::query_scalar::<_, Uuid>(
+            r#"
+        UPDATE certificate_issuance_requests
+        SET credential_id = $2, completed_at = now()
+        WHERE id = $1 AND credential_id IS NULL
+        RETURNING id
+        "#,
+        )
+        .bind(request_id)
+        .bind(credential_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::Database)?;
+        if completed.is_none() {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "certificate issuance request could not be completed"
+            )));
         }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::complete_certificate_issuance_request(conn, request_id, credential_id).await
-        }
-    }
+        Ok(())
+    })
 }
 
 pub async fn claim_certificate_renewal(
@@ -200,28 +225,52 @@ pub async fn claim_certificate_renewal(
     request_fingerprint_sha256: &str,
     key_mode: &str,
 ) -> Result<CertificateRenewalRequestClaim, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::claim_certificate_renewal(
-                conn,
-                previous_credential_id,
-                request_key_hash,
-                request_fingerprint_sha256,
-                key_mode,
-            )
-            .await
+    on_tx!(tx, |tx, locking| {
+        let renewal_id = Uuid::new_v4();
+        let inserted = sqlx::query_scalar::<_, Uuid>(
+            r#"
+        INSERT INTO certificate_renewals (
+            id, previous_credential_id, request_key_hash,
+            request_fingerprint_sha256, key_mode
+        )
+        VALUES ($1, $2, $3, $4, $5)
+        ON CONFLICT (previous_credential_id) DO NOTHING
+        RETURNING id
+        "#,
+        )
+        .bind(renewal_id)
+        .bind(previous_credential_id)
+        .bind(request_key_hash)
+        .bind(request_fingerprint_sha256)
+        .bind(key_mode)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::Database)?;
+        if inserted.is_some() {
+            return Ok(CertificateRenewalRequestClaim::New { renewal_id });
         }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::claim_certificate_renewal(
-                conn,
-                previous_credential_id,
-                request_key_hash,
-                request_fingerprint_sha256,
-                key_mode,
-            )
-            .await
-        }
-    }
+
+        let existing = sqlx::query_as::<_, (String, String, String, Option<Uuid>)>(&format!(
+            r#"
+        SELECT request_key_hash, request_fingerprint_sha256, key_mode,
+               replacement_credential_id
+        FROM certificate_renewals
+        WHERE previous_credential_id = $1
+        {}
+        "#,
+            locking("FOR UPDATE")
+        ))
+        .bind(previous_credential_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_err)?;
+        existing_renewal_claim(
+            existing,
+            request_key_hash,
+            request_fingerprint_sha256,
+            key_mode,
+        )
+    })
 }
 
 pub async fn complete_certificate_renewal(
@@ -229,29 +278,58 @@ pub async fn complete_certificate_renewal(
     renewal_id: Uuid,
     replacement_credential_id: Uuid,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::complete_certificate_renewal(conn, renewal_id, replacement_credential_id)
-                .await
+    on_tx!(tx, |tx| {
+        let completed = sqlx::query_scalar::<_, Uuid>(
+            r#"
+        UPDATE certificate_renewals
+        SET replacement_credential_id = $2, completed_at = now()
+        WHERE id = $1 AND replacement_credential_id IS NULL
+        RETURNING id
+        "#,
+        )
+        .bind(renewal_id)
+        .bind(replacement_credential_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(AppError::Database)?;
+        if completed.is_none() {
+            return Err(AppError::Internal(anyhow::anyhow!(
+                "certificate renewal request could not be completed"
+            )));
         }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::complete_certificate_renewal(conn, renewal_id, replacement_credential_id).await
-        }
-    }
+        Ok(())
+    })
 }
 
 pub async fn runtime_certificate_by_fingerprint(
     pool: &Database,
     fingerprint_sha256: &str,
 ) -> Result<RuntimeCertificateCredential, AppError> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::runtime_certificate_by_fingerprint(pool, fingerprint_sha256).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::runtime_certificate_by_fingerprint(&db.pool, fingerprint_sha256).await
-        }
-    }
+    on_pool!(pool, |pool| {
+        sqlx::query_as::<_, RuntimeCertificateCredential>(
+            r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier,
+               c.status AS credential_status, c.metadata, c.expires_at,
+               e.status AS entity_status, e.deleted_at AS entity_deleted_at,
+               t.status AS tenant_status, t.deleted_at AS tenant_deleted_at,
+               a.status AS issuer_status,
+               a.issuance_enabled AS issuer_issuance_enabled,
+               a.not_before AS issuer_not_before,
+               a.not_after AS issuer_not_after
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        LEFT JOIN tenants t ON t.id = e.tenant_id
+        LEFT JOIN pki_authorities a ON a.id = c.issuer_id
+        WHERE c.kind = 'certificate'
+          AND c.issuer_id IS NOT NULL
+          AND c.metadata->>'fingerprint_sha256' = $1
+        "#,
+        )
+        .bind(fingerprint_sha256)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)
+    })
 }
 
 pub async fn runtime_certificate_by_issuer_fingerprint_serial(
@@ -259,24 +337,33 @@ pub async fn runtime_certificate_by_issuer_fingerprint_serial(
     issuer_fingerprint_sha256: &str,
     serial_number: &str,
 ) -> Result<RuntimeCertificateCredential, AppError> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::runtime_certificate_by_issuer_fingerprint_serial(
-                pool,
-                issuer_fingerprint_sha256,
-                serial_number,
-            )
-            .await
-        }
-        Database::Sqlite(db) => {
-            sqlite::runtime_certificate_by_issuer_fingerprint_serial(
-                &db.pool,
-                issuer_fingerprint_sha256,
-                serial_number,
-            )
-            .await
-        }
-    }
+    on_pool!(pool, |pool| {
+        sqlx::query_as::<_, RuntimeCertificateCredential>(
+            r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier,
+               c.status AS credential_status, c.metadata, c.expires_at,
+               e.status AS entity_status, e.deleted_at AS entity_deleted_at,
+               t.status AS tenant_status, t.deleted_at AS tenant_deleted_at,
+               a.status AS issuer_status,
+               a.issuance_enabled AS issuer_issuance_enabled,
+               a.not_before AS issuer_not_before,
+               a.not_after AS issuer_not_after
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        LEFT JOIN tenants t ON t.id = e.tenant_id
+        LEFT JOIN pki_authorities a ON a.id = c.issuer_id
+        WHERE c.kind = 'certificate'
+          AND c.issuer_id IS NOT NULL
+          AND c.identifier = $2
+          AND a.fingerprint_sha256 = $1
+        "#,
+        )
+        .bind(issuer_fingerprint_sha256)
+        .bind(serial_number)
+        .fetch_one(pool)
+        .await
+        .map_err(db_err)
+    })
 }
 
 pub async fn certificate_by_id(
@@ -295,32 +382,45 @@ pub async fn fetch_certificate_by_id<'e, E>(
 where
     E: crate::db::IntoTarget<'e>,
 {
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::fetch_certificate_by_id(conn, credential_id).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::fetch_certificate_by_id(conn, credential_id).await
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::fetch_certificate_by_id(conn, credential_id).await
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::fetch_certificate_by_id(conn, credential_id).await
-        }
-    }
+    on_db!(executor, |executor| sqlx::query_as::<
+        _,
+        CertificateCredential,
+    >(
+        r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier, c.status, c.metadata,
+               c.expires_at, c.created_at
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        WHERE c.kind = 'certificate' AND c.id = $1
+        "#,
+    )
+    .bind(credential_id)
+    .fetch_one(executor)
+    .await
+    .map_err(db_err))
 }
 
 pub async fn lock_certificate_by_id(
     tx: &mut DbTransaction<'_>,
     credential_id: Uuid,
 ) -> Result<CertificateCredential, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_certificate_by_id(conn, credential_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::lock_certificate_by_id(conn, credential_id).await,
-    }
+    on_tx!(tx, |tx, locking| {
+        sqlx::query_as::<_, CertificateCredential>(&format!(
+            r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier, c.status, c.metadata,
+               c.expires_at, c.created_at
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        WHERE c.kind = 'certificate' AND c.id = $1
+        {}
+        "#,
+            locking("FOR UPDATE OF c")
+        ))
+        .bind(credential_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_err)
+    })
 }
 
 pub async fn certificate_by_fingerprint<'e, E>(
@@ -330,34 +430,47 @@ pub async fn certificate_by_fingerprint<'e, E>(
 where
     E: crate::db::IntoTarget<'e>,
 {
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::certificate_by_fingerprint(conn, fingerprint_sha256).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::certificate_by_fingerprint(conn, fingerprint_sha256).await
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::certificate_by_fingerprint(conn, fingerprint_sha256).await
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::certificate_by_fingerprint(conn, fingerprint_sha256).await
-        }
-    }
+    on_db!(executor, |executor| sqlx::query_as::<
+        _,
+        CertificateCredential,
+    >(
+        r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier, c.status, c.metadata,
+               c.expires_at, c.created_at
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        WHERE c.kind = 'certificate'
+          AND c.metadata->>'fingerprint_sha256' = $1
+        "#,
+    )
+    .bind(fingerprint_sha256)
+    .fetch_one(executor)
+    .await
+    .map_err(db_err))
 }
 
 pub async fn lock_certificate_by_fingerprint(
     tx: &mut DbTransaction<'_>,
     fingerprint_sha256: &str,
 ) -> Result<CertificateCredential, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_certificate_by_fingerprint(conn, fingerprint_sha256).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::lock_certificate_by_fingerprint(conn, fingerprint_sha256).await
-        }
-    }
+    on_tx!(tx, |tx, locking| {
+        sqlx::query_as::<_, CertificateCredential>(&format!(
+            r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier, c.status, c.metadata,
+               c.expires_at, c.created_at
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        WHERE c.kind = 'certificate'
+          AND c.metadata->>'fingerprint_sha256' = $1
+        {}
+        "#,
+            locking("FOR UPDATE OF c")
+        ))
+        .bind(fingerprint_sha256)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_err)
+    })
 }
 
 pub async fn certificate_by_issuer_serial<'e, E>(
@@ -368,20 +481,25 @@ pub async fn certificate_by_issuer_serial<'e, E>(
 where
     E: crate::db::IntoTarget<'e>,
 {
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::certificate_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::certificate_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::certificate_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::certificate_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-    }
+    on_db!(executor, |executor| sqlx::query_as::<
+        _,
+        CertificateCredential,
+    >(
+        r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier, c.status, c.metadata,
+               c.expires_at, c.created_at
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        WHERE c.kind = 'certificate'
+          AND c.issuer_id = $1
+          AND c.identifier = $2
+        "#,
+    )
+    .bind(issuer_id)
+    .bind(serial_number)
+    .fetch_one(executor)
+    .await
+    .map_err(db_err))
 }
 
 pub async fn lock_certificate_by_issuer_serial(
@@ -389,34 +507,40 @@ pub async fn lock_certificate_by_issuer_serial(
     issuer_id: Uuid,
     serial_number: &str,
 ) -> Result<CertificateCredential, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::lock_certificate_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::lock_certificate_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-    }
+    on_tx!(tx, |tx, locking| {
+        sqlx::query_as::<_, CertificateCredential>(&format!(
+            r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier, c.status, c.metadata,
+               c.expires_at, c.created_at
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        WHERE c.kind = 'certificate'
+          AND c.issuer_id = $1
+          AND c.identifier = $2
+        {}
+        "#,
+            locking("FOR UPDATE OF c")
+        ))
+        .bind(issuer_id)
+        .bind(serial_number)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_err)
+    })
 }
 
 pub async fn list_certificates_filtered(
     pool: &Database,
     filter: &CertificateListFilter,
 ) -> Result<Vec<CertificateCredential>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::list_certificates_filtered(pool, filter).await,
-        Database::Sqlite(db) => sqlite::list_certificates_filtered(&db.pool, filter).await,
-    }
+    on_pool!(pool, list_certificates_filtered(filter))
 }
 
 pub async fn count_certificates(
     pool: &Database,
     filter: &CertificateListFilter,
 ) -> Result<i64, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::count_certificates(pool, filter).await,
-        Database::Sqlite(db) => sqlite::count_certificates(&db.pool, filter).await,
-    }
+    on_pool!(pool, count_certificates(filter))
 }
 
 pub async fn revoke_certificate_if_active(
@@ -424,14 +548,7 @@ pub async fn revoke_certificate_if_active(
     credential_id: Uuid,
     metadata: Value,
 ) -> Result<bool, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::revoke_certificate_if_active(conn, credential_id, metadata).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::revoke_certificate_if_active(conn, credential_id, metadata).await
-        }
-    }
+    on_tx!(tx, revoke_certificate_if_active(credential_id, metadata))
 }
 
 pub async fn certificate_revocation_by_id<'e, E>(
@@ -441,20 +558,21 @@ pub async fn certificate_revocation_by_id<'e, E>(
 where
     E: crate::db::IntoTarget<'e>,
 {
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::certificate_revocation_by_id(conn, credential_id).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::certificate_revocation_by_id(conn, credential_id).await
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::certificate_revocation_by_id(conn, credential_id).await
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::certificate_revocation_by_id(conn, credential_id).await
-        }
-    }
+    on_db!(executor, |executor| sqlx::query_as::<
+        _,
+        CertificateRevocationRecord,
+    >(
+        r#"
+        SELECT credential_id, issuer_id, issuer_fingerprint_sha256,
+               serial_number, reason, actor_entity_id, revoked_at
+        FROM certificate_revocations
+        WHERE credential_id = $1
+        "#,
+    )
+    .bind(credential_id)
+    .fetch_one(executor)
+    .await
+    .map_err(db_err))
 }
 
 pub async fn certificate_revocation_by_issuer_serial<'e, E>(
@@ -465,59 +583,61 @@ pub async fn certificate_revocation_by_issuer_serial<'e, E>(
 where
     E: crate::db::IntoTarget<'e>,
 {
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::certificate_revocation_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::certificate_revocation_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::certificate_revocation_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::certificate_revocation_by_issuer_serial(conn, issuer_id, serial_number).await
-        }
-    }
+    on_db!(executor, |executor| sqlx::query_as::<
+        _,
+        CertificateRevocationRecord,
+    >(
+        r#"
+        SELECT credential_id, issuer_id, issuer_fingerprint_sha256,
+               serial_number, reason, actor_entity_id, revoked_at
+        FROM certificate_revocations
+        WHERE issuer_id = $1 AND serial_number = $2
+        "#,
+    )
+    .bind(issuer_id)
+    .bind(serial_number)
+    .fetch_optional(executor)
+    .await
+    .map_err(AppError::Database))
 }
 
-pub async fn active_entity_certificates<'e, E>(
-    executor: E,
+pub async fn active_entity_certificates(
+    tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
-) -> Result<Vec<CertificateCredential>, AppError>
-where
-    E: crate::db::IntoTarget<'e>,
-{
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::active_entity_certificates(conn, entity_id).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::active_entity_certificates(conn, entity_id).await
-        }
-        crate::db::Target::PoolSqlite(pool) => {
-            let mut tx = pool
-                .begin_with("BEGIN IMMEDIATE")
-                .await
-                .map_err(crate::error::db_err)?;
-            let result = sqlite::active_entity_certificates(&mut *tx, entity_id).await?;
-            tx.commit().await.map_err(crate::error::db_err)?;
-            Ok(result)
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::active_entity_certificates(conn, entity_id).await
-        }
-    }
+) -> Result<Vec<CertificateCredential>, AppError> {
+    on_tx!(tx, |conn, locking| sqlx::query_as(&format!(
+        r#"
+        SELECT c.id, c.issuer_id, c.entity_id, e.tenant_id, c.identifier, c.status, c.metadata,
+               c.expires_at, c.created_at
+        FROM credentials c
+        JOIN entities e ON e.id = c.entity_id
+        WHERE c.kind = 'certificate' AND c.entity_id = $1 AND c.status = 'active'
+        {}
+        "#,
+        locking("FOR UPDATE OF c")
+    ))
+    .bind(entity_id)
+    .fetch_all(conn)
+    .await
+    .map_err(AppError::Database))
 }
 
 pub async fn issuer_crl_state(
     pool: &Database,
     issuer_id: Uuid,
 ) -> Result<Option<CrlState>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::issuer_crl_state(pool, issuer_id).await,
-        Database::Sqlite(db) => sqlite::issuer_crl_state(&db.pool, issuer_id).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_as::<_, CrlState>(
+        r#"
+        SELECT issuer_fingerprint_sha256, crl_number, crl_der, crl_sha256,
+               this_update, next_update, dirty
+        FROM certificate_crl_state
+        WHERE issuer_id = $1
+        "#,
+    )
+    .bind(issuer_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(AppError::Database))
 }
 
 pub async fn issuer_crl_state_tx(
@@ -525,14 +645,10 @@ pub async fn issuer_crl_state_tx(
     issuer_id: Uuid,
     issuer_fingerprint_sha256: &str,
 ) -> Result<CrlState, AppError> {
-    let state = match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::issuer_crl_state_tx(conn, issuer_id, issuer_fingerprint_sha256).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::issuer_crl_state_tx(conn, issuer_id, issuer_fingerprint_sha256).await
-        }
-    }?;
+    let state = on_tx!(
+        tx,
+        issuer_crl_state_tx(issuer_id, issuer_fingerprint_sha256)
+    )?;
     if state.issuer_fingerprint_sha256 != issuer_fingerprint_sha256 {
         return Err(AppError::conflict(
             "issuer CRL state fingerprint does not match the authority certificate",
@@ -546,10 +662,19 @@ pub async fn issuer_revocations_tx(
     tx: &mut DbTransaction<'_>,
     issuer_id: Uuid,
 ) -> Result<Vec<IssuerRevocationEntry>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::issuer_revocations_tx(conn, issuer_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::issuer_revocations_tx(conn, issuer_id).await,
-    }
+    on_tx!(tx, |tx| sqlx::query_as::<_, IssuerRevocationEntry>(
+        r#"
+        SELECT credential_id, serial_number, reason, revoked_at
+        FROM certificate_revocations
+        WHERE issuer_id = $1
+          AND expires_at > now()
+        ORDER BY revoked_at, credential_id
+        "#,
+    )
+    .bind(issuer_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(AppError::Database))
 }
 
 pub async fn store_issuer_crl_tx(
@@ -561,32 +686,17 @@ pub async fn store_issuer_crl_tx(
     this_update: DateTime<Utc>,
     next_update: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::store_issuer_crl_tx(
-                conn,
-                issuer_id,
-                crl_number,
-                crl_der,
-                crl_sha256,
-                this_update,
-                next_update,
-            )
-            .await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::store_issuer_crl_tx(
-                conn,
-                issuer_id,
-                crl_number,
-                crl_der,
-                crl_sha256,
-                this_update,
-                next_update,
-            )
-            .await
-        }
-    }
+    on_tx!(
+        tx,
+        store_issuer_crl_tx(
+            issuer_id,
+            crl_number,
+            crl_der,
+            crl_sha256,
+            this_update,
+            next_update
+        )
+    )
 }
 
 fn existing_issuance_claim(
@@ -636,8 +746,5 @@ pub(crate) async fn lock_crl_publication(
     tx: &mut DbTransaction<'_>,
     issuer_id: Uuid,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lock_crl_publication(conn, issuer_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_crl_publication(conn, issuer_id).await,
-    }
+    on_tx!(tx, lock_crl_publication(issuer_id))
 }

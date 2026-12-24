@@ -2,6 +2,8 @@
 # Guards the database-backend boundary (see product-docs/development/database-backends/).
 #
 # Native driver calls belong to private domain adapters or shared DB infrastructure.
+# A query that both databases understand may also stand in `on_db!`, `on_pool!` or
+# `on_tx!` (crates/atom-core/src/db/dispatch.rs) in the domain's own module.
 # There is no generic query API or runtime translator. The schema checks below
 # also require paired forward migrations and matching tables/views/indexes.
 # Storage SDK access is restricted to the BlobStore adapter in crates/atom-storage/src/.
@@ -19,11 +21,32 @@ for legacy in ("crates/atom-core/src/db/query.rs", "crates/atom-core/src/db/tran
         bad.append(f"{legacy}: runtime query compatibility layer must not return")
 
 raw = re.compile(r"sqlx::(?:query(?:_as|_scalar)?|postgres|sqlite|Postgres|Sqlite|PgPool|PgConnection|SqlitePool|SqliteConnection|Pool|Transaction)\b|\b(?:PgPool|PgConnection|SqlitePool|SqliteConnection)\b|::migrate!")
+shared = re.compile(r"\bon_(?:db|pool|tx)!\(")
+token = re.compile(r'r(#*)".*?"\1|"(?:\\.|[^"\\])*"|//[^\n]*|[()]', re.S)
+
+
+def without_shared_queries(source):
+    """The source with the `sqlx::query*` calls inside the dispatch macros blanked."""
+    out, at = [], 0
+    while start := shared.search(source, at):
+        depth, end = 1, len(source)
+        for t in token.finditer(source, start.end()):
+            depth += {"(": 1, ")": -1}.get(t[0], 0)
+            if depth == 0:
+                end = t.end()
+                break
+        out.append(source[at : start.end()])
+        out.append(re.sub(r"sqlx::query(?:_as|_scalar)?\b", "", source[start.end() : end]))
+        at = end
+    return "".join(out) + source[at:]
+
+
 legacy = re.compile(r"\b(?:crate::|atom::)?db::(?:translate|query(?:_as|_scalar)?|QueryBuilder|DbArg|ArgKind)\b")
 for path in Path("crates").glob("*/src/**/*.rs"):
     source = path.read_text()
     # Ignore test module bodies, not arbitrary cfg(test) imports earlier in a file.
     production = re.split(r"#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?(?:mod\s+\w+\s*\{|(?:async\s+)?fn\s+)", source, maxsplit=1)[0]
+    production = without_shared_queries(production)
     infrastructure = path.is_relative_to("crates/atom-core/src/db")
     adapter = path.name in ("postgres.rs", "sqlite.rs")
     if not infrastructure and not adapter:

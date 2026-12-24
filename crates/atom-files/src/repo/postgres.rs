@@ -4,41 +4,11 @@ use chrono::{DateTime, Utc};
 use sqlx::{PgConnection, PgPool};
 use uuid::Uuid;
 
-use super::{NewFileObject, QueuedBlob};
+use super::{NewFileObject, QueuedBlob, COLUMNS};
 use crate::{
     error::{db_err, AppError},
     FileObject,
 };
-
-const COLUMNS: &str = "f.id, f.tenant_id, f.owner_id, f.name, f.alias, f.storage_key, \
-                       f.size_bytes, f.content_type, f.sha256, f.public, f.created_at, f.updated_at";
-
-pub(super) async fn queue(
-    pool: &PgPool,
-    key: &str,
-    tenant_id: Option<Uuid>,
-) -> Result<(), AppError> {
-    sqlx::query(
-        "INSERT INTO blob_deletions (storage_key, tenant_id) VALUES ($1, $2)
-         ON CONFLICT (storage_key) DO UPDATE
-         SET queued_at = now(), claim_id = NULL, claimed_at = NULL",
-    )
-    .bind(key)
-    .bind(tenant_id)
-    .execute(pool)
-    .await
-    .map(|_| ())
-    .map_err(db_err)
-}
-
-pub(super) async fn unqueue(tx: &mut PgConnection, key: &str) -> Result<bool, AppError> {
-    sqlx::query("DELETE FROM blob_deletions WHERE storage_key = $1 AND claim_id IS NULL")
-        .bind(key)
-        .execute(tx)
-        .await
-        .map(|done| done.rows_affected() == 1)
-        .map_err(db_err)
-}
 
 pub(super) async fn insert(
     tx: &mut PgConnection,
@@ -65,32 +35,6 @@ pub(super) async fn insert(
     .map_err(db_err)
 }
 
-pub(super) async fn get(pool: &PgPool, id: Uuid) -> Result<Option<FileObject>, AppError> {
-    sqlx::query_as::<_, FileObject>(&format!(
-        "SELECT {COLUMNS} FROM file_objects f
-         LEFT JOIN tenants t ON t.id = f.tenant_id
-         WHERE f.id = $1
-           AND (f.tenant_id IS NULL OR (t.status = 'active' AND t.deleted_at IS NULL))"
-    ))
-    .bind(id)
-    .fetch_optional(pool)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn get_in_tx(
-    tx: &mut PgConnection,
-    id: Uuid,
-) -> Result<Option<FileObject>, AppError> {
-    sqlx::query_as::<_, FileObject>(&format!(
-        "SELECT {COLUMNS} FROM file_objects f WHERE f.id = $1 FOR UPDATE"
-    ))
-    .bind(id)
-    .fetch_optional(tx)
-    .await
-    .map_err(db_err)
-}
-
 pub(super) async fn replace_blob(
     tx: &mut PgConnection,
     id: Uuid,
@@ -112,15 +56,6 @@ pub(super) async fn replace_blob(
     .fetch_one(tx)
     .await
     .map_err(db_err)
-}
-
-pub(super) async fn delete(tx: &mut PgConnection, id: Uuid) -> Result<bool, AppError> {
-    sqlx::query("DELETE FROM file_objects WHERE id = $1")
-        .bind(id)
-        .execute(tx)
-        .await
-        .map(|done| done.rows_affected() == 1)
-        .map_err(db_err)
 }
 
 pub(super) async fn lock_tenant(tx: &mut PgConnection, tenant_id: Uuid) -> Result<(), AppError> {
@@ -164,42 +99,6 @@ pub(super) async fn claim_due(
     .bind(lease_cutoff)
     .bind(limit)
     .fetch_all(pool)
-    .await
-    .map_err(db_err)
-}
-
-pub(super) async fn finish(pool: &PgPool, blob: &QueuedBlob) -> Result<(), AppError> {
-    sqlx::query("DELETE FROM blob_deletions WHERE storage_key = $1 AND claim_id = $2")
-        .bind(&blob.storage_key)
-        .bind(blob.claim_id)
-        .execute(pool)
-        .await
-        .map(|_| ())
-        .map_err(db_err)
-}
-
-pub(super) async fn release(pool: &PgPool, blob: &QueuedBlob, error: &str) -> Result<(), AppError> {
-    sqlx::query(
-        "UPDATE blob_deletions
-         SET claim_id = NULL, claimed_at = NULL, attempts = attempts + 1,
-             last_error = $3, queued_at = now()
-         WHERE storage_key = $1 AND claim_id = $2",
-    )
-    .bind(&blob.storage_key)
-    .bind(blob.claim_id)
-    .bind(error)
-    .execute(pool)
-    .await
-    .map(|_| ())
-    .map_err(db_err)
-}
-
-pub(super) async fn referenced(pool: &PgPool, key: &str) -> Result<bool, AppError> {
-    sqlx::query_scalar::<_, bool>(
-        "SELECT EXISTS (SELECT 1 FROM file_objects WHERE storage_key = $1)",
-    )
-    .bind(key)
-    .fetch_one(pool)
     .await
     .map_err(db_err)
 }

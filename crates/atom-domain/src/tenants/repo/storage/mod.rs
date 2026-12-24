@@ -2,40 +2,47 @@
 mod postgres;
 mod sqlite;
 use super::*;
+use crate::db::{on_pool, on_tx};
 
 pub(super) async fn verify_invitation_email(
     tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
     email: &str,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::verify_invitation_email(conn, entity_id, email).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::verify_invitation_email(conn, entity_id, email).await
-        }
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        r#"UPDATE entity_emails
+           SET verified_at = COALESCE(verified_at, now()), updated_at = now()
+           WHERE entity_id = $1 AND lower(email) = lower($2)
+             AND deleted_at IS NULL"#,
+    )
+    .bind(entity_id)
+    .bind(email)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected()))
 }
 
 pub(super) async fn email_by_entity(
     pool: &Database,
     entity_id: Uuid,
 ) -> Result<Option<String>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => postgres::email_by_entity(pool, entity_id).await,
-        Database::Sqlite(db) => sqlite::email_by_entity(&db.pool, entity_id).await,
-    }
+    on_pool!(pool, email_by_entity(entity_id))
 }
 
 pub(super) async fn entity_by_email(
     pool: &Database,
     email: &str,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => postgres::entity_by_email(pool, email).await,
-        Database::Sqlite(db) => sqlite::entity_by_email(&db.pool, email).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT entity_id
+           FROM entity_emails
+           WHERE lower(email) = lower($1)
+             AND verified_at IS NOT NULL
+             AND deleted_at IS NULL"#,
+    )
+    .bind(email)
+    .fetch_optional(pool)
+    .await)
 }
 
 pub(super) async fn invitation_by_id(
@@ -43,14 +50,20 @@ pub(super) async fn invitation_by_id(
     tenant_id: Uuid,
     invitation_id: Uuid,
 ) -> Result<Option<InvitationRecord>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::invitation_by_id(conn, tenant_id, invitation_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::invitation_by_id(conn, tenant_id, invitation_id).await
-        }
-    }
+    on_tx!(tx, |conn, locking| {
+        sqlx::query_as::<_, InvitationRecord>(&format!(
+            r#"SELECT id, tenant_id, invitee_user_id, invitee_email,
+                  secret_hash, expires_at, accepted_at, rejected_at, revoked_at
+           FROM tenant_invitations
+           WHERE tenant_id = $1 AND id = $2
+           {}"#,
+            locking("FOR UPDATE")
+        ))
+        .bind(tenant_id)
+        .bind(invitation_id)
+        .fetch_optional(&mut *conn)
+        .await
+    })
 }
 
 pub(super) async fn invitation_for_invitee(
@@ -58,14 +71,29 @@ pub(super) async fn invitation_for_invitee(
     tenant_id: Uuid,
     invitee_user_id: Uuid,
 ) -> Result<Option<InvitationRecord>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::invitation_for_invitee(conn, tenant_id, invitee_user_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::invitation_for_invitee(conn, tenant_id, invitee_user_id).await
-        }
-    }
+    on_tx!(tx, |conn, locking| {
+        sqlx::query_as::<_, InvitationRecord>(&format!(
+            r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, ti.invitee_email,
+                  ti.secret_hash, ti.expires_at, ti.accepted_at,
+                  ti.rejected_at, ti.revoked_at
+           FROM tenant_invitations ti
+           WHERE ti.tenant_id = $1
+             AND (ti.invitee_user_id = $2
+                  OR EXISTS (
+                      SELECT 1 FROM entity_emails ee
+                      WHERE ee.entity_id = $2 AND lower(ee.email) = lower(ti.invitee_email)
+                        AND ee.verified_at IS NOT NULL AND ee.deleted_at IS NULL
+                  ))
+           ORDER BY ti.created_at DESC
+           LIMIT 1
+           {}"#,
+            locking("FOR UPDATE")
+        ))
+        .bind(tenant_id)
+        .bind(invitee_user_id)
+        .fetch_optional(&mut *conn)
+        .await
+    })
 }
 
 pub(super) async fn revoke_invitation_by_id(
@@ -73,24 +101,31 @@ pub(super) async fn revoke_invitation_by_id(
     tenant_id: Uuid,
     invitation_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::revoke_invitation_by_id(conn, tenant_id, invitation_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::revoke_invitation_by_id(conn, tenant_id, invitation_id).await
-        }
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        r#"UPDATE tenant_invitations
+           SET revoked_at = now(), updated_at = now()
+           WHERE tenant_id = $1 AND id = $2"#,
+    )
+    .bind(tenant_id)
+    .bind(invitation_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected()))
 }
 
 pub(super) async fn reject_invitation(
     tx: &mut DbTransaction<'_>,
     invitation_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::reject_invitation(conn, invitation_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::reject_invitation(conn, invitation_id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        r#"UPDATE tenant_invitations
+           SET rejected_at = now(), updated_at = now()
+           WHERE id = $1"#,
+    )
+    .bind(invitation_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected()))
 }
 
 pub(super) async fn accept_invitation(
@@ -98,24 +133,44 @@ pub(super) async fn accept_invitation(
     invitation_id: Uuid,
     invitee_user_id: Uuid,
 ) -> Result<Vec<String>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::accept_invitation(conn, invitation_id, invitee_user_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::accept_invitation(conn, invitation_id, invitee_user_id).await
-        }
-    }
+    on_tx!(tx, |conn| sqlx::query_scalar::<
+        _,
+        sqlx::types::Json<Vec<String>>,
+    >(
+        r#"UPDATE tenant_invitations
+           SET invitee_user_id = $2,
+               accepted_by = $2,
+               accepted_at = now(),
+               rejected_at = NULL,
+               revoked_at = NULL,
+               updated_at = now()
+           WHERE id = $1
+           RETURNING roles"#,
+    )
+    .bind(invitation_id)
+    .bind(invitee_user_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map(|roles| roles.0))
 }
 
 pub(super) async fn lock_invitation(
     tx: &mut DbTransaction<'_>,
     token_id: Uuid,
 ) -> Result<InvitationRecord, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lock_invitation(conn, token_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_invitation(conn, token_id).await,
-    }
+    on_tx!(tx, |conn, locking| {
+        sqlx::query_as::<_, InvitationRecord>(&format!(
+            r#"SELECT id, tenant_id, invitee_user_id, invitee_email,
+                  secret_hash, expires_at, accepted_at, rejected_at, revoked_at
+           FROM tenant_invitations
+           WHERE id = $1
+           {}"#,
+            locking("FOR UPDATE")
+        ))
+        .bind(token_id)
+        .fetch_one(&mut *conn)
+        .await
+    })
 }
 
 pub(super) async fn add_member(
@@ -123,10 +178,18 @@ pub(super) async fn add_member(
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::add_member(conn, tenant_id, entity_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::add_member(conn, tenant_id, entity_id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, status)
+           SELECT $1, kind, $2, 'active' FROM principals WHERE id = $2
+           ON CONFLICT (tenant_id, principal_id)
+           DO UPDATE SET status = 'active'
+           WHERE tenant_memberships.status IS DISTINCT FROM 'active'"#,
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected()))
 }
 
 pub(super) async fn remove_member(
@@ -134,10 +197,16 @@ pub(super) async fn remove_member(
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::remove_member(conn, tenant_id, entity_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::remove_member(conn, tenant_id, entity_id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        r#"DELETE FROM tenant_memberships
+           WHERE tenant_id = $1
+             AND principal_id = $2"#,
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected()))
 }
 
 pub(super) async fn remove_member_groups(
@@ -145,14 +214,7 @@ pub(super) async fn remove_member_groups(
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::remove_member_groups(conn, tenant_id, entity_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::remove_member_groups(conn, tenant_id, entity_id).await
-        }
-    }
+    on_tx!(tx, remove_member_groups(tenant_id, entity_id))
 }
 
 pub(super) async fn member_groups(
@@ -160,10 +222,17 @@ pub(super) async fn member_groups(
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::member_groups(conn, tenant_id, entity_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::member_groups(conn, tenant_id, entity_id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT gm.group_id
+           FROM principal_group_members gm
+           JOIN principal_groups g ON g.id = gm.group_id
+           WHERE g.tenant_id = $1 AND gm.entity_id = $2
+           ORDER BY gm.group_id"#,
+    )
+    .bind(tenant_id)
+    .bind(entity_id)
+    .fetch_all(&mut *conn)
+    .await)
 }
 
 pub(super) async fn count_assignable_entities(
@@ -171,10 +240,7 @@ pub(super) async fn count_assignable_entities(
     tenant_id: Uuid,
     q: Option<String>,
 ) -> Result<i64, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => postgres::count_assignable_entities(pool, tenant_id, q).await,
-        Database::Sqlite(db) => sqlite::count_assignable_entities(&db.pool, tenant_id, q).await,
-    }
+    on_pool!(pool, count_assignable_entities(tenant_id, q))
 }
 
 pub(super) async fn assignable_entities(
@@ -184,14 +250,7 @@ pub(super) async fn assignable_entities(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<Entity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::assignable_entities(pool, tenant_id, q, limit, offset).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::assignable_entities(&db.pool, tenant_id, q, limit, offset).await
-        }
-    }
+    on_pool!(pool, assignable_entities(tenant_id, q, limit, offset))
 }
 
 pub(super) async fn count_members(
@@ -201,10 +260,7 @@ pub(super) async fn count_members(
     id: Option<String>,
     status: Option<EntityStatus>,
 ) -> Result<i64, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => postgres::count_members(pool, tenant_id, q, id, status).await,
-        Database::Sqlite(db) => sqlite::count_members(&db.pool, tenant_id, q, id, status).await,
-    }
+    on_pool!(pool, count_members(tenant_id, q, id, status))
 }
 
 pub(super) async fn members(
@@ -216,14 +272,7 @@ pub(super) async fn members(
     id: Option<String>,
     status: Option<EntityStatus>,
 ) -> Result<Vec<Entity>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::members(pool, tenant_id, q, limit, offset, id, status).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::members(&db.pool, tenant_id, q, limit, offset, id, status).await
-        }
-    }
+    on_pool!(pool, members(tenant_id, q, limit, offset, id, status))
 }
 
 pub(super) async fn count_user_invitations(
@@ -231,14 +280,7 @@ pub(super) async fn count_user_invitations(
     invitee_user_id: Uuid,
     state: Option<&str>,
 ) -> Result<i64, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::count_user_invitations(pool, invitee_user_id, state).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::count_user_invitations(&db.pool, invitee_user_id, state).await
-        }
-    }
+    on_pool!(pool, count_user_invitations(invitee_user_id, state))
 }
 
 pub(super) async fn user_invitations(
@@ -248,14 +290,10 @@ pub(super) async fn user_invitations(
     offset: i64,
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::user_invitations(pool, invitee_user_id, limit, offset, state).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::user_invitations(&db.pool, invitee_user_id, limit, offset, state).await
-        }
-    }
+    on_pool!(
+        pool,
+        user_invitations(invitee_user_id, limit, offset, state)
+    )
 }
 
 pub(super) async fn count_tenant_invitations(
@@ -263,12 +301,7 @@ pub(super) async fn count_tenant_invitations(
     tenant_id: Uuid,
     state: Option<&str>,
 ) -> Result<i64, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::count_tenant_invitations(pool, tenant_id, state).await
-        }
-        Database::Sqlite(db) => sqlite::count_tenant_invitations(&db.pool, tenant_id, state).await,
-    }
+    on_pool!(pool, count_tenant_invitations(tenant_id, state))
 }
 
 pub(super) async fn tenant_invitations(
@@ -278,14 +311,7 @@ pub(super) async fn tenant_invitations(
     offset: i64,
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::tenant_invitations(pool, tenant_id, limit, offset, state).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::tenant_invitations(&db.pool, tenant_id, limit, offset, state).await
-        }
-    }
+    on_pool!(pool, tenant_invitations(tenant_id, limit, offset, state))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -299,44 +325,33 @@ pub(super) async fn upsert_invitation(
     token_hash: String,
     expires_at: DateTime<Utc>,
 ) -> Result<TenantInvitation, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::upsert_invitation(
-                conn,
-                tenant_id,
-                invitee_user_id,
-                email,
-                invited_by,
-                roles,
-                token_hash,
-                expires_at,
-            )
-            .await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::upsert_invitation(
-                conn,
-                tenant_id,
-                invitee_user_id,
-                email,
-                invited_by,
-                roles,
-                token_hash,
-                expires_at,
-            )
-            .await
-        }
-    }
+    on_tx!(
+        tx,
+        upsert_invitation(
+            tenant_id,
+            invitee_user_id,
+            email,
+            invited_by,
+            roles,
+            token_hash,
+            expires_at
+        )
+    )
 }
 
 pub(super) async fn deactivate_sessions(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::deactivate_sessions(conn, id).await,
-        DbTransaction::Sqlite(conn) => sqlite::deactivate_sessions(conn, id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        "UPDATE sessions SET revoked_at = now()
+             WHERE revoked_at IS NULL
+               AND entity_id IN (SELECT id FROM entities WHERE tenant_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected()))
 }
 
 pub(super) async fn change_status(
@@ -345,70 +360,68 @@ pub(super) async fn change_status(
     status: &TenantStatus,
     actor_id: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::change_status(conn, id, status, actor_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::change_status(conn, id, status, actor_id).await,
-    }
+    on_tx!(tx, change_status(id, status, actor_id))
 }
 
 pub(super) async fn purge_tenant(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
 ) -> Result<Option<(Uuid, String)>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::purge_tenant(conn, id).await,
-        DbTransaction::Sqlite(conn) => sqlite::purge_tenant(conn, id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query_as::<_, (Uuid, String)>(
+        "DELETE FROM tenants
+         WHERE id = $1 AND deleted_at IS NOT NULL
+         RETURNING id, name",
+    )
+    .bind(id)
+    .fetch_optional(&mut *conn)
+    .await)
 }
 
 pub(super) async fn purge_authorities(
     tx: &mut DbTransaction<'_>,
     tenant_ids: &[Uuid],
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::purge_authorities(conn, tenant_ids).await,
-        DbTransaction::Sqlite(conn) => sqlite::purge_authorities(conn, tenant_ids).await,
-    }
+    on_tx!(tx, purge_authorities(tenant_ids))
 }
 
 pub(super) async fn purge_pki_profiles(
     tx: &mut DbTransaction<'_>,
     tenant_ids: &[Uuid],
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::purge_pki_profiles(conn, tenant_ids).await,
-        DbTransaction::Sqlite(conn) => sqlite::purge_pki_profiles(conn, tenant_ids).await,
-    }
+    on_tx!(tx, purge_pki_profiles(tenant_ids))
 }
 
 pub(super) async fn purge_rate_windows(
     tx: &mut DbTransaction<'_>,
     tenant_ids: &[Uuid],
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::purge_rate_windows(conn, tenant_ids).await,
-        DbTransaction::Sqlite(conn) => sqlite::purge_rate_windows(conn, tenant_ids).await,
-    }
+    on_tx!(tx, purge_rate_windows(tenant_ids))
 }
 
 pub(super) async fn reactivate_credentials(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::reactivate_credentials(conn, id).await,
-        DbTransaction::Sqlite(conn) => sqlite::reactivate_credentials(conn, id).await,
-    }
+    on_tx!(tx, reactivate_credentials(id))
 }
 
 pub(super) async fn credential_ids(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::credential_ids(conn, id).await,
-        DbTransaction::Sqlite(conn) => sqlite::credential_ids(conn, id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT c.id
+           FROM credentials c
+           JOIN entities e ON c.entity_id = e.id
+           WHERE e.tenant_id = $1
+             AND e.deleted_at IS NULL
+             AND c.status = 'revoked'
+             AND c.kind <> 'certificate'
+             AND c.metadata->>'revocation_reason' = 'tenant_deleted'"#,
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await)
 }
 
 pub(super) async fn restore(
@@ -416,20 +429,22 @@ pub(super) async fn restore(
     id: Uuid,
     restored_by: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::restore(conn, id, restored_by).await,
-        DbTransaction::Sqlite(conn) => sqlite::restore(conn, id, restored_by).await,
-    }
+    on_tx!(tx, restore(id, restored_by))
 }
 
 pub(super) async fn revoke_sessions(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::revoke_sessions(conn, id).await,
-        DbTransaction::Sqlite(conn) => sqlite::revoke_sessions(conn, id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        "UPDATE sessions SET revoked_at = now()
+         WHERE revoked_at IS NULL
+           AND entity_id IN (SELECT id FROM entities WHERE tenant_id = $1)",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await
+    .map(|result| result.rows_affected()))
 }
 
 pub(super) async fn revoke_credentials(
@@ -437,10 +452,7 @@ pub(super) async fn revoke_credentials(
     id: Uuid,
     actor_id: Option<Uuid>,
 ) -> Result<Vec<(Uuid, String, Option<Uuid>)>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::revoke_credentials(conn, id, actor_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::revoke_credentials(conn, id, actor_id).await,
-    }
+    on_tx!(tx, revoke_credentials(id, actor_id))
 }
 
 pub(super) async fn soft_delete(
@@ -448,30 +460,28 @@ pub(super) async fn soft_delete(
     id: Uuid,
     deleted_by: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::soft_delete(conn, id, deleted_by).await,
-        DbTransaction::Sqlite(conn) => sqlite::soft_delete(conn, id, deleted_by).await,
-    }
+    on_tx!(tx, soft_delete(id, deleted_by))
 }
 
 pub(super) async fn session_ids(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::session_ids(conn, id).await,
-        DbTransaction::Sqlite(conn) => sqlite::session_ids(conn, id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query_scalar::<_, Uuid>(
+        r#"SELECT id FROM sessions
+           WHERE revoked_at IS NULL
+             AND entity_id IN (SELECT id FROM entities WHERE tenant_id = $1)"#,
+    )
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await)
 }
 
 pub(super) async fn lock_live(
     tx: &mut DbTransaction<'_>,
     id: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lock_live(conn, id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_live(conn, id).await,
-    }
+    on_tx!(tx, lock_live(id))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -485,41 +495,22 @@ pub(super) async fn update_tenant(
     req_attributes: Option<serde_json::Value>,
     updated_by: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::update_tenant(
-                conn,
-                id,
-                req_name,
-                alias_is_set,
-                alias,
-                req_tags,
-                req_attributes,
-                updated_by,
-            )
-            .await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::update_tenant(
-                conn,
-                id,
-                req_name,
-                alias_is_set,
-                alias,
-                req_tags,
-                req_attributes,
-                updated_by,
-            )
-            .await
-        }
-    }
+    on_tx!(
+        tx,
+        update_tenant(
+            id,
+            req_name,
+            alias_is_set,
+            alias,
+            req_tags,
+            req_attributes,
+            updated_by
+        )
+    )
 }
 
 pub(super) async fn get_tenant(pool: &Database, id: Uuid) -> Result<Tenant, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => postgres::get_tenant(pool, id).await,
-        Database::Sqlite(db) => sqlite::get_tenant(&db.pool, id).await,
-    }
+    on_pool!(pool, get_tenant(id))
 }
 
 pub(super) async fn add_creator_membership(
@@ -527,14 +518,7 @@ pub(super) async fn add_creator_membership(
     plan_tenant_id: Uuid,
     plan_creator_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::add_creator_membership(conn, plan_tenant_id, plan_creator_id).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::add_creator_membership(conn, plan_tenant_id, plan_creator_id).await
-        }
-    }
+    on_tx!(tx, add_creator_membership(plan_tenant_id, plan_creator_id))
 }
 
 pub(super) async fn insert_tenant(
@@ -546,34 +530,35 @@ pub(super) async fn insert_tenant(
     attrs: serde_json::Value,
     created_by: Option<Uuid>,
 ) -> Result<Tenant, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::insert_tenant(conn, id, req_name, alias, req_tags, attrs, created_by).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::insert_tenant(conn, id, req_name, alias, req_tags, attrs, created_by).await
-        }
-    }
+    on_tx!(
+        tx,
+        insert_tenant(id, req_name, alias, req_tags, attrs, created_by)
+    )
 }
 
 pub(super) async fn lock_existing(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lock_existing(conn, tenant_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_existing(conn, tenant_id).await,
-    }
+    on_tx!(tx, lock_existing(tenant_id))
 }
 
 pub(super) async fn lock_active(
     tx: &mut DbTransaction<'_>,
     tenant_id: Uuid,
 ) -> Result<Option<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::lock_active(conn, tenant_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::lock_active(conn, tenant_id).await,
-    }
+    on_tx!(tx, |conn, locking| {
+        sqlx::query_scalar::<_, Uuid>(&format!(
+            r#"SELECT id
+           FROM tenants
+           WHERE id = $1 AND status = 'active' AND deleted_at IS NULL
+           {}"#,
+            locking("FOR UPDATE")
+        ))
+        .bind(tenant_id)
+        .fetch_optional(&mut *conn)
+        .await
+    })
 }
 
 pub(super) async fn list_tenants(
@@ -581,10 +566,7 @@ pub(super) async fn list_tenants(
     params: ListTenants,
     within: Option<&atom_app::Readable>,
 ) -> Result<TenantList, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::list_tenants(conn, params, within).await,
-        DbTransaction::Sqlite(conn) => sqlite::list_tenants(conn, params, within).await,
-    }
+    on_tx!(tx, list_tenants(params, within))
 }
 
 /// The tenants `entity_id` is an active member of.
@@ -592,18 +574,24 @@ pub(super) async fn member_tenant_ids(
     tx: &mut DbTransaction<'_>,
     entity_id: Uuid,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::member_tenant_ids(conn, entity_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::member_tenant_ids(conn, entity_id).await,
-    }
+    on_tx!(tx, |conn| sqlx::query_scalar(
+        "SELECT tenant_id FROM tenant_memberships
+         WHERE principal_id = $1 AND status = 'active'
+         ORDER BY tenant_id",
+    )
+    .bind(entity_id)
+    .fetch_all(&mut *conn)
+    .await)
 }
 
 /// The tenant whose alias is exactly `alias`, active or not.
 pub(super) async fn id_by_alias(pool: &Database, alias: &str) -> Result<Option<Uuid>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => postgres::id_by_alias(pool, alias).await,
-        Database::Sqlite(db) => sqlite::id_by_alias(&db.pool, alias).await,
-    }
+    on_pool!(pool, |pool| sqlx::query_scalar(
+        "SELECT id FROM tenants WHERE alias = $1 AND deleted_at IS NULL"
+    )
+    .bind(alias)
+    .fetch_optional(pool)
+    .await)
 }
 
 /// Set the roles `entity` holds in `tenant`, on its membership; how many
@@ -614,14 +602,7 @@ pub(super) async fn set_member_roles(
     entity_id: Uuid,
     roles: &[String],
 ) -> Result<u64, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::set_member_roles(conn, tenant_id, entity_id, roles).await
-        }
-        DbTransaction::Sqlite(conn) => {
-            sqlite::set_member_roles(conn, tenant_id, entity_id, roles).await
-        }
-    }
+    on_tx!(tx, set_member_roles(tenant_id, entity_id, roles))
 }
 
 /// The roles `entity` holds in `tenant` through an active membership; `None`
@@ -631,10 +612,7 @@ pub(super) async fn member_roles(
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> Result<Option<Vec<String>>, sqlx::Error> {
-    match pool {
-        Database::Postgres(pool) => postgres::member_roles(pool, tenant_id, entity_id).await,
-        Database::Sqlite(db) => sqlite::member_roles(&db.pool, tenant_id, entity_id).await,
-    }
+    on_pool!(pool, member_roles(tenant_id, entity_id))
 }
 
 /// [`member_roles`], inside `tx`, locking the membership.
@@ -643,10 +621,20 @@ pub(super) async fn member_roles_in_tx(
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> Result<Option<Vec<String>>, sqlx::Error> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::member_roles_in_tx(conn, tenant_id, entity_id).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::member_roles_in_tx(conn, tenant_id, entity_id).await,
+    on_tx!(tx, member_roles_in_tx(tenant_id, entity_id))
+}
+
+fn tenant_order_by(order: TenantOrderField, dir: SortDir) -> &'static str {
+    match (order, dir) {
+        (TenantOrderField::CreatedAt, SortDir::Asc) => "created_at ASC, id ASC",
+        (TenantOrderField::CreatedAt, SortDir::Desc) => "created_at DESC, id ASC",
+        (TenantOrderField::UpdatedAt, SortDir::Asc) => "updated_at ASC NULLS LAST, id ASC",
+        (TenantOrderField::UpdatedAt, SortDir::Desc) => "updated_at DESC NULLS LAST, id ASC",
+        (TenantOrderField::Name, SortDir::Asc) => "lower(name) ASC, id ASC",
+        (TenantOrderField::Name, SortDir::Desc) => "lower(name) DESC, id ASC",
+        (TenantOrderField::Alias, SortDir::Asc) => "lower(alias) ASC NULLS LAST, id ASC",
+        (TenantOrderField::Alias, SortDir::Desc) => "lower(alias) DESC NULLS LAST, id ASC",
+        (TenantOrderField::Status, SortDir::Asc) => "status ASC, id ASC",
+        (TenantOrderField::Status, SortDir::Desc) => "status DESC, id ASC",
     }
 }

@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{
-    db::{Database, DbTransaction},
+    db::{on_pool, on_tx, Database, DbTransaction},
     error::{db_err, AppError},
 };
 
@@ -32,11 +32,7 @@ pub fn valid_role(role: &str) -> bool {
 
 /// The platform roles held, by `principal` when given, by caller and role.
 pub async fn list(pool: &Database, principal: Option<Uuid>) -> Result<Vec<PlatformRole>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::list(pool, principal).await,
-        Database::Sqlite(lite) => sqlite::list(&lite.pool, principal).await,
-    }
-    .map_err(db_err)
+    on_pool!(pool, list(principal)).map_err(db_err)
 }
 
 /// Grant `role` to `principal`; `false` when it already held it.
@@ -46,10 +42,16 @@ pub async fn grant_in_tx(
     role: &str,
     managed_by: Option<&str>,
 ) -> Result<bool, AppError> {
-    match tx {
-        DbTransaction::Postgres(tx) => postgres::insert(tx, principal, role, managed_by).await,
-        DbTransaction::Sqlite(tx) => sqlite::insert(tx, principal, role, managed_by).await,
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        "INSERT INTO platform_roles (principal_id, role, managed_by) VALUES ($1, $2, $3)
+         ON CONFLICT (principal_id, role) DO NOTHING",
+    )
+    .bind(principal)
+    .bind(role)
+    .bind(managed_by)
+    .execute(conn)
+    .await
+    .map(|r| r.rows_affected() == 1))
     .map_err(db_err)
 }
 
@@ -60,10 +62,13 @@ pub async fn revoke_in_tx(
     principal: Uuid,
     role: &str,
 ) -> Result<bool, AppError> {
-    let managed = match tx {
-        DbTransaction::Postgres(tx) => postgres::managed_by(tx, principal, role).await,
-        DbTransaction::Sqlite(tx) => sqlite::managed_by(tx, principal, role).await,
-    }
+    let managed: Option<Option<String>> = on_tx!(tx, |conn| sqlx::query_scalar(
+        "SELECT managed_by FROM platform_roles WHERE principal_id = $1 AND role = $2",
+    )
+    .bind(principal)
+    .bind(role)
+    .fetch_optional(conn)
+    .await)
     .map_err(db_err)?;
     match managed {
         None => return Ok(false),
@@ -74,10 +79,14 @@ pub async fn revoke_in_tx(
         }
         Some(None) => {}
     }
-    match tx {
-        DbTransaction::Postgres(tx) => postgres::delete(tx, principal, role).await,
-        DbTransaction::Sqlite(tx) => sqlite::delete(tx, principal, role).await,
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        "DELETE FROM platform_roles WHERE principal_id = $1 AND role = $2"
+    )
+    .bind(principal)
+    .bind(role)
+    .execute(conn)
+    .await
+    .map(|_| ()))
     .map_err(db_err)?;
     Ok(true)
 }
@@ -90,11 +99,14 @@ pub async fn claim_in_tx(
     role: &str,
     managed_by: &str,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(tx) => {
-            postgres::set_managed_by(tx, principal, role, managed_by).await
-        }
-        DbTransaction::Sqlite(tx) => sqlite::set_managed_by(tx, principal, role, managed_by).await,
-    }
+    on_tx!(tx, |conn| sqlx::query(
+        "UPDATE platform_roles SET managed_by = $3 WHERE principal_id = $1 AND role = $2"
+    )
+    .bind(principal)
+    .bind(role)
+    .bind(managed_by)
+    .execute(conn)
+    .await
+    .map(|_| ()))
     .map_err(db_err)
 }

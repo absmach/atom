@@ -2,8 +2,9 @@
 mod postgres;
 mod sqlite;
 use super::{CredentialSnapshot, SessionEntityTenantSnapshot};
+use crate::error::db_err;
 use crate::{
-    db::{Database, DbTransaction, IntoTarget, Target},
+    db::{on_db, on_pool, on_tx, Database, DbTransaction, IntoTarget},
     error::AppError,
     models::enums::{CredentialKind, CredentialStatus, EntityStatus, TenantStatus},
 };
@@ -15,10 +16,16 @@ pub(super) async fn check_access_token(
     id: Uuid,
     auth: &super::AuthContext,
 ) -> Result<(), AppError> {
-    let row = match tx {
-        DbTransaction::Postgres(conn) => postgres::active_token(conn, id, auth.entity_id).await,
-        DbTransaction::Sqlite(conn) => sqlite::active_token(conn, id, auth.entity_id).await,
-    }
+    let row: Option<ActiveToken> = on_tx!(tx, |conn| sqlx::query_as(
+        "SELECT c.scoped, e.tenant_id, c.expires_at FROM credentials c
+         JOIN entities e ON e.id = c.entity_id
+         WHERE c.id = $1 AND c.entity_id = $2 AND c.kind = 'access_token'
+           AND c.status = 'active' AND e.deleted_at IS NULL AND e.status = 'active'",
+    )
+    .bind(id)
+    .bind(auth.entity_id)
+    .fetch_optional(conn)
+    .await)
     .map_err(crate::error::db_err)?;
     let Some((scoped, tenant, expires)) = row else {
         return Err(AppError::unauthorized("invalid api key"));
@@ -39,24 +46,13 @@ pub(super) async fn load_session_entity_tenant<'a>(
     session_id: Uuid,
     entity_id: Uuid,
 ) -> Result<SessionEntityTenantSnapshot, AppError> {
-    let row = match executor.into_target() {
-        Target::PoolPostgres(pool) => {
-            postgres::load_session_entity_tenant(pool, session_id, entity_id).await
-        }
-        Target::ConnectionPostgres(conn) => {
-            postgres::load_session_entity_tenant(conn, session_id, entity_id).await
-        }
-        Target::PoolSqlite(pool) => {
-            sqlite::load_session_entity_tenant(pool, session_id, entity_id).await
-        }
-        Target::ConnectionSqlite(conn) => {
-            sqlite::load_session_entity_tenant(conn, session_id, entity_id).await
-        }
-    }
-    .map_err(|error| match error {
-        sqlx::Error::RowNotFound => AppError::unauthorized("session not found"),
-        other => AppError::Database(other),
-    })?;
+    let row =
+        on_db!(executor, load_session_entity_tenant(session_id, entity_id)).map_err(|error| {
+            match error {
+                sqlx::Error::RowNotFound => AppError::unauthorized("session not found"),
+                other => AppError::Database(other),
+            }
+        })?;
     Ok(SessionEntityTenantSnapshot {
         session_entity_id: entity_id,
         revoked_at: row.revoked_at,
@@ -74,11 +70,7 @@ pub(super) async fn load_credential_row(
     pool: &Database,
     cred_id: Uuid,
 ) -> Result<CredentialSnapshot, AppError> {
-    let row = match pool {
-        Database::Postgres(pool) => postgres::load_credential_row(pool, cred_id).await,
-        Database::Sqlite(db) => sqlite::load_credential_row(&db.pool, cred_id).await,
-    }
-    .map_err(|error| match error {
+    let row = on_pool!(pool, load_credential_row(cred_id)).map_err(|error| match error {
         sqlx::Error::RowNotFound => AppError::unauthorized("api key not found"),
         other => AppError::Database(other),
     })?;
@@ -101,16 +93,20 @@ pub(super) async fn upgrade_verifier(
     cred_id: Uuid,
     digest: &[u8],
 ) -> Result<(), AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::upgrade_verifier(pool, cred_id, digest).await,
-        Database::Sqlite(db) => sqlite::upgrade_verifier(&db.pool, cred_id, digest).await,
-    }
+    on_pool!(pool, |pool| {
+        sqlx::query(
+            "UPDATE credentials SET secret_lookup_hash = $1, secret_hash = NULL WHERE id = $2",
+        )
+        .bind(digest)
+        .bind(cred_id)
+        .execute(pool)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    })
 }
 pub(super) async fn touch_usage(pool: &Database, cred_id: Uuid) -> Result<(), AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::touch_usage(pool, cred_id).await,
-        Database::Sqlite(db) => sqlite::touch_usage(&db.pool, cred_id).await,
-    }
+    on_pool!(pool, touch_usage(cred_id))
 }
 
 // Decode errors remain attached to required fields until shared authentication

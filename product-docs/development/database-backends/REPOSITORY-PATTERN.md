@@ -1,13 +1,33 @@
 # Repository-per-domain pattern
 
-Status: all production storage uses native PostgreSQL and SQLite adapters.
-The domain repositories share business rules and transaction orchestration;
-each private backend adapter owns the SQL it executes. There is no runtime
-SQL translator or generic `db::query*` compatibility API.
+Status: a query that PostgreSQL and SQLite both understand is written once, in
+the domain's module. Where the two differ, private `postgres.rs` and `sqlite.rs`
+adapters own the SQL. The domain repositories share business rules and
+transaction orchestration. There is no runtime SQL translator or generic
+`db::query*` compatibility API.
+
+`crates/atom-core/src/db/dispatch.rs` has the three macros that both use:
+`on_pool!` for a `Database`, `on_tx!` for a `DbTransaction`, and `on_db!` for
+either.
+
+```rust
+// Written once. SQLx binds `$1` by number on both.
+on_tx!(tx, |conn| sqlx::query("DELETE FROM platform_roles WHERE principal_id = $1")
+    .bind(principal)
+    .execute(conn)
+    .await)
+
+// `postgres::locked_marker(conn, table, id)` or `sqlite::locked_marker(...)`.
+on_tx!(tx, locked_marker(table, id))
+```
+
+The compiler writes the first form out for each driver, so nothing is chosen by
+text while Atom runs. Use it only when the same text is right and fast on both:
+a cast, `FOR UPDATE`, an array parameter or `ILIKE` needs the second form.
 
 Identical SQL can live once in a private domain-local `sql.rs`, as in certificate
 profiles and signing keys. These modules contain only SQL text or SQL text
-construction; concrete driver calls remain in `postgres.rs` and `sqlite.rs`.
+construction, for the macros above or the two adapters to run.
 Share the interpretation of typed storage rows in the domain module too: access
 token ceiling rows become grants through one conversion, preserving tenant
 boundaries and conditions for both backends. Keep backend-specific locking,
@@ -50,12 +70,13 @@ crates/atom-domain/src/authz/resources/
 privacy rules keep them reachable only from their own `mod.rs`, so nothing
 outside the domain can reach into a specific backend's implementation.
 `scripts/check-db-boundary.sh` enforces the wider rule this is part of: no
-`sqlx::query*` or driver type outside `crates/atom-core/src/db/` or a domain's own
-`postgres.rs`/`sqlite.rs`, and no domain's adapter files widened to `pub mod`.
+driver type outside `crates/atom-core/src/db/` or a domain's own
+`postgres.rs`/`sqlite.rs`, no `sqlx::query*` outside those and the three macros,
+and no domain's adapter files widened to `pub mod`.
 
 This is deliberately **not** one trait per domain with two `impl` blocks. A
 trait would need `Send + Sync` object-safety concessions or generic
-monomorphization for no real benefit here: the dispatch is a single `match`
+monomorphization for no real benefit here: the macros write a single `match`
 on the already-connected [`Database`]/[`DbTransaction`] enum (see below),
 resolved once per call, not a pluggable strategy chosen at a boundary far
 from the call site. Matching AGENTS.md's existing convention (exhaustive
@@ -65,10 +86,7 @@ public function is the whole contract:
 
 ```rust
 pub async fn get_resource(pool: &Database, id: Uuid) -> Result<Resource, AppError> {
-    match pool {
-        Database::Postgres(pg_pool) => postgres::get(pg_pool, id).await,
-        Database::Sqlite(db) => sqlite::get(&db.pool, id).await,
-    }
+    on_pool!(pool, get(id))
 }
 ```
 
@@ -152,7 +170,8 @@ helpers... where they are useful."
 
 1. Add a typed operation to the owning domain module. Keep authorization,
    validation, cache coordination, and transaction/outbox orchestration shared.
-2. Implement native SQL in both private backend adapters. Accept a borrowed
+2. Write the query once where both databases understand it, and in both private
+   backend adapters where they do not. Accept a borrowed
    connection when the caller already owns a transaction; never acquire a
    second connection from the pool inside it.
 3. Use the canonical grants and scope helpers in `crates/atom-domain/src/authz/sql/` for every

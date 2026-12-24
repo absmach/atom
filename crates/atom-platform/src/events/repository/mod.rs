@@ -3,7 +3,7 @@ mod postgres;
 mod sqlite;
 use super::DomainEventPayload;
 use crate::{
-    db::{Database, DbTransaction, IntoTarget, Target},
+    db::{on_db, on_pool, on_tx, Database, DbTransaction, IntoTarget},
     error::AppError,
 };
 use chrono::{DateTime, Utc};
@@ -19,12 +19,7 @@ pub(super) async fn append<'e, E>(executor: E, payload: &DomainEventPayload) -> 
 where
     E: IntoTarget<'e>,
 {
-    match executor.into_target() {
-        Target::PoolPostgres(conn) => postgres::append(conn, payload).await,
-        Target::ConnectionPostgres(conn) => postgres::append(conn, payload).await,
-        Target::PoolSqlite(conn) => sqlite::append(conn, payload).await,
-        Target::ConnectionSqlite(conn) => sqlite::append(conn, payload).await,
-    }
+    on_db!(executor, append(payload))
 }
 
 pub(super) async fn claim_delivery(
@@ -32,12 +27,7 @@ pub(super) async fn claim_delivery(
     batch_size: i64,
     max_attempts: i32,
 ) -> Result<Vec<OutboxRow>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => {
-            postgres::claim_delivery(conn, batch_size, max_attempts).await
-        }
-        DbTransaction::Sqlite(conn) => sqlite::claim_delivery(conn, batch_size, max_attempts).await,
-    }
+    on_tx!(tx, claim_delivery(batch_size, max_attempts))
 }
 
 pub(super) async fn record_delivery_failure(
@@ -45,20 +35,14 @@ pub(super) async fn record_delivery_failure(
     ids: &[Uuid],
     error: &str,
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::record_delivery_failure(conn, ids, error).await,
-        DbTransaction::Sqlite(conn) => sqlite::record_delivery_failure(conn, ids, error).await,
-    }
+    on_tx!(tx, record_delivery_failure(ids, error))
 }
 
 pub(super) async fn mark_delivered(
     tx: &mut DbTransaction<'_>,
     ids: &[Uuid],
 ) -> Result<(), AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::mark_delivered(conn, ids).await,
-        DbTransaction::Sqlite(conn) => sqlite::mark_delivered(conn, ids).await,
-    }
+    on_tx!(tx, mark_delivered(ids))
 }
 
 pub(super) async fn quarantine(
@@ -66,10 +50,7 @@ pub(super) async fn quarantine(
     ids: &[Uuid],
     error: &str,
 ) -> Result<Vec<(Uuid, i32)>, AppError> {
-    match tx {
-        DbTransaction::Postgres(conn) => postgres::quarantine(conn, ids, error).await,
-        DbTransaction::Sqlite(conn) => sqlite::quarantine(conn, ids, error).await,
-    }
+    on_tx!(tx, quarantine(ids, error))
 }
 
 pub(super) async fn purge_batch(
@@ -78,12 +59,5 @@ pub(super) async fn purge_batch(
     max_attempts: i32,
     batch_size: i64,
 ) -> Result<u64, AppError> {
-    match pool {
-        Database::Postgres(pool) => {
-            postgres::purge_batch(pool, cutoff, max_attempts, batch_size).await
-        }
-        Database::Sqlite(db) => {
-            sqlite::purge_batch(&db.pool, cutoff, max_attempts, batch_size).await
-        }
-    }
+    on_pool!(pool, purge_batch(cutoff, max_attempts, batch_size))
 }

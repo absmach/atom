@@ -202,36 +202,6 @@ pub(super) async fn authority_metrics(
     .map_err(AppError::Database)
 }
 
-pub(super) async fn selector_tenant_id(
-    pool: &Database,
-    selector: BulkRevocationSelector,
-) -> Result<Option<Uuid>, AppError> {
-    match selector {
-        BulkRevocationSelector::Tenant(tenant_id) => sqlx::query_scalar::<_, Uuid>(
-            "SELECT id FROM tenants WHERE id = $1 AND deleted_at IS NULL",
-        )
-        .bind(tenant_id)
-        .fetch_one(pool)
-        .await
-        .map(Some)
-        .map_err(db_err),
-        BulkRevocationSelector::Issuer(issuer_id) => {
-            sqlx::query_scalar("SELECT tenant_id FROM pki_authorities WHERE id = $1")
-                .bind(issuer_id)
-                .fetch_one(pool)
-                .await
-                .map_err(db_err)
-        }
-        BulkRevocationSelector::PrincipalGroup(group_id) => sqlx::query_scalar(
-            "SELECT tenant_id FROM principal_groups WHERE id = $1 AND deleted_at IS NULL",
-        )
-        .bind(group_id)
-        .fetch_one(pool)
-        .await
-        .map_err(db_err),
-    }
-}
-
 pub(super) async fn bulk_snapshot_at(pool: &Database) -> Result<DateTime<Utc>, AppError> {
     sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(pool)
