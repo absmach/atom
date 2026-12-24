@@ -9,7 +9,7 @@ use anyhow::Result;
 use proton_core::cases::{self, Case, Suite};
 use proton_core::eval::{Ent, Grant, Record, Val, World};
 use proton_core::policy::{Action, FieldAction};
-use proton_core::schema::{self, FieldType, Model, Scalar, Schema, Scope};
+use proton_core::schema::{self, FieldType, Model, Origin, Scalar, Schema, Scope};
 use proton_core::sql::Dialect;
 use proton_core::verify;
 use serde::Serialize;
@@ -678,7 +678,8 @@ fn world(schema: &Schema, seed: u64, lists: bool, pg: Option<Option<&str>>) -> R
         }
     };
     let written = [Action::Create, Action::Update, Action::Delete];
-    out.writable = schema.models.values().any(|m| {
+    // Of what `writes::compare` tries: nobody writes a membership this way.
+    out.writable = (schema.models.values().filter(|m| !m.membership)).any(|m| {
         let mut rules = written.iter().filter_map(|a| m.access.action(*a));
         !proton_core::write::atoms_own(schema, m) && rules.any(|r| r.allow.is_some())
     });
@@ -689,10 +690,10 @@ fn world(schema: &Schema, seed: u64, lists: bool, pg: Option<Option<&str>>) -> R
         let c = &suite.cases[r.index];
         let judge = &cedar[r.index].cedar;
         let cedar = judge.judged().then_some(judge.allowed);
-        out.unjudged += usize::from(cedar.is_none());
+        out.unjudged += usize::from(judge.ring);
         let out_of_tenant = r.sql_allowed && !in_reach(schema, &suite, c);
         if r.sql_allowed == r.eval_allowed
-            && cedar.is_none_or(|c| c == r.sql_allowed)
+            && (judge.ring || cedar == Some(r.sql_allowed))
             && !out_of_tenant
         {
             continue;
@@ -720,13 +721,15 @@ fn world(schema: &Schema, seed: u64, lists: bool, pg: Option<Option<&str>>) -> R
 /// that a rule names. Cedar, the evaluator, the SQL and the proofs all go by
 /// what the compiler found to be a model's tenant, so none of them would notice
 /// a model it lost. This goes by the record: one that names a tenant is in it,
-/// unless its model says `@global`.
+/// unless its model says `@global`, or is a built-in one that is so: a person
+/// is in no tenant, whichever they work for.
 fn in_reach(schema: &Schema, suite: &Suite, c: &Case) -> bool {
     let (m, rec) = (
         &schema.models[&c.model],
         suite.world.records[&c.model].get(&c.id),
     );
-    let Some(tenant) = schema.tenant.as_ref().filter(|_| !m.global) else {
+    let global = m.global || (m.origin != Origin::Project && m.scope == Scope::Global);
+    let Some(tenant) = schema.tenant.as_ref().filter(|_| !global) else {
         return true;
     };
     let named: Vec<i64> = if m.name == *tenant {
@@ -756,6 +759,87 @@ fn in_reach(schema: &Schema, suite: &Suite, c: &Case) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    fn app(models: &str, rules: &str) -> Schema {
+        let of = |name: &str, text: &str| proton_core::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = proton_core::schema::compile(&[
+            of("schema/app.cedarschema", models),
+            of("schema/app.cedar", rules),
+        ]);
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    fn agrees(schema: &Schema) {
+        let out = super::run(schema, 8, 2, 1, None).unwrap();
+        let differ = (out.mismatches.first(), out.write_mismatches.first());
+        assert!(out.passed() && !out.empty(), "{differ:#?}");
+    }
+
+    /// Cedar is told of JSON too, as the text it is declared as.
+    #[test]
+    fn a_rule_may_ask_for_json() {
+        agrees(&app(
+            r#"@tenant entity Org { name: String };
+               entity User;
+               entity Membership;
+               entity Note in [Org] { org: Org, @type("json") more?: String };"#,
+            r#"permit (principal, action in [Action::"read", Action::"create"], resource is Note)
+               when { resource has more };"#,
+        ));
+    }
+
+    /// A write counts the revision on, and the rules hold on what it leaves.
+    #[test]
+    fn a_rule_may_read_the_revision() {
+        agrees(&app(
+            r#"@tenant entity Org { name: String };
+               entity User;
+               entity Membership;
+               entity Note in [Org] { org: Org, title: String, @revision rev: Long };"#,
+            r#"permit (principal, action in [Action::"read", Action::"create"], resource is Note);
+               permit (principal, action == Action::"update", resource is Note) when { resource.rev == 1 };"#,
+        ));
+    }
+
+    /// A person is in no tenant, whichever they work for.
+    #[test]
+    fn a_person_may_name_a_tenant() {
+        agrees(&app(
+            r#"@tenant entity Shop { name: String };
+               entity User { employer?: Shop };
+               entity Membership;
+               entity Item in [Shop] { shop: Shop, title: String };"#,
+            r#"permit (principal, action == Action::"read", resource is User);
+               permit (principal, action in [Action::"read", Action::"create"], resource is Item);"#,
+        ));
+    }
+
+    /// Nobody writes a membership as a record, so none written is no fault.
+    #[test]
+    fn rules_may_be_about_writing_memberships_only() {
+        agrees(&app(
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               entity Membership in [Org] { org: Org, user: User };
+               entity Note in [Org] { org: Org, title: String };"#,
+            r#"permit (principal, action == Action::"read", resource is Note);
+               permit (principal, action == Action::"create", resource is Membership)
+               when { principal in resource.org.admin };"#,
+        ));
+    }
+
+    /// Without Cedar's answer there is no agreement, but for records in a ring.
+    #[test]
+    fn a_cedar_that_cannot_start_fails_the_run() {
+        let mut schema = small("people");
+        schema.cedar.schema = "no schema".into();
+        let out = super::run(&schema, 1, 0, 7, None).unwrap();
+        assert!(!out.passed() && out.unjudged == 0);
+        assert!(out.mismatches.iter().all(|m| !m.errors.is_empty()));
+    }
 
     /// What the compiler takes for global is caught by what the records say.
     /// The evaluator, the SQL and Cedar agree on such a schema.

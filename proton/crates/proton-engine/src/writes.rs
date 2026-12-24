@@ -228,6 +228,10 @@ impl On<'_> {
                 };
             }
             stamp(m, &mut rec, Stamp::Updated, self.req.now);
+            // Allowed, it was at the revision sent, and counts one on.
+            if let Some((f, at)) = m.revision().zip(read) {
+                rec.insert(f.name.clone(), Val::Int(at + 1));
+            }
             after.insert(&m.name, id, rec);
             // Moved into another record, the rule of that field holds there too.
             let moved = changes.iter().filter(|(f, v)| {

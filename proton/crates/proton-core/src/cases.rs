@@ -850,6 +850,7 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
                     reasons: vec![],
                     errors: vec![err.clone()],
                     reached_cedar: false,
+                    ring: false,
                 },
             };
             let result = CaseResult {

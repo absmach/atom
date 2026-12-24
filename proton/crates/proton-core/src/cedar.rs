@@ -1228,11 +1228,37 @@ pub struct CedarDecision {
     /// False when Proton's tenant and membership check denied first, or when
     /// Cedar could not take the request ([`CedarDecision::judged`]).
     pub reached_cedar: bool,
+    /// Some records are in one another in a ring. Cedar takes no such records,
+    /// and says nothing of any request: the one error that is no fault.
+    #[serde(skip)]
+    pub ring: bool,
+}
+
+/// Why Cedar decided nothing.
+#[derive(Clone)]
+struct Undecided {
+    why: String,
+    ring: bool,
+}
+
+impl From<String> for Undecided {
+    fn from(why: String) -> Undecided {
+        Undecided { why, ring: false }
+    }
+}
+
+impl From<cp::entities_errors::EntitiesError> for Undecided {
+    fn from(e: cp::entities_errors::EntitiesError) -> Undecided {
+        use cp::entities_errors::EntitiesError::TransitiveClosureError;
+        Undecided {
+            why: e.to_string(),
+            ring: matches!(e, TransitiveClosureError(_)),
+        }
+    }
 }
 
 impl CedarDecision {
-    /// Whether this is a decision: Cedar takes no records that are in one
-    /// another in a ring, and then says nothing of any request.
+    /// Whether this is a decision, and not an error before one.
     pub fn judged(&self) -> bool {
         self.reached_cedar || self.errors.is_empty()
     }
@@ -1340,7 +1366,7 @@ pub struct Decider<'a> {
     engine: &'a Engine,
     schema: &'a Schema,
     world: &'a World,
-    entities: Option<(AskedBy, Result<cp::Entities, String>)>,
+    entities: Option<(AskedBy, Result<cp::Entities, Undecided>)>,
     /// The policies with the grants live at a time.
     linked: Option<(i64, Result<std::borrow::Cow<'a, cp::PolicySet>, String>)>,
 }
@@ -1377,6 +1403,7 @@ impl Decider<'_> {
                 reasons: vec![],
                 errors: vec![],
                 reached_cedar: false,
+                ring: false,
             };
         }
         let action = match target {
@@ -1384,15 +1411,15 @@ impl Decider<'_> {
             Target::Field(f, fa) => field_action(f, *fa),
             Target::Custom(n) => n.clone(),
         };
-        let result = (|| -> Result<CedarDecision, String> {
+        let result = (|| -> Result<CedarDecision, Undecided> {
             let by = asked_by(req);
             // Those of another caller go before these are read.
             self.entities.take_if(|(of, _)| *of != by);
             let (_, entities) = self.entities.get_or_insert_with(|| {
                 let read = cp::Entities::from_json_value(entities_json(schema, world, req), None);
-                (by, read.map_err(|e| e.to_string()))
+                (by, read.map_err(Undecided::from))
             });
-            let entities = entities.as_ref().map_err(String::clone)?;
+            let entities = entities.as_ref().map_err(Undecided::clone)?;
             let request = cp::Request::new(
                 uid(&req.caller.model, req.caller.id),
                 cp::EntityUid::from_type_name_and_id(
@@ -1421,13 +1448,15 @@ impl Decider<'_> {
                 reasons: resp.diagnostics().reason().map(|p| p.to_string()).collect(),
                 errors: resp.diagnostics().errors().map(|e| e.to_string()).collect(),
                 reached_cedar: true,
+                ring: false,
             })
         })();
         result.unwrap_or_else(|e| CedarDecision {
             allowed: false,
             reasons: vec![],
-            errors: vec![e],
+            errors: vec![e.why],
             reached_cedar: false,
+            ring: e.ring,
         })
     }
 }
@@ -1520,12 +1549,6 @@ pub fn entities_json(schema: &Schema, world: &World, req: &Request) -> Value {
                         Value::Array(items.iter().map(|e| entity_ref(&e.model, e.id)).collect())
                     }
                     (FieldType::PrincipalRef | FieldType::Roles, _) => continue,
-                    (
-                        FieldType::Scalar {
-                            scalar: Scalar::Json,
-                        },
-                        _,
-                    ) => continue,
                     (_, Val::Bool(b)) => json!(b),
                     (_, Val::Int(i)) => json!(i),
                     (FieldType::Enum { name: Some(n), .. }, Val::Str(s)) => entity_ref(n, s),
