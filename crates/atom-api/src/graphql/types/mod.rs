@@ -1031,6 +1031,41 @@ impl TenantList {
     }
 }
 
+/// The roles a caller holds in a tenant, by name.
+pub struct Membership(pub crate::models::tenant::Membership);
+
+#[Object]
+impl Membership {
+    async fn tenant_id(&self) -> ID {
+        self.0.tenant_id.into()
+    }
+
+    async fn entity_id(&self) -> ID {
+        self.0.entity_id.into()
+    }
+
+    async fn roles(&self) -> &[String] {
+        &self.0.roles
+    }
+}
+
+#[derive(Default)]
+pub struct MembershipList {
+    pub items: Vec<Membership>,
+    pub total: i64,
+}
+
+#[Object]
+impl MembershipList {
+    async fn items(&self) -> &[Membership] {
+        &self.items
+    }
+
+    async fn total(&self) -> i64 {
+        self.total
+    }
+}
+
 #[derive(Default)]
 pub struct TenantInvitationList {
     pub items: Vec<TenantInvitation>,

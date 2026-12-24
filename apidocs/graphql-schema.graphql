@@ -559,6 +559,17 @@ type LoginResponse {
 	refreshTokenExpiresAt: String
 }
 
+type Membership {
+	tenantId: ID!
+	entityId: ID!
+	roles: [String!]!
+}
+
+type MembershipList {
+	items: [Membership!]!
+	total: Int!
+}
+
 type MutationRoot {
 	login(input: LoginInput!): LoginResponse!
 	signup(input: SignupInput!): SignupResponse!
@@ -726,6 +737,10 @@ type QueryRoot {
 	tenants(id: ID, idContains: String, q: String, name: String, alias: String, tags: String, status: TenantStatus, deleted: DeletedFilter, order: TenantOrderField, dir: SortDir, limit: Int, offset: Int): TenantList!
 	tenant(id: ID!): Tenant!
 	tenantMembers(tenantId: ID!, q: String, id: String, status: EntityStatus, limit: Int, offset: Int): EntityList!
+	"""
+	Active memberships and their roles: a tenant's, or one caller's.
+	"""
+	memberships(tenantId: ID, entityId: ID, limit: Int, offset: Int): MembershipList!
 	tenantAssignableEntities(tenantId: ID!, q: String!, limit: Int, offset: Int): EntityList!
 	tenantInvitations(tenantId: ID!, limit: Int, offset: Int, state: InvitationState): TenantInvitationList!
 	"""

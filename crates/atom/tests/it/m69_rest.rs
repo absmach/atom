@@ -136,7 +136,30 @@ async fn members_and_invitations_are_managed_over_rest() {
     assert_eq!(roles, json!({ "roles": ["admin"] }));
     let list = ask(&w, &ada_t, 200, Method::GET, &members, None).await;
     assert_eq!(list["total"], 2);
+
+    // Who holds which roles: the tenant's, for its admins, and one's own.
+    let of_tenant = format!("/memberships?tenant_id={acme}&limit=1");
+    let list = ask(&w, &ada_t, 200, Method::GET, &of_tenant, None).await;
+    assert_eq!(
+        (&list["total"], list["items"].as_array().map(Vec::len)),
+        (&json!(2), Some(1))
+    );
+    let of_bob = format!("/memberships?entity_id={bob}");
+    let held = json!({ "items": [{ "tenant_id": acme, "entity_id": bob, "roles": ["admin"] }], "total": 1 });
+    assert_eq!(ask(&w, &bob_t, 200, Method::GET, &of_bob, None).await, held);
+    let both = format!("{of_bob}&tenant_id={acme}");
+    assert_eq!(ask(&w, &ada_t, 200, Method::GET, &both, None).await, held);
+    // Another person's across tenants, everyone's, and a stranger's look.
+    for (who, path) in [
+        (&ada_t, of_bob.as_str()),
+        (&ada_t, "/memberships"),
+        (&cleo_t, of_tenant.as_str()),
+    ] {
+        ask(&w, who, 403, Method::GET, path, None).await;
+    }
     ask(&w, &ada_t, 204, Method::DELETE, &one, None).await;
+    let list = ask(&w, &bob_t, 200, Method::GET, &of_bob, None).await;
+    assert_eq!(list["total"], 0);
     ask(&w, &ada_t, 404, Method::DELETE, &one, None).await;
     ask(&w, &bob_t, 403, Method::GET, &members, None).await;
 

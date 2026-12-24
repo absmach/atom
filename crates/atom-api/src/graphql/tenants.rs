@@ -13,8 +13,8 @@ use super::{
         parse_optional_id, parse_optional_tenant_status, parse_sort_dir, parse_tenant_order,
         CreateTenantInput, CreateTenantInvitationInput, EntityList, GqlDeletedFilter,
         GqlEntityStatus, GqlInvitationState, GqlSortDir, GqlTenantOrderField, GqlTenantStatus,
-        InvitationTokenInput, Tenant, TenantInvitation, TenantInvitationList, TenantList,
-        UpdateTenantInput,
+        InvitationTokenInput, Membership, MembershipList, Tenant, TenantInvitation,
+        TenantInvitationList, TenantList, UpdateTenantInput,
     },
 };
 
@@ -99,6 +99,32 @@ impl TenantQuery {
 
         Ok(EntityList {
             items: list.items.into_iter().map(Into::into).collect(),
+            total: list.total,
+        })
+    }
+
+    /// Active memberships and their roles: a tenant's, or one caller's.
+    async fn memberships(
+        &self,
+        ctx: &Context<'_>,
+        tenant_id: Option<ID>,
+        entity_id: Option<ID>,
+        limit: Option<i32>,
+        offset: Option<i32>,
+    ) -> Result<MembershipList> {
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        let params = tenant_model::ListMemberships {
+            tenant_id: parse_optional_id(tenant_id, "tenantId")?,
+            entity_id: parse_optional_id(entity_id, "entityId")?,
+            limit: limit.map(i64::from).unwrap_or(20),
+            offset: offset.map(i64::from).unwrap_or(0),
+        };
+        let list = members::memberships(state, &auth, params).await;
+        let list = list.map_err(gql_error)?;
+
+        Ok(MembershipList {
+            items: list.items.into_iter().map(Membership).collect(),
             total: list.total,
         })
     }

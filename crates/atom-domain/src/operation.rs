@@ -14,10 +14,11 @@ use crate::{
 
 /// Every operation, by its GraphQL name: each asks its own callout, from the
 /// service every API calls, and REST serves it too.
-pub const SHARED: [&str; 103] = [
+pub const SHARED: [&str; 104] = [
     "tenants",
     "tenant",
     "myTenantRoles",
+    "memberships",
     "createTenant",
     "updateTenant",
     "deleteTenant",

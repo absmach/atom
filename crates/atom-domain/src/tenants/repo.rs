@@ -15,8 +15,9 @@ use crate::{
             AuditOutcome, EntityStatus, InvitationState, SortDir, TenantOrderField, TenantStatus,
         },
         tenant::{
-            CreateTenant, CreateTenantInvitation, ListTenantInvitations, ListTenants, Tenant,
-            TenantInvitation, TenantInvitationList, TenantList, UpdateTenant,
+            CreateTenant, CreateTenantInvitation, ListTenantInvitations, ListTenants,
+            MembershipList, Tenant, TenantInvitation, TenantInvitationList, TenantList,
+            UpdateTenant,
         },
     },
 };
@@ -899,6 +900,21 @@ pub async fn list_tenant_members(
         .map_err(db_err)?;
 
     Ok(EntityList { items, total })
+}
+
+/// Active memberships, of one tenant and of one caller when they are given.
+pub async fn list_memberships(
+    pool: &Database,
+    tenant_id: Option<Uuid>,
+    entity_id: Option<Uuid>,
+    limit: i64,
+    offset: i64,
+) -> Result<MembershipList, AppError> {
+    let (limit, offset) = (limit.clamp(1, 100), offset.max(0));
+    let mut tx = pool.read_snapshot().await.map_err(db_err)?;
+    storage::memberships(&mut tx, tenant_id, entity_id, limit, offset)
+        .await
+        .map_err(db_err)
 }
 
 pub async fn list_tenant_assignable_entities(

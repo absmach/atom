@@ -574,6 +574,7 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
         "disableTenant" => (Method::POST, tenant + "/disable", None),
         "freezeTenant" => (Method::POST, tenant + "/freeze", None),
         "tenantMembers" => (Method::GET, tenant + "/members?q=ada", None),
+        "memberships" => (Method::GET, format!("/memberships?tenant_id={id}"), None),
         "tenantAssignableEntities" => (Method::GET, tenant + "/assignable-entities?q=ada", None),
         "addTenantMember" | "setTenantMemberRoles" => {
             let method = match name {
@@ -842,6 +843,11 @@ async fn shared_operations_ask_their_callout_once() {
     });
     let with_roles = serde_json::json!({ "tenantId": id, "entityId": id, "roles": ["admin"] });
     let on_members = [
+        (
+            "memberships",
+            format!(r#"{{ memberships(tenantId: "{id}") {{ total }} }}"#),
+            serde_json::json!({ "tenantId": id, "entityId": null, "limit": 20, "offset": 0 }),
+        ),
         (
             "tenantMembers",
             format!(r#"{{ tenantMembers(tenantId: "{id}", q: "ada") {{ total }} }}"#),

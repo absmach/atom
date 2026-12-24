@@ -1190,6 +1190,48 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /memberships:
+    get:
+      tags: [Tenants]
+      operationId: memberships
+      summary: Active memberships and their roles
+      description: >-
+        A tenant's, for who manages its members, or the caller's own. Any other
+        question needs the app's `read_platform`.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: tenant_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: entity_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, minimum: 1, maximum: 100 }
+        - name: offset
+          in: query
+          schema: { type: integer, default: 0, minimum: 0 }
+      responses:
+        "200":
+          description: A page of memberships
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MembershipList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /tenants/{id}/members:
     get:
       tags: [Tenants]
@@ -6147,6 +6189,23 @@ components:
       required: [items, total]
       properties:
         items: { type: array, items: { $ref: "#/components/schemas/Entity" } }
+        total: { type: integer }
+
+    Membership:
+      type: object
+      additionalProperties: false
+      required: [tenant_id, entity_id, roles]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        entity_id: { type: string, format: uuid }
+        roles: { type: array, items: { type: string } }
+
+    MembershipList:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/Membership" } }
         total: { type: integer }
 
     TenantInvitation:

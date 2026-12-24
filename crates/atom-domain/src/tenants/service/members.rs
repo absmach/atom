@@ -8,7 +8,10 @@ use crate::{
     auth::AuthContext,
     authz::proton,
     error::AppError,
-    models::{entity::EntityList, tenant::ListTenantMembers},
+    models::{
+        entity::EntityList,
+        tenant::{ListMemberships, ListTenantMembers, MembershipList},
+    },
     operation::{audited, callout},
     state::AppState,
     tenants::repo,
@@ -50,6 +53,41 @@ pub async fn list(
     .await?;
     require_members(state, auth, tenant).await?;
     repo::list_tenant_members(state.pool(), tenant, q, id, status, limit, offset).await
+}
+
+/// Who holds which roles where: a tenant's memberships, for who manages its
+/// members, or one caller's, for itself. Any other question is about the whole
+/// platform.
+pub async fn memberships(
+    state: &AppState,
+    auth: &AuthContext,
+    params: ListMemberships,
+) -> Result<MembershipList, AppError> {
+    let ListMemberships {
+        tenant_id,
+        entity_id,
+        limit,
+        offset,
+    } = params;
+    callout(state, auth, "memberships", || {
+        json!({
+            "tenantId": tenant_id,
+            "entityId": entity_id,
+            "limit": limit,
+            "offset": offset,
+        })
+    })
+    .await?;
+    match tenant_id {
+        // A scoped token reads no more than its scopes, its caller's own too.
+        _ if entity_id == Some(auth.entity_id) && !auth.scoped => {}
+        Some(tenant) => require_members(state, auth, tenant).await?,
+        None => {
+            let check = proton::Check::platform(auth, "read_platform");
+            proton::require(state.pool(), auth, check).await?;
+        }
+    }
+    repo::list_memberships(state.pool(), tenant_id, entity_id, limit, offset).await
 }
 
 /// Callers that match `q` and could be made members.

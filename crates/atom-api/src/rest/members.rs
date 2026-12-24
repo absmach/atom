@@ -8,7 +8,10 @@ use super::{Json, Path, Query};
 use crate::{
     auth::AuthContext,
     error::AppError,
-    models::{entity::EntityList, tenant::ListTenantMembers},
+    models::{
+        entity::EntityList,
+        tenant::{ListMemberships, ListTenantMembers, MembershipList},
+    },
     state::AppState,
     tenants::service::members,
 };
@@ -21,6 +24,16 @@ pub async fn list(
     Query(params): Query<ListTenantMembers>,
 ) -> Result<axum::Json<EntityList>, AppError> {
     let list = members::list(&state, &auth, tenant, params).await;
+    list.map(axum::Json)
+}
+
+/// `GET /memberships`
+pub async fn memberships(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(params): Query<ListMemberships>,
+) -> Result<axum::Json<MembershipList>, AppError> {
+    let list = members::memberships(&state, &auth, params).await;
     list.map(axum::Json)
 }
 

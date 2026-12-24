@@ -237,6 +237,7 @@ pub fn create_router(state: AppState) -> Router {
             post(rest::invitations::reject),
         )
         .route("/invitations", get(rest::invitations::mine))
+        .route("/memberships", get(rest::members::memberships))
         .route(
             "/entities",
             get(rest::entities::list).post(rest::entities::create),

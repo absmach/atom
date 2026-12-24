@@ -584,6 +584,49 @@ pub(super) async fn member_tenant_ids(
     .await)
 }
 
+/// Active memberships in tenants, and of callers, that are not deleted.
+pub(super) async fn memberships(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Option<Uuid>,
+    entity_id: Option<Uuid>,
+    limit: i64,
+    offset: i64,
+) -> Result<MembershipList, sqlx::Error> {
+    let roles = match tx {
+        DbTransaction::Postgres(_) => "to_jsonb(tm.roles)",
+        DbTransaction::Sqlite(_) => "tm.roles",
+    };
+    // Only a filter that is given is in the query, so its index serves it.
+    let filters = match (tenant_id, entity_id) {
+        (Some(_), Some(_)) => "AND tm.tenant_id = $1 AND tm.principal_id = $2",
+        (Some(_), None) => "AND tm.tenant_id = $1",
+        (None, Some(_)) => "AND tm.principal_id = $1",
+        (None, None) => "",
+    };
+    let given = [tenant_id, entity_id].into_iter().flatten();
+    let from = format!(
+        "FROM tenant_memberships tm
+         JOIN tenants t ON t.id = tm.tenant_id AND t.deleted_at IS NULL
+         JOIN entities e ON e.id = tm.principal_id AND e.deleted_at IS NULL
+         WHERE tm.status = 'active' AND e.status = 'active' {filters}"
+    );
+    let page = format!(
+        "SELECT tm.tenant_id, tm.principal_id AS entity_id, {roles} AS roles {from}
+         ORDER BY tm.tenant_id, tm.principal_id LIMIT {limit} OFFSET {offset}"
+    );
+    let count = format!("SELECT COUNT(*) {from}");
+    on_tx!(tx, |conn| {
+        let (mut items, mut total) = (sqlx::query_as(&page), sqlx::query_scalar(&count));
+        for id in given {
+            items = items.bind(id);
+            total = total.bind(id);
+        }
+        let items = items.fetch_all(&mut *conn).await?;
+        let total = total.fetch_one(&mut *conn).await?;
+        Ok(MembershipList { items, total })
+    })
+}
+
 /// The tenant whose alias is exactly `alias`, active or not.
 pub(super) async fn id_by_alias(pool: &Database, alias: &str) -> Result<Option<Uuid>, sqlx::Error> {
     on_pool!(pool, |pool| sqlx::query_scalar(

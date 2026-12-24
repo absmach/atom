@@ -116,6 +116,31 @@ pub struct ListTenantMembers {
     pub offset: i64,
 }
 
+/// An active membership: the roles a caller holds in a tenant, by name.
+#[derive(Debug, Clone, Serialize, sqlx::FromRow)]
+pub struct Membership {
+    pub tenant_id: Uuid,
+    pub entity_id: Uuid,
+    pub roles: sqlx::types::Json<Vec<String>>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MembershipList {
+    pub items: Vec<Membership>,
+    pub total: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListMemberships {
+    pub tenant_id: Option<Uuid>,
+    pub entity_id: Option<Uuid>,
+    #[serde(default = "default_limit")]
+    pub limit: i64,
+    #[serde(default)]
+    pub offset: i64,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateTenantInvitation {
