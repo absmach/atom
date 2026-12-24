@@ -39,6 +39,10 @@ pub struct Open {
 pub enum News {
     /// Only the app's own UI: its plan, its look or its last check.
     Screens,
+    /// The notes on the canvas.
+    Notes,
+    /// An agent changed the database.
+    Database,
     /// The project, read again.
     Project(Box<Result<Project, String>>),
 }
@@ -60,8 +64,8 @@ const WATCHED: [(&str, RecursiveMode); 6] = [
     ("ui", RecursiveMode::NonRecursive),
     (".proton", RecursiveMode::NonRecursive),
 ];
-/// Where the UI's last check is.
-const CHECKED: &str = ".proton/ui";
+/// Where the UI's last check is, and the notes on the canvas.
+const LATER: [&str; 2] = [".proton/ui", ".proton/canvas"];
 
 /// A project's folder, watched until this is dropped: the thread that tells
 /// holds the watcher only weakly.
@@ -75,10 +79,8 @@ pub struct Watching {
 fn cover(dir: &Path, watcher: &Mutex<notify::RecommendedWatcher>, watched: &Mutex<Vec<PathBuf>>) {
     let mut watcher = watcher.lock().unwrap_or_else(|e| e.into_inner());
     let mut watched = watched.lock().unwrap_or_else(|e| e.into_inner());
-    let all = WATCHED
-        .iter()
-        .chain(&[(CHECKED, RecursiveMode::NonRecursive)]);
-    for (name, mode) in all {
+    let later = LATER.map(|n| (n, RecursiveMode::NonRecursive));
+    for (name, mode) in WATCHED.iter().chain(&later) {
         let path = dir.join(name);
         if !watched.contains(&path) && path.is_dir() && watcher.watch(&path, *mode).is_ok() {
             watched.push(path);
@@ -112,10 +114,12 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
     let folders: Vec<PathBuf> = WATCHED
         .iter()
         .map(|w| w.0)
-        .chain([CHECKED])
+        .chain(LATER)
         .filter(|n| !n.is_empty())
         .map(|n| dir.join(n))
         .collect();
+    let notes = dir.join(crate::ui::notes::FILE);
+    let database = dir.join(crate::mcp::TOUCHED);
     let root = dir.to_path_buf();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
@@ -137,6 +141,10 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
             let _ = tx.send(Seen::Input);
         } else if ev.paths.iter().any(|p| ours.contains(p) || *p == ui) {
             let _ = tx.send(Seen::Ui);
+        } else if ev.paths.contains(&notes) {
+            let _ = tx.send(Seen::Notes);
+        } else if ev.paths.contains(&database) {
+            let _ = tx.send(Seen::Database);
         }
     })
     .ok()?;
@@ -163,6 +171,12 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
             } else if all.contains(&Seen::Ui) {
                 tell(News::Screens);
             }
+            if all.contains(&Seen::Notes) {
+                tell(News::Notes);
+            }
+            if all.contains(&Seen::Database) {
+                tell(News::Database);
+            }
         }
     });
     Some(Watching {
@@ -179,6 +193,8 @@ enum Seen {
     Input,
     /// Only the app's own UI: its plan, its look or its last check.
     Ui,
+    Notes,
+    Database,
     /// A folder that is watched came or went.
     Folder,
 }

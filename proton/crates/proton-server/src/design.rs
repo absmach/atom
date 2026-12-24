@@ -2,14 +2,14 @@
 //! rewrites one declaration in the project's own files.
 
 use crate::api::{compiled, work, Answer, Shared};
-use anyhow::{Context as _, Result};
+use anyhow::Context as _;
 use axum::extract::{Query, State};
 use axum::Json;
 use proton_core::schema::{Model, Origin};
 use proton_engine::kept::Stale;
 use proton_engine::studio::layout::{layout, Show};
 use proton_engine::studio::project::Open;
-use proton_engine::studio::{model, schema_edit};
+use proton_engine::studio::{model, model::Change, schema_edit};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
@@ -75,35 +75,6 @@ pub async fn design(State(app): Shared, Query(show): Query<Shown>) -> Answer {
     .await
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "do", rename_all = "snake_case")]
-pub enum Change {
-    SaveField {
-        model: String,
-        /// The field it replaces.
-        old: Option<String>,
-        name: String,
-        #[serde(rename = "type")]
-        ty: String,
-        optional: bool,
-    },
-    RemoveField {
-        model: String,
-        name: String,
-    },
-    AddModel {
-        name: String,
-    },
-    RemoveModel {
-        name: String,
-    },
-    SetIndex {
-        model: String,
-        fields: Vec<String>,
-        on: bool,
-    },
-}
-
 /// A change, with what the page showed of its model's declaration when the
 /// change was begun: it is made only while the source still says that.
 #[derive(Deserialize)]
@@ -112,35 +83,6 @@ pub struct Asked {
     change: Change,
     #[serde(default)]
     seen: Option<Value>,
-}
-
-impl Change {
-    fn model(&self) -> &str {
-        match self {
-            Self::SaveField { model, .. }
-            | Self::RemoveField { model, .. }
-            | Self::SetIndex { model, .. } => model,
-            Self::AddModel { name } | Self::RemoveModel { name } => name,
-        }
-    }
-
-    fn make(&self, open: &Open) -> Result<()> {
-        match self {
-            Self::SaveField {
-                model,
-                old,
-                name,
-                ty,
-                optional,
-            } => model::save_field(open, model, old.as_deref(), name, ty, *optional),
-            Self::RemoveField { model, name } => {
-                model::change_field(open, model, name, schema_edit::remove_attr)
-            }
-            Self::AddModel { name } => model::add_model(open, name),
-            Self::RemoveModel { name } => model::remove_model(open, name),
-            Self::SetIndex { model, fields, on } => model::set_index(open, model, fields, *on),
-        }
-    }
 }
 
 /// Change the model in its source. One that no longer compiles is saved too,

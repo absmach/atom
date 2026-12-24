@@ -3,6 +3,10 @@
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.
 
+mod studio;
+
+pub use studio::TOUCHED;
+
 use crate::{coverage, drift, explain, migrations, seeds, ui};
 use anyhow::{bail, Context, Result};
 use proton_core::project::{self, Project};
@@ -89,7 +93,7 @@ fn handle(root: &Path, msg: &Value) -> Option<Value> {
 fn tools() -> Value {
     let dir = json!({ "type": "string", "description": "Project folder, relative to the server's project; default: the project itself" });
     let only_dir = json!({ "type": "object", "properties": { "dir": dir } });
-    json!([
+    let mut all = json!([
         { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
         { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample.",
@@ -149,14 +153,22 @@ fn tools() -> Value {
         { "name": "ui_note_done", "description": "Say that a note somebody left on the canvas is done, by its number, so that they see it.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "id": { "type": "integer" } }, "required": ["id"] } },
         { "name": "cedar", "description": "The effective Cedar schema (with the generated actions, roles and tenant references) and the policy set with ids.", "inputSchema": only_dir }
-    ])
+    ]);
+    if let Some(all) = all.as_array_mut() {
+        all.extend(studio::tools(&dir));
+    }
+    all
+}
+
+fn at(root: &Path, args: &Value, key: &str) -> PathBuf {
+    match args[key].as_str() {
+        Some(d) => root.join(d),
+        None => root.to_path_buf(),
+    }
 }
 
 fn load(root: &Path, args: &Value, key: &str) -> Result<Project> {
-    let dir = match args[key].as_str() {
-        Some(d) => root.join(d),
-        None => root.to_path_buf(),
-    };
+    let dir = at(root, args, key);
     project::load(&dir).with_context(|| format!("reading {}", dir.display()))
 }
 
@@ -377,7 +389,8 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let c = &schema(&p)?.cedar;
             Ok(json!({ "schema": c.schema, "policies": c.policies }))
         }
-        other => bail!("unknown tool `{other}`"),
+        other => studio::call(&at(root, args, "dir"), other, args)
+            .unwrap_or_else(|| bail!("unknown tool `{other}`")),
     }
 }
 
@@ -417,7 +430,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 17);
+        assert_eq!(tools.as_array().unwrap().len(), 22);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }
@@ -450,5 +463,61 @@ mod tests {
             .unwrap()
             .iter()
             .any(|c| c["name"] == "budget" && c["masked"] == true));
+    }
+
+    /// The answer of a tool on the project in `dir`, or why there is none.
+    fn on(dir: &Path, name: &str, args: Value) -> Result<Value, String> {
+        call(dir, name, &args).map_err(|e| format!("{e:#}"))
+    }
+
+    #[test]
+    fn an_agent_does_what_studios_pages_do() {
+        let dir = std::env::temp_dir().join(format!("proton-mcp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+        write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+        write(
+            "schema/app.cedarschema",
+            "@tenant entity Shop { admin: Role };\nentity Tag in [Shop] { shop: Shop };",
+        );
+        write(
+            "schema/app.cedar",
+            "@id(\"read\") permit (principal, action == Action::\"read\", resource is Tag);",
+        );
+
+        let change =
+            json!({ "do": "save_field", "model": "Tag", "name": "title", "type": "String" });
+        assert_eq!(on(&dir, "model_change", change).unwrap()["ok"], true);
+        let text = std::fs::read_to_string(dir.join("schema/app.cedarschema")).unwrap();
+        assert!(text.contains("title: String"), "{text}");
+        let lacking = json!({ "do": "save_field", "model": "Tag" });
+        assert!(on(&dir, "model_change", lacking).is_err());
+
+        // There is a database once it is asked for, never before.
+        let sql = json!({ "sql": "select title from tag" });
+        assert!(on(&dir, "query", sql.clone())
+            .unwrap_err()
+            .contains("no database"));
+        assert_eq!(on(&dir, "database", json!({})).unwrap()["exists"], false);
+        on(
+            &dir,
+            "migrate",
+            json!({ "dialect": "sqlite", "write": true, "name": "init" }),
+        )
+        .unwrap();
+        let made = on(&dir, "database", json!({ "apply": true })).unwrap();
+        assert_eq!(made["state"]["pending"], json!([]), "{made}");
+        assert!(dir.join(TOUCHED).exists());
+        assert_eq!(on(&dir, "query", sql).unwrap()["columns"], json!(["title"]));
+        for sql in ["delete from tag", "drop table tag"] {
+            assert!(on(&dir, "query", json!({ "sql": sql })).is_err());
+        }
+        let write = json!({ "sql": "delete from tag", "write": true });
+        assert!(on(&dir, "query", write).is_err());
+
+        assert_eq!(on(&dir, "notes", json!({})).unwrap()["open"], json!([]));
+        assert!(on(&dir, "theme", json!({ "set": { "--x": "1" } })).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

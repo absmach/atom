@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::kept;
 
-const FILE: &str = ".proton/canvas/notes.json";
+pub const FILE: &str = ".proton/canvas/notes.json";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Note {

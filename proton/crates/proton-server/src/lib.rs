@@ -322,6 +322,8 @@ impl Server {
             let Some(app) = told.upgrade() else { return };
             match news {
                 News::Screens => app.tell("screens", Value::Null),
+                News::Notes => app.tell("notes", Value::Null),
+                News::Database => app.touched(),
                 News::Project(p) => app.reopen(|open| open.set(*p)),
             }
         });

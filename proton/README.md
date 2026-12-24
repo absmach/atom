@@ -467,7 +467,10 @@ over HTTP, which is what Studio uses.
 `proton mcp [dir]` serves the project to a coding agent over the Model
 Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test`,
 `list`, `advise`, `migrate`, `rls`, `materialize` and `cedar`, and `ui_check`,
-`ui_prepare` and `ui_test` for the app's UI. Each call reads the files again,
+`ui_prepare` and `ui_test` for the app's UI. `notes`, `model_change`, `theme`,
+`database` and `query` do what Studio's pages do, on the same files: an open
+Studio shows it at once. Accepting wider access, undoing a turn and wiping a
+database have no tool, as a person decides them. Each call reads the files again,
 so the agent sees its own edits.
 `prove` returns only what did not prove, each with its counterexample.
 

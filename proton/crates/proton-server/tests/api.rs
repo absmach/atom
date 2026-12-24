@@ -799,3 +799,23 @@ async fn wider_access_waits_for_a_person() {
     assert!(!is_held(&s.good("GET /api/next", Value::Null).await));
     std::fs::remove_dir_all(&s.dir).unwrap();
 }
+
+/// What an agent does with Proton's tools, from a program of its own.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_pages_hear_what_an_agent_does_elsewhere() {
+    let s = studio("elsewhere").await;
+    let note = json!({ "id": 0, "screen": "home", "role": "member", "selector": "h1", "shows": "Hi", "text": "Larger", "at": null });
+    let id = s.good("POST /api/ui/notes", note).await["id"].clone();
+    let news = tokio::task::block_in_place(|| listen(&s));
+    // Past the news of the note itself.
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    while news.try_recv().is_ok() {}
+    let id = id.as_u64().unwrap();
+    proton_engine::ui::notes::mark(&s.dir, &[id], proton_engine::ui::notes::State::Done).unwrap();
+    std::fs::write(s.dir.join(proton_engine::mcp::TOUCHED), "").unwrap();
+    let mut heard = tokio::task::block_in_place(|| told(&news));
+    heard.sort();
+    heard.dedup();
+    assert_eq!(heard, ["database", "notes"]);
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}

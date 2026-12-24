@@ -5,8 +5,9 @@
 
 use crate::studio::project::Open;
 use crate::studio::schema_edit as edit;
-use anyhow::{anyhow, bail};
+use anyhow::{anyhow, bail, Result};
 use proton_core::schema::{FieldType, Scalar, Schema};
+use serde::Deserialize;
 
 /// Scalar choices: the label, its `@type` and the Cedar type it refines.
 const SCALARS: [(&str, Option<&str>, &str); 10] = [
@@ -69,12 +70,70 @@ pub fn types(schema: Option<&Schema>) -> Vec<String> {
 
 /// Write the change to `file`, while it says `was`, which the change was
 /// worked out from.
-fn write(ws: &Open, file: &str, was: &str, text: Result<String, String>) -> anyhow::Result<()> {
+fn write(ws: &Open, file: &str, was: &str, text: Result<String, String>) -> Result<()> {
     ws.save_over(file, was, &text.map_err(anyhow::Error::msg)?)
 }
 
+/// A change to the model, as a page or an agent asks for it.
+#[derive(Deserialize)]
+#[serde(tag = "do", rename_all = "snake_case")]
+pub enum Change {
+    SaveField {
+        model: String,
+        /// The field it replaces.
+        old: Option<String>,
+        name: String,
+        #[serde(rename = "type")]
+        ty: String,
+        optional: bool,
+    },
+    RemoveField {
+        model: String,
+        name: String,
+    },
+    AddModel {
+        name: String,
+    },
+    RemoveModel {
+        name: String,
+    },
+    SetIndex {
+        model: String,
+        fields: Vec<String>,
+        on: bool,
+    },
+}
+
+impl Change {
+    /// The model it is to.
+    pub fn model(&self) -> &str {
+        match self {
+            Self::SaveField { model, .. }
+            | Self::RemoveField { model, .. }
+            | Self::SetIndex { model, .. } => model,
+            Self::AddModel { name } | Self::RemoveModel { name } => name,
+        }
+    }
+
+    pub fn make(&self, open: &Open) -> Result<()> {
+        match self {
+            Self::SaveField {
+                model,
+                old,
+                name,
+                ty,
+                optional,
+            } => save_field(open, model, old.as_deref(), name, ty, *optional),
+            Self::RemoveField { model, name } => change_field(open, model, name, edit::remove_attr),
+            Self::AddModel { name } => add_model(open, name),
+            Self::RemoveModel { name } => remove_model(open, name),
+            Self::SetIndex { model, fields, on } => set_index(open, model, fields, *on),
+        }
+    }
+}
+
 /// The file that declares `model`, and its text.
-fn source(ws: &Open, model: &str) -> anyhow::Result<(String, String)> {
+fn source(ws: &Open, model: &str) -> Result<(String, String)> {
     ws.declaring(model)
         .ok_or_else(|| anyhow!("{model} is not declared in the sources"))
 }
@@ -88,7 +147,7 @@ pub fn save_field(
     name: &str,
     ty: &str,
     optional: bool,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
         bail!("a field name is letters, digits and _");
     }
@@ -111,14 +170,14 @@ pub fn save_field(
 }
 
 /// Add a declaration to the first schema file.
-fn add(ws: &Open, decl: &str) -> anyhow::Result<()> {
+fn add(ws: &Open, decl: &str) -> Result<()> {
     let first = ws.schema_files().next();
     let (file, text) = first.ok_or_else(|| anyhow!("there is no .cedarschema file"))?;
     write(ws, &file, &text, Ok(edit::add_entity(&text, decl)))
 }
 
 /// Add an empty model, in the tenant when the app has them.
-pub fn add_model(ws: &Open, name: &str) -> anyhow::Result<()> {
+pub fn add_model(ws: &Open, name: &str) -> Result<()> {
     if !name.starts_with(|c: char| c.is_ascii_uppercase())
         || !name.chars().all(|c| c.is_alphanumeric())
     {
@@ -129,7 +188,7 @@ pub fn add_model(ws: &Open, name: &str) -> anyhow::Result<()> {
     add(ws, &format!("entity {name}{within} {{\n}};"))
 }
 
-pub fn remove_model(ws: &Open, model: &str) -> anyhow::Result<()> {
+pub fn remove_model(ws: &Open, model: &str) -> Result<()> {
     let (file, text) = source(ws, model)?;
     write(ws, &file, &text, edit::remove_entity(&text, model))
 }
@@ -140,13 +199,13 @@ pub fn change_field(
     model: &str,
     field: &str,
     edit: impl FnOnce(&str, &str, &str) -> Result<String, String>,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     let (file, text) = source(ws, model)?;
     write(ws, &file, &text, edit(&text, model, field))
 }
 
 /// Declare an index of `model`, or no longer.
-pub fn set_index(ws: &Open, model: &str, fields: &[String], on: bool) -> anyhow::Result<()> {
+pub fn set_index(ws: &Open, model: &str, fields: &[String], on: bool) -> Result<()> {
     let (file, text) = source(ws, model)?;
     let edited = match on {
         true => edit::add_index(&text, model, fields),
