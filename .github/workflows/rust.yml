@@ -299,13 +299,9 @@ jobs:
             echo "== $app"
             target/debug/proton fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"
             target/debug/proton fuzz "$app" --worlds 4 --lists 0 --seed "$GITHUB_RUN_NUMBER" --pg
-            # Its rules, for every record and caller. Two are refuted: `projects`
-            # is there to show it, and in `fleet` who may assign an alert may
-            # assign it to themselves.
-            case "$app" in
-              examples/projects | examples/fleet) ;;
-              *) target/debug/proton prove "$app" ;;
-            esac
+            # Its rules, for every record and caller. `projects` is there to show
+            # proofs that fail.
+            if [ "$app" != examples/projects ]; then target/debug/proton prove "$app"; fi
             # Its own test records, also through row-level security.
             if [ -f "$app/access.tests.toml" ]; then target/debug/proton test "$app" --pg; fi
           done

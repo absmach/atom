@@ -27,6 +27,8 @@ entity Reading {
 entity Alert {
   device: Device,
   @type("timestamp") raised: Long,
+  // An operator takes an alert by assigning it to themselves, and keeps it.
+  @skip_no_self_grant("whoever handles an alert sees it to its end")
   handler?: User,
   severity: Severity,
   @default("open") state: AlertState,
