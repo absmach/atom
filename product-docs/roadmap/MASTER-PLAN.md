@@ -60,14 +60,15 @@ Existing deployment and credential defects take priority over new features.
   which grants they give out. Proposed: an optional `grant_access` action that sees
   the template. Open: must an app declare it, at least where owners share their own
   records?
-- **A second guard in PostgreSQL.** Whether row-level security keeps each request in
-  its tenant, should the generated SQL ever not. Tried on a million records: most
-  requests take under 0.5 ms longer, but a search for a rare word goes from 2 ms to
-  over 800 ms, as it cannot use its index. Proposed: no.
 - **Callers who are not signed in.** Whether an app may have them at all.
 
 ### Left until something needs it
 
+- A second guard in PostgreSQL: row-level security that keeps each request in its
+  tenant, should the generated SQL ever not. Decided against on 24 December 2026.
+  On a million records most requests took under 0.5 ms longer, but a search for a
+  rare word went from 2 ms to over 800 ms, as it could not use its index. The SQL
+  is proved to be the rule instead.
 - Update rules that compare the old value with the new one. `@once` covers the case
   at hand.
 - Cedar's validation time grows with models × rules: 3.1 s for 400 models. Return to
