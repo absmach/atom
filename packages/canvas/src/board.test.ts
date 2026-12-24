@@ -197,6 +197,33 @@ describe("the board", () => {
     expect(asked.length).toBe(4);
   });
 
+  it("asks a live page how an element looks, and waits for no other", async () => {
+    const b = board(1);
+    await wait(300);
+    const [f] = live(b);
+    const asked: { type: string; id: number; at: string }[] = [];
+    Object.defineProperty(f, "contentWindow", {
+      value: { postMessage: (m: (typeof asked)[0]) => asked.push(m) },
+    });
+    const says = (m: object) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { atom: "canvas", v: VERSION, token: "t0k3n", ...m },
+          source: f.contentWindow,
+        }),
+      );
+    // One that has not answered yet cannot tell.
+    expect(await b.snapshot("a", "s0")).toBe(null);
+    f.dispatchEvent(new Event("load"));
+    const snapshot = { tag: "p", attributes: {}, children: ["One"] };
+    const answer = b.snapshot("a", "s0");
+    const { id } = asked.find((m) => m.type === "snapshot") ?? {};
+    says({ type: "snapshot", id: 0, snapshot: null });
+    says({ type: "snapshot", id, snapshot });
+    expect(await answer).toEqual(snapshot);
+    expect(await b.snapshot("a", "gone")).toBe(null);
+  });
+
   it("shows a page until the one that takes its place is drawn", async () => {
     const b = board(1);
     await wait(300);

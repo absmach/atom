@@ -23,6 +23,8 @@
 //   drafts   shows what no source says yet (`drafts.js`), for a host that keeps
 //            drafts over a build. It needs `origins` to have `mark(el, at)`,
 //            to give what a draft adds a place, or none for null
+//   pictures  which elements are pictures, as a selector: `img`, and what of
+//            the app's stands for one until there is any
 //   redraws  when the framework is about to draw a change of the source
 //     (asked) => void                 calls `asked` right before, each time:
 //                                     drafts are off the page while it does
@@ -32,7 +34,7 @@
 
 import { hands } from "./hand.js";
 
-const VERSION = 7;
+const VERSION = 8;
 
 /** Places from an attribute that the server or the compiler gave each element:
  * all that a page needs of any framework. */
@@ -53,7 +55,15 @@ export const attributes = (name = "data-at") => ({
  * served by, with its `data-token`. */
 export function start(
   script,
-  { origins = attributes(), updates, reloads, redraws, drafts, picture } = {},
+  {
+    origins = attributes(),
+    pictures = "img",
+    updates,
+    reloads,
+    redraws,
+    drafts,
+    picture,
+  } = {},
 ) {
   const token = script?.dataset.token;
   if (window.parent === window || !token) return;
@@ -138,6 +148,11 @@ export function start(
     );
     return own.length === 1 ? own[0] : null;
   };
+  /** What a picture is called; null for what is none. */
+  const pictureOf = (el) =>
+    el.matches(pictures)
+      ? el.getAttribute("aria-label") || el.getAttribute("alt") || ""
+      : null;
   const LOOK = [
     "display",
     "flexDirection",
@@ -177,6 +192,7 @@ export function start(
       name: nameIn(el, marks),
       text: textOf(el).slice(0, 200),
       words: wordsOf(el)?.data.trim() ?? null,
+      picture: pictureOf(el),
       classes: typeof el.className === "string" ? el.className : "",
       look: Object.fromEntries(LOOK.map((k) => [k, computed[k] ?? ""])),
       same: marks[0] ? all(marks[0].at).length : 1,
@@ -468,6 +484,7 @@ export function start(
     marksOf,
     mark: origins.mark,
     wordsOf,
+    pictureOf,
     redraws,
     say,
     busy: () => tried.size > 0 || hand.busy(),
@@ -526,6 +543,10 @@ export function start(
         // What was tried on it is among them now, or was refused.
         untry();
         over?.show(m.drafts ?? []);
+        hand.redrawn();
+        break;
+      case "snapshot":
+        say("snapshot", { id: m.id, snapshot: over?.snapshot(m.at) ?? null });
         hand.redrawn();
         break;
       case "theme":

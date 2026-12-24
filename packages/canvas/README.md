@@ -120,6 +120,14 @@ What a draft adds is at the place `#` and its id, so that a later one can
 change it. In a copy, what was written at `src/app.tsx:12:4` is at
 `#id/src/app.tsx:12:4`: `counterpart` of `jsx/edit.js` says where that is once
 the copy is written. The board's event `drafted` says which found nothing on a screen.
+
+A `paste` may be of an element that only another page has. The draft brings a
+`snapshot` of how that looks without any draft: `board.snapshot(at, key)` asks
+a live screen for it. What was done to the original by then shows in the copy.
+A `picture` is put in place of another one. `start` takes `pictures`, a
+selector, for what else than an `img` is one to people, and an element says in
+`picture` what it is called.
+
 To write them, go through the list with `change` and `shape` of
 `jsx/edit.js`, and take each place through `remap` of the changes before:
 `e2e/drafts.mjs` does all of it.

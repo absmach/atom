@@ -9,10 +9,11 @@ import hand from "./hand.js?raw";
 import index from "./index.js?raw";
 import picture from "./picture.js?raw";
 import react from "./react.js?raw";
+import snapshot from "./snapshot.js?raw";
 import vite from "./vite.js?raw";
 
 /** All its files as one script: it is run in the frame as it is. */
-const HALF = [vite, react, picture, drafts, hand, core, index]
+const HALF = [vite, react, picture, snapshot, drafts, hand, core, index]
   .map((s) => s.replace(/^import .*$/gm, "").replace(/^export /gm, ""))
   // Nothing serves Vite's client here.
   .map((s) => s.replace(/import\(.*\)/, "Promise.reject()"))
@@ -95,7 +96,7 @@ describe("the canvas's half in a page", () => {
     expect(await f.next("ready")).toBeNull();
     f.tell({ type: "hello" });
     const ready = await f.next("ready");
-    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 7 });
+    expect(ready).toMatchObject({ token: TOKEN, marks: true, version: 8 });
     const no = { type: "try", key: "x", at: "src/app.tsx:3:4", text: "no" };
     // Not from the page that framed it: its own scripts, say.
     f.from(f.win, BOARD)(no);
@@ -104,6 +105,21 @@ describe("the canvas's half in a page", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(f.doc.querySelector("h1")?.textContent).toBe("Hi");
     expect(f.heard.filter((m) => m.type === "tried")).toEqual([]);
+  });
+
+  it("tells how an element looks without the drafts on it", async () => {
+    const f = open('<p data-at="a">One</p><img data-at="b" alt="Us">');
+    f.tell({ type: "hello" });
+    await f.next("ready");
+    const change = { kind: "words", text: "Two" };
+    f.tell({ type: "drafts", drafts: [{ id: "1", at: "a", change }] });
+    f.tell({ type: "snapshot", id: 7, at: "a" });
+    expect(await f.next("snapshot")).toMatchObject({
+      id: 7,
+      snapshot: { tag: "p", attributes: {}, at: "a", children: ["One"] },
+    });
+    expect(f.doc.querySelector("p")?.textContent).toBe("Two");
+    f.tell({ type: "drafts", drafts: [] });
   });
 
   it("tries values of the theme where the whole page has them, and puts them back", async () => {

@@ -7,7 +7,13 @@
 // one before stays; the rest is taken off from the top, and the new put on.
 // When the app draws something anew, all of it is taken off and put on again.
 //
+// An element of another page is pasted from how it looked there, which the
+// host sends along. That is held outside of this page, where the drafts for it
+// and for what is in it lie on it too: the copy is of how it is by now.
+//
 // For pages that `start` in `core.js` is given it for, as `drafts`.
+
+import { address, built, read } from "./snapshot.js";
 
 /** What an `insert` may be: nothing that runs or loads anything. */
 const TAGS = /^(p|h[1-6]|div|span|section|button)$/;
@@ -38,7 +44,24 @@ const patch = () => {
 };
 
 export function drafts(page) {
-  const { all, marksOf, mark, wordsOf, busy, say, changed, redraws } = page;
+  const { wordsOf, pictureOf, busy, say, changed, redraws } = page;
+  /** What is held for copies, by the place of each, and where all that is in
+   * them is written: no page is asked, as it may know places by other names. */
+  const held = document.createElement("div");
+  const roots = new Map();
+  const places = new WeakMap();
+  const here = (el) => el.isConnected || held.contains(el);
+  const marksOf = (el) =>
+    places.has(el) ? [{ at: places.get(el) }] : page.marksOf(el);
+  const all = (at) => [
+    ...page.all(at),
+    ...[...held.querySelectorAll("*")].filter((el) => places.get(el) === at),
+  ];
+  /** Give `el` a place, or none for null: it is to be where `by` is. */
+  const mark = (el, at, by) => {
+    if (!held.contains(by)) page.mark(el, at);
+    else if (at !== null) places.set(el, at);
+  };
   /** What lies on the page, from the first: each draft, the elements it was
    * for, and what was done, as `now` tells it and `back` undoes it. */
   const stack = [];
@@ -51,7 +74,7 @@ export function drafts(page) {
     const was = node.data;
     node.data = to;
     return {
-      now: () => node.isConnected && node.data,
+      now: () => here(node) && node.data,
       // The app may have drawn it since: that is newer than what was here.
       back: () => {
         if (node.data === to) node.data = was;
@@ -65,7 +88,7 @@ export function drafts(page) {
     for (const k of names) el.style[k] = style[k] ?? "";
     const put = read();
     return {
-      now: () => el.isConnected && read().join(";"),
+      now: () => here(el) && read().join(";"),
       back: () => {
         names.forEach((k, i) => {
           if (el.style[k] === put[i]) el.style[k] = was[i];
@@ -78,7 +101,7 @@ export function drafts(page) {
   const attribute = (el, name, was) => {
     const put = el.getAttribute(name);
     return {
-      now: () => el.isConnected && el.getAttribute(name),
+      now: () => here(el) && el.getAttribute(name),
       back: () => {
         if (el.getAttribute(name) !== put) return;
         if (was === null) el.removeAttribute(name);
@@ -88,9 +111,23 @@ export function drafts(page) {
   };
   /** Something new, that no source has: its place is the draft's. */
   const added = (el) => ({
-    now: () => el.isConnected,
+    now: () => here(el),
     back: () => el.remove(),
   });
+  /** A copy of `el` after `next`, at `#id`, with its parts at `#id/`. */
+  const copied = (el, next, id) => {
+    const copy = el.cloneNode(true);
+    const parts = copy.querySelectorAll("*");
+    el.querySelectorAll("*").forEach((part, i) => {
+      const at = marksOf(part)[0]?.at;
+      mark(parts[i], at ? `${id}/${at}` : null, next);
+      parts[i].removeAttribute("id");
+    });
+    copy.removeAttribute("id");
+    mark(copy, id, next);
+    next.after(copy);
+    return added(copy);
+  };
   /** `el` taken elsewhere by `to`, with `home` left where it was. */
   const taken = (el, home, to) => {
     patch();
@@ -101,11 +138,11 @@ export function drafts(page) {
     to();
     const parent = el.parentNode;
     return {
-      now: () => home.isConnected && el.parentNode === parent,
+      now: () => here(home) && el.parentNode === parent,
       back: () => {
         if (first) homes.delete(el);
         // One that the app took out stays out.
-        if (home.isConnected && el.parentNode === parent) home.replaceWith(el);
+        if (here(home) && el.parentNode === parent) home.replaceWith(el);
         else {
           home.remove();
           el.remove();
@@ -125,6 +162,9 @@ export function drafts(page) {
    * what has them, of all that it draws. */
   const meant = ({ at, version, change }) => {
     const found = written(at, version);
+    // A component may draw all of the app's pictures at one place.
+    if (change.kind === "picture" && change.label !== undefined)
+      return found.filter((el) => pictureOf(el) === change.label);
     if (change.kind !== "words" || !version || found.some(wordsOf))
       return found;
     return [...document.body.querySelectorAll("*")].filter(
@@ -162,21 +202,41 @@ export function drafts(page) {
     },
     // Not taken out: the framework still has it.
     remove: (el) => styled(el, { display: "none" }),
-    duplicate: (el, _, id) => {
-      const copy = el.cloneNode(true);
-      for (const e of copy.querySelectorAll("*")) {
-        const at = marksOf(e)[0]?.at;
-        mark(e, at ? `${id}/${at}` : null);
-        e.removeAttribute("id");
+    duplicate: (el, _, id) => copied(el, el, id),
+    paste: (el, { of }, id) => {
+      const from = all(of)[0];
+      return from ? copied(from, el, id) : null;
+    },
+    picture: (el, { src }) => {
+      const to = address(src);
+      if (to === null) return null;
+      if (el.localName !== "img") {
+        // Over what stands for one, which the app goes on to draw.
+        const img = document.createElement("img");
+        img.alt = "";
+        img.src = to;
+        img.style.cssText =
+          "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none";
+        el.append(img);
+        return added(img);
       }
-      copy.removeAttribute("id");
-      mark(copy, id);
-      el.after(copy);
-      return added(copy);
+      const srcset = el.getAttribute("srcset");
+      const was = el.getAttribute("src");
+      el.removeAttribute("srcset");
+      el.setAttribute("src", to);
+      const { now, back } = attribute(el, "src", was);
+      return {
+        now,
+        back: () => {
+          if (srcset !== null && el.getAttribute("src") === to)
+            el.setAttribute("srcset", srcset);
+          back();
+        },
+      };
     },
     group: (el, _, id) => {
       const box = document.createElement("div");
-      mark(box, id);
+      mark(box, id, el);
       return taken(el, box, () => box.append(el));
     },
     insert: (el, { where, tag, classes, text }, id) => {
@@ -184,7 +244,7 @@ export function drafts(page) {
       const made = document.createElement(tag);
       if (classes) made.className = classes;
       made.textContent = text;
-      mark(made, id);
+      mark(made, id, el);
       if (where === "inside") el.append(made);
       else el.after(made);
       return added(made);
@@ -270,7 +330,39 @@ export function drafts(page) {
     });
   };
 
+  /** Have what `list` pastes from other pages, and no more. */
+  const hold = (list) => {
+    const wanted = new Map();
+    for (const { change } of list)
+      if (change.kind === "paste" && change.snapshot)
+        wanted.set(change.root, change.snapshot);
+    for (const [root, el] of roots)
+      if (!wanted.has(root)) {
+        el.remove();
+        roots.delete(root);
+      }
+    for (const [root, data] of wanted) {
+      const el = !roots.has(root) && built(data, (e, at) => places.set(e, at));
+      if (!el) continue;
+      held.append(el);
+      roots.set(root, el);
+    }
+  };
+
   return {
+    /** How the element at `at` looks without any draft, for a `paste` on
+     * another page; null where there is none, or it cannot be copied. */
+    snapshot(at) {
+      const list = stack.map((l) => l.draft);
+      off(0);
+      try {
+        const el = all(at)[0];
+        const placeOf = (e) => marksOf(e)[0]?.at;
+        return el ? read(el, placeOf, (e) => page.mark?.(e, null)) : null;
+      } finally {
+        if (!waiting) lay(list, 0);
+      }
+    },
     show(list) {
       if (!on) {
         app.observe(document.body, {
@@ -281,6 +373,7 @@ export function drafts(page) {
         redraws?.(bare);
       }
       on = true;
+      hold(list);
       if (waiting) {
         waiting = list;
         return;

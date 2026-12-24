@@ -49,6 +49,8 @@ export type Element = {
   text: string;
   /** Its own words, when they are one piece of text: what can be typed over. */
   words: string | null;
+  /** What it is called, when it is a picture: it may be another one. */
+  picture: string | null;
   classes: string;
   /** How it looks, by property as `CSSStyleDeclaration` names them. */
   look: Record<string, string>;
@@ -106,7 +108,21 @@ export type Drafted =
       classes: string;
       text: string;
     }
+  /** A copy of what is at `of`, after it. That is in the element at `root`,
+   * which may be of another page: `snapshot` is how it looks there. */
+  | { kind: "paste"; of: string; root: string; snapshot: Snapshot }
+  /** Another picture; only of the one called `label`, where that is said, of
+   * several that are written at one place. */
+  | { kind: "picture"; src: string; label?: string }
   | { kind: "move"; to: string; version?: string; where: Where };
+
+/** An element as data (`page/snapshot.js`), with where it is written. */
+export type Snapshot = {
+  tag: string;
+  attributes: Record<string, string>;
+  children: (Snapshot | string)[];
+  at?: string;
+};
 
 export type ToPage =
   /** Take a picture of the page; none stops one that is being taken. */
@@ -159,6 +175,8 @@ export type ToPage =
   | { type: "themed"; names: string[] }
   /** Show these over the page, in this order, and no others. */
   | { type: "drafts"; drafts: Draft[] }
+  /** Tell how the element at `at` looks without them. */
+  | { type: "snapshot"; id: number; at: string }
   /** The source is about to change. */
   | { type: "writing" }
   /** It did not, after all. */
@@ -211,6 +229,8 @@ export type FromPage =
   | { type: "drafted"; missing: string[] }
   /** The picture asked for, as a `data:` address, or that there can be none. */
   | { type: "pictured"; id: number; picture: string | null }
+  /** What was asked for; null where the page has no such element. */
+  | { type: "snapshot"; id: number; snapshot: Snapshot | null }
   /** The page would load again, and waits to be replaced instead. */
   | { type: "stale"; path: string; parts: number; scroll: [number, number] }
   /** The page looks as it will, for a board that shows it only then. */
@@ -222,7 +242,7 @@ export type FromPage =
   /** A pinch on the page, where the page has it. */
   | { type: "wheel"; x: number; y: number; dy: number; lines: boolean };
 
-export const VERSION = 7;
+export const VERSION = 8;
 
 /** `values` but for `names`. */
 export const without = (values: Record<string, string>, names: string[]) =>

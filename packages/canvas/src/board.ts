@@ -13,6 +13,7 @@ import {
   type FromPage,
   type Pin,
   type Rect,
+  type Snapshot,
   type ToPage,
   VERSION,
   without,
@@ -167,6 +168,8 @@ export class AtomCanvas extends HTMLElement {
   #theme: Record<string, string> = {};
   /** What lies over every page; null where the source is written. */
   #drafts: Draft[] | null = null;
+  #snapshot = 0;
+  #snapshots = new Map<number, (snapshot: Snapshot | null) => void>();
 
   constructor() {
     super();
@@ -337,6 +340,20 @@ export class AtomCanvas extends HTMLElement {
     this.#drafts = drafts;
     for (const key of this.#live.keys())
       this.say({ type: "drafts", drafts }, key);
+  }
+
+  /** How the element at `at` looks on a screen without any draft, to `paste`
+   * a copy of it elsewhere; null where a live screen does not say. */
+  async snapshot(at: string, key = this.#selected): Promise<Snapshot | null> {
+    if (!key || !this.#live.get(key)?.ready) return null;
+    const id = ++this.#snapshot;
+    const answer = await new Promise<Snapshot | null>((done) => {
+      this.#snapshots.set(id, done);
+      setTimeout(done, 3000, null);
+      this.say({ type: "snapshot", id, at }, key);
+    });
+    this.#snapshots.delete(id);
+    return answer;
   }
 
   /** Whether a screen's elements are changed by hand, and at what zoom. */
@@ -902,6 +919,9 @@ export class AtomCanvas extends HTMLElement {
         break;
       case "pictured":
         if (key === this.#asked?.key) this.#answered(m.id, m.picture);
+        break;
+      case "snapshot":
+        this.#snapshots.get(m.id)?.(m.snapshot);
         break;
       case "cursor":
         this.style.setProperty("--cursor", m.cursor);

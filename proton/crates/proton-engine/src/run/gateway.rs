@@ -34,7 +34,7 @@ use tokio::sync::oneshot;
 const SIGN_IN: &str = "/__proton/as/";
 const PAGE: &str = "/__proton/canvas/index.js";
 /// The page's half of the canvas, by where it is served.
-const HALF: [(&str, &str); 7] = [
+const HALF: [(&str, &str); 8] = [
     (
         PAGE,
         include_str!("../../../../../packages/canvas/src/page/index.js"),
@@ -54,6 +54,10 @@ const HALF: [(&str, &str); 7] = [
     (
         "/__proton/canvas/picture.js",
         include_str!("../../../../../packages/canvas/src/page/picture.js"),
+    ),
+    (
+        "/__proton/canvas/snapshot.js",
+        include_str!("../../../../../packages/canvas/src/page/snapshot.js"),
     ),
     (
         "/__proton/canvas/react.js",

@@ -102,7 +102,9 @@ const server = http.createServer(async (req, res) => {
           return { id: String(next++), at, change };
         });
         const [{ id, at, change }] = made;
-        const added = ["duplicate", "group", "insert"].includes(change.kind);
+        const added = ["duplicate", "group", "insert", "paste"].includes(
+          change.kind,
+        );
         return {
           ...became([...list, ...made]),
           at: added ? `#${id}` : change.kind === "remove" ? null : at,
@@ -117,8 +119,12 @@ const server = http.createServer(async (req, res) => {
     res.end(readFileSync(join(root, "dist", req.url)));
   } else {
     res.setHeader("content-type", "text/html");
+    const html = readFileSync(join(root, "dist/index.html"), "utf8");
     res.end(
-      readFileSync(join(root, "dist/index.html"), "utf8").replace(
+      (req.url === "/away"
+        ? `<html><head></head><body>${AWAY}</body></html>`
+        : html
+      ).replace(
         "<head>",
         `<head><script type="module" data-atom-canvas data-token="${TOKEN}">
 import { attributes, start } from "/canvas/core.js";
@@ -130,6 +136,8 @@ start(document.querySelector("[data-atom-canvas]"), { origins: attributes("data-
   }
 });
 const at = `http://127.0.0.1:${await listen(server)}`;
+/** A page of the same build that has what no other has. */
+const AWAY = `<main><section data-source="src/Away.tsx:3:4"><h2 data-source="src/Away.tsx:4:6">Of another page</h2><p data-source="src/Away.tsx:5:6">With a line</p></section></main>`;
 const board = await sample(join(root, ".vite-board"));
 const [, , executablePath] = process.argv;
 const browser = await chromium.launch({ executablePath });
@@ -148,6 +156,7 @@ async function open() {
     tiles: JSON.stringify([
       ["home", "Home", `${at}/`],
       ["other", "Other", `${at}/`],
+      ["away", "Away", `${at}/away`],
     ]),
   });
   const load = async () => {
@@ -161,6 +170,7 @@ async function open() {
         (
           await fetch(at + path, { method: "POST", body: JSON.stringify(body) })
         ).json();
+      let copied = null;
       const all = "words look classes duplicate remove group after inside";
       globalThis.editor = new Editor(board, {
         learn: async () => ({
@@ -172,14 +182,19 @@ async function open() {
             "/edit",
             changes.map(({ target, intent }) => ({
               at: target.marks[0].at,
-              intent,
+              intent:
+                intent.kind === "paste" ? { ...intent, ...copied } : intent,
             })),
           )),
           tried: true,
           forward: (m) => m,
         }),
         left: () => true,
-        copy: async () => ({ refused: "not here" }),
+        copy: async ({ tile, marks: [{ at: of }] }) => {
+          const snapshot = await board.snapshot(of, tile);
+          copied = { of, root: of, snapshot };
+          return snapshot ? { text: of } : { refused: "it did not say" };
+        },
         undo: () => ask("/undo"),
         redo: () => ask("/redo"),
       });
@@ -335,6 +350,42 @@ try {
   await b.run("undo");
   assert.equal(await b.html(), done);
   console.log("ok   a part of a copy, and not of the original");
+
+  // One that only another page has, with what was done to it there.
+  const away = b.page.frameLocator('iframe[title="Away"]');
+  await b.page.evaluate(() => globalThis.board.fit("away"));
+  await away.locator("section").waitFor();
+  await b.page.waitForTimeout(500);
+  const press = async (sel) => {
+    const box = await away.locator(sel).boundingBox();
+    await b.page.mouse.click(box.x + 4, box.y + box.height / 2);
+    await b.page.waitForFunction(() =>
+      globalThis.editor.state.element?.at.startsWith("src/Away.tsx"),
+    );
+    await b.idle();
+  };
+  await press("h2");
+  await b.run("words", "Changed there");
+  await b.run("goto", "parent");
+  await b.page.waitForFunction(
+    () => globalThis.editor.state.element?.tag === "section",
+  );
+  await b.run("copy");
+  await b.page.evaluate(() =>
+    globalThis.board.look({ x: 0, y: 40, zoom: 0.75 }),
+  );
+  await b.page.waitForTimeout(400);
+  await b.pick("#count");
+  await b.run("paste");
+  const pasted = b.home.locator('section[data-source^="#"]');
+  assert.equal(await pasted.innerText(), "Changed there\n\nWith a line");
+  // On the other window too, with its places.
+  const html = (t) =>
+    t.home.locator('section[data-source^="#"]').evaluate((e) => e.outerHTML);
+  assert.equal(await html(a), await html(b));
+  for (let i = 0; i < 2; i++) await b.run("undo");
+  assert.equal(await b.html(), done);
+  console.log("ok   what is on another page is pasted as it is there by now");
 
   // All of them in the source, in their order, each at its place by then.
   const file = "src/App.tsx";

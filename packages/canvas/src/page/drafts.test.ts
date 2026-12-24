@@ -2,7 +2,7 @@
 // framework does to the page meanwhile.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Draft, Drafted } from "../protocol";
+import type { Draft, Drafted, Snapshot } from "../protocol";
 // @ts-expect-error The page's half is plain JS, with no types.
 import { attributes } from "./core.js";
 // @ts-expect-error As above.
@@ -40,6 +40,10 @@ beforeEach(() => {
   over = drafts({
     ...attributes(),
     wordsOf,
+    pictureOf: (el: Element) =>
+      el.matches("img, [role=img]")
+        ? (el.getAttribute("aria-label") ?? el.getAttribute("alt"))
+        : null,
     busy: () => busy,
     say: (_: string, m: { missing: string[] }) => said.push(m),
     changed: () => {},
@@ -169,5 +173,176 @@ describe("drafts over a page", () => {
     expect(main().innerHTML).toBe(
       PAGE.slice(18, -7).replace(/<p.*<\/p>/, "<hr>"),
     );
+  });
+});
+
+describe("a copy of what is on another page", () => {
+  const CARD: Snapshot = {
+    tag: "div",
+    attributes: { class: "card" },
+    at: "c",
+    children: [
+      { tag: "h2", attributes: {}, at: "ct", children: ["Card"] },
+      { tag: "p", attributes: {}, at: "cp", children: ["Text"] },
+    ],
+  };
+  const paste = (at: string, of: string, id: string) =>
+    draft(at, { kind: "paste", of, root: "c", snapshot: CARD }, id);
+  /** Without what stands where a draft took an element from. */
+  const card = () =>
+    document.querySelector(".card")?.outerHTML.replaceAll("<!---->", "");
+
+  it("is put after an element, with a place of its own and of its parts", () => {
+    const list = [paste("p", "c", "x"), words("#x/ct", "Card", "Mine")];
+    over.show(list);
+    expect(one("p").nextElementSibling?.outerHTML).toBe(
+      '<div class="card" data-at="#x"><h2 data-at="#x/ct">Mine</h2><p data-at="#x/cp">Text</p></div>',
+    );
+    over.show([]);
+    expect(document.body.innerHTML).toBe(PAGE);
+  });
+
+  it("is of a part of it as well", () => {
+    over.show([paste("p", "ct", "x")]);
+    expect(one("p").nextElementSibling?.outerHTML).toBe(
+      '<h2 data-at="#x">Card</h2>',
+    );
+  });
+
+  it("has what was done to the original before, and not after", () => {
+    over.show([
+      words("ct", "Card", "Before"),
+      draft("cp", { kind: "move", to: "ct", where: "before" }),
+      draft("ct", { kind: "group" }, "g"),
+      draft("cp", { kind: "duplicate" }, "d"),
+      paste("p", "c", "x"),
+      words("ct", "Before", "After"),
+    ]);
+    expect(card()).toBe(
+      '<div class="card" data-at="#x"><p data-at="#x/cp">Text</p><p data-at="#x/#d">Text</p><div data-at="#x/#g"><h2 data-at="#x/ct">Before</h2></div></div>',
+    );
+  });
+
+  it("is the same when the drafts under it are taken off and put on again", async () => {
+    const list = [
+      draft("cp", { kind: "move", to: "ct", where: "before" }),
+      draft("ct", { kind: "group" }, "g"),
+      paste("p", "c", "x"),
+    ];
+    over.show(list);
+    const was = card();
+    main().outerHTML = PAGE;
+    await told();
+    expect(card()).toBe(was);
+    over.show([]);
+    over.show(list.slice(2));
+    expect(card()).toBe(
+      '<div class="card" data-at="#x"><h2 data-at="#x/ct">Card</h2><p data-at="#x/cp">Text</p></div>',
+    );
+    expect(said.at(-1)?.missing ?? []).toEqual([]);
+  });
+
+  it("can be copied from again, where the page has only the copy", () => {
+    over.show([paste("p", "c", "x")]);
+    const was = document.body.innerHTML;
+    expect(over.snapshot("c")).toEqual(CARD);
+    expect(document.body.innerHTML).toBe(was);
+  });
+
+  it("says when there is nothing to copy", () => {
+    over.show([paste("p", "gone", "x")]);
+    expect(said.at(-1)?.missing).toEqual(["x"]);
+  });
+
+  it("runs and loads nothing but pictures, whatever the host kept", () => {
+    const evil = {
+      ...CARD,
+      attributes: { onclick: "x()", class: "card", style: "color: red" },
+      children: [
+        { tag: "script", attributes: {}, children: ["x()"] },
+        { tag: "iframe", attributes: { src: "/a" }, children: [] },
+        {
+          tag: "a",
+          attributes: { href: "javascript:x()", style: "background: URL(/a)" },
+          children: ["Go"],
+        },
+        { tag: "a", attributes: { href: "https://" }, children: ["Nowhere"] },
+        { tag: "img", attributes: { src: "/a.png", onerror: "x()" } },
+      ],
+    } as Snapshot;
+    over.show([
+      draft("p", { kind: "paste", of: "c", root: "c", snapshot: evil }, "x"),
+    ]);
+    expect(card()).toBe(
+      '<div class="card" style="color: red" data-at="#x"><a>Go</a><a>Nowhere</a><img src="/a.png"></div>',
+    );
+  });
+});
+
+describe("how an element looks, for a copy", () => {
+  it("is told without the drafts, which stay on the page", () => {
+    over.show([
+      words("p", "Two", "Three"),
+      draft("p", { kind: "group" }),
+      words("b", "x", "X"),
+    ]);
+    const was = document.body.innerHTML;
+    expect(over.snapshot("p")).toEqual({
+      tag: "p",
+      attributes: { class: "a" },
+      at: "p",
+      children: ["Two"],
+    });
+    expect(document.body.innerHTML).toBe(was);
+    expect(over.snapshot("gone")).toBe(null);
+  });
+
+  it("leaves out what is no address, and what would run", () => {
+    one("p").innerHTML =
+      '<a href="https://" onclick="x()">A</a><script>x()</script><a href="/b?c#d">B</a><svg viewBox="0 0 1 1"><path d="M0 0"></path></svg>';
+    expect(over.snapshot("p")?.children).toEqual([
+      { tag: "a", attributes: {}, children: ["A"] },
+      { tag: "a", attributes: { href: "/b?c#d" }, children: ["B"] },
+      {
+        tag: "svg",
+        attributes: { viewBox: "0 0 1 1" },
+        children: [{ tag: "path", attributes: { d: "M0 0" }, children: [] }],
+      },
+    ]);
+  });
+});
+
+describe("another picture", () => {
+  const PICTURES =
+    '<main><img data-at="i" src="/a.png" srcset="/a2.png 2x" alt="A"><img data-at="i" src="/b.png" alt="B"><div data-at="d" role="img" aria-label="C"></div></main>';
+  const picture = (at: string, src: string, label?: string) =>
+    draft(at, { kind: "picture", src, label });
+  beforeEach(() => {
+    document.body.innerHTML = PICTURES;
+  });
+
+  it("is of the one that is called so", () => {
+    over.show([picture("i", "/new.png", "A")]);
+    expect(
+      [...document.images].map((i) => [i.getAttribute("src"), i.srcset]),
+    ).toEqual([
+      ["/new.png", ""],
+      ["/b.png", ""],
+    ]);
+    over.show([]);
+    expect(document.images[0].srcset).toBe("/a2.png 2x");
+    expect(document.images[0].getAttribute("src")).toBe("/a.png");
+  });
+
+  it("lies over what stands for one", () => {
+    over.show([picture("d", "/new.png")]);
+    expect(one("d").querySelector("img")?.getAttribute("src")).toBe("/new.png");
+    over.show([]);
+    expect(document.body.innerHTML).toBe(PICTURES);
+  });
+
+  it("is not at an address that would run", () => {
+    over.show([picture("i", "javascript:x()")]);
+    expect(said.at(-1)?.missing).toHaveLength(1);
   });
 });
