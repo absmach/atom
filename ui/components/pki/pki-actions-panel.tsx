@@ -25,6 +25,7 @@ import {
 import { Loader2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { REVOCATION_REASONS } from "@/components/pki/revoke-certificate-button";
 import { AtomGraphqlError, graphqlClient } from "@/lib/graphql/client";
 
 type MutationResult = { ok: boolean; body: string };
@@ -349,16 +350,6 @@ function IssueCertificateForm() {
     </Card>
   );
 }
-
-const REVOCATION_REASONS = [
-  "unspecified",
-  "key_compromise",
-  "ca_compromise",
-  "affiliation_changed",
-  "superseded",
-  "cessation_of_operation",
-  "privilege_withdrawn",
-] as const;
 
 function RevokeCertificateForm() {
   const [credentialId, setCredentialId] = useState("");

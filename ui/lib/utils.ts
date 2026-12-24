@@ -1,4 +1,4 @@
-import { DateTime, Duration } from "luxon";
+import { DateTime } from "luxon";
 
 export enum Action {
   Created = "created",
@@ -82,36 +82,3 @@ export function getTimeDisplayString(
 
   return timeString;
 }
-
-export const formatReadableDuration = (duration: string): string => {
-  if (!duration) {
-    return "";
-  }
-
-  const match = duration.match(/(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/i);
-  if (!match) {
-    return duration;
-  }
-
-  const [, d, h, m, s] = match;
-  const dur = Duration.fromObject({
-    days: Number(d || 0),
-    hours: Number(h || 0),
-    minutes: Number(m || 0),
-    seconds: Number(s || 0),
-  }).shiftTo("days", "hours", "minutes", "seconds");
-
-  const parts: string[] = [];
-  const add = (value: number, suffix: string) => {
-    if (Math.floor(value) > 0) {
-      parts.push(`${Math.floor(value)}${suffix}`);
-    }
-  };
-
-  add(dur.days, "d");
-  add(dur.hours, "h");
-  add(dur.minutes, "m");
-  add(dur.seconds, "s");
-
-  return parts.length > 0 ? parts.join(" ") : duration;
-};

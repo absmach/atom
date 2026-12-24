@@ -1,10 +1,9 @@
 "use client";
 
-import { Button } from "@atom/ui/button";
 import { JsonEditor } from "@atom/ui/json-editor";
 import { useQuery } from "@tanstack/react-query";
-import { Check, Copy } from "lucide-react";
-import * as React from "react";
+import type * as React from "react";
+import { CopyableId } from "@/components/copyable-id";
 import { StatusBadge } from "@/components/crud/status-badge";
 import { DisplayTimeCell } from "@/components/display-time";
 import { graphqlClient } from "@/lib/graphql/client";
@@ -19,8 +18,6 @@ const TENANT_QUERY = `
 type Row = Record<string, unknown>;
 type TenantData = { tenant: { id: string; name: string } };
 export function EntityInspectDetails({ row }: { row: Row | null }) {
-  const [copied, setCopied] = React.useState(false);
-
   const id = row?.id ? String(row.id) : "";
   const tenantId = row?.tenantId ? String(row.tenantId) : "";
 
@@ -35,13 +32,6 @@ export function EntityInspectDetails({ row }: { row: Row | null }) {
       }),
     staleTime: 60_000,
   });
-
-  function copyId() {
-    navigator.clipboard.writeText(id).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }
 
   if (!row) return null;
 
@@ -59,21 +49,7 @@ export function EntityInspectDetails({ row }: { row: Row | null }) {
   return (
     <div className="grid gap-3">
       <Field label="ID">
-        <div className="flex items-center gap-2">
-          <span className="break-all font-mono text-xs">{id}</span>
-          <Button
-            className="h-6 w-6 shrink-0"
-            onClick={copyId}
-            size="icon"
-            variant="ghost"
-          >
-            {copied ? (
-              <Check className="size-3.5" />
-            ) : (
-              <Copy className="size-3.5" />
-            )}
-          </Button>
-        </div>
+        <CopyableId id={id} />
       </Field>
 
       {row.name ? (

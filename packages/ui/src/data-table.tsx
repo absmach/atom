@@ -57,7 +57,7 @@ import {
   TableRow,
 } from "./table";
 
-const PAGE_SIZES = [10, 20, 50] as const;
+export const PAGE_SIZES = [10, 20, 50] as const;
 const EMPTY_FILTERS: NonNullable<DataTableProps<unknown, unknown>["filters"]> =
   [];
 const NO_SERVER_FILTERS: NonNullable<
@@ -346,8 +346,6 @@ export function DataTable<TData, TValue>({
     },
   });
 
-  const colCount = table.getVisibleLeafColumns().length;
-
   return (
     <div className="grid gap-4">
       {/* Toolbar row */}
@@ -414,6 +412,42 @@ export function DataTable<TData, TValue>({
         </div>
       </div>
 
+      <DataTableRows
+        buildUrl={buildUrl}
+        limit={limit}
+        noResultsMessage={noResultsMessage}
+        page={currentPage}
+        pageCount={pageCount}
+        paramKey={paramKey}
+        rowCount={rowCount}
+        table={table}
+      />
+    </div>
+  );
+}
+
+/** The rows, with the footer that pages through them. */
+export function DataTableRows<TData>({
+  buildUrl,
+  limit,
+  noResultsMessage,
+  page,
+  pageCount,
+  paramKey,
+  rowCount,
+  table,
+}: {
+  buildUrl: (updates: Record<string, string | null>) => string;
+  limit: number;
+  noResultsMessage: string;
+  page: number;
+  pageCount: number;
+  paramKey: string;
+  rowCount: number;
+  table: ReactTable<TData>;
+}) {
+  return (
+    <>
       {/* Table */}
       <div className="overflow-x-auto rounded-md border bg-card">
         {/* min-w-max lets the table grow to its natural width so wide rows
@@ -469,7 +503,7 @@ export function DataTable<TData, TValue>({
               <TableRow>
                 <TableCell
                   className="h-24 text-center text-sm text-muted-foreground"
-                  colSpan={colCount}
+                  colSpan={table.getVisibleLeafColumns().length}
                 >
                   {noResultsMessage}
                 </TableCell>
@@ -513,34 +547,34 @@ export function DataTable<TData, TValue>({
           </div>
 
           <span className="w-28 text-center text-sm text-muted-foreground">
-            Page {pageCount > 0 ? currentPage : 0} of {pageCount}
+            Page {pageCount > 0 ? page : 0} of {pageCount}
           </span>
 
           <div className="flex items-center gap-1">
             <PageLink
               aria-label="First page"
-              disabled={currentPage <= 1}
+              disabled={page <= 1}
               href={buildUrl({ [`${paramKey}.page`]: "1" })}
             >
               <ChevronsLeft className="size-4" />
             </PageLink>
             <PageLink
               aria-label="Previous page"
-              disabled={currentPage <= 1}
-              href={buildUrl({ [`${paramKey}.page`]: String(currentPage - 1) })}
+              disabled={page <= 1}
+              href={buildUrl({ [`${paramKey}.page`]: String(page - 1) })}
             >
               <ChevronLeft className="size-4" />
             </PageLink>
             <PageLink
               aria-label="Next page"
-              disabled={currentPage >= pageCount}
-              href={buildUrl({ [`${paramKey}.page`]: String(currentPage + 1) })}
+              disabled={page >= pageCount}
+              href={buildUrl({ [`${paramKey}.page`]: String(page + 1) })}
             >
               <ChevronRight className="size-4" />
             </PageLink>
             <PageLink
               aria-label="Last page"
-              disabled={currentPage >= pageCount}
+              disabled={page >= pageCount}
               href={buildUrl({ [`${paramKey}.page`]: String(pageCount) })}
             >
               <ChevronsRight className="size-4" />
@@ -548,7 +582,7 @@ export function DataTable<TData, TValue>({
           </div>
         </div>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -625,7 +659,11 @@ function SortControl({
   );
 }
 
-function DataTableViewOptions<TData>({ table }: { table: ReactTable<TData> }) {
+export function DataTableViewOptions<TData>({
+  table,
+}: {
+  table: ReactTable<TData>;
+}) {
   const hideable = table
     .getAllColumns()
     .filter(

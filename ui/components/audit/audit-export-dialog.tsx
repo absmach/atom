@@ -26,6 +26,10 @@ import { useMutation } from "@tanstack/react-query";
 import { Download, Loader2 } from "lucide-react";
 import * as React from "react";
 import { useTenant } from "@/components/app-shell/tenant-provider";
+import {
+  AUDIT_LOGS_QUERY,
+  type AuditLogItem,
+} from "@/components/audit/audit-logs";
 import { graphqlClient } from "@/lib/graphql/client";
 import { tenantQueryValue } from "@/lib/tenant/context";
 
@@ -48,53 +52,6 @@ export const EXPORT_COLUMNS = [
 ] as const;
 
 type ColumnKey = (typeof EXPORT_COLUMNS)[number]["key"];
-
-const EXPORT_QUERY = `
-  query AuditLogsExport(
-    $limit: Int
-    $offset: Int
-    $event: String
-    $outcome: AuditOutcome
-    $from: String
-    $to: String
-    $tenantId: ID
-  ) {
-    auditLogs(
-      limit: $limit
-      offset: $offset
-      event: $event
-      outcome: $outcome
-      from: $from
-      to: $to
-      tenantId: $tenantId
-    ) {
-      total
-      items {
-        id
-        event
-        outcome
-        actorEntityId
-        tenantId
-        targetKind
-        targetId
-        details
-        createdAt
-      }
-    }
-  }
-`;
-
-type AuditLogItem = {
-  id: string;
-  event: string;
-  outcome: string;
-  actorEntityId: string | null;
-  tenantId: string | null;
-  targetKind: string | null;
-  targetId: string | null;
-  details: Record<string, unknown>;
-  createdAt: string;
-};
 
 // ─── CSV helpers ──────────────────────────────────────────────────────────────
 
@@ -205,7 +162,7 @@ export function AuditExportDialog({
         const data = await graphqlClient<{
           auditLogs: { items: AuditLogItem[] };
         }>({
-          query: EXPORT_QUERY,
+          query: AUDIT_LOGS_QUERY,
           variables: {
             limit: batchLimit,
             offset: batchOffset,

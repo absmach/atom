@@ -3,19 +3,16 @@
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
-import { DateTimePicker } from "@atom/ui/date-time-picker";
 import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@atom/ui/dropdown-menu";
+  DataTableRows,
+  DataTableViewOptions,
+  PAGE_SIZES,
+} from "@atom/ui/data-table";
+import { DateTimePicker } from "@atom/ui/date-time-picker";
 import { Input } from "@atom/ui/input";
 import { JsonEditor } from "@atom/ui/json-editor";
 import { Label } from "@atom/ui/label";
-import { Link, useNavigation } from "@atom/ui/navigation";
+import { useNavigation } from "@atom/ui/navigation";
 import {
   Select,
   SelectContent,
@@ -24,37 +21,22 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@atom/ui/sheet";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@atom/ui/table";
 import { useQuery } from "@tanstack/react-query";
 import {
   type ColumnDef,
-  flexRender,
   getCoreRowModel,
-  type Table as ReactTable,
   useReactTable,
   type VisibilityState,
 } from "@tanstack/react-table";
-import {
-  Check,
-  ChevronLeft,
-  ChevronRight,
-  ChevronsLeft,
-  ChevronsRight,
-  Clock,
-  Copy,
-  Search,
-  SlidersHorizontal,
-} from "lucide-react";
+import { Clock, Search } from "lucide-react";
 import * as React from "react";
 import { useTenant } from "@/components/app-shell/tenant-provider";
 import { AuditExportDialog } from "@/components/audit/audit-export-dialog";
+import {
+  AUDIT_LOGS_QUERY,
+  type AuditLogItem,
+} from "@/components/audit/audit-logs";
+import { CopyableId } from "@/components/copyable-id";
 import { StatusBadge } from "@/components/crud/status-badge";
 import { DisplayTimeCell } from "@/components/display-time";
 import { graphqlClient } from "@/lib/graphql/client";
@@ -65,41 +47,6 @@ const AUDIT_INSPECT_ENTITY_QUERY = `query AuditInspectEntity($id: ID!) { entity(
 const AUDIT_INSPECT_TENANT_QUERY = `query AuditInspectTenant($id: ID!) { tenant(id: $id) { id name } }`;
 
 // ─── GraphQL ──────────────────────────────────────────────────────────────────
-
-const AUDIT_LOGS_QUERY = `
-  query AuditLogs(
-    $limit: Int
-    $offset: Int
-    $event: String
-    $outcome: AuditOutcome
-    $from: String
-    $to: String
-    $tenantId: ID
-  ) {
-    auditLogs(
-      limit: $limit
-      offset: $offset
-      event: $event
-      outcome: $outcome
-      from: $from
-      to: $to
-      tenantId: $tenantId
-    ) {
-      total
-      items {
-        id
-        event
-        outcome
-        actorEntityId
-        tenantId
-        targetKind
-        targetId
-        details
-        createdAt
-      }
-    }
-  }
-`;
 
 const AUDIT_RETENTION_QUERY = `
   query AuditRetentionStatus {
@@ -117,21 +64,8 @@ const AUDIT_RETENTION_QUERY = `
 
 // ─── Types / constants ────────────────────────────────────────────────────────
 
-const PAGE_SIZES = [10, 20, 50] as const;
 const DEFAULT_PAGE_SIZE = 20;
 const NONE = "__none__";
-
-type AuditLogItem = {
-  id: string;
-  event: string;
-  outcome: string;
-  actorEntityId: string | null;
-  tenantId: string | null;
-  targetKind: string | null;
-  targetId: string | null;
-  details: Record<string, unknown>;
-  createdAt: string;
-};
 
 type AuditLogsResponse = {
   auditLogs: { total: number; items: AuditLogItem[] };
@@ -483,7 +417,6 @@ function AuditTable({
   });
 
   const pageCount = total > 0 ? Math.ceil(total / limit) : 1;
-  const colCount = table.getVisibleLeafColumns().length;
   const hasFilters = Boolean(event || outcome || from || to);
 
   return (
@@ -560,209 +493,28 @@ function AuditTable({
 
         {/* Right side: view + toolbar */}
         <div className="flex items-center gap-2 self-end">
-          <ViewOptions table={table} />
+          <DataTableViewOptions table={table} />
           {toolbar}
         </div>
       </div>
 
-      {/* Table */}
-      <div className="overflow-x-auto rounded-md border bg-card">
-        <Table>
-          <TableHeader>
-            {table.getHeaderGroups().map((hg) => (
-              <TableRow key={hg.id}>
-                {hg.headers.map((h) => (
-                  <TableHead key={h.id}>
-                    {h.isPlaceholder
-                      ? null
-                      : flexRender(h.column.columnDef.header, h.getContext())}
-                  </TableHead>
-                ))}
-              </TableRow>
-            ))}
-          </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows.length > 0 ? (
-              table.getRowModel().rows.map((row) => (
-                <TableRow key={row.id}>
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext(),
-                      )}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              ))
-            ) : (
-              <TableRow>
-                <TableCell
-                  className="h-24 text-center text-sm text-muted-foreground"
-                  colSpan={colCount}
-                >
-                  No audit logs found.
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
-      </div>
-
-      {/* Pagination footer */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <span className="text-sm text-muted-foreground">
-          {total} {total === 1 ? "row" : "rows"}
-        </span>
-        <div className="flex items-center gap-4">
-          <div className="hidden items-center gap-2 sm:flex">
-            <span className="text-sm text-muted-foreground">Rows per page</span>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="sm" variant="outline">
-                  {limit}
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                {PAGE_SIZES.map((size) => (
-                  <Link
-                    key={size}
-                    href={buildUrl({
-                      "audit.limit": String(size),
-                      "audit.page": null,
-                    })}
-                    scroll={false}
-                  >
-                    <DropdownMenuCheckboxItem checked={limit === size}>
-                      {size}
-                    </DropdownMenuCheckboxItem>
-                  </Link>
-                ))}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          <span className="w-28 text-center text-sm text-muted-foreground">
-            Page {pageCount > 0 ? page : 0} of {pageCount}
-          </span>
-
-          <div className="flex items-center gap-1">
-            <PageLink
-              aria-label="First page"
-              disabled={page <= 1}
-              href={buildUrl({ "audit.page": "1" })}
-            >
-              <ChevronsLeft className="size-4" />
-            </PageLink>
-            <PageLink
-              aria-label="Previous page"
-              disabled={page <= 1}
-              href={buildUrl({ "audit.page": String(page - 1) })}
-            >
-              <ChevronLeft className="size-4" />
-            </PageLink>
-            <PageLink
-              aria-label="Next page"
-              disabled={page >= pageCount}
-              href={buildUrl({ "audit.page": String(page + 1) })}
-            >
-              <ChevronRight className="size-4" />
-            </PageLink>
-            <PageLink
-              aria-label="Last page"
-              disabled={page >= pageCount}
-              href={buildUrl({ "audit.page": String(pageCount) })}
-            >
-              <ChevronsRight className="size-4" />
-            </PageLink>
-          </div>
-        </div>
-      </div>
+      <DataTableRows
+        buildUrl={buildUrl}
+        limit={limit}
+        noResultsMessage="No audit logs found."
+        page={page}
+        pageCount={pageCount}
+        paramKey="audit"
+        rowCount={total}
+        table={table}
+      />
     </div>
-  );
-}
-
-// ─── View options (column visibility) ────────────────────────────────────────
-
-function ViewOptions<TData>({ table }: { table: ReactTable<TData> }) {
-  const hideable = table
-    .getAllColumns()
-    .filter((c) => typeof c.accessorFn !== "undefined" && c.getCanHide());
-
-  if (hideable.length === 0) return null;
-
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          className="flex hover:bg-primary/10"
-          size="sm"
-          variant="outline"
-        >
-          <SlidersHorizontal className="mr-2 size-4" />
-          View
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-37.5">
-        <DropdownMenuLabel>Toggle columns</DropdownMenuLabel>
-        <DropdownMenuSeparator />
-        {hideable.map((col) => (
-          <DropdownMenuCheckboxItem
-            key={col.id}
-            checked={col.getIsVisible()}
-            className="capitalize hover:bg-primary/10 focus:bg-primary/10"
-            onCheckedChange={(v) => col.toggleVisibility(!!v)}
-          >
-            {col.id}
-          </DropdownMenuCheckboxItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-// ─── PageLink (mirrors DataTable) ─────────────────────────────────────────────
-
-function PageLink({
-  children,
-  disabled,
-  href,
-  "aria-label": ariaLabel,
-}: {
-  children: React.ReactNode;
-  disabled: boolean;
-  href: string;
-  "aria-label": string;
-}) {
-  const base =
-    "flex size-8 items-center justify-center rounded-md border text-sm transition-colors";
-  if (disabled) {
-    return (
-      <span
-        className={`${base} pointer-events-none bg-muted text-muted-foreground`}
-      >
-        <span className="sr-only">{ariaLabel}</span>
-        {children}
-      </span>
-    );
-  }
-  return (
-    <Link
-      aria-label={ariaLabel}
-      className={`${base} bg-primary text-primary-foreground hover:bg-primary/90`}
-      href={href}
-      scroll={false}
-    >
-      {children}
-    </Link>
   );
 }
 
 // ─── Inspect panel ────────────────────────────────────────────────────────────
 
 function AuditInspect({ item }: { item: AuditLogItem }) {
-  const [copied, setCopied] = React.useState(false);
-
   const actorQ = useQuery({
     enabled: Boolean(item.actorEntityId),
     queryKey: ["audit-inspect-actor", item.actorEntityId],
@@ -809,31 +561,10 @@ function AuditInspect({ item }: { item: AuditLogItem }) {
       : null;
   const tenantName = tenantQ.data?.tenant.name ?? item.tenantId;
 
-  function copyId() {
-    navigator.clipboard.writeText(item.id).then(() => {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    });
-  }
-
   return (
     <div className="grid gap-3 px-4 pb-6">
       <Field label="ID">
-        <div className="flex items-center gap-2">
-          <span className="break-all font-mono text-xs">{item.id}</span>
-          <Button
-            className="h-6 w-6 shrink-0"
-            onClick={copyId}
-            size="icon"
-            variant="ghost"
-          >
-            {copied ? (
-              <Check className="size-3.5" />
-            ) : (
-              <Copy className="size-3.5" />
-            )}
-          </Button>
-        </div>
+        <CopyableId id={item.id} />
       </Field>
 
       <Field label="Event">

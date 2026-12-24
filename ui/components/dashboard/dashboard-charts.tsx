@@ -11,7 +11,6 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
-  LabelList,
   Pie,
   PieChart,
   XAxis,
@@ -32,16 +31,8 @@ const ENTITY_KIND_CONFIG = {
   application: { label: "Applications", color: "var(--chart-5)" },
 } satisfies ChartConfig;
 
-const STATUS_CONFIG = {
-  value: { label: "Count", color: "var(--chart-1)" },
-} satisfies ChartConfig;
-
 const RISK_CONFIG = {
   value: { label: "Items", color: "var(--chart-1)" },
-} satisfies ChartConfig;
-
-const RESOURCE_CONFIG = {
-  value: { label: "Resources", color: "var(--chart-1)" },
 } satisfies ChartConfig;
 
 export function EntityKindDonut({ data }: { data: ChartDatum[] }) {
@@ -73,65 +64,9 @@ export function EntityKindDonut({ data }: { data: ChartDatum[] }) {
   );
 }
 
-export function StatusBars({ data }: { data: ChartDatum[] }) {
-  return (
-    <ChartContainer config={STATUS_CONFIG} className="h-72 w-full">
-      <BarChart data={data} layout="vertical" margin={{ left: 12, right: 28 }}>
-        <CartesianGrid horizontal={false} />
-        <YAxis
-          dataKey="label"
-          type="category"
-          tickLine={false}
-          axisLine={false}
-          width={84}
-        />
-        <XAxis type="number" hide />
-        <ChartTooltip content={<ChartTooltipContent hideLabel />} />
-        <Bar
-          dataKey="value"
-          radius={4}
-          fill="var(--color-value)"
-          isAnimationActive={false}
-        >
-          <LabelList
-            dataKey="value"
-            position="right"
-            className="fill-foreground"
-            fontSize={12}
-          />
-        </Bar>
-      </BarChart>
-    </ChartContainer>
-  );
-}
-
 export function RiskBars({ data }: { data: ChartDatum[] }) {
   return (
     <ChartContainer config={RISK_CONFIG} className="h-72 w-full">
-      <BarChart data={data} margin={{ top: 12, right: 12, left: 0 }}>
-        <CartesianGrid vertical={false} />
-        <XAxis
-          dataKey="label"
-          tickLine={false}
-          axisLine={false}
-          tickMargin={8}
-        />
-        <YAxis allowDecimals={false} tickLine={false} axisLine={false} />
-        <ChartTooltip content={<ChartTooltipContent hideLabel />} />
-        <Bar
-          dataKey="value"
-          radius={4}
-          fill="var(--color-value)"
-          isAnimationActive={false}
-        />
-      </BarChart>
-    </ChartContainer>
-  );
-}
-
-export function ResourceKindBars({ data }: { data: ChartDatum[] }) {
-  return (
-    <ChartContainer config={RESOURCE_CONFIG} className="h-72 w-full">
       <BarChart data={data} margin={{ top: 12, right: 12, left: 0 }}>
         <CartesianGrid vertical={false} />
         <XAxis

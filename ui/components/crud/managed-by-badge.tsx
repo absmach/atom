@@ -29,12 +29,3 @@ export function ManagedByBadge({
     </span>
   );
 }
-
-/** Row-shape predicate: true when the row must be shown read-only in the UI. */
-export function isConfigManaged(row: { managedBy?: string | null }): boolean {
-  return row.managedBy === "config";
-}
-
-/** Tooltip text for a disabled button on a config-managed row. */
-export const CONFIG_MANAGED_TOOLTIP =
-  "Managed by the bootstrap config file. Edit the YAML and restart Atom to change.";

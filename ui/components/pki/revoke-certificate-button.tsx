@@ -21,7 +21,7 @@ import { AtomGraphqlError, graphqlClient } from "@/lib/graphql/client";
 
 // RFC 5280 revocation reason codes accepted by revokeCertificateV2. The
 // order matches the section-5.3.1 registry so the dropdown is scannable.
-const REVOCATION_REASONS = [
+export const REVOCATION_REASONS = [
   "unspecified",
   "key_compromise",
   "ca_compromise",
