@@ -29,6 +29,9 @@ Its experiments are separate from the agreed milestones.
 Two plans beside the milestones are finished and archived: the
 [shared core](archive/SHARED-CORE-PLAN.md) of Atom and Atom Studio, and the
 [hardening](archive/HARDENING-PLAN.md) of both, which M72 was part of.
+Since 24 December 2026 `proton prove` also shows that the generated SQL allows
+what the rules allow, `proton fuzz` runs the writes, and `proton check --database`
+compares a running database with the model.
 
 ### Next
 
@@ -57,6 +60,10 @@ Existing deployment and credential defects take priority over new features.
   which grants they give out. Proposed: an optional `grant_access` action that sees
   the template. Open: must an app declare it, at least where owners share their own
   records?
+- **A second guard in PostgreSQL.** Whether row-level security keeps each request in
+  its tenant, should the generated SQL ever not. Tried on a million records: most
+  requests take under 0.5 ms longer, but a search for a rare word goes from 2 ms to
+  over 800 ms, as it cannot use its index. Proposed: no.
 - **Callers who are not signed in.** Whether an app may have them at all.
 
 ### Left until something needs it
