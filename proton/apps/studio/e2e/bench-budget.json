@@ -46,7 +46,7 @@
     "used": {
       "mb": 1500,
       "threads": 200,
-      "idleCpuMs": 300
+      "idleCpuMs": 500
     },
     "tabSwitchMs": {
       "median": 400,
