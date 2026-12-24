@@ -15,6 +15,9 @@ pub struct Column {
     pub name: String,
     pub ty: String,
     pub nullable: bool,
+    /// `NOT NULL … NOT VALID`, from PostgreSQL 18 on: older records may still
+    /// have no value.
+    pub unchecked: bool,
     pub default: Option<String>,
 }
 
@@ -156,6 +159,7 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
                     name: r[0].clone(),
                     ty: r[1].to_lowercase(),
                     nullable: r[2] == "0" && r[4] == "0",
+                    unchecked: false,
                     default: Some(r[3].clone()).filter(|d| d != "NULL"),
                 })
                 .collect();
@@ -228,10 +232,10 @@ pub fn shape(d: Dialect, query: &mut dyn FnMut(&str) -> Result<Rows>) -> Result<
             let names = first(query("SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() AND table_type = 'BASE TABLE' AND table_name NOT IN ('app_migrations', 'proton_seeds') ORDER BY 1")?);
             for t in names {
                 let q = quote(&t);
-                let columns = query(&format!("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '{q}' ORDER BY ordinal_position"))?
+                let columns = query(&format!("SELECT column_name, data_type, is_nullable, column_default, EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = to_regclass(quote_ident(table_schema) || '.' || quote_ident(table_name)) AND c.contype = 'n' AND NOT c.convalidated AND ordinal_position = ANY (c.conkey))::int FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '{q}' ORDER BY ordinal_position"))?
                     .1
                     .into_iter()
-                    .map(|r| Column { name: r[0].clone(), ty: r[1].clone(), nullable: r[2] == "YES", default: Some(r[3].clone()).filter(|d| d != "NULL") })
+                    .map(|r| Column { name: r[0].clone(), ty: r[1].clone(), nullable: r[2] == "YES", unchecked: r[4] == "1", default: Some(r[3].clone()).filter(|d| d != "NULL") })
                     .collect();
                 let constraint = |kind: char,
                                   query: &mut dyn FnMut(&str) -> Result<Rows>|

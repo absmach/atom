@@ -121,6 +121,9 @@ fn table(e: &TableShape, a: &TableShape, out: &mut Vec<Finding>) {
                 format!("`{t}.{c}` allows NULL where Cedar requires a value"),
             ));
         }
+        if !ec.nullable && ac.unchecked {
+            out.push(finding("D0111", true, t, Some(c), format!("`{t}.{c}` requires a value of new records only: `ALTER TABLE {t} VALIDATE CONSTRAINT` checks the ones from before")));
+        }
         if ec.nullable && !ac.nullable {
             out.push(finding(
                 "D0105",
@@ -527,6 +530,20 @@ mod tests {
         ))
         .unwrap();
         let unchecked = check_database(&s, &url).unwrap().1;
+        // Before PostgreSQL 18 a column requires a value of every record.
+        let (_, version) = c.query("SHOW server_version_num").unwrap();
+        let by_column = version[0][0].parse::<u32>().unwrap() >= 180_000;
+        let mut required = Vec::new();
+        if by_column {
+            c.batch(
+                "ALTER TABLE task ALTER project_id DROP NOT NULL;
+                 ALTER TABLE task ADD CONSTRAINT given NOT NULL project_id NOT VALID",
+            )
+            .unwrap();
+            required = check_database(&s, &url).unwrap().1;
+            c.batch("ALTER TABLE task VALIDATE CONSTRAINT given")
+                .unwrap();
+        }
         c.batch("ALTER TABLE task VALIDATE CONSTRAINT late")
             .unwrap();
         let checked = check_database(&s, &url).unwrap().1;
@@ -542,6 +559,14 @@ mod tests {
         assert!(refused);
         let codes: Vec<_> = unchecked.iter().map(|f| (f.code, f.error)).collect();
         assert_eq!(codes, [("D0111", true)], "{unchecked:?}");
+        let of: Vec<_> = (required.iter())
+            .filter(|f| f.code == "D0111")
+            .map(|f| f.column.as_deref())
+            .collect();
+        assert!(
+            !by_column || of.contains(&Some("project_id")),
+            "{required:?}"
+        );
     }
 
     #[test]
