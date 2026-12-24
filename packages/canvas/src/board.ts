@@ -1161,6 +1161,7 @@ export class AtomCanvas extends HTMLElement {
       if (this.#typing && key !== this.#typing)
         this.say({ type: "typed" }, this.#typing);
       if (!panning && this.#mode === "edit" && key) {
+        this.#emit("press", {});
         const at = this.#inPage(key, e);
         this.selected = key;
         this.focus({ preventScroll: true });
@@ -1206,6 +1207,7 @@ export class AtomCanvas extends HTMLElement {
       if (!key) return;
       e.preventDefault();
       if (!this.#live.get(key)?.ready || hand) return;
+      this.#emit("press", {});
       const at = this.#inPage(key, e);
       this.selected = key;
       this.focus({ preventScroll: true });
@@ -1242,6 +1244,7 @@ export class AtomCanvas extends HTMLElement {
       if (!drag) return;
       drag = null;
       if (moved) return;
+      this.#emit("press", {});
       // A click: on a screen selects it. The pointer is captured, so the
       // event says only the board.
       this.selected = this.#tileAt(e.clientX, e.clientY);

@@ -793,13 +793,14 @@ await on("plain", [
       const there = await bar.boundingBox();
       assert(there.y + there.height <= host.y + host.height);
       assert(there.x >= host.x && there.x + there.width <= host.x + host.width);
-      await move(1);
-      await move(-1);
+      // With the menu by the click out of view, what the bar opens is on it.
+      await move(-3000);
       await bar.getByRole("button", { name: "Ask for a change" }).click();
       await t.page.waitForTimeout(250);
       const note = await menu.getByRole("group", { name: "agent" });
       const above = await note.boundingBox();
       assert(above.y + above.height < there.y, "it is on the menu");
+      await move(3000);
       if (show) await t.page.screenshot({ path: join(show, "dock.png") });
       for (const by of [-300, -2900, 700]) {
         await move(by);
@@ -827,7 +828,7 @@ await on("plain", [
     },
   ],
   [
-    "a click has a small menu by it, and what is written there stays",
+    "a click has a small menu by it, which keeps its place on the page",
     async (t) => {
       const menu = t.page.locator("atom-canvas-toolbar");
       const quick = menu.getByRole("group", { name: "At the pointer" });
@@ -865,22 +866,71 @@ await on("plain", [
       if (show) await t.page.screenshot({ path: join(show, "near.png") });
       const [q, n] = [await quick.boundingBox(), await note.boundingBox()];
       assert(inside(n) && n.y >= q.y + q.height && n.y < q.y + q.height + 12);
+      const boxes = async () => {
+        const all = [await quick.boundingBox(), await note.boundingBox()];
+        return all.flatMap((b) => [b.x, b.y].map(Math.round));
+      };
+      const [x0, y0, x1, y1] = await boxes();
+      const by = async (dx, dy) => {
+        await t.page.waitForTimeout(150);
+        const now = await boxes();
+        const want = [x0 + dx, y0 + dy, x1 + dx, y1 + dy];
+        const off = now.map((v, i) => Math.abs(v - want[i]));
+        assert(Math.max(...off) <= 1, JSON.stringify([now, want]));
+      };
       await pan(-150);
-      assert.deepEqual(
-        [await quick.boundingBox(), await note.boundingBox()],
-        [q, n],
-      );
-      // Nothing is written: the menu goes as the board moves.
-      await t.page.keyboard.press("Escape");
+      await by(0, -150);
+      // Out of the view as well, and typing there does not bring it back.
+      await pan(-3000);
+      await t.page.keyboard.type("?");
+      await by(0, -3150);
+      await pan(3150);
+      await by(0, 0);
+      // By the wheel, with the pointer on what is moved.
+      await t.page.mouse.move(q.x + 30, q.y + 10);
+      for (let i = 0; i < 4; i++) await t.page.mouse.wheel(0, 25);
+      await t.page.waitForTimeout(150);
+      const wheeled = (await boxes())[1] - y0;
+      assert.equal(wheeled, -100);
+      await pan(100);
+      // With what the page scrolls.
+      const first = await t.at("#first");
+      await t.home.locator("body").evaluate(() => {
+        document.body.style.paddingBottom = "3000px";
+      });
+      await t.page.mouse.move(first[0], first[1]);
+      await t.page.mouse.wheel(0, 40);
+      await t.page.waitForTimeout(400);
+      const [, scrolled] = await t.at("#first");
+      assert(scrolled < first[1] - 5, "scrolled");
+      await by(0, Math.round(scrolled - first[1]));
+      await t.home.locator("body").evaluate(() => {
+        document.scrollingElement.scrollTop = 0;
+        document.body.style.paddingBottom = "";
+      });
+      await t.page.waitForTimeout(400);
+      await by(0, 0);
+      // A press elsewhere closes both, on the board too; what moves it, not.
+      const empty = [host.x + 12, host.y + 300];
+      await t.page.mouse.move(...empty);
+      await t.page.mouse.down();
+      await t.page.mouse.move(empty[0], empty[1] + 30, { steps: 4 });
+      await t.page.mouse.up();
+      await by(0, 30);
+      await t.page.mouse.click(...empty);
       await note.waitFor({ state: "detached" });
-      await pan(150);
       await quick.waitFor({ state: "detached" });
+      await pan(-30);
+      await t.pick("#first");
+      await quick.waitFor();
+      await pan(-3000);
       // Then it is asked on the bar.
       await bar.getByRole("button", { name: "Ask for a change" }).click();
       await settled();
       const [on, under] = [await note.boundingBox(), await bar.boundingBox()];
+      await pan(3000);
       assert(on.y + on.height < under.y && on.y + on.height > under.y - 20);
-      assert.equal(await note.getByRole("textbox").inputValue(), "Larger");
+      assert.equal(await note.getByRole("textbox").inputValue(), "Larger?");
       await note.getByRole("textbox").fill("");
       await t.page.keyboard.press("Escape");
       // The other button picks, and has it too; keys pick without it.

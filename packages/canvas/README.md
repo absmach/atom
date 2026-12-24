@@ -65,9 +65,11 @@ one at a time refuses.
 The toolbar stands at the lower edge of the board, in one place however that is
 moved, and what it opens stands on it. A click on an element, with either
 button, has a small menu by the pointer too, with what is done most; what an
-agent is told is written there. A host with its own field for `annotate` gives
-it to `toolbar.stand(element)`, which puts it where the toolbar's would be, and
-`toolbar.stand(null)` as it closes.
+agent is told is written there. Both keep their place on the page as the board
+is moved, and close as something else is pressed. A host with its own field for
+`annotate` gives it to `toolbar.stand(element)`, which puts it where the
+toolbar's would be, closes it on the toolbar's `leave` event, and tells
+`toolbar.stand(null)` once it has.
 
 The toolbar is dressed by the product. Its colours are the `--canvas-…`
 variables, as the board's, and what asks the agent carries the product's own

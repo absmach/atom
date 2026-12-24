@@ -349,7 +349,7 @@ abstract class Drawn extends HTMLElement {
 }
 
 const BAR = `
-:host { font-size: 14px; position: absolute; inset: 0; pointer-events: none; overflow: hidden; container-type: inline-size; }
+:host { font-size: 14px; position: absolute; inset: 0; pointer-events: none; overflow: clip; container-type: inline-size; }
 /* In one place whatever is picked, and however the board is moved: what
    belongs to it stands on it. */
 .body { position: absolute; inset: 0; padding: 0 8px 12px; display: flex; flex-direction: column-reverse; align-items: center; gap: 8px; }
@@ -456,6 +456,23 @@ const QUICK = [
   "padding",
 ];
 
+/** A place on the canvas that was pressed, and what was opened there. */
+interface Near {
+  /** On the toolbar, as the board was then. */
+  x: number;
+  y: number;
+  view: AtomCanvas["view"];
+  /** How far the page has moved since, as when it is scrolled. */
+  by: { x: number; y: number };
+  /** Where the element was when last heard of. */
+  from: Rect | null;
+  /** The element's upper and lower edge, on the toolbar as it was then. */
+  edge?: [number, number];
+  ref?: number;
+  /** When an element was clicked; 0 for a pin, which has no small menu. */
+  when: number;
+}
+
 /** A product puts its own mark on what asks its agent, as a child with
  * `slot="agent"`, and its own word for it with `slot="ask"`. */
 export class AtomCanvasToolbar extends Drawn {
@@ -463,13 +480,13 @@ export class AtomCanvasToolbar extends Drawn {
   #rect: Rect | null = null;
   /** The element that `#rect` is of. */
   #at: Picked | null = null;
-  /** Where the small menu is: by the last click on an element, until the
-   * board moves or something else is done. Without one, all is on the bar. */
-  #near: { x: number; y: number; ref?: number; when: number } | null = null;
+  /** Where the small menu is: where an element was clicked, until something
+   * else is. Without one, all is on the bar. */
+  #near: Near | null = null;
   /** A click may be the first of two. */
   #soon: ReturnType<typeof setTimeout> | undefined;
-  /** A host's own field, and where it was opened. */
-  #held: { el: HTMLElement; at: { x: number; y: number } | null } | null = null;
+  /** A host's own field, and where it was opened, if not on the bar. */
+  #held: { el: HTMLElement; near: Near | null } | null = null;
   #sizes: ResizeObserver | null = null;
   /** What was there as it was last drawn: only what is new to it moves. */
   #shown = new Set<string>();
@@ -507,32 +524,34 @@ export class AtomCanvasToolbar extends Drawn {
       (e) => {
         const d = (e as CustomEvent).detail;
         if (d.key !== editor.state.tile) return;
-        this.#rect = d.rect;
+        this.#moved(d.rect);
         this.#place();
+        this.#follow();
       },
       { signal },
     );
-    let view = JSON.stringify(board.view);
     board.addEventListener(
       "view",
       () => {
         this.#place();
-        // It is told of a size, or another screen, too.
-        const now = JSON.stringify(board.view);
-        if (view !== now) this.#leave();
-        view = now;
+        this.#follow();
       },
       { signal },
     );
+    const near = (x: number, y: number, when: number): Near => ({
+      ...{ x, y, when, view: board.view },
+      ...{ by: { x: 0, y: 0 }, from: this.#rect },
+    });
+    board.addEventListener("press", () => this.#leave(), { signal });
     board.addEventListener(
       "pointerdown",
       (e) => {
-        this.#leave();
         const on = e.composedPath()[0] as HTMLElement;
         if (!on.matches?.(".pin")) return;
+        this.#leave();
         // What a pin opens, opens by it.
         const r = this.getBoundingClientRect();
-        this.#near = { x: e.clientX - r.x, y: e.clientY - r.y, when: 0 };
+        this.#near = near(e.clientX - r.x, e.clientY - r.y, 0);
       },
       { signal },
     );
@@ -542,14 +561,14 @@ export class AtomCanvasToolbar extends Drawn {
         const { x, y } = (e as CustomEvent).detail;
         clearTimeout(this.#soon);
         this.#soon = setTimeout(() => {
-          const { element } = editor.state;
-          if (this.#open === "note" && element?.ref === this.#for) return;
-          this.#near = { x, y, when: performance.now() };
+          this.#near = near(x, y, performance.now());
           this.draw();
         }, 120);
       },
       { signal },
     );
+    // What moves with the board comes under a pointer that moves it.
+    this.shadowRoot?.addEventListener("wheel", this.#wheel, { signal });
     const sizes = new ResizeObserver(() => this.#settle());
     sizes.observe(this);
     this.#sizes = sizes;
@@ -575,23 +594,103 @@ export class AtomCanvasToolbar extends Drawn {
   /** Have a host's own field stand where the toolbar's would: by the small
    * menu, or else on the bar. It is to be laid over the board as the toolbar
    * is, with `position: absolute`. Told again, it is put there again; none,
-   * and it is let go of. */
+   * and it is let go of. A `leave` event asks the host to close it. */
   stand(el: HTMLElement | null) {
     const was = this.#held;
-    if (was && was.el !== el) this.#sizes?.unobserve(was.el);
-    const at = this.#near ?? (was?.el === el ? (was?.at ?? null) : null);
-    this.#held = el && { el, at };
-    if (!el) return;
-    if (was?.el !== el) this.#sizes?.observe(el);
+    if (was && was.el !== el) {
+      this.#sizes?.unobserve(was.el);
+      was.el.removeEventListener("wheel", this.#wheel);
+    }
+    if (!el) {
+      this.#held = null;
+      // A pin's place is only for what the pin opened.
+      if (was && !this.#near?.when) this.#near = null;
+      return;
+    }
+    if (was?.el !== el) {
+      this.#sizes?.observe(el);
+      el.addEventListener("wheel", this.#wheel, { passive: false });
+      this.#renew();
+    }
+    this.#held = { el, near: this.#near ?? was?.near ?? null };
     this.#settle();
   }
 
-  /** What is being written stays where it is, and its menu with it. */
+  #wheel = (event: Event) => {
+    const e = event as WheelEvent;
+    // Long text, or a long thread, scrolls first.
+    for (const el of e.composedPath()) {
+      if (el instanceof HTMLElement && !e.ctrlKey) {
+        const over = el.scrollHeight > el.clientHeight;
+        if (over && /auto|scroll/.test(getComputedStyle(el).overflowY)) return;
+      }
+      if (el === e.currentTarget) break;
+    }
+    e.preventDefault();
+    this.#board?.dispatchEvent(new WheelEvent("wheel", e));
+  };
+
+  /** Something else is pressed: what was opened closes. What was written is
+   * kept for its element. */
   #leave() {
     clearTimeout(this.#soon);
-    if (!this.#near || this.#open === "note" || this.#held?.at) return;
+    const held = this.#held;
+    if (!this.#near && this.#open !== "note" && !held) return;
+    this.stand(null);
     this.#near = null;
+    if (this.#open === "note") this.#open = null;
+    if (held) this.dispatchEvent(new Event("leave"));
     this.draw();
+  }
+
+  /** Where the element is now, and what was opened by it goes along. */
+  #moved(rect: Rect | null, same = true) {
+    this.#rect = rect;
+    const near = this.#near ?? this.#held?.near;
+    if (!near || !rect) return;
+    if (near.from && same) {
+      near.by.x += rect.x - near.from.x;
+      near.by.y += rect.y - near.from.y;
+    }
+    near.from = rect;
+  }
+
+  /** Where the place that was pressed is now. */
+  #now({ x, y, view, by }: Near) {
+    const now = this.#board?.view ?? view;
+    return {
+      x: now.x + ((x - view.x) / view.zoom + by.x) * now.zoom,
+      y: now.y + ((y - view.y) / view.zoom + by.y) * now.zoom,
+    };
+  }
+
+  /** What opens now is to be seen: by the menu as that is, or on the bar when
+   * the menu has left the view. */
+  #renew() {
+    const near = this.#near;
+    if (!near || !this.#board) return;
+    const { x, y } = this.#now(near);
+    const seen =
+      x >= 0 && y >= 0 && x <= this.clientWidth && y <= this.clientHeight;
+    this.#near = seen
+      ? {
+          ...{ ...near, x, y, edge: undefined },
+          ...{ view: this.#board.view, by: { x: 0, y: 0 } },
+        }
+      : null;
+  }
+
+  /** What was opened on the canvas keeps its place there, at its own size. */
+  #follow() {
+    const near = this.#near ?? this.#held?.near;
+    if (!near) return;
+    const { x, y } = this.#now(near);
+    const translate = `${x - near.x}px ${y - near.y}px`;
+    for (const el of this.body.querySelectorAll<HTMLElement>(
+      ":scope > .quick, :scope > .by",
+    ))
+      el.style.translate = translate;
+    if (this.#held?.near) this.#held.el.style.translate = translate;
   }
 
   /** Put what is by the pointer there, in view and clear of the bar. */
@@ -616,7 +715,8 @@ export class AtomCanvasToolbar extends Drawn {
     if (quick && near) {
       // Not over the element's edge, by which it is sized, when that is close.
       const at = this.#where();
-      const [top, end] = at ? [at.y, at.y + at.height] : [near.y, near.y];
+      near.edge ??= at ? [at.y, at.y + at.height] : [near.y, near.y];
+      const [top, end] = near.edge;
       const below = end - near.y < 80 ? Math.max(end, near.y + 4) : near.y;
       const above = near.y - top < 80 ? Math.min(top, near.y - 4) : near.y;
       by = put(quick, near.x + 8, below + 12, above - 12);
@@ -627,9 +727,10 @@ export class AtomCanvasToolbar extends Drawn {
     };
     const note = find("by");
     if (note && near) beside(note, near);
+    this.#follow();
     if (!this.#held) return;
-    const { el, at } = this.#held;
-    Object.assign(el.style, { translate: "", bottom: "", maxHeight: "" });
+    const { el, near: at } = this.#held;
+    Object.assign(el.style, { bottom: "", maxHeight: "" });
     if (at) return beside(el, at);
     const bottom = bar ? bar + 20 : 12;
     Object.assign(el.style, {
@@ -666,6 +767,7 @@ export class AtomCanvasToolbar extends Drawn {
   #annotate(open: boolean) {
     this.#open = open ? "note" : null;
     this.#toType = open;
+    if (open) this.#renew();
     this.draw();
   }
 
@@ -732,7 +834,8 @@ export class AtomCanvasToolbar extends Drawn {
       if (this.#open !== "note" || about !== this.#about) this.#open = null;
     }
     this.#about = about;
-    if (element && element !== this.#at) this.#rect = element.rect;
+    if (element && element !== this.#at)
+      this.#moved(element.rect, element.ref === this.#at?.ref);
     this.#at = element;
     const near = this.#near;
     if (near?.when && element) {
@@ -740,7 +843,7 @@ export class AtomCanvasToolbar extends Drawn {
       // Another is picked, and not by the click: the pointer is elsewhere.
       if (near.ref !== element.ref) {
         if (performance.now() - near.when < 400) near.ref = element.ref;
-        else if (this.#open !== "note" && !this.#held?.at) this.#near = null;
+        else if (this.#open !== "note" && !this.#held?.near) this.#near = null;
       }
     }
     // Once it is drawn.
