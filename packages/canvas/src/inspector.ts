@@ -35,14 +35,14 @@ export function h(
 const STYLE = `
 :host { font: 13px/1.4 system-ui, sans-serif; color: var(--canvas-foreground, #1d1d1b); }
 * { box-sizing: border-box; }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 button { border: 1px solid var(--canvas-line, #e4e4df); background: transparent; border-radius: 6px; min-height: 26px; padding: 2px 8px; cursor: pointer; }
 button:hover:not(:disabled) { background: var(--canvas-hover, #0000000d); }
 button:disabled { opacity: .45; cursor: default; }
 button[aria-pressed="true"], button[aria-expanded="true"] { border-color: var(--canvas-accent, #6d5dfc); box-shadow: 0 0 0 1px var(--canvas-accent, #6d5dfc); }
 button.main { background: var(--canvas-accent, #6d5dfc); border-color: transparent; color: #fff; }
-:is(button, input, textarea, summary):focus-visible { outline: 2px solid var(--canvas-accent, #6d5dfc); outline-offset: 1px; }
-input, textarea { border: 1px solid var(--canvas-line, #e4e4df); border-radius: 6px; background: var(--canvas-card, #fff); padding: 4px 8px; min-width: 0; width: 100%; }
+:is(button, input, textarea, select, summary):focus-visible { outline: 2px solid var(--canvas-accent, #6d5dfc); outline-offset: 1px; }
+input, textarea, select { border: 1px solid var(--canvas-line, #e4e4df); border-radius: 6px; background: var(--canvas-card, #fff); padding: 4px 8px; min-width: 0; width: 100%; }
 textarea { min-height: 56px; resize: vertical; }
 .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .swatch { width: 26px; min-height: 26px; padding: 0; border-radius: 6px; border: 1px solid var(--canvas-line, #e4e4df); display: grid; place-items: center; }
@@ -184,26 +184,29 @@ function choices(editor: Editor, group: Group, hold: Hold): HTMLElement {
   for (const c of group.choices ?? [])
     row.append(button(c, c.value === now, c.label));
   if (group.pixels) {
-    const n = /^-?[\d.]+px$/.test(now)
-      ? String(Math.round(Number.parseFloat(now)))
-      : "";
-    const field = h("input", {
-      type: "number",
-      min: group.key === "margin" ? null : 0,
-      style: "width: 72px",
-      "aria-label": `${group.label} in pixels`,
-      placeholder: now || "–",
-      value: n,
-      "data-key": `${group.key} n`,
-      disabled: !!no,
-      onchange: (e: Event) => {
-        const v = (e.target as HTMLInputElement).value;
-        editor.look({ [group.key]: v === "" ? null : `${v}px` });
-      },
-    });
+    const field = pixels(editor, group);
+    field.style.width = "72px";
     row.append(field);
   }
   return row;
+}
+
+/** A number of pixels of its look; taken away once it is empty. */
+function pixels(editor: Editor, group: Group): HTMLInputElement {
+  const now = editor.state.element?.look[group.key] ?? "";
+  return h("input", {
+    type: "number",
+    min: group.key === "margin" ? null : 0,
+    "aria-label": `${group.label} in pixels`,
+    placeholder: now || "–",
+    value: /^-?[\d.]+px$/.test(now) ? Math.round(Number.parseFloat(now)) : "",
+    "data-key": `${group.key} n`,
+    disabled: !!editor.state.can?.look,
+    onchange: (e: Event) => {
+      const v = (e.target as HTMLInputElement).value;
+      editor.look({ [group.key]: v === "" ? null : `${v}px` });
+    },
+  }) as HTMLInputElement;
 }
 
 /** Why the last change was not made, and to ask an agent for it. */
@@ -1081,268 +1084,287 @@ export class AtomCanvasToolbar extends Drawn {
 }
 
 const PANEL = `
-:host { display: block; overflow-y: auto; background: var(--canvas-card, #fff); }
-.body { display: grid; gap: 14px; padding: 14px; align-content: start; }
-h2 { font-size: 14px; margin: 0; }
-h3 { font-size: 12px; margin: 0; font-weight: 600; }
+:host { display: flex; flex-direction: column; overflow-y: auto; background: var(--canvas-card, #fff); font-size: 12px; }
+.tabs { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 8px; background: var(--canvas-card, #fff); border-bottom: 1px solid var(--canvas-line, #e4e4df); }
+.tabs button { border: 0; padding: 4px 10px; font-weight: 500; color: var(--canvas-muted, #6b6b66); }
+.tabs button[aria-selected="true"] { background: var(--canvas-hover, #0000000d); color: inherit; }
+.tabs slot { display: flex; margin-left: auto; }
+.page { display: grid; gap: 14px; padding: 12px; }
+h2 { font-size: 13px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+h3 { font-size: 11px; margin: 0; font-weight: 600; }
 p { margin: 0; }
-section, label { display: grid; gap: 6px; }
+section, header { display: grid; gap: 6px; min-width: 0; }
+label { display: grid; gap: 4px; min-width: 0; font-size: 11px; color: var(--canvas-muted, #6b6b66); }
 .look { display: grid; grid-template-columns: 58px 1fr; gap: 8px; align-items: start; }
 .look > span { padding-top: 4px; }
-.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
-.crumbs button { border: 0; min-height: 22px; padding: 0 4px; font: 12px ui-monospace, monospace; }
-.layers button { display: block; width: 100%; border: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 12px ui-monospace, monospace; }
+:is(input, select, textarea) { font-size: 12px; color: var(--canvas-foreground, #1d1d1b); }
+.small, code { font-size: 11px; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font: 11px ui-monospace, monospace; }
+.crumbs button { border: 0; min-height: 20px; padding: 0 4px; font: inherit; color: var(--canvas-muted, #6b6b66); }
+.layers button { display: block; width: 100%; border: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font: 11px ui-monospace, monospace; }
 .layers button[aria-current] { background: var(--canvas-hover, #0000000d); color: var(--canvas-accent, #6d5dfc); }
-summary { cursor: pointer; font-size: 12px; font-weight: 600; }
-pre { margin: 6px 0 0; overflow-x: auto; font: 12px/1.5 ui-monospace, monospace; }
-code { font: 12px ui-monospace, monospace; overflow-wrap: anywhere; }
+pre { margin: 0; overflow-x: auto; font: 11px/1.6 ui-monospace, monospace; }
+code { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
 `;
 
+/** Values that say nothing of how an element looks. */
+const PLAIN = /^(|none|normal|auto|0px|start|rgba\(0, 0, 0, 0\))$/;
+
+/**
+ * What the picked element is and how it looks, and how it is made. A host may
+ * add tabs of its own, each an element inside this one with `slot="<key>"`,
+ * and something at the end of the tabs with `slot="end"`. A `tab` event says
+ * that another was chosen.
+ */
 export class AtomCanvasInspector extends Drawn {
+  /** Of the look, what the host cannot keep a change of. */
+  without: string[] = [];
+  #tab = "properties";
+  #tabs: [string, string][] = [];
+  #why: string | null = null;
+  // Not drawn anew with the rest: what a host has there may be in use.
+  #own = h("div", { hidden: true });
+
   constructor() {
     super(PANEL);
+    this.shadowRoot?.append(this.#own);
+  }
+
+  get tab() {
+    return this.#tab;
+  }
+  set tab(tab: string) {
+    this.#tab = tab;
+    this.#own.hidden = !this.#tabs.some(([key]) => key === tab);
+    for (const slot of this.#own.children)
+      (slot as HTMLElement).hidden = (slot as HTMLSlotElement).name !== tab;
+    this.draw();
+  }
+
+  /** The host's own tabs: what each is by, and its name. */
+  set tabs(tabs: [string, string][]) {
+    this.#tabs = tabs;
+    this.#own.replaceChildren(...tabs.map(([name]) => h("slot", { name })));
+    this.tab = this.#tab;
+  }
+
+  /** Said in place of the element while none can be picked. */
+  set why(why: string | null) {
+    this.#why = why;
+    this.draw();
   }
 
   protected view(editor: Editor) {
     const s = editor.state;
-    const { element: e, can } = s;
-    const mod = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl+";
-    const steps = h(
+    const tabs = [
+      ["properties", "Properties"],
+      ["code", "Code"],
+      ...this.#tabs,
+    ];
+    const strip = h(
       "div",
-      { class: "row" },
-      h(
-        "button",
-        {
-          type: "button",
-          "data-key": "undo",
-          disabled: !s.undoable || s.busy,
-          title: `${mod}Z`,
-          onclick: () => editor.undo(),
-        },
-        "Undo",
+      { class: "tabs", role: "tablist" },
+      ...tabs.map(([key, label]) =>
+        h(
+          "button",
+          {
+            type: "button",
+            role: "tab",
+            "aria-selected": String(key === this.#tab),
+            "data-key": `tab ${key}`,
+            onclick: () => {
+              this.tab = key;
+              this.dispatchEvent(
+                new CustomEvent("tab", { detail: { tab: key } }),
+              );
+            },
+          },
+          label,
+        ),
       ),
-      h(
-        "button",
-        {
-          type: "button",
-          "data-key": "redo",
-          disabled: !s.redoable || s.busy,
-          title: `${mod}Shift+Z`,
-          onclick: () => editor.redo(),
-        },
-        "Redo",
-      ),
-      h(
-        "span",
-        { class: "muted small", role: "status" },
-        s.busy ? "Writing…" : (s.said ?? ""),
-      ),
+      h("slot", { name: "end" }),
     );
-    const look = () =>
-      h(
-        "div",
-        { class: "look" },
-        ...GROUPS.flatMap((g) => [
-          h("span", { class: "muted small" }, g.label),
-          choices(editor, g, this.hold),
-        ]),
-      );
-    if (!e)
-      return [
+    const page = (...parts: Child[]) => [
+      strip,
+      h("div", { class: "page" }, ...parts),
+    ];
+    if (!this.#own.hidden) return [strip];
+    const said = h(
+      "p",
+      { class: "muted small", role: "status" },
+      s.busy ? "Writing…" : s.said,
+    );
+    if (!s.element)
+      return page(
         h("h2", {}, "Nothing is picked"),
         h(
           "p",
           { class: "muted" },
-          "Click an element on a screen to change it. Double-click words to type over them; drag an element to move it; Shift-click others to change them together.",
+          this.#why ??
+            "Click an element on a screen to change it. Double-click words to type over them; drag an element to move it; Shift-click others to change them together.",
         ),
         refusal(editor),
-        steps,
-      ];
+        said,
+      );
     if (s.also.length)
-      return [
+      return page(
         h("h2", {}, `${s.also.length + 1} elements`),
         h("p", { class: "muted" }, "A change is made to each of them."),
-        steps,
         refusal(editor),
-        h(
-          "section",
-          { "aria-label": "Look" },
-          h("h3", {}, "Look"),
-          can?.look
-            ? h("p", { class: "muted small" }, `Not here: ${can.look}.`)
-            : look(),
-        ),
-      ];
-    const whose = within(s);
-    const go = (i: number, name: string) =>
-      h(
-        "button",
-        {
-          type: "button",
-          "data-key": `layer ${i}`,
-          onclick: () => editor.goto(i),
-        },
-        name,
+        ...this.#look(editor),
+        said,
       );
-    const current = e.layers.findIndex((l) => l.current);
+    return page(
+      this.#head(editor, s.element),
+      refusal(editor),
+      ...(this.#tab === "code"
+        ? this.#code(editor, s.element)
+        : [this.#words(editor, s.element), ...this.#look(editor)]),
+      said,
+    );
+  }
+
+  #head(editor: Editor, e: Picked) {
+    const at = e.layers.findIndex((l) => l.current);
     const above = e.layers
       .map((l, i) => ({ ...l, i }))
-      .filter((l) => l.i < current && l.depth < e.layers[current].depth);
-    const act = (
-      key: string,
-      label: string,
-      title: string,
-      no: string | null | undefined,
-      run: () => void,
-    ) =>
+      .filter((l) => l.i < at && l.depth < e.layers[at].depth);
+    const whose = within(editor.state);
+    const note =
+      e.same > 1
+        ? `${e.same} of this screen are written here: a change shows on each.`
+        : whose && `Written in ${whose}: a change shows wherever that is used.`;
+    return h(
+      "header",
+      {},
+      h("h2", {}, e.field ? `${e.name} · ${e.field}` : e.text || e.name),
       h(
-        "button",
-        {
-          type: "button",
-          "data-key": key,
-          disabled: !can || !!no,
-          title: no ? `Not here: ${no}` : title,
-          onclick: run,
-        },
-        label,
-      );
-    return [
-      h(
-        "header",
-        {},
-        h("h2", {}, e.field ? `${e.name} · ${e.field}` : e.name),
-        s.excerpt && h("code", { class: "muted" }, s.excerpt.title),
-        h(
-          "nav",
-          { class: "crumbs", "aria-label": "What holds it" },
-          ...above.slice(-4).flatMap((l) => [go(l.i, l.name), "›"]),
-          h("span", {}, e.name),
-        ),
-        e.same > 1
-          ? h(
-              "p",
-              { class: "muted small" },
-              `${e.same} of this screen are written here: a change shows on each.`,
-            )
-          : whose &&
-              h(
-                "p",
-                { class: "muted small" },
-                `Written in ${whose}: a change shows wherever that is used.`,
-              ),
-      ),
-
-      steps,
-      e.words != null &&
-        h(
-          "label",
-          {},
-          h("h3", {}, "Text"),
-          h("input", {
-            value: e.words,
-            "data-key": "words",
-            disabled: !!can?.words,
-            onchange: (ev: Event) =>
-              editor.words((ev.target as HTMLInputElement).value),
-          }),
-          can?.words &&
-            h("span", { class: "muted small" }, `Not here: ${can.words}.`),
-        ),
-      h(
-        "section",
-        { "aria-label": "Look" },
-        h("h3", {}, "Look"),
-        can?.look
-          ? h("p", { class: "muted small" }, `Not here: ${can.look}.`)
-          : look(),
-      ),
-      !can?.classes &&
-        h(
-          "label",
-          {},
-          h("h3", {}, "Classes"),
-          h("input", {
-            value: e.classes,
-            "data-key": "classes",
-            spellcheck: "false",
-            onchange: (ev: Event) =>
-              editor.classes((ev.target as HTMLInputElement).value),
-          }),
-        ),
-      h(
-        "section",
-        { "aria-label": "Structure" },
-        h("h3", {}, "Structure"),
-        h(
-          "div",
-          { class: "row" },
-          act("p duplicate", "Duplicate", `${mod}D`, can?.duplicate, () =>
-            editor.duplicate(),
-          ),
-          act("p group", "Group", `${mod}G`, can?.group, () => editor.group()),
+        "nav",
+        { class: "crumbs", "aria-label": "What holds it" },
+        ...above.slice(-4).flatMap((l) => [
           h(
             "button",
             {
               type: "button",
-              "data-key": "p copy",
-              title: `${mod}C`,
-              onclick: () => editor.copy(),
+              "data-key": `layer ${l.i}`,
+              onclick: () => editor.goto(l.i),
             },
-            "Copy",
+            l.name,
           ),
-          s.copied &&
-            act("p paste", "Paste after", `${mod}V`, can?.after, () =>
-              editor.paste(),
-            ),
-          act("p remove", "Delete", "Delete", can?.remove, () =>
-            editor.remove(),
-          ),
-        ),
+          "›",
+        ]),
+        h("span", {}, e.name),
+      ),
+      note && h("p", { class: "muted small" }, note),
+    );
+  }
+
+  #words(editor: Editor, e: Picked) {
+    const { can } = editor.state;
+    const no = can?.words;
+    if (e.words == null) return null;
+    return h(
+      "label",
+      {},
+      "Text",
+      h(
+        "textarea",
+        {
+          rows: 2,
+          "data-key": "words",
+          disabled: !!no,
+          onchange: (ev: Event) =>
+            editor.words((ev.target as HTMLTextAreaElement).value),
+        },
+        e.words,
+      ),
+      // Once, where the look has the same reason.
+      no &&
+        no !== can?.look &&
+        h("span", { class: "small" }, `Not here: ${no}.`),
+    );
+  }
+
+  #look(editor: Editor): Child[] {
+    const no = editor.state.can?.look;
+    if (no) return [h("p", { class: "muted small" }, `Not here: ${no}.`)];
+    return [
+      h(
+        "section",
+        { "aria-label": "Look" },
+        h("h3", {}, "Look"),
         h(
           "div",
-          { class: "row" },
-          h("span", { class: "muted small" }, "Add after"),
-          ...PIECES.map((p) =>
-            act(`after ${p}`, p, `A new ${p} after it`, can?.after, () =>
-              editor.insert(p, "after"),
-            ),
+          { class: "look" },
+          ...GROUPS.filter((g) => !this.without.includes(g.key)).flatMap(
+            (g) => [
+              h("span", { class: "muted small" }, g.label),
+              choices(editor, g, this.hold),
+            ],
           ),
         ),
-        !can?.inside &&
-          h(
-            "div",
-            { class: "row" },
-            h("span", { class: "muted small" }, "Add inside"),
-            ...PIECES.map((p) =>
-              act(`inside ${p}`, p, `A new ${p} inside it`, can?.inside, () =>
-                editor.insert(p, "inside"),
-              ),
-            ),
-          ),
       ),
-      h(
-        "details",
-        { "data-key": "layers" },
-        h("summary", {}, "Layers"),
+    ];
+  }
+
+  #code(editor: Editor, e: Picked): Child[] {
+    const { can, excerpt } = editor.state;
+    const section = (title: string, ...inside: Child[]) =>
+      h("section", { "aria-label": title }, h("h3", {}, title), ...inside);
+    return [
+      section(
+        "Layers",
         h(
           "div",
           { class: "layers" },
           ...e.layers.map((l, i) => {
-            const b = go(i, l.text ? `${l.name}  ${l.text}` : l.name);
-            b.style.paddingLeft = `${6 + l.depth * 10}px`;
-            b.dataset.key = `tree ${i}`;
-            if (l.current) b.setAttribute("aria-current", "true");
+            const b = h(
+              "button",
+              {
+                type: "button",
+                "data-key": `tree ${i}`,
+                "aria-current": l.current && "true",
+                onclick: () => editor.goto(i),
+              },
+              l.text ? `${l.name}  ${l.text}` : l.name,
+            );
+            b.style.paddingLeft = `${6 + Math.min(l.depth, 14) * 10}px`;
             return b;
           }),
         ),
       ),
-      s.excerpt &&
+      section(
+        "Source",
+        h("code", {}, excerpt?.title ?? e.at ?? "This build does not say"),
+        excerpt && h("pre", {}, excerpt.lines.join("\n")),
+      ),
+      section(
+        "Classes",
+        can && !can.classes
+          ? h("input", {
+              "aria-label": "Classes",
+              value: e.classes,
+              "data-key": "classes",
+              spellcheck: "false",
+              onchange: (ev: Event) =>
+                editor.classes((ev.target as HTMLInputElement).value),
+            })
+          : h("code", {}, e.classes || "None"),
+      ),
+      section(
+        "Styles",
         h(
-          "details",
-          { "data-key": "source" },
-          h("summary", {}, "Source"),
-          h("pre", {}, s.excerpt.lines.join("\n")),
+          "pre",
+          {},
+          Object.entries(e.look)
+            .filter(([, v]) => !PLAIN.test(v))
+            .map(
+              ([k, v]) =>
+                `${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: ${v};`,
+            )
+            .join("\n"),
         ),
+      ),
     ];
   }
 }

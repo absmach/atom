@@ -77,6 +77,13 @@ undo, copy and paste, and whether the screens are edited or played.
 `mode` event, and the host sets `bar.mode` and `board.mode`; a host that keeps
 the steps itself says with `bar.steps` whether there are any.
 
+`<atom-canvas-inspector>`, or `Inspector`, goes beside the board: how the picked
+element looks, and how it is made. A host adds tabs of its own with
+`inspector.tabs = [["theme", "Theme"]]` and an element inside with
+`slot="theme"`; `slot="end"` is after the tabs. `inspector.without` names what
+of a look the host cannot keep, and `inspector.why` says why nothing can be
+picked for now.
+
 While an agent changes the screens, `board.locked = "blur"` leaves them only to
 be looked at, and `"clear"` does so without the blur. The `Toolbar` for React
 takes `hidden` meanwhile, which first keeps a note that is half written.
