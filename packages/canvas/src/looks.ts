@@ -41,6 +41,14 @@ export const GROUPS: Group[] = [
     ],
   },
   {
+    key: "fontStyle",
+    label: "Style",
+    choices: [
+      { label: "Normal", value: "normal" },
+      { label: "Italic", value: "italic" },
+    ],
+  },
+  {
     key: "textAlign",
     label: "Align",
     choices: ["left", "center", "right"].map((value) => ({

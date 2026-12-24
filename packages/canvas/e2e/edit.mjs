@@ -683,8 +683,13 @@ await on("plain", [
       await bar.getByRole("button", { name: "Fill danger" }).click();
       await t.idle();
       const panel = t.page.locator("atom-canvas-inspector");
-      await panel.getByRole("button", { name: "Padding 12" }).click();
-      await panel.getByRole("button", { name: "Corners 8" }).click();
+      const n = async (name, value) => {
+        const field = panel.getByLabel(`${name} in pixels`);
+        await field.fill(value);
+        await field.press("Enter");
+      };
+      await n("Padding", "12");
+      await n("Corners", "8");
       await t.idle();
       if (show) await t.page.screenshot({ path: join(show, "looks.png") });
       assert.equal(

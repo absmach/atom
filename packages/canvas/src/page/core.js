@@ -160,6 +160,7 @@ export function start(
     "color",
     "fontSize",
     "fontWeight",
+    "fontStyle",
     "textAlign",
     "borderRadius",
     "padding",

@@ -76,8 +76,32 @@ async function panelOf(look: Record<string, string>) {
     panel.shadowRoot?.querySelector(
       `[aria-label="${name}"]`,
     ) as HTMLInputElement;
-  return { panel, field };
+  const enter = (name: string, value: string) => {
+    field(name).value = value;
+    field(name).dispatchEvent(new Event("change"));
+    return editor.look.mock.lastCall?.[0];
+  };
+  return { panel, field, enter };
 }
+
+it("moves along one axis and keeps the other", async () => {
+  const { field, enter } = await panelOf({ translate: "12px -4px" });
+  expect(field("Move Y in pixels").value).toBe("-4");
+  expect(enter("Move X in pixels", "20")).toEqual({ translate: "20px -4px" });
+  expect(enter("Move Y in pixels", "")).toEqual({ translate: "12px 0px" });
+});
+
+it("is not moved once it is back where it was", async () => {
+  const { enter } = await panelOf({ translate: "12px" });
+  expect(enter("Move X in pixels", "0")).toEqual({ translate: null });
+});
+
+it("shows a choice that it does not offer, and takes one away", async () => {
+  const { field, enter } = await panelOf({ fontWeight: "550" });
+  expect(field("Weight").value).toBe("550");
+  expect(enter("Weight", "700")).toEqual({ fontWeight: "700" });
+  expect(enter("Weight", "")).toEqual({ fontWeight: null });
+});
 
 it("shows a host's own tab, and keeps what is in it", async () => {
   const { panel, field } = await panelOf({});

@@ -209,6 +209,55 @@ function pixels(editor: Editor, group: Group): HTMLInputElement {
   }) as HTMLInputElement;
 }
 
+/** One of a few, with what it has now first where that is none of them. */
+function oneOf(editor: Editor, group: Group): HTMLElement {
+  // Where nothing says how it is aligned, a page says "start".
+  const now = (editor.state.element?.look[group.key] ?? "").replace(
+    /^start$/,
+    "left",
+  );
+  const offered = group.choices ?? [];
+  const known = offered.some((c) => c.value === now);
+  return h(
+    "select",
+    {
+      "aria-label": group.label,
+      "data-key": group.key,
+      disabled: !!editor.state.can?.look,
+      onchange: (e: Event) =>
+        editor.look({
+          [group.key]: (e.target as HTMLSelectElement).value || null,
+        }),
+    },
+    !known && h("option", { value: now, selected: true }, now || "–"),
+    ...offered.map((c) =>
+      h("option", { value: c.value, selected: c.value === now }, c.label),
+    ),
+    h("option", { value: "" }, "Reset"),
+  );
+}
+
+/** How far it is moved from where it would be, across or down. */
+function moved(editor: Editor, axis: 0 | 1): HTMLElement {
+  const now = editor.state.element?.look.translate ?? "";
+  const parts = now && now !== "none" ? now.split(" ") : [];
+  const at = [parts[0] ?? "0px", parts[1] ?? "0px"];
+  const n = /^-?[\d.]+px$/.test(at[axis]) ? Number.parseFloat(at[axis]) : 0;
+  return h("input", {
+    type: "number",
+    "aria-label": `Move ${"XY"[axis]} in pixels`,
+    placeholder: at[axis] === "0px" ? "0" : at[axis],
+    value: Math.round(n) || "",
+    "data-key": `move ${axis}`,
+    disabled: !!editor.state.can?.look,
+    onchange: (e: Event) => {
+      at[axis] = `${(e.target as HTMLInputElement).value || 0}px`;
+      const none = at.every((v) => v === "0px");
+      editor.look({ translate: none ? null : at.join(" ") });
+    },
+  });
+}
+
 /** Why the last change was not made, and to ask an agent for it. */
 function refusal(editor: Editor): HTMLElement | null {
   const { refused } = editor.state;
@@ -1095,8 +1144,8 @@ h3 { font-size: 11px; margin: 0; font-weight: 600; }
 p { margin: 0; }
 section, header { display: grid; gap: 6px; min-width: 0; }
 label { display: grid; gap: 4px; min-width: 0; font-size: 11px; color: var(--canvas-muted, #6b6b66); }
-.look { display: grid; grid-template-columns: 58px 1fr; gap: 8px; align-items: start; }
-.look > span { padding-top: 4px; }
+.wide { grid-column: 1 / -1; }
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
 :is(input, select, textarea) { font-size: 12px; color: var(--canvas-foreground, #1d1d1b); }
 .small, code { font-size: 11px; }
 .crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font: 11px ui-monospace, monospace; }
@@ -1288,21 +1337,39 @@ export class AtomCanvasInspector extends Drawn {
   #look(editor: Editor): Child[] {
     const no = editor.state.can?.look;
     if (no) return [h("p", { class: "muted small" }, `Not here: ${no}.`)];
-    return [
+    const field = (g: Group) =>
+      g.colour
+        ? h(
+            "div",
+            { class: "wide" },
+            h("label", {}, g.label),
+            choices(editor, g, this.hold),
+          )
+        : h(
+            "label",
+            {},
+            g.pixels ? `${g.label} · px` : g.label,
+            g.pixels ? pixels(editor, g) : oneOf(editor, g),
+          );
+    const offered = GROUPS.filter((g) => !this.without.includes(g.key));
+    const place = ["width", "height"];
+    const section = (title: string, ...fields: Child[]) =>
       h(
         "section",
-        { "aria-label": "Look" },
-        h("h3", {}, "Look"),
-        h(
-          "div",
-          { class: "look" },
-          ...GROUPS.filter((g) => !this.without.includes(g.key)).flatMap(
-            (g) => [
-              h("span", { class: "muted small" }, g.label),
-              choices(editor, g, this.hold),
-            ],
-          ),
-        ),
+        { "aria-label": title },
+        h("h3", {}, title),
+        h("div", { class: "fields" }, ...fields),
+      );
+    return [
+      section(
+        "Position and size",
+        h("label", {}, "Move X · px", moved(editor, 0)),
+        h("label", {}, "Move Y · px", moved(editor, 1)),
+        ...offered.filter((g) => place.includes(g.key)).map(field),
+      ),
+      section(
+        "Appearance",
+        ...offered.filter((g) => !place.includes(g.key)).map(field),
       ),
     ];
   }
