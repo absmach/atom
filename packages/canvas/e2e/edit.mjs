@@ -774,14 +774,12 @@ await on("plain", [
     },
   ],
   [
-    "the menu of what is picked moves with it, and out of view with it",
+    "the menu of what is picked stays in one place, with what it opens on it",
     async (t) => {
-      await t.pick("#first");
-      const bar = t.page.locator("atom-canvas-toolbar").getByRole("toolbar");
-      const from = async () => {
-        const [b, e] = [await bar.boundingBox(), await t.at("#first", 0, 0)];
-        return [Math.round(b.x - e[0]), Math.round(b.y - e[1])];
-      };
+      const menu = t.page.locator("atom-canvas-toolbar");
+      const bar = menu.getByRole("toolbar");
+      const away = menu.getByRole("button", { name: "Out of view" });
+      const host = await t.page.locator("atom-canvas").boundingBox();
       const move = (dx) =>
         t.page.evaluate(async (dx) => {
           const b = document.querySelector("atom-canvas");
@@ -789,19 +787,39 @@ await on("plain", [
           b.look({ ...v, x: v.x + dx });
           await new Promise((r) => setTimeout(r, 200));
         }, dx);
-      const picked = await from();
-      for (const by of [-300, -900, 700, 500, 1600]) {
+      await t.pick("#first");
+      await t.page.waitForTimeout(250);
+      const there = await bar.boundingBox();
+      assert(there.y + there.height <= host.y + host.height);
+      assert(there.x >= host.x && there.x + there.width <= host.x + host.width);
+      await menu.getByRole("button", { name: "Ask for a change" }).click();
+      await t.page.waitForTimeout(250);
+      const note = await menu.getByRole("group", { name: "agent" });
+      const above = await note.boundingBox();
+      assert(above.y + above.height < there.y, "it is on the menu");
+      if (show) await t.page.screenshot({ path: join(show, "dock.png") });
+      for (const by of [-300, -2900, 700]) {
         await move(by);
-        assert.deepEqual(await from(), picked, `moved by ${by}`);
+        assert.deepEqual(await bar.boundingBox(), there, `moved by ${by}`);
+        assert.deepEqual(await note.boundingBox(), above, `moved by ${by}`);
+        assert.equal(await away.count(), by === -300 ? 0 : 1, `by ${by}`);
       }
-      const host = await t.page.locator("atom-canvas").boundingBox();
-      const out = await bar.boundingBox();
-      assert(out.x > host.x + host.width, "it left the view");
-      // Picked where it does not fit beside the element, it is in view.
-      await move(-750);
-      await t.pick("#first", 0.05);
-      const shown = await bar.boundingBox();
-      assert(shown.x >= host.x && shown.x + shown.width <= host.x + host.width);
+      if (show) await t.page.screenshot({ path: join(show, "away.png") });
+      // Back to what it is about.
+      await away.click();
+      await away.waitFor({ state: "hidden" });
+      await t.page.waitForTimeout(300);
+      const [x, y] = await t.at("#first");
+      assert(x > host.x && x < host.x + host.width && y > host.y);
+      // In less room it is no wider than that.
+      await t.page.setViewportSize({ width: 760, height: 800 });
+      await t.page.waitForTimeout(200);
+      const small = await bar.boundingBox();
+      const room = await t.page.locator("atom-canvas").boundingBox();
+      assert(small.x >= room.x && small.x + small.width <= room.x + room.width);
+      assert(small.height < there.height, "in one row");
+      if (show) await t.page.screenshot({ path: join(show, "narrow.png") });
+      await t.page.setViewportSize({ width: 1600, height: 1000 });
       await t.zoom(1);
     },
   ],

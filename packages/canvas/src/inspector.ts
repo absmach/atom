@@ -203,7 +203,7 @@ function choices(editor: Editor, group: Group, hold: Hold): HTMLElement {
 }
 
 /** Why the last change was not made, and to ask an agent for it. */
-function refusal(editor: Editor): Child {
+function refusal(editor: Editor): HTMLElement | null {
   const { refused } = editor.state;
   if (!refused) return null;
   return h(
@@ -349,26 +349,89 @@ abstract class Drawn extends HTMLElement {
 }
 
 const BAR = `
-:host { font-size: 14px; position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.body { position: absolute; left: 0; top: 0; visibility: hidden; display: grid; gap: 6px; max-width: min(780px, calc(100% - 16px)); }
-/* Not seen until the element's place is known, but typed in already: keys
-   would go to the board, where some are its tools. */
-.body[data-note] { visibility: visible; opacity: 0; }
-.body[data-on] { visibility: visible; opacity: 1; }
-.body > * { pointer-events: auto; background: var(--canvas-card, #fff); box-shadow: 0 2px 12px #0003; justify-self: start; }
-.bar, .pop { display: flex; flex-wrap: wrap; gap: 2px; padding: 4px; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
-.bar button { border-color: transparent; min-height: 32px; padding: 4px 10px; }
+:host { font-size: 14px; position: absolute; inset: 0; pointer-events: none; overflow: hidden; container-type: inline-size; }
+/* In one place whatever is picked, and however the board is moved: what
+   belongs to it stands on it. */
+.body { position: absolute; left: 0; right: 0; bottom: 12px; padding: 0 8px; display: flex; flex-direction: column-reverse; align-items: center; gap: 8px; }
+.body > *, .away { pointer-events: auto; max-width: 100%; background: var(--canvas-card, #fff); border: 1px solid var(--canvas-line, #e4e4df); border-radius: 14px; box-shadow: 0 1px 2px #0000001a, 0 8px 28px #0000002e; }
+.body > .refused { border-color: var(--canvas-alert, #c22f2f); }
+.bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; padding: 5px; }
+.bar button { display: grid; justify-items: center; align-content: center; gap: 3px; min-width: 50px; min-height: 46px; padding: 4px 6px; border: 0; border-radius: 9px; font-size: 11px; line-height: 14px; transition: background .12s, color .12s; }
+.bar button:not(.ask) > span { color: var(--canvas-muted, #6b6b66); }
+.bar button:hover:not(:disabled) > span { color: inherit; }
+.bar button[aria-expanded="true"] { box-shadow: none; background: var(--tint); color: var(--canvas-accent, #6d5dfc); }
+.bar button[aria-expanded="true"] > span { color: inherit; }
+.bar button[data-key="remove"]:hover:not(:disabled) { color: var(--canvas-alert, #c22f2f); }
+.bar hr { width: 1px; margin: 8px 3px; border: 0; background: var(--canvas-line, #e4e4df); }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+/* The element's own colours, on what changes them. */
+.paint { width: 18px; height: 18px; border-radius: 5px; box-shadow: inset 0 0 0 1px #8886; }
+.paint.none { background: linear-gradient(to top right, transparent 46%, var(--canvas-alert, #c22f2f) 46% 54%, transparent 54%); }
+.ink { filter: drop-shadow(0 0 .6px #999); width: 18px; height: 18px; border-bottom: 4px solid; font: 700 13px/13px system-ui, sans-serif; text-align: center; color: var(--canvas-foreground, #1d1d1b); }
+.many { align-self: center; padding: 0 10px; font-weight: 600; }
+.bar .ask { --canvas-hover: var(--tint); padding: 4px 10px; color: var(--canvas-accent, #6d5dfc); font-weight: 600; background: var(--tint); }
+.bar .ask:hover { filter: brightness(1.08); }
+.bar .ask, .bar button { --tint: color-mix(in srgb, var(--canvas-accent, #6d5dfc) 13%, transparent); }
+::slotted([slot="agent"]) { display: block; width: 18px; height: 18px; flex: none; transition: rotate .3s, scale .3s; }
+.ask:hover ::slotted([slot="agent"]) { rotate: 20deg; scale: 1.12; }
+.pop { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px; padding: 8px; }
 .pop button { min-height: 32px; }
 .add { display: grid; gap: 4px; }
 .add span { width: 40px; padding-left: 4px; }
-.many { align-self: center; padding: 0 8px; font-weight: 600; }
 .pop .swatch { width: 32px; min-height: 32px; }
 .pop .swatch i { width: 18px; height: 18px; }
-.bar .ask { display: inline-flex; align-items: center; gap: 6px; color: var(--canvas-accent, #6d5dfc); font-weight: 600; }
-::slotted([slot="agent"]) { display: block; width: 18px; height: 18px; flex: none; }
-.note { display: grid; gap: 6px; padding: 8px; width: 320px; max-width: 100%; border-radius: 8px; border: 1px solid var(--canvas-line, #e4e4df); }
+.away { position: absolute; top: 12px; left: 50%; translate: -50%; min-height: 0; max-width: min(320px, calc(100% - 16px)); padding: 5px 12px; border-radius: 99px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.away[hidden] { display: none; }
+.away:hover:not(:disabled) { background: var(--canvas-card, #fff); color: var(--canvas-accent, #6d5dfc); }
+.note { display: grid; gap: 8px; padding: 10px; width: 360px; }
 .note .row { justify-content: flex-end; }
+@container (max-width: 680px) {
+  .bar button { min-width: 36px; min-height: 36px; padding: 4px; }
+  .bar button > span, .bar slot[name="ask"] { display: none; }
+}
+@container (max-width: 500px) {
+  .bar { gap: 0; }
+  .bar hr { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .new { animation: grow .18s cubic-bezier(.2, .9, .3, 1.2); transform-origin: 50% 100%; }
+}
+@keyframes grow { from { opacity: 0; transform: translateY(10px) scale(.94); } }
 `;
+
+/** What is on a button, in a box of 24. */
+const GLYPHS: Record<string, string> = {
+  type: "M4 7V4h16v3M12 4v16M9 20h6",
+  textAlign: "M4 6h16M4 12h10M4 18h13",
+  borderRadius: "M4 20v-8a8 8 0 0 1 8-8h8",
+  padding: "M4 4h16v16H4zM9 9h6v6H9z",
+  add: "M12 5v14M5 12h14",
+  group: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z",
+  duplicate: "M9 9h11v11H9zM5 15H4V4h11v1",
+  remove: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5",
+};
+
+function glyph(key: string, look: Record<string, string>): Element {
+  if (key === "backgroundColor") {
+    const now = look[key];
+    const none = !now || toHex(now) === null || /, ?0\)$/.test(now);
+    const mark = h("i", { class: none ? "paint none" : "paint" });
+    if (!none) mark.style.backgroundColor = now;
+    return mark;
+  }
+  if (key === "color") {
+    const mark = h("i", { class: "ink" }, "A");
+    mark.style.borderColor = look[key] ?? "";
+    return mark;
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", GLYPHS[key] ?? "");
+  svg.append(path);
+  return svg;
+}
 
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
 
@@ -386,11 +449,20 @@ const QUICK = [
 export class AtomCanvasToolbar extends Drawn {
   #board: AtomCanvas | null = null;
   #rect: Rect | null = null;
-  /** Where it was put by the element, and how far from there, in the page's
-   * pixels, to be in view. None until it is put. */
-  #spot: { above: boolean; dx: number; dy: number } | null = null;
-  /** What it was put for. */
-  #placed: { element: Picked | null; open: string | null } | null = null;
+  /** The element that `#rect` is of. */
+  #at: Picked | null = null;
+  /** What was there as it was last drawn: only what is new to it moves. */
+  #shown = new Set<string>();
+  #away = h("button", {
+    type: "button",
+    hidden: true,
+    class: "away",
+    title: "Show the screen it is on",
+    onclick: () => {
+      const { tile } = this.editor?.state ?? {};
+      if (tile) this.#board?.fit(tile);
+    },
+  });
   #open: string | null = null;
   #for = -1;
   /** What was written for the agent and not sent, by the element: a click
@@ -403,6 +475,8 @@ export class AtomCanvasToolbar extends Drawn {
 
   constructor() {
     super(BAR);
+    // Apart from the menu, for nothing there to move as it comes and goes.
+    this.shadowRoot?.append(this.#away);
   }
 
   override connect(editor: Editor, board: AtomCanvas) {
@@ -419,6 +493,11 @@ export class AtomCanvasToolbar extends Drawn {
       { signal },
     );
     board.addEventListener("view", () => this.#place(), { signal });
+    const sizes = new ResizeObserver(() =>
+      this.dispatchEvent(new Event("size")),
+    );
+    sizes.observe(this.body);
+    signal.addEventListener("abort", () => sizes.disconnect());
     editor.addEventListener("annotate", () => this.#annotate(true), { signal });
     this.shadowRoot?.addEventListener(
       "keydown",
@@ -433,42 +512,26 @@ export class AtomCanvasToolbar extends Drawn {
     return signal;
   }
 
-  /** Over the element where there is room, else under it, in view as it is
-   * picked. From then on it stays there on the board, and leaves the view
-   * with it. */
+  /** How much of the canvas's lower edge it takes, for what a host puts on
+   * top of it. `size` is told as that changes. */
+  get height() {
+    return this.body.offsetHeight;
+  }
+
+  /** It stays when the element leaves the view, so it says that this has. */
   #place() {
     const board = this.#board;
-    const { tile, element, typing } = this.editor?.state ?? {};
+    const { tile, element } = this.editor?.state ?? {};
     const rect = this.#rect;
     const at = board && tile && element && rect && board.place(tile, rect);
-    // Scrolled out of its screen, the element is not seen.
     const seen =
-      at &&
-      rect.x < board.size[0] &&
-      rect.y < board.size[1] &&
-      rect.x + rect.width > 0 &&
-      rect.y + rect.height > 0;
-    this.body.toggleAttribute("data-on", !!seen && !typing);
-    if (!at) return;
-    const { clientWidth: w, clientHeight: hh } = this;
-    const { offsetWidth: mine, offsetHeight: tall } = this.body;
-    const y = (above: boolean) =>
-      above ? at.y - tall - 10 : at.y + at.height + 10;
-    const zoom = board.zoomLevel;
-    if (!this.#spot) {
-      const above = y(true) >= 8;
-      const inView =
-        at.x < w && at.y < hh && at.x + at.width > 0 && at.y + at.height > 0;
-      const into = (v: number, room: number) =>
-        inView ? (Math.max(8, Math.min(room - 8, v)) - v) / zoom : 0;
-      this.#spot = {
-        above,
-        dx: into(at.x, w - mine),
-        dy: into(y(above), hh - tall),
-      };
-    }
-    const { above, dx, dy } = this.#spot;
-    this.body.style.transform = `translate(${Math.round(at.x + dx * zoom)}px, ${Math.round(y(above) + dy * zoom)}px)`;
+      !at ||
+      (at.x < this.clientWidth &&
+        at.y < this.clientHeight &&
+        at.x + at.width > 0 &&
+        at.y + at.height > 0);
+    this.#away.hidden = seen;
+    this.#away.textContent = `Out of view: ${element?.words || element?.name}`;
   }
 
   #annotate(open: boolean) {
@@ -532,7 +595,7 @@ export class AtomCanvasToolbar extends Drawn {
   }
 
   protected view(editor: Editor) {
-    const { element, also, can, tile } = editor.state;
+    const { element, tile, typing } = editor.state;
     const about = `${tile} ${element?.selector}`;
     if (element?.ref !== this.#for) {
       this.#for = element?.ref ?? -1;
@@ -540,15 +603,8 @@ export class AtomCanvasToolbar extends Drawn {
       if (this.#open !== "note" || about !== this.#about) this.#open = null;
     }
     this.#about = about;
-    this.body.toggleAttribute("data-note", this.#open === "note");
-    if (element && element !== this.#placed?.element) this.#rect = element.rect;
-    if (
-      element !== this.#placed?.element ||
-      this.#open !== this.#placed?.open
-    ) {
-      this.#placed = { element, open: this.#open };
-      this.#spot = null;
-    }
+    if (element && element !== this.#at) this.#rect = element.rect;
+    this.#at = element;
     // Once it is drawn.
     queueMicrotask(() => {
       this.#place();
@@ -556,7 +612,28 @@ export class AtomCanvasToolbar extends Drawn {
       this.#toType = false;
       this.body.querySelector("textarea")?.focus({ preventScroll: true });
     });
-    if (!element) return [];
+    const parts = element && !typing ? this.#parts(editor, element, about) : [];
+    const shown = new Set<string>();
+    for (const [name, part] of parts) {
+      if (!part) continue;
+      shown.add(name);
+      if (!this.#shown.has(name)) part.classList.add("new");
+    }
+    this.#shown = shown;
+    return parts.map(([, part]) => part);
+  }
+
+  /** From the lower edge up, each with its name. */
+  #parts(
+    editor: Editor,
+    element: Picked,
+    about: string,
+  ): [string, HTMLElement | null | undefined | false | ""][] {
+    const { also, can } = editor.state;
+    const face = (key: string, label: string) => [
+      glyph(key, element.look),
+      h("span", {}, label),
+    ];
     const act = (
       key: string,
       label: string,
@@ -569,17 +646,19 @@ export class AtomCanvasToolbar extends Drawn {
         {
           type: "button",
           title: no ? `Not here: ${no}` : title,
+          "aria-label": label,
           disabled: !!no,
           "data-key": key,
           onclick: run,
         },
-        label,
+        ...(GLYPHS[key] ? face(key, label) : [label]),
       );
     const open = (key: string, label: string, title: string, no?: Child) =>
       h(
         "button",
         {
           type: "button",
+          "aria-label": label,
           "data-key": `open ${key}`,
           "aria-expanded": String(this.#open === key),
           disabled: !!no,
@@ -589,7 +668,7 @@ export class AtomCanvasToolbar extends Drawn {
             this.draw();
           },
         },
-        label,
+        ...face(key, label),
       );
     const add = (where: "after" | "inside") =>
       !can?.[where] &&
@@ -605,7 +684,7 @@ export class AtomCanvasToolbar extends Drawn {
       );
     const quick = QUICK.flatMap((k) => GROUPS.find((g) => g.key === k) ?? []);
     const group = quick.find((g) => g.key === this.#open);
-    return [
+    const bar = () =>
       h(
         "div",
         {
@@ -626,6 +705,7 @@ export class AtomCanvasToolbar extends Drawn {
             can?.words,
             () => editor.type(),
           ),
+        element.words != null && !also.length && h("hr"),
         ...quick.map((g) =>
           open(
             g.key,
@@ -634,6 +714,7 @@ export class AtomCanvasToolbar extends Drawn {
             can?.look,
           ),
         ),
+        h("hr"),
         !also.length &&
           open("add", "Add", "Something new by it", can?.after && can.inside),
         !also.length &&
@@ -650,6 +731,7 @@ export class AtomCanvasToolbar extends Drawn {
         act("remove", "Delete", "Take it away", can?.remove, () =>
           editor.remove(),
         ),
+        editor.asks && h("hr"),
         editor.asks &&
           h(
             "button",
@@ -659,20 +741,29 @@ export class AtomCanvasToolbar extends Drawn {
               "data-key": "annotate",
               "aria-expanded": String(this.#open === "note"),
               title: "Tell the agent what to change here (A)",
-              onclick: () =>
-                this.#open === "note"
-                  ? this.#annotate(false)
-                  : editor.annotate(),
+              onclick: () => {
+                const noted = this.#open === "note";
+                this.#annotate(false);
+                if (!noted) editor.annotate();
+              },
             },
             h("slot", { name: "agent" }),
             h("slot", { name: "ask" }, "Annotate"),
           ),
-      ),
-      this.#open === "note" && this.#note(editor, about),
-      this.#open === "add" &&
-        h("div", { class: "pop add" }, add("after"), add("inside")),
-      group && h("div", { class: "pop" }, choices(editor, group, this.hold)),
-      refusal(editor),
+      );
+    return [
+      ["bar", bar()],
+      ["note", this.#open === "note" && this.#note(editor, about)],
+      [
+        "add",
+        this.#open === "add" &&
+          h("div", { class: "pop add" }, add("after"), add("inside")),
+      ],
+      [
+        group?.key ?? "",
+        group && h("div", { class: "pop" }, choices(editor, group, this.hold)),
+      ],
+      ["refused", refusal(editor)],
     ];
   }
 }

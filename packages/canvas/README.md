@@ -62,6 +62,11 @@ People pick several elements with Shift. Then `edit` gets a change for each, to
 make all of them as one step to undo, or none. A `Source` that can make only
 one at a time refuses.
 
+The toolbar stands at the lower edge of the board, in one place however that is
+moved, and what it opens stands on it. A host that puts something of its own
+there, as the field for `annotate`, leaves `toolbar.height` pixels to it, and
+hears `size` when that changes.
+
 The toolbar is dressed by the product. Its colours are the `--canvas-…`
 variables, as the board's, and what asks the agent carries the product's own
 mark and, if it wants another than “Annotate”, its own word:
