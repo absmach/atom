@@ -20,9 +20,7 @@ use atom::{
     config::Config,
     error::AppError,
     identity::{repo as identity_repo, service as identity_service},
-    models::{
-        entity::UpdateEntity, group::UpdateGroup, tenant::UpdateTenant, token::CreateSharedKey,
-    },
+    models::{entity::UpdateEntity, tenant::UpdateTenant, token::CreateSharedKey},
     tenants::repo as tenant_repo,
 };
 use common::pool;
@@ -285,34 +283,6 @@ async fn row_updates_recheck_config_ownership_inside_the_write_transaction() {
                 alias: None,
                 external_id: None,
                 tenant_id: None,
-                status: None,
-                attributes: None,
-            },
-        )
-        .await
-    })
-    .await;
-
-    let group_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO principal_groups (id, name, tenant_id) VALUES ($1, $2, $3)",
-        r#"INSERT INTO principal_groups (id, name, tenant_id) VALUES ($1, $2, $3)"#,
-    )
-    .bind(group_id)
-    .bind(format!("m48-group-{group_id}"))
-    .bind(owner_tenant)
-    .execute(&p)
-    .await
-    .expect("insert group");
-    let stamp = stage_config_stamp(&p, "principal_groups", group_id, Some(owner_tenant)).await;
-    let p2 = p.clone();
-    assert_waits_then_conflicts(stamp, async move {
-        identity_repo::update_group(
-            &p2,
-            group_id,
-            UpdateGroup {
-                name: Some("must-not-land".into()),
-                description: None,
                 status: None,
                 attributes: None,
             },

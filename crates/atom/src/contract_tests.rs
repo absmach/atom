@@ -149,15 +149,6 @@ fn persisted_v1_enum_spellings_match_runtime() {
         expected("entityStatus")
     );
     assert_eq!(
-        serialized(&[
-            GroupOrderField::CreatedAt,
-            GroupOrderField::UpdatedAt,
-            GroupOrderField::Name,
-            GroupOrderField::Status,
-        ]),
-        expected("groupOrderField")
-    );
-    assert_eq!(
         serialized(&[SortDir::Asc, SortDir::Desc]),
         expected("sortDir")
     );
@@ -197,7 +188,6 @@ fn persisted_v1_enum_spellings_match_runtime() {
     schema_matches!(EntityKind, "entityKind");
     schema_matches!(EntityOrderField, "entityOrderField");
     schema_matches!(EntityStatus, "entityStatus");
-    schema_matches!(GroupOrderField, "groupOrderField");
     schema_matches!(SortDir, "sortDir");
     schema_matches!(TenantOrderField, "tenantOrderField");
     schema_matches!(TenantStatus, "tenantStatus");

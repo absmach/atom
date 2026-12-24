@@ -71,11 +71,7 @@ pub enum Decision {
     Deny,
 }
 
-impl Decision {
-    pub fn is_allow(self) -> bool {
-        matches!(self, Self::Allow)
-    }
-}
+impl Decision {}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CalloutResponse {

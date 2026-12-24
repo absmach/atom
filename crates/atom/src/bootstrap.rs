@@ -304,6 +304,7 @@ pub fn v1_json_schema() -> Result<Value> {
     serde_json::to_value(schemars::schema_for!(BootstrapConfig))
         .context("failed to serialize the bootstrap v1 JSON Schema")
 }
+
 /// Apply the bootstrap config against the database, in dependency order.
 /// Idempotent.
 pub async fn apply(

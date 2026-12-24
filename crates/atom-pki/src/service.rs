@@ -39,22 +39,6 @@ const OCSP_VALIDITY_SECONDS: i64 = 300;
 pub const RUNTIME_CERTIFICATE_DER_MAX_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone)]
-pub struct IssueCertificate {
-    pub entity_id: Uuid,
-    pub ttl_secs: Option<u64>,
-    pub common_name: Option<String>,
-    pub dns_names: Vec<String>,
-    pub ip_addresses: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct IssueCertificateFromCsr {
-    pub entity_id: Uuid,
-    pub ttl_secs: Option<u64>,
-    pub csr_pem: String,
-}
-
-#[derive(Debug, Clone)]
 pub struct IssueCertificateFromCsrV2 {
     pub entity_id: Uuid,
     pub ttl_secs: Option<u64>,
@@ -66,13 +50,6 @@ pub struct IssueCertificateFromCsrV2 {
 pub struct IssueGeneratedCertificateV2 {
     pub entity_id: Uuid,
     pub ttl_secs: Option<u64>,
-}
-
-#[derive(Debug, Clone)]
-pub struct RenewCertificate {
-    pub serial_number: String,
-    pub ttl_secs: Option<u64>,
-    pub revoke_old: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -969,27 +946,6 @@ pub async fn certificate_by_id(
     repo::certificate_by_id(pool, credential_id)
         .await
         .and_then(record_from_row)
-}
-
-pub async fn list_certificates(
-    pool: &crate::db::Database,
-    entity_id: Option<Uuid>,
-    tenant_id: Option<Uuid>,
-    status: Option<String>,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<CertificateRecord>, AppError> {
-    let status = status.map(validate_certificate_status).transpose()?;
-    let rows = repo::list_certificates(
-        pool,
-        entity_id,
-        tenant_id,
-        status.as_deref(),
-        limit.clamp(1, 100),
-        offset.max(0),
-    )
-    .await?;
-    rows.into_iter().map(record_from_row).collect()
 }
 
 pub async fn list_certificates_filtered(

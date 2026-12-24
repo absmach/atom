@@ -69,41 +69,6 @@ where
     }
 }
 
-/// Return the active leaf issuer for a stored entity scope.
-///
-/// Tenant entities use their tenant intermediate. Global entities use the one
-/// active platform leaf issuer. Callers derive this scope from the stored entity;
-/// public requests never choose an issuer.
-pub async fn active_leaf_issuer_for_scope(
-    pool: &Database,
-    tenant_id: Option<Uuid>,
-) -> Result<AuthorityRecord, AppError> {
-    fetch_active_leaf_issuer_for_scope(pool, tenant_id).await
-}
-
-pub async fn fetch_active_leaf_issuer_for_scope<'e, E>(
-    executor: E,
-    tenant_id: Option<Uuid>,
-) -> Result<AuthorityRecord, AppError>
-where
-    E: crate::db::IntoTarget<'e>,
-{
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::fetch_active_leaf_issuer_for_scope(conn, tenant_id).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::fetch_active_leaf_issuer_for_scope(conn, tenant_id).await
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::fetch_active_leaf_issuer_for_scope(conn, tenant_id).await
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::fetch_active_leaf_issuer_for_scope(conn, tenant_id).await
-        }
-    }
-}
-
 /// Select and lock the active issuer used by one issuance transaction.
 ///
 /// The share lock prevents a lifecycle transition from retiring the authority
@@ -139,24 +104,6 @@ pub async fn lock_authority_for_certificate_authentication(
     }
 }
 
-/// Backward-compatible tenant-only selector for current call sites.
-pub async fn active_tenant_leaf_issuer(
-    pool: &Database,
-    tenant_id: Uuid,
-) -> Result<AuthorityRecord, AppError> {
-    active_leaf_issuer_for_scope(pool, Some(tenant_id)).await
-}
-
-pub async fn fetch_active_tenant_leaf_issuer<'e, E>(
-    executor: E,
-    tenant_id: Uuid,
-) -> Result<AuthorityRecord, AppError>
-where
-    E: crate::db::IntoTarget<'e>,
-{
-    fetch_active_leaf_issuer_for_scope(executor, Some(tenant_id)).await
-}
-
 /// Return the active issuer count and the key backends used by authorities that
 /// can issue leaves now. Readiness ignores provisioning and historical rows,
 /// while an active-but-disabled or out-of-window issuer remains an error. The
@@ -165,16 +112,6 @@ pub async fn leaf_issuer_readiness(pool: &Database) -> Result<LeafIssuerReadines
     match pool {
         Database::Postgres(pool) => postgres::leaf_issuer_readiness(pool).await,
         Database::Sqlite(db) => sqlite::leaf_issuer_readiness(&db.pool).await,
-    }
-}
-
-pub async fn list_tenant_authorities(
-    pool: &Database,
-    tenant_id: Uuid,
-) -> Result<Vec<AuthorityRecord>, AppError> {
-    match pool {
-        Database::Postgres(pool) => postgres::list_tenant_authorities(pool, tenant_id).await,
-        Database::Sqlite(db) => sqlite::list_tenant_authorities(&db.pool, tenant_id).await,
     }
 }
 

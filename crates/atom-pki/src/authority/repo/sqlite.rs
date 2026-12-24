@@ -60,36 +60,6 @@ where
         .map_err(db_err)
 }
 
-pub(super) async fn fetch_active_leaf_issuer_for_scope<'e, E>(
-    executor: E,
-    tenant_id: Option<Uuid>,
-) -> Result<AuthorityRecord, AppError>
-where
-    E: sqlx::Executor<'e, Database = Driver>,
-{
-    let query = format!(
-        r#"
-        SELECT {AUTHORITY_COLUMNS}
-        FROM pki_authorities
-        WHERE (($1 IS NULL
-                AND tenant_id IS NULL
-                AND kind = 'platform_leaf_issuer')
-            OR ($1 IS NOT NULL
-                AND tenant_id = $1
-                AND kind = 'tenant_intermediate'))
-          AND status = 'active'
-          AND issuance_enabled = true
-          AND not_before <= now()
-          AND not_after > now()
-        "#
-    );
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .bind(tenant_id)
-        .fetch_one(executor)
-        .await
-        .map_err(db_err)
-}
-
 pub(super) async fn lock_active_leaf_issuer_for_scope(
     tx: &mut Connection,
     tenant_id: Option<Uuid>,
@@ -165,25 +135,6 @@ pub(super) async fn leaf_issuer_readiness(
     .fetch_one(pool)
     .await
     .map_err(db_err)
-}
-
-pub(super) async fn list_tenant_authorities(
-    pool: &Database,
-    tenant_id: Uuid,
-) -> Result<Vec<AuthorityRecord>, AppError> {
-    let query = format!(
-        r#"
-        SELECT {AUTHORITY_COLUMNS}
-        FROM pki_authorities
-        WHERE tenant_id = $1
-        ORDER BY version DESC, created_at DESC
-        "#
-    );
-    sqlx::query_as::<_, AuthorityRecord>(&query)
-        .bind(tenant_id)
-        .fetch_all(pool)
-        .await
-        .map_err(AppError::Database)
 }
 
 pub(super) async fn encrypted_key_requirements(

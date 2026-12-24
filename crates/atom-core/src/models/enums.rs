@@ -147,18 +147,6 @@ pub enum EntityOrderField {
     Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
-pub enum GroupOrderField {
-    #[default]
-    CreatedAt,
-    UpdatedAt,
-    Name,
-    Status,
-}
-
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
-)]
-#[serde(rename_all = "snake_case")]
 pub enum TenantOrderField {
     #[default]
     CreatedAt,

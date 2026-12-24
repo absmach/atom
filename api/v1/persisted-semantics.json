@@ -18,7 +18,6 @@
       "status"
     ],
     "entityStatus": ["active", "inactive", "suspended"],
-    "groupOrderField": ["created_at", "updated_at", "name", "status"],
     "sortDir": ["asc", "desc"],
     "tenantOrderField": ["created_at", "updated_at", "name", "alias", "status"],
     "tenantStatus": ["active", "inactive", "frozen", "deleted"]

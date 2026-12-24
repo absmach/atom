@@ -1,6 +1,6 @@
 use crate::common;
 
-use atom::certs::authority::{self, repo, AuthorityKeyBackend, AuthorityKind, AuthorityStatus};
+use atom::certs::authority::{repo, AuthorityKeyBackend};
 use atom::db::Database;
 use chrono::{Duration, Utc};
 use serde_json::json;
@@ -192,21 +192,6 @@ async fn authorities_are_scope_safe_and_rotation_ready() {
     .await
     .unwrap();
 
-    assert!(authority::validate_authority_shape(AuthorityKind::Root, None, None).is_ok());
-    assert!(authority::validate_authority_shape(
-        AuthorityKind::PlatformLeafIssuer,
-        None,
-        Some(root_id)
-    )
-    .is_ok());
-    assert!(authority::validate_leaf_issuance(
-        AuthorityKind::PlatformLeafIssuer,
-        AuthorityStatus::Active,
-        AuthorityKeyBackend::Pkcs11,
-        true,
-    )
-    .is_ok());
-
     let tenant_a_v1 = TestAuthority::tenant(Uuid::new_v4(), tenant_a, platform_id, 1, 11);
     let tenant_b_v1 = TestAuthority::tenant(Uuid::new_v4(), tenant_b, platform_id, 1, 21);
     insert_authority(&pool, &tenant_a_v1).await.unwrap();
@@ -216,15 +201,17 @@ async fn authorities_are_scope_safe_and_rotation_ready() {
     assert_eq!(readiness.active_count, 3);
     assert_eq!(readiness.active_backends, vec![AuthorityKeyBackend::Pkcs11]);
 
-    let active_a = repo::active_leaf_issuer_for_scope(&pool, Some(tenant_a))
+    let mut tx = pool.begin().await.unwrap();
+    let active_a = repo::lock_active_leaf_issuer_for_scope(&mut tx, Some(tenant_a))
         .await
         .unwrap();
     assert_eq!(active_a.id, tenant_a_v1.id);
     assert!(active_a.can_issue_leaves_at(Utc::now()));
 
-    let active_global = repo::active_leaf_issuer_for_scope(&pool, None)
+    let active_global = repo::lock_active_leaf_issuer_for_scope(&mut tx, None)
         .await
         .unwrap();
+    tx.rollback().await.unwrap();
     assert_eq!(active_global.id, platform_leaf_id);
 
     let conflicting_v2 = TestAuthority::tenant(Uuid::new_v4(), tenant_a, platform_id, 2, 12);
@@ -239,9 +226,11 @@ async fn authorities_are_scope_safe_and_rotation_ready() {
     .unwrap();
     insert_authority(&pool, &conflicting_v2).await.unwrap();
 
-    let active_a = repo::active_tenant_leaf_issuer(&pool, tenant_a)
+    let mut tx = pool.begin().await.unwrap();
+    let active_a = repo::lock_active_leaf_issuer_for_scope(&mut tx, Some(tenant_a))
         .await
         .unwrap();
+    tx.rollback().await.unwrap();
     assert_eq!(active_a.id, conflicting_v2.id);
 
     let entity_a = create_entity(&pool, Some(tenant_a), "pki-device-a").await;

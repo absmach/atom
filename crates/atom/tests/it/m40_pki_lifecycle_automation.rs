@@ -12,8 +12,7 @@ use atom::{
     certs::{enrollment::service as enrollment, lifecycle, service},
     config::PkiLifecycleConfig,
     graphql::build_schema,
-    identity, metrics,
-    models::group::CreateGroup,
+    metrics,
 };
 use chrono::{DateTime, Duration, Utc};
 use rcgen::{CertificateParams, KeyPair};
@@ -813,17 +812,15 @@ async fn assert_authority_event(pool: &Database, issuer_id: Uuid, tenant_id: Uui
 }
 
 async fn create_principal_group(pool: &Database, tenant_id: Uuid, members: &[Uuid]) -> Uuid {
-    let group = identity::repo::create_group(
-        pool,
-        CreateGroup {
-            id: None,
-            name: format!("m40-fleet-{}", Uuid::new_v4()),
-            tenant_id: Some(tenant_id),
-            group_type: Some("principal".into()),
-            description: None,
-            attributes: json!({}),
-        },
+    let group_id = Uuid::new_v4();
+    crate::common::db::query(
+        "INSERT INTO principal_groups (id, name, tenant_id) VALUES ($1, $2, $3)",
+        "INSERT INTO principal_groups (id, name, tenant_id) VALUES ($1, $2, $3)",
     )
+    .bind(group_id)
+    .bind(format!("m40-fleet-{group_id}"))
+    .bind(tenant_id)
+    .execute(pool)
     .await
     .unwrap();
     for member in members {
@@ -831,13 +828,13 @@ async fn create_principal_group(pool: &Database, tenant_id: Uuid, members: &[Uui
             "INSERT INTO principal_group_members (group_id, entity_id) VALUES ($1, $2)",
             r#"INSERT INTO principal_group_members (group_id, entity_id) VALUES ($1, $2)"#,
         )
-        .bind(group.id)
+        .bind(group_id)
         .bind(member)
         .execute(pool)
         .await
         .unwrap();
     }
-    group.id
+    group_id
 }
 
 async fn execute_bulk(

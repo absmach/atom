@@ -441,14 +441,6 @@ fn find_private_key_block(pem: &str) -> Option<String> {
     None
 }
 
-pub async fn begin_tenant_authority_in_tx(
-    tx: &mut DbTransaction<'_>,
-    ca_keys: &PkiCaKeyConfig,
-    tenant_id: Uuid,
-) -> Result<AuthorityMutationOutcome<AuthorityRecord>, AppError> {
-    begin_tenant_authority_mutation_in_tx(tx, ca_keys, tenant_id).await
-}
-
 pub async fn begin_tenant_authority_mutation_in_tx(
     tx: &mut DbTransaction<'_>,
     ca_keys: &PkiCaKeyConfig,
@@ -664,15 +656,6 @@ fn discovery_urls_for(
         ca_issuers_url: Some(format!("{base}/certs/trust-bundle.pem")),
         crl_distribution_point_url: Some(format!("{base}/certs/issuers/{authority_id}/crl")),
     })
-}
-
-pub async fn begin_retirement_in_tx(
-    tx: &mut DbTransaction<'_>,
-    authority_id: Uuid,
-) -> Result<AuthorityRecord, AppError> {
-    Ok(begin_retirement_mutation_in_tx(tx, authority_id)
-        .await?
-        .value)
 }
 
 pub async fn begin_retirement_mutation_in_tx(

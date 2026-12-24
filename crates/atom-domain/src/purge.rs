@@ -31,13 +31,6 @@ pub struct PurgeSummary {
     pub cutoff: chrono::DateTime<Utc>,
 }
 
-pub fn spawn_purge_cleanup(state: AppState) {
-    drop(spawn_purge_cleanup_with_shutdown(
-        state,
-        tokio_util::sync::CancellationToken::new(),
-    ));
-}
-
 /// Starts a tracked worker. An active pass finishes before observing shutdown.
 pub fn spawn_purge_cleanup_with_shutdown(
     state: AppState,
@@ -87,19 +80,6 @@ pub fn spawn_purge_cleanup_with_shutdown(
             }
         }
     }))
-}
-
-/// Bounded cleanup of expired refresh-token history, gated on
-/// `ATOM_REFRESH_TOKENS_ENABLED` independent of the soft-delete
-/// `ATOM_PURGE_ENABLED` flag above, but reusing its `interval_secs`/
-/// `batch_size` for cadence. Only ever deletes rows whose
-/// `family_expires_at` has already passed, so replay detection stays
-/// available for the whole life of a family.
-pub fn spawn_refresh_token_cleanup(state: AppState) {
-    drop(spawn_refresh_token_cleanup_with_shutdown(
-        state,
-        tokio_util::sync::CancellationToken::new(),
-    ));
 }
 
 /// Starts a tracked worker. An active pass finishes before observing shutdown.

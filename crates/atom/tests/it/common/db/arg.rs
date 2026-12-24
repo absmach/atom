@@ -249,6 +249,5 @@ enum_args!(
     InvitationState,
     SortDir,
     EntityOrderField,
-    GroupOrderField,
     TenantOrderField,
 );

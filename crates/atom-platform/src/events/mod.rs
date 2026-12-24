@@ -92,18 +92,6 @@ where
     Ok(())
 }
 
-/// Starts the background outbox-delivery loop, modeled on
-/// [`crate::audit::spawn_retention_cleanup`] and
-/// [`crate::purge::spawn_purge_cleanup`]. A no-op — no task is spawned at
-/// all — when [`crate::config::EventsConfig::enabled`] is `false` (the
-/// default, i.e. no broker configured).
-pub fn spawn_event_publisher(state: AppState) {
-    drop(spawn_event_publisher_with_shutdown(
-        state,
-        tokio_util::sync::CancellationToken::new(),
-    ));
-}
-
 /// Starts a tracked worker. An active pass finishes before observing shutdown.
 pub fn spawn_event_publisher_with_shutdown(
     state: AppState,

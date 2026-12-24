@@ -176,9 +176,8 @@ Four atomic Lua scripts implement a per-key **mutation barrier**.
 
 Invalidations that depend on rows read inside a transaction (the sessions a
 delete revokes, the credentials a restore reactivates) take their cache
-barrier inside that transaction. The `guarded_tx_mutation` helper wires the
-ordering — open transaction, read the affected keys, `begin` barrier, mutate,
-commit, `end` barrier — in one place so every call site does it identically.
+barrier inside that transaction, in this order: open the transaction, read the
+affected keys, `begin` the barrier, mutate, commit, `end` the barrier.
 
 ## Failure Modes
 

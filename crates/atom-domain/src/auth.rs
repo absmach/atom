@@ -1026,15 +1026,6 @@ pub fn scope_for_tenant(tenant_id: Option<Uuid>) -> Scope {
     }
 }
 
-pub async fn require_list_access(
-    pool: &Database,
-    auth: &AuthContext,
-    tenant_id: Option<Uuid>,
-) -> Result<(), AppError> {
-    let scope = scope_for_tenant(tenant_id);
-    require_any_capability(pool, auth, &[("read", scope), ("manage", scope)]).await
-}
-
 pub async fn require_read_access(
     pool: &Database,
     auth: &AuthContext,
@@ -1051,31 +1042,6 @@ pub async fn require_read_access(
             ("read", tenant_scope),
             ("manage", tenant_scope),
         ],
-    )
-    .await
-}
-
-pub async fn require_role_read(
-    pool: &Database,
-    auth: &AuthContext,
-    tenant_id: Option<Uuid>,
-) -> Result<(), AppError> {
-    let scope = scope_for_tenant(tenant_id);
-    require_any_capability(pool, auth, &[("role.manage", scope), ("read", scope)]).await
-}
-
-/// Gate for reading policy records in a tenant (or platform when `tenant_id` is
-/// `None`): `policy.manage`, `read`, or `manage` at that scope.
-pub async fn require_policy_read(
-    pool: &Database,
-    auth: &AuthContext,
-    tenant_id: Option<Uuid>,
-) -> Result<(), AppError> {
-    let scope = scope_for_tenant(tenant_id);
-    require_any_capability(
-        pool,
-        auth,
-        &[("policy.manage", scope), ("read", scope), ("manage", scope)],
     )
     .await
 }

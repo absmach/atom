@@ -399,28 +399,6 @@ pub async fn lock_certificate_by_issuer_serial(
     }
 }
 
-pub async fn list_certificates(
-    pool: &Database,
-    entity_id: Option<Uuid>,
-    tenant_id: Option<Uuid>,
-    status: Option<&str>,
-    limit: i64,
-    offset: i64,
-) -> Result<Vec<CertificateCredential>, AppError> {
-    list_certificates_filtered(
-        pool,
-        &CertificateListFilter {
-            entity_id,
-            tenant_id,
-            status: status.map(str::to_string),
-            limit,
-            offset,
-            ..CertificateListFilter::default()
-        },
-    )
-    .await
-}
-
 pub async fn list_certificates_filtered(
     pool: &Database,
     filter: &CertificateListFilter,
@@ -438,30 +416,6 @@ pub async fn count_certificates(
     match pool {
         Database::Postgres(pool) => postgres::count_certificates(pool, filter).await,
         Database::Sqlite(db) => sqlite::count_certificates(&db.pool, filter).await,
-    }
-}
-
-pub async fn revoke_certificate<'e, E>(
-    executor: E,
-    credential_id: Uuid,
-    metadata: Value,
-) -> Result<(), AppError>
-where
-    E: crate::db::IntoTarget<'e>,
-{
-    match executor.into_target() {
-        crate::db::Target::PoolPostgres(conn) => {
-            postgres::revoke_certificate(conn, credential_id, metadata).await
-        }
-        crate::db::Target::ConnectionPostgres(conn) => {
-            postgres::revoke_certificate(conn, credential_id, metadata).await
-        }
-        crate::db::Target::PoolSqlite(conn) => {
-            sqlite::revoke_certificate(conn, credential_id, metadata).await
-        }
-        crate::db::Target::ConnectionSqlite(conn) => {
-            sqlite::revoke_certificate(conn, credential_id, metadata).await
-        }
     }
 }
 

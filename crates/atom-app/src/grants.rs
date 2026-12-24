@@ -62,14 +62,7 @@ pub enum GrantError {
     Database(#[from] sqlx::Error),
 }
 
-impl App {
-    /// The models the app's grants may point at: those its `@grant` templates
-    /// name, what their records are in, and the tenant. None without
-    /// templates.
-    pub fn grantable(&self) -> &[String] {
-        proton_core::atom::grantable(self.schema())
-    }
-}
+impl App {}
 
 /// The values an enum field of a generated grant model takes.
 pub(crate) fn values<'a>(app: &'a App, model: &str, field: &str) -> &'a [String] {

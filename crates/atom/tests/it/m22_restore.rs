@@ -178,39 +178,6 @@ async fn restore_already_live_entity_is_not_found() {
 
 #[tokio::test]
 #[ignore]
-async fn restore_group_makes_it_readable_again() {
-    let pool = common::pool().await;
-    let group_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO principal_groups (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(group_id)
-    .bind(format!("rs-grp-{group_id}"))
-    .execute(&pool)
-    .await
-    .expect("insert group");
-
-    atom::identity::repo::delete_group(&pool, group_id, None)
-        .await
-        .expect("delete group");
-    assert!(atom::identity::repo::get_group(&pool, group_id)
-        .await
-        .is_err());
-
-    atom::identity::repo::restore_group(&pool, group_id, None)
-        .await
-        .expect("restore group");
-    assert!(
-        atom::identity::repo::get_group(&pool, group_id)
-            .await
-            .is_ok(),
-        "group must be readable after restore"
-    );
-}
-
-#[tokio::test]
-#[ignore]
 async fn restore_tenant_reactivates_and_unhides_children() {
     let pool = common::pool().await;
     let tenant_id = make_tenant(&pool, &format!("rs-rt-{}", Uuid::new_v4())).await;

@@ -132,7 +132,7 @@ pub async fn provision_platform_leaf_issuer(
 }
 
 /// Rotate a tenant issuer through the offline-signature test path. Uses the
-/// still-exported `begin_tenant_authority_in_tx` + a helper-signed CSR + the
+/// helper-signed CSR and the
 /// still-internal `import_signed_authority_locked` path via the automatic
 /// provisioning mutation. In practice for tests we simply re-run the auto
 /// provisioning after retiring the previous active row.

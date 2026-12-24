@@ -264,21 +264,6 @@ pub async fn commit_with_observation(
     Ok(())
 }
 
-/// Completes an observation mutation whose success event was already enqueued
-/// by an `_in_tx` repository function. The helper owns the remaining commit
-/// and cache-barrier release so cache-aware callers cannot split those steps
-/// around resolver/service code.
-pub(crate) async fn commit_observed_with_cache<T>(
-    tx: DbTransaction<'_>,
-    cache: &crate::cache::CacheClient,
-    lease: crate::cache::CacheLease,
-    value: T,
-) -> Result<T, crate::error::AppError> {
-    let commit_result = tx.commit().await.map_err(crate::error::AppError::Database);
-    cache.end(lease).await;
-    commit_result.map(|_| value)
-}
-
 /// Commits a mutation whose observation event was already enqueued by its
 /// transaction-local repository function, then releases every cache barrier
 /// and emits the success log. Multi-category cache mutations use this helper
@@ -437,13 +422,6 @@ async fn write_and_enqueue(
     .await?;
 
     tx.commit().await.map_err(crate::error::AppError::Database)
-}
-
-pub fn spawn_retention_cleanup(state: AppState) {
-    drop(spawn_retention_cleanup_with_shutdown(
-        state,
-        tokio_util::sync::CancellationToken::new(),
-    ));
 }
 
 /// Starts a tracked worker. An active pass finishes before observing shutdown.

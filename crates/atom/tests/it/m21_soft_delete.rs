@@ -14,7 +14,6 @@ use atom::{
     models::{
         entity::ListEntities,
         enums::DeletedFilter,
-        group::{CreateGroup, ListGroups},
         session::{PasswordResetConfirmRequest, PasswordResetRequest},
         tenant::{CreateTenantInvitation, ListTenants},
         token::{AccessTokenScope, CreateAccessToken},
@@ -467,41 +466,6 @@ async fn invitation_by_email_does_not_resolve_to_soft_deleted_user() {
 
 #[tokio::test]
 #[ignore]
-async fn create_group_requires_explicit_group_type() {
-    let pool = common::pool().await;
-    let id = Uuid::new_v4();
-
-    let err = atom::identity::repo::create_group(
-        &pool,
-        CreateGroup {
-            id: Some(id),
-            name: format!("sd-grp-requires-type-{id}"),
-            tenant_id: None,
-            group_type: None,
-            description: None,
-            attributes: serde_json::Value::Null,
-        },
-    )
-    .await
-    .expect_err("missing group type should fail");
-    assert!(
-        err.to_string().contains("groupType is required"),
-        "unexpected error: {err}"
-    );
-
-    let principal_count: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM principal_groups WHERE id = $1",
-        r#"SELECT COUNT(*) FROM principal_groups WHERE id = $1"#,
-    )
-    .bind(id)
-    .fetch_one(&pool)
-    .await
-    .expect("principal group count");
-    assert_eq!(principal_count, 0);
-}
-
-#[tokio::test]
-#[ignore]
 async fn deleted_filter_lists_soft_deleted_objects() {
     let pool = common::pool().await;
 
@@ -606,62 +570,6 @@ async fn deleted_filter_lists_soft_deleted_objects() {
         .items
         .iter()
         .any(|entity| entity.id == entity_id));
-
-    let group_name = format!("sd-filter-group-{}", Uuid::new_v4());
-    let group_id = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO principal_groups (id, name) VALUES ($1, $2)",
-        r#"INSERT INTO principal_groups (id, name) VALUES ($1, $2)"#,
-    )
-    .bind(group_id)
-    .bind(&group_name)
-    .execute(&pool)
-    .await
-    .expect("insert group");
-    atom::identity::repo::delete_group(&pool, group_id, None)
-        .await
-        .expect("delete group");
-    let live_groups = atom::identity::repo::list_groups(
-        &pool,
-        ListGroups {
-            q: Some(group_name.clone()),
-            tenant_id: None,
-            attributes_contains: None,
-            group_type: Some("principal".to_string()),
-            parent_id: None,
-            status: None,
-            deleted: DeletedFilter::Live,
-            limit: 50,
-            offset: 0,
-            order: Default::default(),
-            dir: Default::default(),
-        },
-    )
-    .await
-    .expect("list live groups");
-    assert!(live_groups.items.iter().all(|group| group.id != group_id));
-    let deleted_groups = atom::identity::repo::list_groups(
-        &pool,
-        ListGroups {
-            q: Some(group_name),
-            tenant_id: None,
-            attributes_contains: None,
-            group_type: Some("principal".to_string()),
-            parent_id: None,
-            status: None,
-            deleted: DeletedFilter::Deleted,
-            limit: 50,
-            offset: 0,
-            order: Default::default(),
-            dir: Default::default(),
-        },
-    )
-    .await
-    .expect("list deleted groups");
-    assert!(deleted_groups
-        .items
-        .iter()
-        .any(|group| group.id == group_id));
 }
 
 #[tokio::test]
@@ -803,67 +711,6 @@ async fn purge_limits_each_table_to_one_configured_batch_per_run() {
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     panic!("the next bounded purge run should remove the surviving row");
-}
-
-#[tokio::test]
-#[ignore]
-async fn set_group_parent_rejects_deleted_parent_or_child() {
-    let pool = common::pool().await;
-    let tenant_id = make_tenant(&pool, &format!("sd-grp-parent-ten-{}", Uuid::new_v4())).await;
-    let live_parent = Uuid::new_v4();
-    let deleted_parent = Uuid::new_v4();
-    let live_child = Uuid::new_v4();
-    let deleted_child = Uuid::new_v4();
-    crate::common::db::query(
-        "INSERT INTO principal_groups (id, name, tenant_id)
-         VALUES ($1, $2, $5), ($3, $4, $5), ($6, $7, $5), ($8, $9, $5)",
-        r#"INSERT INTO principal_groups (id, name, tenant_id)
-         VALUES ($1, $2, $5), ($3, $4, $5), ($6, $7, $5), ($8, $9, $5)"#,
-    )
-    .bind(live_parent)
-    .bind(format!("sd-live-parent-{live_parent}"))
-    .bind(deleted_parent)
-    .bind(format!("sd-deleted-parent-{deleted_parent}"))
-    .bind(tenant_id)
-    .bind(live_child)
-    .bind(format!("sd-live-child-{live_child}"))
-    .bind(deleted_child)
-    .bind(format!("sd-deleted-child-{deleted_child}"))
-    .execute(&pool)
-    .await
-    .expect("groups");
-    atom::identity::repo::delete_group(&pool, deleted_parent, None)
-        .await
-        .expect("delete parent");
-    atom::identity::repo::delete_group(&pool, deleted_child, None)
-        .await
-        .expect("delete child");
-
-    assert!(
-        atom::identity::repo::set_group_parent(&pool, live_child, deleted_parent)
-            .await
-            .is_err(),
-        "live group must not be moved under a deleted parent"
-    );
-    assert!(
-        atom::identity::repo::set_group_parent(&pool, deleted_child, live_parent)
-            .await
-            .is_err(),
-        "deleted group must not be moved under a live parent"
-    );
-    let hierarchy_rows: i64 = crate::common::db::query_scalar(
-        "SELECT COUNT(*) FROM principal_group_hierarchy
-         WHERE child_id = $1 OR child_id = $2 OR parent_id = $3",
-        r#"SELECT COUNT(*) FROM principal_group_hierarchy
-         WHERE child_id = $1 OR child_id = $2 OR parent_id = $3"#,
-    )
-    .bind(live_child)
-    .bind(deleted_child)
-    .bind(deleted_parent)
-    .fetch_one(&pool)
-    .await
-    .expect("hierarchy count");
-    assert_eq!(hierarchy_rows, 0);
 }
 
 #[tokio::test]

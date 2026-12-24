@@ -9,19 +9,10 @@
 //! `affected_subject_ids_for_group`) before calling this; the enumeration
 //! itself is domain SQL and does not belong here.
 
-use std::{future::Future, pin::Pin};
+use std::future::Future;
 
 use super::{CacheCategory, CacheClient, CacheLease};
-use crate::{
-    db::{Database, DbTransaction},
-    error::{db_err, AppError},
-};
-
-/// A boxed future borrowing the transaction it runs on — what
-/// [`guarded_tx_mutation`]'s closures return. Stable Rust has no async
-/// closures, so a closure that awaits while holding `&mut Transaction` has to
-/// spell the borrow out by hand; call sites write `|tx| Box::pin(f(tx, ..))`.
-pub type TxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, AppError>> + Send + 'a>>;
+use crate::error::AppError;
 
 /// Runs `mutate` guarded by a cache barrier on `keys`. With caching disabled
 /// (`cache: None`) this is a pure passthrough to `mutate`, byte-identical to
@@ -51,63 +42,10 @@ where
     result
 }
 
-/// [`guarded_mutation`] for a mutation whose affected keys can only be
-/// determined *under the locks the mutation itself takes* — every
-/// group-closure and role mutation, where the set of affected `grants` keys
-/// is the enumerated member set and a concurrent membership change would
-/// otherwise slip past the enumeration (see
-/// `authz::repo::lock_group_closures_and_collect_member_ids`).
-///
-/// Opens the transaction, runs `collect_keys` on it (which locks and
-/// enumerates), establishes the barrier on what it returned, runs `mutate` on
-/// the same transaction, commits, and clears the barrier — in that order,
-/// regardless of outcome. That ordering is the whole point of the helper: the
-/// barrier must be established after the lock (so the enumeration is
-/// complete) and cleared after the commit (so no reader repopulates from
-/// pre-commit state), and every call site previously re-derived it by hand.
-///
-/// Callers hold the `None` cache case themselves, since the uncached
-/// fallback is a different repo function per call site rather than the same
-/// one — usually the non-`_in_tx` variant that opens its own transaction.
-pub async fn guarded_tx_mutation<T, K, M, S>(
-    cache: &CacheClient,
-    category: CacheCategory,
-    db: &Database,
-    collect_keys: K,
-    mutate: M,
-    on_success: S,
-) -> Result<T, AppError>
-where
-    K: for<'a> FnOnce(&'a mut DbTransaction<'static>) -> TxFuture<'a, Vec<String>>,
-    M: for<'a> FnOnce(&'a mut DbTransaction<'static>) -> TxFuture<'a, T>,
-    S: FnOnce(&T),
-{
-    let mut tx = db.begin().await.map_err(db_err)?;
-    let keys = collect_keys(&mut tx).await?;
-    let lease = cache.begin(category, &keys).await?;
-    let outcome = mutate(&mut tx).await;
-    let outcome = match outcome {
-        Ok(value) => {
-            let result = crate::audit::commit_observed_with_cache(tx, cache, lease, value).await;
-            if let Ok(ref value) = result {
-                on_success(value);
-            }
-            result
-        }
-        Err(err) => {
-            cache.end(lease).await;
-            Err(err)
-        }
-    };
-    outcome
-}
-
 /// Establishes a barrier on every `(category, keys)` group, in order. Used by
 /// callers that already hold an open `Transaction` across their own
 /// lock/enumerate/mutate/commit sequence (so the barrier can't be established
-/// via a `FnOnce` closure the way [`guarded_mutation`] does). Prefer
-/// [`guarded_tx_mutation`] for the single-category case it covers; `begin_all`
-/// remains for mutations spanning several categories on one transaction.
+/// via a `FnOnce` closure the way [`guarded_mutation`] does).
 ///
 /// If a later group's barrier can't be established, cleanup is attempted for
 /// every requested group. Exact-token cleanup is a no-op where BEGIN did not

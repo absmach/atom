@@ -27,15 +27,11 @@ use atom::{
     config::Config,
     graphql::build_schema,
     identity::{access_tokens, repo as identity_repo},
-    models::{
-        group::CreateGroup,
-        token::{AccessTokenScope, CreateAccessToken},
-    },
+    models::token::{AccessTokenScope, CreateAccessToken},
     state::AppState,
     tenants::repo as tenant_repo,
 };
 use common::{cache_client, pool};
-use serde_json::json;
 use uuid::Uuid;
 
 /// Builds an `AppState` wired to a fresh Redis-backed cache, plus an
@@ -82,28 +78,6 @@ async fn active_entity(pool: &Database, kind: &str) -> Uuid {
     .await
     .expect("insert entity");
     id
-}
-
-async fn new_group_in_tenant(
-    pool: &Database,
-    tenant_id: Uuid,
-    group_type: &str,
-    label: &str,
-) -> Uuid {
-    identity_repo::create_group(
-        pool,
-        CreateGroup {
-            id: None,
-            name: format!("cache-test-{label}-{}", Uuid::new_v4()),
-            tenant_id: Some(tenant_id),
-            group_type: Some(group_type.into()),
-            description: None,
-            attributes: json!({}),
-        },
-    )
-    .await
-    .expect("create tenant group")
-    .id
 }
 
 /// A standalone Redis connection for tests that need to inspect cache state
@@ -1341,63 +1315,6 @@ async fn a_stale_jwt_from_before_a_tenant_move_cannot_poison_the_old_tenants_sta
 // cached access. Only a platform admin may create a tenant by default, and a
 // platform admin manages every tenant, so no request can tell a stale cache
 // from a fresh one here: there is no test of it under the default rules.
-
-// ─── Group-subject mutation vs. concurrent membership change ───────────────
-
-/// A real hierarchy mutation used to acquire the global hierarchy advisory
-/// lock before reaching for its owning tenant. A concurrent group-subject
-/// policy mutation takes those resources in the opposite order, so the pair
-/// could deadlock. Hold the tenant, start the real uncached mutation, and prove
-/// the advisory lock is still free while that mutation waits.
-#[tokio::test]
-#[ignore]
-async fn group_hierarchy_mutation_locks_tenant_before_advisory() {
-    let p = pool().await;
-    let tenant_id = tenant(&p).await;
-    let parent = new_group_in_tenant(&p, tenant_id, "principal", "lock-order-parent").await;
-    let child = new_group_in_tenant(&p, tenant_id, "principal", "lock-order-child").await;
-
-    let mut tenant_tx = p.clone().begin().await.expect("begin tenant-locking tx");
-    crate::common::db::query(
-        "SELECT id FROM tenants WHERE id = $1 FOR UPDATE",
-        r#"SELECT id FROM tenants WHERE id = $1"#,
-    )
-    .locked()
-    .bind(tenant_id)
-    .fetch_one(&mut tenant_tx)
-    .await
-    .expect("lock tenant");
-
-    let p2 = p.clone();
-    let handle =
-        tokio::spawn(async move { identity_repo::set_group_parent(&p2, child, parent).await });
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    assert!(
-        !handle.is_finished(),
-        "hierarchy mutation must wait for the tenant lock"
-    );
-
-    let advisory_available: bool = crate::common::db::query_scalar(
-        "SELECT pg_try_advisory_xact_lock(hashtextextended('atom:group-hierarchy', 0))",
-        r#"SELECT 1"#,
-    )
-    .fetch_one(&mut tenant_tx)
-    .await
-    .expect("try hierarchy advisory lock");
-    assert!(
-        advisory_available,
-        "a hierarchy mutation waiting on its tenant must not already hold the hierarchy advisory lock"
-    );
-
-    tenant_tx
-        .commit()
-        .await
-        .expect("release tenant and advisory locks");
-    handle
-        .await
-        .expect("join hierarchy mutation")
-        .expect("hierarchy mutation completes after release");
-}
 
 // An end-to-end complement to the test above — racing a real
 // `add_group_member` against the real `deleteDirectPolicy` mutation, then

@@ -504,29 +504,6 @@ pub(super) async fn count_certificates(
         .map_err(AppError::Database)
 }
 
-pub(super) async fn revoke_certificate<'e, E>(
-    executor: E,
-    credential_id: Uuid,
-    metadata: Value,
-) -> Result<(), AppError>
-where
-    E: sqlx::Executor<'e, Database = Driver>,
-{
-    sqlx::query(
-        r#"
-        UPDATE credentials
-        SET status = 'revoked', metadata = $2
-        WHERE id = $1 AND kind = 'certificate'
-        "#,
-    )
-    .bind(credential_id)
-    .bind(metadata.to_string())
-    .execute(executor)
-    .await
-    .map_err(AppError::Database)?;
-    Ok(())
-}
-
 pub(super) async fn revoke_certificate_if_active(
     tx: &mut Connection,
     credential_id: Uuid,

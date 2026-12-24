@@ -11,11 +11,9 @@ use crate::common;
 
 use atom::models::{
     entity::ListEntities,
-    enums::{DeletedFilter, EntityOrderField, GroupOrderField, SortDir, TenantOrderField},
-    group::{CreateGroup, ListGroups},
+    enums::{DeletedFilter, EntityOrderField, SortDir, TenantOrderField},
     tenant::ListTenants,
 };
-use serde_json::json;
 use uuid::Uuid;
 
 async fn make_tenant(pool: &atom::db::Database, name: &str, alias: &str) -> Uuid {
@@ -88,46 +86,6 @@ async fn direct_lists_apply_order_before_pagination() {
     assert_eq!(
         entity_names,
         vec![format!("{prefix}-a-entity"), format!("{prefix}-b-entity")]
-    );
-
-    for name in ["c-group", "a-group", "b-group"] {
-        atom::identity::repo::create_group(
-            &pool,
-            CreateGroup {
-                id: None,
-                name: format!("{prefix}-{name}"),
-                tenant_id: Some(tenant_id),
-                group_type: Some("principal".to_string()),
-                description: None,
-                attributes: json!({}),
-            },
-        )
-        .await
-        .expect("create group");
-    }
-
-    let groups = atom::identity::repo::list_groups(
-        &pool,
-        ListGroups {
-            q: Some(prefix.clone()),
-            tenant_id: Some(tenant_id),
-            group_type: Some("principal".to_string()),
-            parent_id: None,
-            attributes_contains: None,
-            status: None,
-            deleted: DeletedFilter::Live,
-            limit: 2,
-            offset: 0,
-            order: GroupOrderField::Name,
-            dir: SortDir::Asc,
-        },
-    )
-    .await
-    .expect("list groups");
-    let group_names: Vec<_> = groups.items.into_iter().map(|group| group.name).collect();
-    assert_eq!(
-        group_names,
-        vec![format!("{prefix}-a-group"), format!("{prefix}-b-group")]
     );
 }
 

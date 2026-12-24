@@ -94,7 +94,6 @@ pub mod keys;
 
 use std::{
     collections::{HashMap, HashSet},
-    future::Future,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, OnceLock,
@@ -1107,32 +1106,6 @@ impl CacheClient {
         }
     }
 
-    /// Cache-aside read with a fallback loader: a hit returns immediately, a
-    /// miss loads via `loader` and best-effort populates the cache, and an
-    /// unavailable cache falls straight through to `loader`.
-    pub async fn get_or_load<T, F, Fut>(
-        &self,
-        category: CacheCategory,
-        key: &str,
-        loader: F,
-    ) -> Result<T, AppError>
-    where
-        T: Serialize + DeserializeOwned,
-        F: FnOnce() -> Fut,
-        Fut: Future<Output = Result<T, AppError>>,
-    {
-        match self.lookup::<T>(category, key).await {
-            Lookup::Hit(value) => Ok(value),
-            Lookup::Miss { version, epoch } => {
-                let value = loader().await?;
-                self.try_populate(category, key, version, epoch, &value)
-                    .await;
-                Ok(value)
-            }
-            Lookup::Unavailable => loader().await,
-        }
-    }
-
     /// Increments `keys`' dirty counter before a security-sensitive Postgres
     /// mutation — safe to call while another mutation on the same key is
     /// already in flight, since the counter (not a flag) is what lets `end`
@@ -1324,26 +1297,6 @@ impl CacheClient {
                 tokio::time::timeout(self.op_timeout, invocation.invoke_async::<i64>(&mut *conn))
                     .await;
         }
-    }
-}
-
-/// `get_or_load`, but tolerant of caching being disabled entirely — the
-/// common entry point for read paths, so call sites don't need to branch on
-/// `Option<&CacheClient>` themselves.
-pub async fn cached_or_load<T, F, Fut>(
-    cache: Option<&CacheClient>,
-    category: CacheCategory,
-    key: &str,
-    loader: F,
-) -> Result<T, AppError>
-where
-    T: Serialize + DeserializeOwned,
-    F: FnOnce() -> Fut,
-    Fut: Future<Output = Result<T, AppError>>,
-{
-    match cache {
-        Some(cache) => cache.get_or_load(category, key, loader).await,
-        None => loader().await,
     }
 }
 
@@ -2080,49 +2033,6 @@ mod tests {
             .await
             .expect("dirty after deduplicated end");
         assert_eq!(dirty, Some(0));
-    }
-
-    #[tokio::test]
-    #[ignore]
-    async fn get_or_load_hits_cache_on_second_call_without_invoking_loader() {
-        let client = test_client().await;
-        let key = unique_key("get-or-load");
-        let calls = std::sync::atomic::AtomicUsize::new(0);
-
-        let first: Payload = client
-            .get_or_load(CacheCategory::Session, &key, || {
-                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                async {
-                    Ok(Payload {
-                        value: "loaded".into(),
-                    })
-                }
-            })
-            .await
-            .expect("first load");
-        assert_eq!(first.value, "loaded");
-        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
-
-        let second: Payload = client
-            .get_or_load(CacheCategory::Session, &key, || {
-                calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                async {
-                    Ok(Payload {
-                        value: "should-not-be-called".into(),
-                    })
-                }
-            })
-            .await
-            .expect("second load");
-        assert_eq!(
-            second.value, "loaded",
-            "second call must be served from cache"
-        );
-        assert_eq!(
-            calls.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "loader must not run again on a cache hit"
-        );
     }
 
     /// The test that actually validates the consistency model, not just its
