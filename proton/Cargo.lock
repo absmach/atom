@@ -3391,7 +3391,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "toml 0.8.23",
 ]
 
@@ -3455,7 +3454,6 @@ dependencies = [
  "anyhow",
  "axum",
  "getrandom 0.3.4",
- "notify",
  "portable-pty",
  "proton-core",
  "proton-engine",

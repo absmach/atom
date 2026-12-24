@@ -22,8 +22,6 @@
     "react-dom": "catalog:"
   },
   "devDependencies": {
-    "@testing-library/react": "catalog:",
-    "@testing-library/user-event": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",
     "react": "catalog:",

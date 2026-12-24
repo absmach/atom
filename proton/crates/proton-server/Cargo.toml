@@ -17,7 +17,6 @@ proton-harness.workspace = true
 anyhow.workspace = true
 axum.workspace = true
 getrandom.workspace = true
-notify.workspace = true
 portable-pty.workspace = true
 serde.workspace = true
 serde_json.workspace = true

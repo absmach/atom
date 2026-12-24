@@ -23,10 +23,8 @@ atom-platform = { workspace = true }
 atom-proto = { workspace = true }
 atom-storage = { workspace = true }
 axum = { workspace = true }
-hyper = { workspace = true }
 async-graphql = { workspace = true }
 async-trait = { workspace = true }
-regex = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
 sqlx = { workspace = true }
@@ -89,7 +87,6 @@ storage-gcs = ["atom-storage/storage-gcs"]
 storage-azure = ["atom-storage/storage-azure"]
 
 [dev-dependencies]
-insta = { workspace = true }
 
 # The schema exporters live in the repository's `examples/`, where the docs
 # and the API-docs workflow run them from.

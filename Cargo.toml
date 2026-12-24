@@ -26,10 +26,8 @@ atom-proto = { path = "crates/atom-proto" }
 atom-storage = { path = "crates/atom-storage" }
 proton-core = { path = "proton/crates/proton-core" }
 axum = { version = "0.7", features = ["json", "macros"] }
-hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "service", "tokio"] }
 async-graphql = { version = "=7.2.1", default-features = false }
-async-graphql-value = "=7.2.1"
 async-graphql-axum = "=7.0.13"
 async-trait = "0.1"
 regex = "1"
@@ -106,7 +104,6 @@ rmp-serde = "1"
 
 # Build and test only.
 tonic-build = "0.12"
-insta = "1"
 
 [profile.dev]
 debug = "line-tables-only"

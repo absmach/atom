@@ -10,10 +10,8 @@ atom-app = { workspace = true }
 anyhow = { workspace = true }
 async-graphql = { workspace = true }
 async-graphql-axum = { workspace = true }
-async-graphql-value = { workspace = true }
 async-trait = { workspace = true }
 atom-broker = { workspace = true }
-atom-callout = { workspace = true }
 atom-core = { workspace = true }
 atom-domain = { workspace = true }
 atom-files = { workspace = true }
