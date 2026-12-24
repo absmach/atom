@@ -16,7 +16,7 @@ use proton_core::schema::{Model, Scope};
 use proton_core::smt::{target_label, Encoder, Roles, SatResult, SmtVal};
 use proton_core::sql::{filter_apart, Dialect};
 use proton_core::verify::{side_by_side, Counterexample, Finding, Status, Verifier};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 type Read<T> = Result<T, String>;
@@ -83,55 +83,57 @@ impl Check<'_, '_> {
         (tests.len() > 10).then(|| format!("it tells {} roles and attributes apart", tests.len()))
     }
 
-    /// With every set of roles that the rule tells apart: how many, and where
-    /// the two differ. `edit` is what a test does to the SQL.
+    /// Each SQL that the sets of roles the rule tells apart give, with those
+    /// sets: how many there are, and where one and the rule differ. `edit` is
+    /// what a test does to the SQL.
     fn run(&self, edit: &dyn Fn(String) -> String) -> Read<(usize, Option<Differ>)> {
         let tests = self.tests();
-        let mut sets = 0;
+        let mut of: BTreeMap<_, Vec<u32>> = BTreeMap::new();
         'sets: for bits in 0..1u32 << tests.len() {
-            let says: Vec<(&Pred, bool)> = (tests.iter().enumerate())
-                .map(|(i, p)| (p, bits >> i & 1 == 1))
-                .collect();
             let mut held = BTreeSet::new();
-            for (p, yes) in &says {
+            for p in
+                (tests.iter().enumerate()).filter_map(|(i, p)| (bits >> i & 1 == 1).then_some(p))
+            {
                 let key = match p {
                     Pred::HasRole { role } => role.clone(),
                     Pred::PlatformRole { role } => platform_key(role),
                     Pred::Context { name, value, .. } => {
                         let others = context_key(name, "");
                         // No request gives an attribute two values.
-                        if *yes && held.iter().any(|k: &String| k.starts_with(&others)) {
+                        if held.iter().any(|k: &String| k.starts_with(&others)) {
                             continue 'sets;
                         }
                         context_key(name, value)
                     }
                     _ => continue,
                 };
-                if *yes {
-                    held.insert(key);
-                }
+                held.insert(key);
             }
-            match self.with(&held, &says, edit)? {
+            let (schema, m) = (self.v.schema, self.m);
+            let made = filter_apart(schema, &m.name, self.target, &held, self.d);
+            of.entry(made.ok_or("no rule")?).or_default().push(bits);
+        }
+        let mut compared = 0;
+        for ((sql, grants), sets) in of {
+            match self.with(edit(sql), grants, &tests, &sets)? {
                 None => {}
-                Some(None) => sets += 1,
-                Some(Some(differ)) => return Ok((sets, Some(differ))),
+                Some(None) => compared += 1,
+                Some(Some(differ)) => return Ok((compared, Some(differ))),
             }
         }
-        Ok((sets, None))
+        Ok((compared, None))
     }
 
-    /// With one set of roles: `None` where no request has it, else how the two
-    /// differ, if they do.
+    /// The SQL that each of `sets` of the `tests` gives: `None` where no
+    /// request has one of them, else how it and the rule differ, if they do.
     fn with(
         &self,
-        held: &BTreeSet<String>,
-        says: &[(&Pred, bool)],
-        edit: &dyn Fn(String) -> String,
+        sql: String,
+        grants: Vec<Vec<String>>,
+        tests: &[Pred],
+        sets: &[u32],
     ) -> Read<Option<Option<Differ>>> {
         let (schema, m) = (self.v.schema, self.m);
-        let (sql, grants) =
-            filter_apart(schema, &m.name, self.target, held, self.d).ok_or("no rule")?;
-        let sql = edit(sql);
         let mut enc = Encoder::new(schema);
         let root = enc.root(&m.name, "r");
         let read = read(schema, m, &root, &mut enc, &sql, grants, self.d)?;
@@ -151,10 +153,18 @@ impl Check<'_, '_> {
         if m.scope != Scope::Global {
             given.push(enc.admitted(schema));
         }
-        for (p, yes) in says {
-            let p = enc.pred(schema, &root, p, Roles::Held);
-            given.push(if *yes { p } else { format!("(not {p})") });
-        }
+        let tests: Vec<String> = (tests.iter())
+            .map(|p| enc.pred(schema, &root, p, Roles::Held))
+            .collect();
+        let one = |bits: &u32| {
+            let says = tests.iter().enumerate().map(|(i, p)| match bits >> i & 1 {
+                1 => p.clone(),
+                _ => format!("(not {p})"),
+            });
+            format!("(and true {})", says.collect::<Vec<_>>().join(" "))
+        };
+        let any: Vec<String> = sets.iter().map(one).collect();
+        given.push(format!("(or false {})", any.join(" ")));
         let says = enc.flag("the SQL allows");
         given.push(format!("(= {says} {})", read.holds));
         let given = format!("(and {})", given.join(" "));
@@ -212,7 +222,12 @@ pub fn findings(v: &Verifier) -> Vec<Finding> {
             smt: String::new(),
             millis: 0,
         };
-        let (targets, mut sets) = (targets(m), 0);
+        if let Some(reason) = m.skip.get(&finding.property) {
+            finding.status = Status::Skipped;
+            finding.message = format!("skipped: {reason}");
+            return finding;
+        }
+        let (targets, mut compared) = (targets(m), 0);
         let mut tested = Vec::new();
         for (target, d) in
             (targets.iter()).flat_map(|t| [Dialect::Postgres, Dialect::Sqlite].map(|d| (t, d)))
@@ -227,7 +242,7 @@ pub fn findings(v: &Verifier) -> Vec<Finding> {
                 continue;
             }
             match check.run(&|sql| sql) {
-                Ok((n, None)) if n > 0 => sets += n,
+                Ok((n, None)) if n > 0 => compared += n,
                 Ok((_, None)) => {
                     finding.status = Status::Unknown;
                     finding.message = format!("{on}: no request was compared");
@@ -251,7 +266,7 @@ pub fn findings(v: &Verifier) -> Vec<Finding> {
         }
         if finding.status == Status::Proved {
             let proved = targets.len() - tested.len();
-            finding.message = format!("{proved} rules, {sets} sets of roles");
+            finding.message = format!("{proved} rules, {compared} statements");
             if !tested.is_empty() {
                 finding.status = Status::Skipped;
                 finding.message += &format!(
@@ -314,8 +329,8 @@ mod tests {
                     target: &target,
                     d,
                 };
-                let (sets, differ) = check.run(edit)?;
-                assert!(sets > 0 || differ.is_some());
+                let (compared, differ) = check.run(edit)?;
+                assert!(compared > 0 || differ.is_some());
                 if let Some(differ) = differ {
                     // The evaluator and Cedar say of the example what the
                     // solver said of the rule.
@@ -336,11 +351,18 @@ mod tests {
 
     /// The finding for a `Line` whose `publish` rule holds `when` this.
     fn publishing(when: &str) -> Finding {
+        publishing_on("", when)
+    }
+
+    fn publishing_on(annotation: &str, when: &str) -> Finding {
+        let roles: String = (0..10).map(|i| format!(", r{i}: Role")).collect();
         let models = r#"
-            @tenant entity Org { name: String };
+            @tenant entity Org { name: String ROLES };
             entity User;
-            entity Line in [Org] { org: Org, a: Bool, b: Bool };
-            action "publish" appliesTo { principal: [User], resource: [Line], context: { topic: String } };"#;
+            NOTE entity Line in [Org] { org: Org, a: Bool, b: Bool, @type("json") more?: String };
+            action "publish" appliesTo { principal: [User], resource: [Line], context: { topic: String } };"#
+            .replace(" ROLES", &roles)
+            .replace("NOTE", annotation);
         let rules = format!(
             "permit (principal, action == Action::\"publish\", resource is Line) when {{ {when} }};"
         );
@@ -349,7 +371,7 @@ mod tests {
             text: text.into(),
         };
         let c = proton_core::schema::compile(&[
-            of("schema/app.cedarschema", models),
+            of("schema/app.cedarschema", &models),
             of("schema/app.cedar", &rules),
         ]);
         let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
@@ -366,6 +388,39 @@ mod tests {
             r#"(context.topic == "x" && resource.a) || (context.topic == "y" && resource.b)"#,
         );
         assert_eq!(f.status, Status::Proved, "{}", f.message);
+    }
+
+    /// Sets of roles that give the same SQL are one question: here two of
+    /// 1,024, in each dialect.
+    #[test]
+    fn many_roles_that_give_the_same_are_one_question() {
+        let roles: Vec<String> = (0..10)
+            .map(|i| format!("principal in resource.org.r{i}"))
+            .collect();
+        let f = publishing(&roles.join(" || "));
+        assert_eq!(f.status, Status::Proved, "{}", f.message);
+        assert_eq!(f.message, "1 rules, 4 statements");
+    }
+
+    /// Whether there is JSON is known, and nothing more of it.
+    #[test]
+    fn json_may_be_there() {
+        let f = publishing("resource has more");
+        assert_eq!(f.status, Status::Proved, "{}", f.message);
+        let f = publishing(r#"resource has more && resource.more == "x""#);
+        assert_eq!(f.status, Status::Unknown, "{}", f.message);
+    }
+
+    #[test]
+    fn a_model_may_leave_it_out() {
+        let f = publishing_on(
+            r#"@skip_sql_is_the_rule("why")"#,
+            r#"resource has more && resource.more == "x""#,
+        );
+        assert_eq!(
+            (f.status, f.message.as_str()),
+            (Status::Skipped, "skipped: why")
+        );
     }
 
     /// What is only tested is said so, and is no fault of the app's.

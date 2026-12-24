@@ -77,6 +77,8 @@ enum V {
     Kind(String),
     /// A text as written.
     Text(String),
+    /// JSON, of which the solver knows only whether it is there.
+    Json,
 }
 
 #[derive(Clone, Debug)]
@@ -365,7 +367,7 @@ impl<'s> Reader<'s, '_> {
                 FieldType::Scalar { scalar } => match scalar {
                     Scalar::Bool => V::Bool(sym),
                     Scalar::Text | Scalar::Uuid => V::Code(sym),
-                    Scalar::Json => return Err(format!("{}.{} is JSON", m.name, f.name)),
+                    Scalar::Json => V::Json,
                     _ => V::Int(sym, None),
                 },
                 FieldType::Enum { .. } => V::Code(sym),
