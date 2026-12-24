@@ -318,6 +318,7 @@ try {
 
   // An agent's terminal in a window of its own, and back in the pane.
   await click("Agents", "button", /^Agents$/);
+  await click("+", 'button[title="Start an agent in a terminal"]', /^/);
   await click("Start", "button", /^Start$/);
   const pane = 'aside[aria-label="Agents"]';
   await shows("stand-in agent ready", pane);

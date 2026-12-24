@@ -95,6 +95,7 @@ export type News = {
     | "database"
     | "run"
     | "terminals"
+    | "turns"
     | "notes"
     | "review"
     | "made"

@@ -33,8 +33,8 @@ const pages = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
 const scratch = mkdtempSync(join(tmpdir(), "studio-e2e-"));
 const dir = join(scratch, "project");
 cpSync(example, dir, { recursive: true });
-// Stand-ins for the agents Studio starts in terminals: each says it is
-// there, then gives back what it is sent.
+// Stand-ins for the agents. In a terminal each says it is there, then gives
+// back what it is sent; asked for a turn, it does one of two things.
 const agents = join(scratch, "bin");
 /** What `claude --print` says for `answer`. */
 const printed = (answer) =>
@@ -47,21 +47,26 @@ const printed = (answer) =>
   ]
     .map((line) => `echo '${JSON.stringify(line)}'`)
     .join("\n");
+/** What it says for a turn, before and after its work. */
+const turned = (
+  work,
+) => `echo '{"type":"system","subtype":"init","session_id":"s1"}'
+${work}
+echo '{"type":"assistant","message":{"content":[{"type":"text","text":"All of it is there."}]}}'
+echo '{"type":"result","is_error":false}'`;
 const STAND_IN = `#!/bin/bash
 case "$*" in
 *"Draft the plan"*)
 ${printed({ app: "A library.", records: ["Book: title"], access: ["admin: everything"], never: ["A guest never lends"], parts: ["Files"] })};;
+*"Build a new Atom app"*)
+# At work until it is told that it is done.
+${turned("until [ -e .proton/finished ]; do sleep 0.2; done")};;
+*"leave a mark"*)
+${turned("echo left > mark.txt")};;
 *--print*)
 ${printed({ questions: [{ question: "Who lends?", options: ["Members", "Guests"] }] })};;
 *)
 echo 'stand-in agent ready'
-# One that builds an app is at work until it is told that it is done, and
-# says so as Claude Code does.
-if [ -e .proton/new-app.md ]; then
-printf '\\033]0;⠋ building\\007'
-until [ -e .proton/finished ]; do sleep 0.2; done
-printf '\\033]0;✳ built\\007'
-fi
 while IFS= read -r line; do
 echo "$line"
 # Told to, it lets everyone read every review.
@@ -219,8 +224,29 @@ try {
 
   // An agent's terminal in a window of its own, and back in the pane.
   await page.getByRole("button", { name: "Agents", exact: true }).click();
-  await page.getByRole("button", { name: "Start", exact: true }).click();
   const pane = page.getByRole("complementary", { name: "Agents" });
+  // Asked for a turn, it is followed to its end, and undone.
+  await pane.getByRole("combobox", { name: "Agent" }).click();
+  await page.getByRole("option", { name: "Claude Code" }).click();
+  await pane.getByLabel("Ask the agent").fill("leave a mark");
+  await pane.getByLabel("Ask the agent").press("Enter");
+  await pane.getByText("Done", { exact: true }).waitFor({ timeout: 60_000 });
+  check(
+    "a turn shows what was said and which files changed",
+    (await pane.getByText("All of it is there.").isVisible()) &&
+      (await pane.getByText("mark.txt").isVisible()) &&
+      existsSync(join(dir, "mark.txt")),
+  );
+  await page.screenshot({
+    path: join(process.env.E2E_SHOTS ?? scratch, "studio-turn.png"),
+  });
+  await pane.getByRole("button", { name: "Undo" }).click();
+  await pane.getByText("Undone", { exact: true }).waitFor({ timeout: 20_000 });
+  check("and is undone", !existsSync(join(dir, "mark.txt")));
+  await pane
+    .getByRole("button", { name: "Start an agent in a terminal" })
+    .click();
+  await page.getByRole("button", { name: "Start", exact: true }).click();
   await pane.getByText("stand-in agent ready").waitFor({ timeout: 20_000 });
   // Dragged wide in a large window, it still fits a small one.
   const edge = pane.getByRole("separator");
@@ -386,7 +412,7 @@ try {
   await page.getByRole("button", { name: "Build it" }).click();
   await page
     .getByRole("complementary", { name: "Agents" })
-    .getByText("stand-in agent ready")
+    .getByText("Working…")
     .waitFor({ timeout: 20_000 });
   const plan = readFileSync(join(empty, ".proton/new-app.md"), "utf8");
   check(

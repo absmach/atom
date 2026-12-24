@@ -13,7 +13,7 @@ const SAID = {
   ],
   waiting: [
     "The agent waits",
-    "It may need an answer, such as whether you trust this folder, which it asks the first time. If it is done, tell it what is still open here.",
+    "It may need an answer, or your word on what it did. If it is done, tell it what is still open here.",
   ],
   none: [
     "The agent stopped",

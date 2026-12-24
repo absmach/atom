@@ -3,6 +3,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { useProject } from "./project";
 import { ask } from "./server";
+import type { Turns } from "./turns";
 import { keepView, loadView } from "./view";
 
 export type Terminals = {
@@ -35,9 +36,29 @@ export function useTerminals() {
   });
 }
 
+function useTurns() {
+  const { data: project } = useProject();
+  return useQuery({
+    enabled: project?.embedded === false,
+    queryKey: ["turns"],
+    queryFn: ({ signal }) => ask<Turns>("/turns", { signal }),
+  });
+}
+
+/** The turn whose conversation the next one goes on with, if it can. */
+export function goesOn(turns: Turns | undefined, kind: string) {
+  const last = turns?.turns.at(-1)?.turn;
+  const can =
+    last?.agent === kind && last.conversation && last.status !== "undone";
+  return can ? last.id : null;
+}
+
 function useAgentsState() {
   const client = useQueryClient();
   const { data } = useTerminals();
+  const { data: turns } = useTurns();
+  /** The next request begins a conversation of its own. */
+  const [afresh, setAfresh] = React.useState(false);
   /** Whether their pane is shown. */
   const [pane, setPane] = React.useState(false);
   const [shown, setShown] = React.useState<number | null>(null);
@@ -51,19 +72,23 @@ function useAgentsState() {
   const installed = data?.agents.filter((a) => a.installed) ?? [];
   const picked = installed.find((a) => a.kind === (kind ?? left?.agent));
   const chosen = picked ?? installed[0];
-  const current = data?.open.find((t) => t.id === shown) ?? data?.open.at(-1);
+  const current = data?.open.find((t) => t.id === shown);
 
   const open = data?.open ?? [];
   return {
     /** What the agents do: one that waits may want an answer. */
-    agents: open.some((t) => t.working)
-      ? ("working" as const)
-      : open.length
-        ? ("waiting" as const)
-        : ("none" as const),
+    agents:
+      turns?.working || open.some((t) => t.working)
+        ? ("working" as const)
+        : open.length || turns?.waiting
+          ? ("waiting" as const)
+          : ("none" as const),
     pane,
     setPane,
     terminals: data,
+    turns,
+    afresh,
+    setAfresh,
     installed,
     chosen,
     /** Whether someone chose it, for this project; nothing until known. */
@@ -72,9 +97,11 @@ function useAgentsState() {
       keepView({ agent: kind });
       setKind(kind);
     },
+    /** The terminal that is shown; none, the turns are. */
     current,
     show: setShown,
-    /** Ask the agent that is shown, or start one. Whether it was asked. */
+    /** Ask the agent in the terminal that is shown, or for a turn. Whether
+     * it was asked. */
     async request(task: Task) {
       setPane(true);
       if (!chosen) {
@@ -83,16 +110,24 @@ function useAgentsState() {
       }
       try {
         await Promise.all([...beforeAgents].map((first) => first()));
-        const { id } = await ask<{ id: number }>("/terminals/ask", {
-          body: {
-            ...task,
-            id: current?.id ?? null,
-            kind: chosen.kind,
-            size: [100, 30],
-          },
-        });
-        await client.invalidateQueries({ queryKey: ["terminals"] });
-        setShown(id);
+        if (current) {
+          const { id } = await ask<{ id: number }>("/terminals/ask", {
+            body: {
+              ...task,
+              id: current.id,
+              kind: chosen.kind,
+              size: [100, 30],
+            },
+          });
+          await client.invalidateQueries({ queryKey: ["terminals"] });
+          setShown(id);
+          return true;
+        }
+        // A new app begins with its plan alone.
+        const alone = afresh || task.task === "new_app";
+        const after = alone ? null : goesOn(turns, chosen.kind);
+        await ask("/turns", { body: { ...task, kind: chosen.kind, after } });
+        setAfresh(false);
         return true;
       } catch (e) {
         toast.error((e as Error).message);

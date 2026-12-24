@@ -1,0 +1,148 @@
+import { Button } from "@atom/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@atom/ui/select";
+import { Textarea } from "@atom/ui/textarea";
+import { ArrowUp, MessageSquarePlus, Square } from "lucide-react";
+import * as React from "react";
+import { useAgents } from "./agent-context";
+import { ask } from "./server";
+import { OneTurn } from "./turns";
+import { useWork } from "./work";
+
+/** The turns of the agent, and where it is asked for the next. */
+export function Work() {
+  const { turns, chosen, installed, choose } = useAgents();
+  const end = React.useRef<HTMLDivElement>(null);
+  const size = turns?.turns.reduce((n, t) => n + t.events.length, 0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: what came is new
+  React.useEffect(() => {
+    end.current?.scrollIntoView({ block: "end" });
+  }, [size, turns?.working]);
+  if (!turns) return null;
+  if (!chosen)
+    return (
+      <p className="p-4 text-sm">
+        No agent is installed. Studio knows Claude Code, Codex, OpenCode and Pi.
+      </p>
+    );
+  const last = turns.turns.at(-1)?.turn.id;
+  return (
+    <div className="flex min-h-0 grow flex-col">
+      <div className="grid min-h-0 grow auto-rows-min gap-6 overflow-y-auto p-4">
+        {turns.turns.length ? null : (
+          <p className="text-sm text-muted-foreground">
+            Ask for a change. The agent works on the project's files, Studio
+            checks what it did, and you can undo it.
+          </p>
+        )}
+        {turns.turns.map((t) => (
+          <OneTurn
+            key={t.turn.id}
+            turn={t}
+            last={t.turn.id === last}
+            waits={t.turn.id === turns.waiting}
+          />
+        ))}
+        <div ref={end} />
+      </div>
+      <Composer>
+        <Select value={chosen.kind} onValueChange={choose}>
+          <SelectTrigger aria-label="Agent" size="sm">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {installed.map((a) => (
+              <SelectItem key={a.kind} value={a.kind}>
+                {a.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Composer>
+    </div>
+  );
+}
+
+/** Where the agent is asked. What is typed stays until it is sent. */
+function Composer({ children }: { children: React.ReactNode }) {
+  const { turns, request, afresh, setAfresh } = useAgents();
+  const [text, setText] = React.useState("");
+  const [asking, setAsking] = React.useState(false);
+  const stop = useWork(
+    () => ask("/turns", { method: "DELETE" }),
+    () => "Stopping",
+  );
+  const { working, waiting } = turns ?? {};
+  const can = !!text.trim() && !working && !waiting && !asking;
+  const send = async () => {
+    if (!can) return;
+    setAsking(true);
+    if (await request({ task: "said", text })) setText("");
+    setAsking(false);
+  };
+  return (
+    <form
+      className="grid shrink-0 gap-2 border-t p-3"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <Textarea
+        aria-label="Ask the agent"
+        placeholder={
+          waiting ? "Accept or undo its work first" : "Ask for a change…"
+        }
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing)
+            return;
+          e.preventDefault();
+          send();
+        }}
+      />
+      <div className="flex items-center gap-2">
+        {children}
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-pressed={afresh}
+          className="aria-pressed:bg-tint aria-pressed:text-link"
+          title="The agent forgets what was said before"
+          onClick={() => setAfresh(!afresh)}
+        >
+          <MessageSquarePlus /> New conversation
+        </Button>
+        {working ? (
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="outline"
+            className="ml-auto"
+            aria-label="Stop the agent"
+            disabled={stop.isPending}
+            onClick={() => stop.mutate(undefined)}
+          >
+            <Square />
+          </Button>
+        ) : (
+          <Button
+            size="icon-sm"
+            className="ml-auto"
+            aria-label="Send"
+            disabled={!can}
+          >
+            <ArrowUp />
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}

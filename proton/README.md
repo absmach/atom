@@ -453,7 +453,7 @@ with what tells who changed it: the turn said so after a round, a file changed
 after the turn's last sign of life, or nothing tells. It changes nothing until
 told: `--yes` puts back what is surely the turn's, `--only <path>...` the files
 named, `--all` every one; `accept` keeps them all as they are. A recovery keeps
-what the files were, and `--again` puts them back. Studio offers the same.
+what the files were, and `--again` puts them back. Studio offers to keep them.
 
 With `--json` each event is a line: `started`, `conversation`, `text`, `tool`,
 `tool_end`, `question`, `usage`, `failure`, `file`, `checking`, `checked`,
@@ -577,13 +577,19 @@ proton-studio-pgdata-18` removes that one. Under Advanced, the database settings
 and reseed** there, or beside the open database, starts it over (see
 [Development database](#development-database)).
 
-The **Agents** pane runs your own Claude Code, Codex, OpenCode or Pi in a terminal in the
+The **Agents** pane runs your own Claude Code, Codex, OpenCode or Pi in the
 project folder, with your own settings, skills and plugins, plus Proton's
-MCP tools and skills. Claude Code loads Proton's plugin for that run only;
+MCP tools and skills. Under **Work** each request is a turn, as
+[on the command line](#agent-turns): the pane shows what the agent
+does, what the checks found and which files changed, with **Undo**, and
+**Accept** for what waits for you. The next request goes on with the
+conversation, unless **New conversation** is pressed. **+** runs an agent in a
+terminal instead; what is asked elsewhere in Studio goes to the one that is
+shown. Turns and terminals do not work at the same time. Claude Code loads Proton's plugin for that run only;
 Codex has no such option, so Studio links Proton's skills into the
 project's `.agents/skills` (with a `.gitignore` that keeps the links out of
-git). **New** opens another agent in a tab, **Continue** resumes the last
-conversation in the folder, and in the terminal you select and copy
+git). In a terminal, **Continue** resumes the last
+conversation in the folder, and you select and copy
 (Ctrl+Shift+C), Ctrl+click links and drop files. **Pop out** beside a tab
 shows that terminal in a window of its own, which closes with its project's
 window; closing it brings the terminal back to the pane. While an agent runs, the

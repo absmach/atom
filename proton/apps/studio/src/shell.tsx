@@ -103,7 +103,7 @@ export function Shell() {
   useKeepDrafts();
   const { data: project, error } = useProject();
   const { pathname, navigate } = useNavigation();
-  const { pane, setPane } = useAgents();
+  const { agents, pane, setPane } = useAgents();
   const embedded = project?.embedded;
   const { data: next } = useNext(embedded === false);
   const guide = pathname === GUIDE && !embedded;
@@ -175,6 +175,16 @@ export function Shell() {
             onClick={() => setPane(!pane)}
           >
             <SquareTerminal /> Agents
+            {agents === "none" ? null : (
+              <span
+                role="img"
+                aria-label={agents === "working" ? "At work" : "Waits for you"}
+                className={cn(
+                  "size-2 rounded-full bg-amber-500",
+                  agents === "working" && "animate-pulse",
+                )}
+              />
+            )}
           </Button>
           <Button size="icon" variant="ghost" asChild>
             <Link href={GUIDE} aria-label="Guide" title="Guide (F1)">
