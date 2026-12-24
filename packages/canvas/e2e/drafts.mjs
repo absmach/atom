@@ -277,6 +277,18 @@ try {
   assert.deepEqual((await order(a)).slice(0, 2), ["card", "first"]);
   console.log("ok   a look, then another place");
 
+  const had = list.length;
+  await a.pick("#first");
+  await a.page.mouse.move(...(await a.mid("#first")));
+  await a.page.mouse.down();
+  await a.page.mouse.move(...(await a.mid("#card", 0.5)), { steps: 4 });
+  await a.page.mouse.move(...(await a.mid("#card", 0.9)), { steps: 4 });
+  await a.page.waitForTimeout(50);
+  await a.page.mouse.up();
+  await a.idle();
+  assert.equal(list.length, had);
+  console.log("ok   put back where it was, no draft");
+
   await a.pick("#second");
   await a.page.keyboard.press("Delete");
   await a.idle();

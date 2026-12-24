@@ -515,6 +515,12 @@ export function hands(page) {
     for (const d of [ghost, into, ...lines]) put(d, null);
     paint();
   };
+  /** Whether it would be put where it is: no change. */
+  const stays = ({ el, where }) =>
+    !also.length &&
+    (where === "after"
+      ? el.nextElementSibling === selected
+      : where === "before" && el.previousElementSibling === selected);
   const drop = () => {
     const g = gesture;
     gesture = null;
@@ -526,7 +532,7 @@ export function hands(page) {
       return;
     }
     if (g.style) say("resized", { style: g.style });
-    else if (g.drop)
+    else if (g.drop && !stays(g.drop))
       say("dropped", {
         marks: marksOf(g.drop.el),
         where: g.drop.where,
