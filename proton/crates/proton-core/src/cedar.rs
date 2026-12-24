@@ -1099,6 +1099,15 @@ impl Tr<'_> {
                 if matches!(f.map(|f| &f.ty), Some(FieldType::Many { .. })) {
                     return tr_fail(format!("`{}` is a list; use .contains", p.join(".")));
                 }
+                // PostgreSQL compares JSON with JSON only: a query with a text
+                // for it is an error, for every record.
+                let json = FieldType::Scalar { scalar: Scalar::Json };
+                if f.is_some_and(|f| f.ty == json) {
+                    return Err((
+                        format!("`{}` is JSON: a rule can only ask whether it is there, with `has`", p.join(".")),
+                        Some("keep what the rule needs in a field of its own".into()),
+                    ));
+                }
                 Ok(Term::Field { path: Path(p) })
             }
             None => {
@@ -1641,6 +1650,40 @@ mod tests {
         .into_iter()
         .map(|d| d.to_string())
         .collect()
+    }
+
+    /// PostgreSQL has no answer to a comparison of JSON with a text.
+    #[test]
+    fn the_value_of_json_is_no_part_of_a_rule() {
+        let of = |cond: &str| {
+            let models = r#"
+                @tenant entity Org { name: String };
+                entity User;
+                entity Note in [Org] { org: Org, title: String, @type("json") more?: String };"#;
+            let rule = format!(
+                "permit (principal, action == Action::\"read\", resource is Note) when {{ resource has more && {cond} }};"
+            );
+            let source = |name: &str, text: &str| Source {
+                name: name.into(),
+                text: text.into(),
+            };
+            let c = compile(&[source("a.cedarschema", models), source("a.cedar", &rule)]);
+            let said = c.diagnostics.iter().map(|d| d.to_string());
+            said.collect::<Vec<_>>().join("\n")
+        };
+        assert_eq!(of(r#"resource.title == "a""#), "");
+        for cond in [
+            r#"resource.more == "a""#,
+            r#""a" != resource.more"#,
+            "resource.more == resource.title",
+            r#"["a", "b"].contains(resource.more)"#,
+        ] {
+            let said = of(cond);
+            assert!(
+                said.contains("`resource.more` is JSON") || said.contains("`more` is JSON"),
+                "{cond}: {said}"
+            );
+        }
     }
 
     fn read(cond: &str) -> String {

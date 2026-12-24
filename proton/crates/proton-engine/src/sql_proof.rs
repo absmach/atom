@@ -402,21 +402,16 @@ mod tests {
         assert_eq!(f.message, "1 rules, 4 statements");
     }
 
-    /// Whether there is JSON is known, and nothing more of it.
+    /// A rule can ask whether there is JSON, and nothing more of it.
     #[test]
     fn json_may_be_there() {
         let f = publishing("resource has more");
         assert_eq!(f.status, Status::Proved, "{}", f.message);
-        let f = publishing(r#"resource has more && resource.more == "x""#);
-        assert_eq!(f.status, Status::Unknown, "{}", f.message);
     }
 
     #[test]
     fn a_model_may_leave_it_out() {
-        let f = publishing_on(
-            r#"@skip_sql_is_the_rule("why")"#,
-            r#"resource has more && resource.more == "x""#,
-        );
+        let f = publishing_on(r#"@skip_sql_is_the_rule("why")"#, "resource.a");
         assert_eq!(
             (f.status, f.message.as_str()),
             (Status::Skipped, "skipped: why")

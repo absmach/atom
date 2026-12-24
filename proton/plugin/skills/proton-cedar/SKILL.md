@@ -73,7 +73,7 @@ names its model, otherwise one is generated). Not supported: records,
 | Annotation | Meaning |
 |---|---|
 | `@type("money")` | on `Long`: also `int`, `bigint`, `timestamp`, `date`, `duration`; times are Unix seconds, as `context.now` and a grant's `expires_at` are |
-| `@type("uuid")` | on `String`: also `json` |
+| `@type("uuid")` | on `String`: also `json`, of which a rule can read only `has` |
 | `@length("1,120")` | min,max length of a `String` |
 | `@search`, `@search("unless sealed")` | a list's `search` looks through this `String`, unless that Bool field of the record is true (text that is encrypted, say); on PostgreSQL it gets an index |
 | `@default("draft")` | column default (written as a string) |
