@@ -1,7 +1,7 @@
 name: Proton release
 
 # A tag `proton-vX.Y.Z` builds Proton (the CLI and Studio) for Linux and
-# macOS (Apple silicon) and publishes the archives as a GitHub release. Atom's own `vX.Y.Z` tags are the
+# publishes the archives as a GitHub release. Atom's own `vX.Y.Z` tags are the
 # image workflow's. Run it by hand to get the archive as a build artifact
 # without a release.
 on:
@@ -116,8 +116,12 @@ jobs:
             proton/dist/*.AppImage
           if-no-files-found: error
 
+  # Paused: GitHub often has no Mac free, and the release waited for one. To
+  # resume, take the `if` away, and have `release` need it and name it in its
+  # notes.
   macos:
     name: macOS aarch64
+    if: false
     runs-on: macos-15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -194,7 +198,7 @@ jobs:
   release:
     name: Publish the release
     if: startsWith(github.ref, 'refs/tags/proton-v')
-    needs: [linux, macos]
+    needs: linux
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -212,4 +216,4 @@ jobs:
         run: |
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "Proton ${TAG#proton-v}" \
-            --notes "Proton for Linux x86_64 and macOS on Apple silicon: the \`proton\` CLI and Atom Studio. On Linux, install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`); it needs glibc 2.39 or newer and WebKitGTK 4.1. On macOS 11 or newer, open the .dmg, or unpack the archive and run \`./install.sh\`. The app is not signed by an Apple identity: open it the first time with Open in its menu in Finder. \`install.sh --setup\` also installs Docker and Node.js and pulls Atom's image."
+            --notes "Proton for Linux x86_64: the \`proton\` CLI and Atom Studio. Install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`); it needs glibc 2.39 or newer and WebKitGTK 4.1. \`install.sh --setup\` also installs Docker and Node.js and pulls Atom's image."

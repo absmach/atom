@@ -76,14 +76,15 @@ cd proton-X.Y.Z-linux-x86_64
 
 ### macOS
 
-The releases have the same archive for macOS 11 or newer on Apple silicon,
-`proton-X.Y.Z-macos-aarch64.tar.gz`, which `install.sh` installs as on Linux
+Releases are for Linux only for now, and CI does not test macOS. The last with
+files for macOS 11 or newer on Apple silicon is `2.0.0-rc.2`: an archive,
+`proton-2.0.0-rc.2-macos-aarch64.tar.gz`, which `install.sh` installs as on Linux
 (its `--setup` installs Node.js with Homebrew and says where to get Docker
 Desktop), and a `.dmg` of Atom Studio's app with `proton` and
 `proton-server` inside. The app is signed for no Apple identity: the first
 time, open it with **Open** in its menu in Finder. From source, `brew install
 z3 pkgconf` and then `make install`, as above; `make dist` makes the
-`.dmg`. CI builds and tests Proton on macOS with each change.
+`.dmg`. There is no Atom image for Apple silicon, which running an app needs.
 
 ### Z3
 

@@ -17,10 +17,9 @@ curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh |
 
 It downloads `proton` and `atom-studio` into `~/.local/bin`, which has to be on
 your PATH, and the Docker images that run an app. There is nothing to build. It
-asks before it installs what the system lacks: Docker, Node.js and, on Linux,
-WebKitGTK for Studio's window. The download is for Linux x86_64 with glibc 2.39 or
-newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) and for macOS on Apple
-silicon. [More about the installer](proton/README.md#prebuilt-for-linux).
+asks before it installs what the system lacks: Docker, Node.js and WebKitGTK,
+for Studio's window. The download is for Linux x86_64 with glibc 2.39 or
+newer (Ubuntu 24.04, Debian 13, Fedora 40 and later). [More about the installer](proton/README.md#prebuilt-for-linux).
 
 Give them to your agent, once ([OpenCode and Pi](#coding-agents) too):
 
@@ -56,8 +55,7 @@ Open Studio on the folder whenever you want to see the app:
 atom-studio .       # or in a browser: proton serve .
 ```
 
-**Run** starts it, in Docker. For now that needs Linux x86_64: there is no Atom
-image for Apple silicon yet.
+**Run** starts it, in Docker.
 
 To go on with the same agent, choose **My own terminal** in Studio's **Agents**
 pane. What you ask for in Studio then waits until you tell the agent **Do what

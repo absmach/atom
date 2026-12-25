@@ -439,8 +439,11 @@ jobs:
 
   # Proton builds and passes its tests on macOS too; the release builds the
   # app there. Z3 is Homebrew's, found through pkg-config.
+  # Paused: GitHub often has no Mac free, and Linux comes first. To resume,
+  # take the `if` away here and in proton-release.yml.
   proton-macos:
     name: Proton on macOS
+    if: false
     runs-on: macos-15
     defaults:
       run:
