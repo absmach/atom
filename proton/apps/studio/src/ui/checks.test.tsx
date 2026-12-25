@@ -58,9 +58,15 @@ it("says what is wrong, and only once that the UI changed since", () => {
   screen.getByRole("button", { name: "Have the agent fix it" });
 });
 
-it("finds nothing wrong with screens that held before the last change", () => {
-  expect(show(["stale", "valid", "stale"])).toBe("No problem found");
+it("does not call screens fine that only held before the last change", () => {
+  expect(show(["stale", "valid", "stale"])).toBe(
+    "Changed since the last check",
+  );
+  // Said once.
+  expect(screen.queryByText(/^The UI changed since/)).toBeNull();
   expect(screen.queryByText("Have the agent fix it")).toBeNull();
+  cleanup();
+  expect(show(["valid", "valid", "valid"])).toBe("No problem found");
 });
 
 it("counts screens that were not opened, or not as each role", () => {
@@ -71,6 +77,13 @@ it("counts screens that were not opened, or not as each role", () => {
 });
 
 it("says nothing of earlier checks while one runs", () => {
-  show(["stale", "stale", "valid"], "orders as Ada");
-  expect(screen.queryByText(/changed since/)).toBeNull();
+  for (const stands of [
+    ["valid", "valid", "valid"],
+    ["wrong", "stale", "missing"],
+  ]) {
+    expect(show(stands, "orders as Ada")).toBe("Checking…");
+    expect(screen.queryByText(/changed since/)).toBeNull();
+    expect(screen.queryByText("Have the agent fix it")).toBeNull();
+    cleanup();
+  }
 });

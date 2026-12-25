@@ -40,6 +40,7 @@ export function Checks({
     ui.made.filter((p) => p.stands === "invalid" && !wrong(ui).has(p.name))
       .length;
   const stale = count("stale");
+  const checking = !!ui.checking || check.isPending;
   return (
     <aside
       aria-label="Check"
@@ -47,11 +48,15 @@ export function Checks({
     >
       <header className="flex items-center gap-2">
         <h2 className="grow font-semibold">
-          {bad
-            ? `${screens(bad)} ${bad === 1 ? "has" : "have"} a problem`
-            : unopened
-              ? `${screens(unopened)} not checked yet`
-              : "No problem found"}
+          {checking
+            ? "Checking…"
+            : bad
+              ? `${screens(bad)} ${bad === 1 ? "has" : "have"} a problem`
+              : unopened
+                ? `${screens(unopened)} not checked yet`
+                : stale
+                  ? "Changed since the last check"
+                  : "No problem found"}
         </h2>
         <Button
           size="icon"
@@ -82,17 +87,17 @@ export function Checks({
       <div className="flex flex-wrap items-center gap-2">
         <Button
           size="sm"
-          disabled={!allowed || !!ui.checking || check.isPending}
+          disabled={!allowed || checking}
           onClick={() => check.mutate()}
         >
           <ScanEye /> Check every screen
         </Button>
-        {bad && !ui.checking ? (
+        {bad && !checking ? (
           <AskAgent task={{ task: "fix_ui" }}>Have the agent fix it</AskAgent>
         ) : null}
         {ui.checking ? <output>Checking: {ui.checking}…</output> : null}
       </div>
-      {stale && !ui.checking ? (
+      {stale && (bad || unopened) && !checking ? (
         <p className="text-muted-foreground">
           The UI changed since {screens(stale)} {stale === 1 ? "was" : "were"}{" "}
           checked.

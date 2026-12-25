@@ -8,6 +8,7 @@ pub(crate) mod visits;
 
 use super::browser::Browser;
 use super::settings::Settings;
+use crate::kept;
 use crate::run::{self, database, http, Event, Runner};
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::project;
@@ -103,18 +104,15 @@ impl Report {
         }
     }
 
-    /// Make room for the `wanted` screens, opened again on the source `now`.
-    /// What was found of the others stays, sign-in too, which no plan lists.
-    fn open_again(&mut self, plan: &Screens, wanted: &dyn Fn(&str) -> bool, now: &str) {
-        let there: Vec<&str> = std::iter::once(SIGN_IN)
-            .chain(plan.screens.iter().map(|s| s.id.as_str()))
-            .collect();
-        self.visits
-            .retain(|v| !wanted(&v.screen) && there.contains(&v.screen.as_str()));
-        self.sources.retain(|id, _| there.contains(&id.as_str()));
-        let anew = there.iter().filter(|id| wanted(id));
-        self.sources
-            .extend(anew.map(|id| (id.to_string(), now.to_string())));
+    /// Take what was seen of the screen `id`, opened on the source `now`, for
+    /// what was known of it. What was found of the others stays, sign-in too,
+    /// which no plan lists.
+    fn opened(&mut self, plan: &Screens, id: &str, seen: &[Visit], now: &str) {
+        let there = |of: &str| of == SIGN_IN || plan.screens.iter().any(|s| s.id == of);
+        self.visits.retain(|v| v.screen != id && there(&v.screen));
+        self.sources.retain(|of, _| there(of));
+        self.visits.extend_from_slice(seen);
+        self.sources.insert(id.into(), now.into());
     }
 
     /// How many problems a screen has; none when it was never opened.
@@ -135,7 +133,8 @@ impl Report {
 }
 
 /// Check `only` these screens, or all; `say` hears how it goes. Uses the app
-/// as it runs, else runs it meanwhile. Keeps the results for the project.
+/// as it runs, else runs it meanwhile. Keeps the results for the project, each
+/// screen's as soon as it is done.
 pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report> {
     let dir = &dir.canonicalize()?;
     let plan = super::screens(dir)?;
@@ -166,17 +165,29 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
         say,
     };
     let wanted = |id: &str| only.is_empty() || only.iter().any(|o| o == id);
-    let mut report = Report::load(dir);
-    report.open_again(&plan, &wanted, &now);
+    let file = dir.join(REPORT);
+    if kept::load::<Report>(&file).is_err() {
+        // Nothing in it can be kept, and it would stop every check.
+        Report::forget(dir)?;
+    }
     let mut visits = Vec::new();
-    if wanted(SIGN_IN) {
-        visits.extend(check.sign_in()?);
+    // Signing in is no screen of the plan.
+    for s in std::iter::once(None).chain(plan.screens.iter().map(Some)) {
+        let id = s.map_or(SIGN_IN, |s| &s.id);
+        if !wanted(id) {
+            continue;
+        }
+        let seen = match s {
+            Some(s) => check.screen(s)?,
+            None => Vec::from_iter(check.sign_in()?),
+        };
+        // An agent may check other screens at the same time.
+        kept::update(&file, |r: &mut Report| {
+            r.opened(&plan, id, &seen, &now);
+            Ok(())
+        })?;
+        visits.extend(seen);
     }
-    for s in plan.screens.iter().filter(|s| wanted(&s.id)) {
-        visits.extend(check.screen(s)?);
-    }
-    report.visits.extend(visits.iter().cloned());
-    fs::write(dir.join(REPORT), serde_json::to_string_pretty(&report)?)?;
     // Else a check of nothing would look like one that found nothing.
     if visits.iter().all(|v| v.path.is_empty()) {
         let mut why: Vec<&str> = Vec::new();
@@ -322,33 +333,35 @@ mod tests {
              [[screen]]\nid = \"b\"\ntitle = \"B\"\nkind = \"list\"\nmodel = \"Note\"\nroles = [\"admin\"]\n",
         )
         .unwrap();
-        let visit = |screen: &str| Visit {
+        let visit = |screen: &str, problem: &str| Visit {
             screen: screen.into(),
-            problems: vec!["wrong".into()],
+            problems: vec![problem.into()],
             ..Visit::default()
         };
         let all = [SIGN_IN, "a", "b", "gone"];
         let report = Report {
-            visits: all.map(visit).into(),
+            visits: all.map(|id| visit(id, "old")).into(),
             sources: all.map(|id| (id.to_string(), "old".to_string())).into(),
         };
-        let left = |wanted: &dyn Fn(&str) -> bool| {
+        // What is known once `id` was opened: the problem and the source.
+        let after = |id: &str, seen: &[Visit]| {
             let mut r = report.clone();
-            r.open_again(&plan, wanted, "new");
-            let visits: Vec<String> = r.visits.into_iter().map(|v| v.screen).collect();
+            r.opened(&plan, id, seen, "new");
+            let found = |v: &Visit| format!("{} {}", v.screen, v.problems[0]);
+            let visits: Vec<String> = r.visits.iter().map(found).collect();
             let sources: Vec<String> = r.sources.into_values().collect();
-            (visits.join(" "), sources.join(" "))
+            (visits.join(", "), sources.join(" "))
         };
-        // By id: `a`, `b`, `sign-in`.
+        // Sources by id: `a`, `b`, `sign-in`.
         assert_eq!(
-            left(&|id| id == "a"),
-            ("sign-in b".into(), "new old old".into())
+            after("a", &[visit("a", "new")]),
+            ("sign-in old, b old, a new".into(), "new old old".into())
         );
+        // Nobody could sign in: what was found before says nothing any more.
         assert_eq!(
-            left(&|id| id == SIGN_IN),
-            ("a b".into(), "old old new".into())
+            after(SIGN_IN, &[]),
+            ("a old, b old".into(), "old old new".into())
         );
-        assert_eq!(left(&|_| true), (String::new(), "new new new".into()));
     }
 
     #[test]
