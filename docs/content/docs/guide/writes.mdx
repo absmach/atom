@@ -101,6 +101,24 @@ for the page that follows. To show names, [list](/guide/queries) the model that
 the set holds, with `{"field": "id", "op": "in", "values": […]}`. Its own rules
 decide what you see of each. `GET /app/models` names the sets of each model.
 
+## Several at once
+
+`POST /app/write` makes up to 100 writes in order, all of them or none. Each has
+an `op` (`create`, `update`, `delete` or `members`) and the fields of that call.
+A record that an earlier write created is named by the place of that write,
+counted from 0:
+
+```json
+{"tenant_id": "…", "writes": [
+  {"op": "create", "model": "Order", "values": {"customer": "…"}},
+  {"op": "create", "model": "OrderLine", "values": {"order": {"created": 0}, "quantity": 2}}
+]}
+```
+
+The answer has an item for each write, in the same order:
+`{"items": [{"id": "…"}, {"id": "…"}]}`. The rules decide each one as if you had
+sent it alone, after those before it. If one is refused, nothing is changed.
+
 <details>
 <summary>The same with GraphQL and MCP</summary>
 
@@ -109,6 +127,7 @@ decide what you see of each. `GET /app/models` names the sets of each model.
 | `POST /app/create` | `appCreate(input: …)` | `app_create` |
 | `POST /app/update` | `appUpdate(input: …)` | `app_update` |
 | `POST /app/delete` | `appDelete(input: …)` | `app_delete` |
+| `POST /app/write` | `appWrite(input: …)` | `app_write` |
 
 The input is the same JSON.
 
@@ -131,7 +150,8 @@ The input is the same JSON.
 ## One write, one transaction
 
 A write and its event are kept together, or not at all. Two calls are two
-transactions, and so are two mutations in one GraphQL request.
+transactions, and so are two mutations in one GraphQL request. For one
+transaction, send [several at once](#several-at-once).
 
 ### Keep a slot for one person
 
