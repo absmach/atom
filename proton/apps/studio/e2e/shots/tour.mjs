@@ -29,14 +29,16 @@ async function as(page, at, name) {
 /** Running the app, which also makes its database. */
 export async function run({ page, shot }) {
   await open(page, "/run");
-  await button(page, "Run the app").click();
-  await link(page, "Open the app").waitFor({ timeout: 150_000 });
+  // The top bar has buttons of the same names.
+  const main = page.getByRole("main");
+  await button(main, "Run the app").click();
+  await link(main, "Open the app").waitFor({ timeout: 150_000 });
   await page.waitForTimeout(2500);
   await shot("run", [
     page.getByRole("heading", { name: "Running" }),
     button(page, "Reset and reseed"),
-    right(button(page, "Stop")),
-    right(link(page, "Open the app")),
+    right(button(main, "Stop")),
+    right(link(main, "Open the app")),
     page.getByPlaceholder("Find", { exact: true }),
     right(page.getByRole("combobox").first()),
   ]);
