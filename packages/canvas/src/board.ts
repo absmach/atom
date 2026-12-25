@@ -75,6 +75,10 @@ type Ready = Extract<FromPage, { type: "ready" }>;
 
 const GAP = 160;
 const HEAD = 40;
+/** The height of a title over its screen: the display's pixels, at any zoom. */
+const TITLE = 28;
+/** What is left free around one screen in view, and around several. */
+const AROUND = { one: 12, many: 32 };
 /** How far the board goes for what the wheel turned: a little less than a page
  * scrolls, as there is more to go past. */
 const PAN = 0.6;
@@ -485,18 +489,23 @@ export class AtomCanvas extends HTMLElement {
       this.#at.get(k),
     );
     const xs = boxes.flatMap((b) => (b ? [b.x, b.x + w] : []));
-    const ys = boxes.flatMap((b) => (b ? [b.y - HEAD, b.y + h] : []));
+    const ys = boxes.flatMap((b) => (b ? [b.y, b.y + h] : []));
     const box = {
       x: Math.min(...xs),
       y: Math.min(...ys),
       w: Math.max(...xs) - Math.min(...xs),
       h: Math.max(...ys) - Math.min(...ys),
     };
-    const zoom = Math.min(2, (width - 64) / box.w, (height - 64) / box.h);
+    const free = 2 * (boxes.length > 1 ? AROUND.many : AROUND.one);
+    const zoom = Math.min(
+      2,
+      (width - free) / box.w,
+      (height - TITLE - free) / box.h,
+    );
     this.#glide({
       zoom,
       x: (width - box.w * zoom) / 2 - box.x * zoom,
-      y: (height - box.h * zoom) / 2 - box.y * zoom,
+      y: (height + TITLE - box.h * zoom) / 2 - box.y * zoom,
     });
   }
 

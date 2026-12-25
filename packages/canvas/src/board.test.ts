@@ -310,6 +310,32 @@ describe("the board", () => {
     expect(said).toBe(0);
   });
 
+  it("fits one screen snugly, with its title, and many with more room", () => {
+    const b = board(4);
+    const [w, h] = b.size;
+    const around = (key: string) => {
+      const at = b.place(key, { x: 0, y: 0, width: w, height: h });
+      if (!at) throw new Error(key);
+      const { x, y, width, height } = at;
+      return [x, y, 1600 - x - width, 1000 - y - height].map(Math.round);
+    };
+    b.fit("s3");
+    // As high as the board, but for the title above it.
+    const [left, top, right, bottom] = around("s3");
+    expect([top, bottom]).toEqual([40, 12]);
+    expect(left).toBe(right);
+    // One that is wide is as wide as the board.
+    b.size = [2400, 800];
+    b.fit("s3");
+    const wide = b.place("s3", { x: 0, y: 0, width: 2400, height: 800 });
+    expect([wide?.x, wide?.width]).toEqual([12, 1576]);
+    b.size = [w, h];
+    b.fit();
+    const all = b.tiles.map((t) => around(t.key));
+    expect(Math.min(...all.map((a) => a[1] ?? 0))).toBeGreaterThanOrEqual(60);
+    expect(Math.min(...all.flat())).toBeGreaterThanOrEqual(32);
+  });
+
   it("tells the pages the zoom it came to, however it came there", async () => {
     const b = board(3);
     b.mode = "edit";
