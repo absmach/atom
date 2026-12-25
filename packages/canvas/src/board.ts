@@ -84,8 +84,6 @@ const NEARER = { pixels: 500, lines: 33 };
 const NOTCH = 60;
 /** The dots behind the screens: this far apart, or twice that. */
 const DOTS = 18;
-/** What elements moved or sized by hand keep to, in the page's pixels. */
-const GRID = 8;
 
 /** How many times as near one event of a wheel makes the board. */
 const nearer = (by: number, lines: boolean) => {
@@ -189,7 +187,6 @@ export class AtomCanvas extends HTMLElement {
   #board: HTMLDivElement;
   #over: HTMLDivElement;
   #dots: HTMLElement;
-  #grid = false;
   #free = false;
   #heads = new Map<string, HTMLElement>();
   #smooth: Smooth = { frames: 0, slow: 0, worst: 0 };
@@ -431,21 +428,8 @@ export class AtomCanvas extends HTMLElement {
   /** Whether a screen's elements are changed by hand, and at what zoom. */
   #hands(key: string) {
     const on = this.#mode === "edit";
-    const grid = this.#grid ? GRID : 0;
     const free = this.#free;
-    this.say({ type: "edit", on, zoom: this.#view.zoom, grid, free }, key);
-  }
-
-  /** Whether what is moved or sized by hand keeps to a grid. */
-  get grid() {
-    return this.#grid;
-  }
-
-  set grid(on: boolean) {
-    if (on === this.#grid) return;
-    this.#grid = on;
-    this.#handles();
-    this.#emit("grid", { on });
+    this.say({ type: "edit", on, zoom: this.#view.zoom, free }, key);
   }
 
   /** Whether a drag moves an element to anywhere, and not in between others.

@@ -134,14 +134,12 @@ export type ToPage =
   | { type: "pins"; pins: Pin[] }
   | { type: "show"; at: string | null; selector: string }
   /** Elements are picked and changed by hand; `zoom` is the board's, so that
-   * handles keep their size, and `grid` how far apart the lines are that what
-   * is moved or sized keeps to, or none. `free`: a drag moves to anywhere,
-   * and Alt in between others; otherwise it is the other way round. */
+   * handles keep their size. `free`: a drag moves to anywhere, and Alt in
+   * between others; otherwise it is the other way round. */
   | {
       type: "edit";
       on: boolean;
       zoom: number;
-      grid?: number;
       free?: boolean;
     }
   /** The pointer over the page, in its own pixels. */
@@ -151,7 +149,7 @@ export type ToPage =
       x: number;
       y: number;
       alt?: boolean;
-      /** What is moved keeps to no line and no grid. */
+      /** What is moved keeps to no line. */
       loose?: boolean;
       /** Pick it too, or no longer, with what is picked already. */
       add?: boolean;
