@@ -15,11 +15,7 @@ switch Atom to the app, and import the existing data.
 | `schema/magistrala.cedarschema`, `magistrala.cedar` | the core: workspaces (Atom tenants), groups (nested), devices in groups, channels with publishers and subscribers, `publish` and `subscribe` |
 | `schema/magistrala-ee.cedarschema`, `magistrala-ee.cedar` | the EE rules engine and alarms: rules on input channels, alarms a rule raises, assigning, acknowledging and resolving them |
 | `schema/magistrala-dashboards.cedarschema`, `magistrala-dashboards.cedar` | dashboards: private to their author, shared with the workspace, or granted to chosen people to view or edit |
-| `migrations/postgres/0001_init.sql` | Atom's own first migration, as Atom runs it without an app: a Magistrala database today already has it |
-| `migrations/postgres/0002_magistrala.sql` | the core on top of it: groups, channels, connections, the operator role; existing grants and memberships carried over |
-| `migrations/postgres/0003_rules_and_alarms.sql`, `0004_dashboards.sql` | the EE models, then dashboards |
-| `migrations/sqlite/` | the same model from scratch, for `proton test --sql` |
-| `migrations/postgres/0005_agents.sql`, `0006_platform.sql`, `0007_engine_role.sql`, `0008_index_names.sql` | agents, the platform record, the `engine` role, and indexes named after their columns |
+| `migrations/postgres/`, `migrations/sqlite/` | the tables, in one file for each database |
 | `access.tests.toml` | 59 cases, run through Cedar, Proton's evaluator, and the SQL on SQLite and Postgres |
 | `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 77 steps |
 | `docker-compose.proton.yaml` | over Magistrala's Compose file: its Atom runs this app |
@@ -32,7 +28,8 @@ switch Atom to the app, and import the existing data.
   an alarm.
 - **Test cases:** all 59 agree across Cedar, the evaluator, SQLite and
   Postgres. All 100 lists match the evaluator, and hidden fields stay hidden.
-- **Migrations:** both chains give the tables Cedar describes (`proton check --migrations`).
+- **Migrations:** on both databases they give the tables Cedar describes
+  (`proton check --migrations`).
 - **Scenario:** 76 of 76 steps, over HTTP on Postgres. It covers:
   - groups, channels and connections;
   - what the broker asks (may this device publish or subscribe);
@@ -48,8 +45,8 @@ switch Atom to the app, and import the existing data.
   - Signing in, creating a workspace, a device, a channel, the connection
     (publish and subscribe), a group, a dashboard and a rule, and the alarms
     and members pages all work.
-  - Switching that running Atom to this app applied `0002`–`0004` on the
-    live database, and the UI kept working.
+  - Switching that running Atom to this app kept the UI working. This was before
+    Atom 2: see step 5.
   - The import moved the group, channel, connections, rule and dashboard
     into the app's tables. Running it again changes nothing.
   - Through `/app`, the admin sees them, and `holders` answers who may
@@ -124,23 +121,17 @@ ATOM_IMAGE=ghcr.io/absmach/atom:latest ATOM_MAGISTRALA_APP=$ATOM/examples/magist
 $ATOM/examples/magistrala/import-from-magistrala.sh $MG
 ```
 
-**On start, Atom applies the app's migrations it has not run yet.** A
-database that ran Atom without an app has `0001_init.sql`, so these run:
+> **Important** This step does not work with Atom 2. Atom refuses a database that
+> already ran without an app (`app migration history diverges`), and the tables
+> the import reads are gone from it (`migrations/015_retire_old_engine.sql`,
+> `016_retire_object_groups.sql`). To try the app on Atom 2, start it on a fresh
+> database, as the scenario does.
 
-- `0002_magistrala.sql`: groups, channels and their connections, devices in
-  groups, and the operator role. Atom's `device_operator` grants become
-  `device_manager` grants (both read and update a device). Grants on the
-  tenant become grants on the workspace.
-- `0003_rules_and_alarms.sql`
-- `0004_dashboards.sql`
-- `0005_agents.sql`, `0006_platform.sql`
-- `0007_engine_role.sql`: the `engine` role. Only a service account that holds
-  it raises alarms, and neither the migration nor the import gives it to any:
-  do that once, for the rules engine's account.
-- `0012_group_operators.sql`: the `group_operator` role. Who has access follows
-  from the groups, so only its holders make groups and move a device, a channel
-  or a rule from one to another, and only where they may change the record.
-  Operators have it included: nobody loses anything.
+**Besides `admin` and `member` there are three roles.** `operator` runs devices and
+channels, and includes `group_operator`: who has access follows from the groups,
+so only its holders make groups and move a device, a channel or a rule from one to
+another. `engine` alone raises alarms. The import gives it to nobody: do that once,
+for the rules engine's service account.
 
 **The import is one transaction, and running it again changes nothing.** It
 brings over:

@@ -1046,15 +1046,8 @@
     }
   ],
   "files": {
-    "0001_init.sql": "88cd6f2afacd163d",
-    "0002_agents.sql": "492579431ead1963",
-    "0003_index_names.sql": "6d234d0da05979c4",
-    "0004_member_index.sql": "e81d55638204f004",
-    "0005_unique_tenant_names.sql": "8a58eb7e355442bd",
-    "0006_grant_once.sql": "fc19f9d57f9faebf",
-    "0007_tenant_time_zone.sql": "7f113f828fc2cf74",
-    "0008_platform.sql": "1693374ac102996b",
-    "0009_cancel_on_the_booking.sql": "98ee4e82c5f1211c"
+    "0001_init.sql": "bf3093ab8e072ed6",
+    "0002_cancel_on_the_booking.sql": "5879d892501d7f4f"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }
