@@ -161,20 +161,14 @@ export function Shell() {
         <Mark className="mr-1" />
         <ProjectMenu project={project} />
         <Tabs
-          tabs={tabs.filter((t) => t.tab !== "run")}
+          tabs={tabs}
           current={guide ? null : tab}
           tones={project.empty ? undefined : next?.tones}
           className="ml-3"
         />
         <div className="ml-auto flex items-center gap-1">
           {connected ? null : <NotConnected />}
-          {project.empty ? null : (
-            <RunButton
-              project={project}
-              current={!guide && tab === "run"}
-              tone={next?.tones.run}
-            />
-          )}
+          {project.empty ? null : <RunButton project={project} />}
           <Button
             size="sm"
             variant="ghost"

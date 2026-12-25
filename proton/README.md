@@ -567,9 +567,9 @@ pictures, from [the tour](../docs/content/docs/guide/studio.mdx) on:
   opens the same list beside the screens: it has a browser open each as every
   role, shows what is wrong and the pictures, and has the agent fix it. A rule without which no UI can be made is added with
   **Add this rule**.
-- **Run**, at the right of the header, starts and stops the app from any page. Its
-  page lets you sign in to it as anyone in its database
-  ([Run the app](#run-the-app)).
+- **Run** starts the app and lets you sign in to it as anyone in its database
+  ([Run the app](#run-the-app)). The buttons at the right of the header start,
+  stop and open it from any page.
 
 The header names the database the project runs on, Postgres or SQLite; click it
 for the **Database** dialog, which chooses the kind and writes it to
