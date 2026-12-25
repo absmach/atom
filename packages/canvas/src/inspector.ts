@@ -530,11 +530,57 @@ interface Near {
   by: { x: number; y: number };
   /** Where the element was when last heard of. */
   from: Rect | null;
-  /** The element's upper and lower edge, on the toolbar as it was then. */
-  edge?: [number, number];
+  /** The element, on the toolbar as it was then. */
+  box?: Rect | null;
   ref?: number;
   /** When an element was clicked; 0 for a pin, which has no small menu. */
   when: number;
+}
+
+/** How far a handle, by which the picked element is sized, can be grabbed
+ * from its middle; and up to which size an element has but the last. */
+const GRAB = 6.5;
+const SMALL = 27;
+
+/** Where the small menu opens: right by the pointer, and not under it, for the
+ * next click may be the second of two. Where that would cover a handle of
+ * the element `on`, it is the nearest place that does not. */
+export function byPointer(
+  { x, y }: { x: number; y: number },
+  { width: w, height: h }: { width: number; height: number },
+  room: { width: number; height: number },
+  on: Rect | null,
+) {
+  const into = (v: number, size: number, of: number) =>
+    Math.max(8, Math.min(of - size - 8, v));
+  const grips: [number, number][] = [];
+  const edges: number[] = [];
+  if (on) {
+    const small = Math.min(on.width, on.height) < SMALL;
+    for (const i of small ? [1] : [0, 0.5, 1])
+      for (const j of small ? [1] : [0, 0.5, 1])
+        if (i !== 0.5 || j !== 0.5)
+          grips.push([on.x + on.width * i, on.y + on.height * j]);
+    const [under, over] = [on.y + on.height + GRAB, on.y - GRAB - h];
+    edges.push(under, over);
+    if (y - (over + h) < under - y) edges.reverse();
+  }
+  const places = [
+    { x: x + 8, y: y + 8 },
+    { x: x + 8, y: y - 8 - h },
+    ...edges.map((edge) => ({ x: x - 16, y: edge })),
+  ].map((at) => ({ ...at, x: into(at.x, w, room.width) }));
+  const fit = places.filter((at) => at.y >= 8 && at.y + h <= room.height - 8);
+  const free = (at: { x: number; y: number }) =>
+    !grips.some(
+      ([px, py]) =>
+        px > at.x - GRAB &&
+        px < at.x + w + GRAB &&
+        py > at.y - GRAB &&
+        py < at.y + h + GRAB,
+    );
+  const at = fit.find(free) ?? fit[0] ?? places[0];
+  return { x: at.x, y: into(at.y, h, room.height) };
 }
 
 /** A product puts its own mark on what asks its agent, as a child with
@@ -738,7 +784,7 @@ export class AtomCanvasToolbar extends Drawn {
       x >= 0 && y >= 0 && x <= this.clientWidth && y <= this.clientHeight;
     this.#near = seen
       ? {
-          ...{ ...near, x, y, edge: undefined },
+          ...{ ...near, x, y, box: undefined },
           ...{ view: this.#board.view, by: { x: 0, y: 0 } },
         }
       : null;
@@ -777,13 +823,16 @@ export class AtomCanvasToolbar extends Drawn {
     const near = this.#near;
     let by = near && { x: near.x, y: near.y, tall: 0 };
     if (quick && near) {
-      // Not over the element's edge, by which it is sized, when that is close.
-      const at = this.#where();
-      near.edge ??= at ? [at.y, at.y + at.height] : [near.y, near.y];
-      const [top, end] = near.edge;
-      const below = end - near.y < 80 ? Math.max(end, near.y + 4) : near.y;
-      const above = near.y - top < 80 ? Math.min(top, near.y - 4) : near.y;
-      by = put(quick, near.x + 8, below + 12, above - 12);
+      if (near.box === undefined) near.box = this.#where() || null;
+      const { offsetWidth: width, offsetHeight: tall } = quick;
+      const at = byPointer(
+        near,
+        { width, height: tall },
+        { width: w, height: low },
+        this.editor?.state.also.length ? null : near.box,
+      );
+      Object.assign(quick.style, { left: `${at.x}px`, top: `${at.y}px` });
+      by = { ...at, tall };
     }
     const beside = (el: HTMLElement, at: { x: number; y: number }) => {
       const on = by ?? { ...at, tall: 0 };
@@ -916,7 +965,8 @@ export class AtomCanvasToolbar extends Drawn {
       near.ref ??= element.ref;
       // Another is picked, and not by the click: the pointer is elsewhere.
       if (near.ref !== element.ref) {
-        if (performance.now() - near.when < 400) near.ref = element.ref;
+        if (performance.now() - near.when < 400)
+          Object.assign(near, { ref: element.ref, box: undefined });
         else if (this.#open !== "note" && !this.#held?.near) this.#near = null;
       }
     }

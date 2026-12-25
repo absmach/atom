@@ -2,7 +2,7 @@
 
 import { afterEach, expect, it, vi } from "vitest";
 import type { Editor } from "./editor";
-import { AtomCanvasInspector } from "./inspector";
+import { AtomCanvasInspector, byPointer } from "./inspector";
 
 afterEach(() => {
   for (const e of document.querySelectorAll("atom-canvas-inspector"))
@@ -123,4 +123,29 @@ it("shows a host's own tab, and keeps what is in it", async () => {
   expect(heard).toHaveBeenCalledWith("mine");
   expect(mine.assignedSlot?.hidden).toBe(false);
   expect(field("Padding in pixels")).toBeNull();
+});
+
+it("opens the small menu at the pointer, off the handles of what is picked", () => {
+  const menu = { width: 200, height: 38 };
+  const room = { width: 1000, height: 700 };
+  const at = (x: number, y: number, on: Parameters<typeof byPointer>[3]) => {
+    const p = byPointer({ x, y }, menu, room, on);
+    return [p.x, p.y];
+  };
+  const tall = { x: 100, y: 100, width: 600, height: 400 };
+  expect(at(200, 200, null)).toEqual([208, 208]);
+  expect(at(200, 200, tall)).toEqual([208, 208]);
+  // Its lower edge is close: over the pointer.
+  expect(at(300, 480, tall)).toEqual([308, 434]);
+  // So is the handle at the middle of its right edge.
+  expect(at(690, 290, tall)).toEqual([698, 244]);
+  // A row has handles above and below: past the nearer edge.
+  const row = { x: 100, y: 300, width: 240, height: 30 };
+  expect(at(165, 317, row)).toEqual([149, 336.5]);
+  expect(at(165, 310, row)).toEqual([149, 255.5]);
+  // A thin one has only the last corner's.
+  expect(at(165, 312, { ...row, width: 500, height: 24 })).toEqual([173, 320]);
+  // At the end of the room it is moved into it, and never under the pointer.
+  expect(at(990, 690, null)).toEqual([792, 644]);
+  expect(at(300, 660, null)).toEqual([308, 614]);
 });

@@ -859,7 +859,10 @@ await on("plain", [
         await settled();
         const [at, b] = [await t.at("#first", x), await quick.boundingBox()];
         assert(inside(b), JSON.stringify(b));
-        assert(b.y - at[1] > 0 && b.y - at[1] < 40, "by the pointer");
+        // Too thin for handles but at its last corner.
+        const [dx, dy] = [b.x - at[0], b.y - at[1]].map(Math.round);
+        if (x < 0.5) assert.deepEqual([dx, dy], [8, 8], "at the pointer");
+        else assert(Math.abs(dy) < 60 && dx < 9, `clear of it: ${dx} ${dy}`);
         assert(b.height < 50 && b.width < 300, "small");
         const mark = await quick.locator(".ask .mark").boundingBox();
         assert(mark.width <= 16 && mark.height <= 16, "in the menu's size");
@@ -1024,6 +1027,11 @@ await on("plain", [
     "it is sized by its corner, and by an edge",
     async (t) => {
       await t.pick("#card", 0.5, 0.8);
+      // What opens at the pointer leaves the corner free.
+      await t.page
+        .locator("atom-canvas-toolbar")
+        .getByRole("group", { name: "At the pointer" })
+        .waitFor();
       const [x, y] = await t.at("#card", 1, 1);
       await t.drag([x, y], [x + 61, y + 33]);
       assert.match(
