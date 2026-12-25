@@ -11,8 +11,8 @@ export type View = {
   agent?: string;
   /** The role the canvas shows. */
   role?: string;
-  /** Where the canvas's board was, by role. */
-  boards?: Record<string, { x: number; y: number; zoom: number }>;
+  /** Whether the canvas shows the panel of the picked element. */
+  element?: boolean;
   /** Whether Design shows the files, and what it says of all models. */
   source?: boolean;
   overview?: boolean;

@@ -281,7 +281,7 @@ async fn write_file(State(app): Shared, Json(f): Json<File>) -> Answer {
 }
 
 /// How Studio was left on this project: the page, the role on the canvas and
-/// where its board was. Kept with the project, since each run of Studio is at
+/// which panes show. Kept with the project, since each run of Studio is at
 /// another address, whose page keeps nothing of the last.
 const VIEW: &str = ".proton/studio.json";
 

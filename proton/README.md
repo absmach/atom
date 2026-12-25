@@ -501,7 +501,8 @@ browser, the address `proton serve` prints carries the token; a page opened
 without it, or with an earlier run's, says how to get one and takes the
 address pasted, and other tabs of the same address have it too. A window
 opened again goes back to where the last was left on the project: its tab, the
-canvas's role and where its board was, kept in `.proton/studio.json`.
+canvas's role and which panes show, kept in `.proton/studio.json`. The canvas
+begins with every screen in view.
 
 The line under the header says what to do next, and takes you there: fix the
 source, then the access rules, then write or apply a migration, then plan the

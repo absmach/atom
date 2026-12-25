@@ -125,15 +125,22 @@ export function Bar({
   return <atom-canvas-bar ref={el} />;
 }
 
-/** All there is to change of the picked element. */
-export function Inspector({ editor }: { editor: Editor }) {
+/** All there is to change of the picked element. Its children are the host's
+ * own, by their `slot`. */
+export function Inspector({
+  editor,
+  children,
+}: {
+  editor: Editor;
+  children?: React.ReactNode;
+}) {
   const el = React.useRef<AtomCanvasInspector>(null);
   React.useEffect(() => {
     const e = el.current;
     e?.connect(editor);
     return () => e?.disconnect();
   }, [editor]);
-  return <atom-canvas-inspector ref={el} />;
+  return <atom-canvas-inspector ref={el}>{children}</atom-canvas-inspector>;
 }
 
 declare module "react" {

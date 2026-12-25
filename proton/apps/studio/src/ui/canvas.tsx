@@ -19,6 +19,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   MessageSquare,
   Palette,
+  PanelRightOpen,
   Play,
   RotateCw,
   ScanEye,
@@ -50,6 +51,10 @@ type Screens = {
 };
 
 const ROLE = "proton-canvas-role";
+
+/** Where each role's board was left, for as long as this window is open: a
+ * new one begins with every screen in view. */
+const BOARDS = new Map<string, AtomCanvas["view"]>();
 
 const MODES: Mode[] = ["edit", "use", "move"];
 
@@ -93,8 +98,17 @@ export function Canvas({ ui }: { ui: Ui }) {
     () => view().role ?? localStorage.getItem(ROLE) ?? roles[0] ?? "",
   );
   React.useEffect(() => {
-    loadView().then((v) => v.role && setRole(v.role));
+    loadView().then((v) => {
+      if (v.role) setRole(v.role);
+      setOpen(v.element ?? true);
+    });
   }, []);
+  // The panel of the picked element, which can be put away.
+  const [open, setOpen] = React.useState(() => view().element ?? true);
+  const showElement = (element: boolean) => {
+    keepView({ element });
+    setOpen(element);
+  };
   const chosen = roles.includes(role) ? role : (roles[0] ?? "");
   const [mode, setMode] = React.useState<Mode>("edit");
   const [selected, setSelected] = React.useState<string | null>(null);
@@ -181,10 +195,8 @@ export function Canvas({ ui }: { ui: Ui }) {
   React.useEffect(() => {
     if (!board || !tiles.length || looked.current === chosen) return;
     looked.current = chosen;
-    loadView().then((v) => {
-      const left = v.boards?.[chosen];
-      if (left) board.look(left);
-    });
+    const left = BOARDS.get(chosen);
+    if (left) board.look(left);
   }, [chosen, tiles.length, board]);
 
   // The tools by their keys, as in drawing programs; not while typing.
@@ -226,6 +238,8 @@ export function Canvas({ ui }: { ui: Ui }) {
     );
   const failed = said(run.data?.heard.state ?? null, "failed");
   const missing = said(run.data?.heard.web ?? null, "missing");
+  const inspects =
+    mode === "edit" && !locked && !listing && (!!picked || !panel);
   const denied = !!data?.screens.length && data.screens.every((s) => !s.src);
   return (
     <div className="flex h-full flex-col">
@@ -288,20 +302,20 @@ export function Canvas({ ui }: { ui: Ui }) {
             </Say>
           ) : (
             <div className="relative flex min-h-0 grow" style={THEME}>
-              {outdated ? (
-                <p
-                  role="alert"
-                  className="absolute inset-x-0 top-0 z-10 bg-destructive/10 px-4 py-2 text-sm text-destructive"
-                >
-                  The app's screens run the canvas of another Proton. Stop the
-                  app and run it again from this Studio.
-                </p>
-              ) : denied ? (
-                <p className="absolute inset-x-0 top-0 z-10 bg-muted px-4 py-2 text-sm text-muted-foreground">
-                  {chosen} may open none of these screens: each says why.
-                </p>
-              ) : null}
               <div className="relative flex min-w-0 grow">
+                {outdated ? (
+                  <p
+                    role="alert"
+                    className="absolute inset-x-0 top-0 z-10 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+                  >
+                    The app's screens run the canvas of another Proton. Stop the
+                    app and run it again from this Studio.
+                  </p>
+                ) : denied ? (
+                  <p className="absolute inset-x-0 top-0 z-10 bg-muted px-4 py-2 text-sm text-muted-foreground">
+                    {chosen} may open none of these screens: each says why.
+                  </p>
+                ) : null}
                 <Board
                   ref={setBoard}
                   className="min-h-0 grow"
@@ -317,14 +331,24 @@ export function Canvas({ ui }: { ui: Ui }) {
                     setSelected(key);
                     if (!key && mode === "use") setMode("edit");
                   }}
-                  onView={(v) =>
-                    keepView({ boards: { ...view().boards, [chosen]: v } })
-                  }
+                  onView={(v) => BOARDS.set(chosen, v)}
                   onOutdated={() => setOutdated(true)}
                   onPin={() => setListing(true)}
                 />
                 {mode === "edit" ? (
                   <Tools of={editing} hidden={locked} />
+                ) : null}
+                {inspects && !open ? (
+                  <Button
+                    size="icon-sm"
+                    variant="outline"
+                    className="absolute top-2 right-2 z-10 bg-card"
+                    aria-label="Show the element's panel"
+                    title="Show the element's panel"
+                    onClick={() => showElement(true)}
+                  >
+                    <PanelRightOpen />
+                  </Button>
                 ) : null}
                 {locked ? (
                   <output className="absolute inset-x-0 top-3 z-10 mx-auto flex w-fit items-center gap-3 rounded-full border bg-card py-1.5 pr-1.5 pl-4 text-sm shadow-sm">
@@ -353,8 +377,8 @@ export function Canvas({ ui }: { ui: Ui }) {
                     board?.fit(n.screen);
                   }}
                 />
-              ) : mode === "edit" && !locked && (picked || !panel) ? (
-                <Panel of={editing} />
+              ) : inspects && open ? (
+                <Panel of={editing} onHide={() => showElement(false)} />
               ) : null}
             </div>
           )}

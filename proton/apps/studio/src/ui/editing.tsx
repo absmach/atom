@@ -8,7 +8,9 @@ import {
   useEditorState,
 } from "@atom/canvas/react-editor";
 import type { Kept } from "@atom/canvas/source";
+import { Button } from "@atom/ui/button";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { PanelRightClose } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { beforeAgents, useAgents } from "../agent-context";
@@ -107,14 +109,31 @@ export function Tools({
 }
 
 /** Beside the board: all there is to change of the picked element. */
-export function Panel({ of: { editor } }: { of: Editing }) {
+export function Panel({
+  of: { editor },
+  onHide,
+}: {
+  of: Editing;
+  onHide: () => void;
+}) {
   if (!editor) return null;
   return (
     <aside
       aria-label="The element"
       className="w-80 shrink-0 overflow-y-auto border-l bg-card"
     >
-      <Inspector editor={editor} />
+      <Inspector editor={editor}>
+        <Button
+          slot="end"
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Hide the element's panel"
+          title="Hide the element's panel"
+          onClick={onHide}
+        >
+          <PanelRightClose />
+        </Button>
+      </Inspector>
     </aside>
   );
 }
