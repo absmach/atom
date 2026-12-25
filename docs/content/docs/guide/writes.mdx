@@ -119,6 +119,10 @@ The answer has an item for each write, in the same order:
 `{"items": [{"id": "…"}, {"id": "…"}]}`. The rules decide each one as if you had
 sent it alone, after those before it. If one is refused, nothing is changed.
 
+A value that is not taken, or a conflict, says which write it is of, counted from
+0 too: `write 1: the record changed since you read it: …`. A `forbidden` does
+not say which.
+
 <details>
 <summary>The same with GraphQL and MCP</summary>
 
