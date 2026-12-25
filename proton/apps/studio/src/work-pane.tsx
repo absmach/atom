@@ -134,6 +134,7 @@ function Composer({ children }: { children: React.ReactNode }) {
           </Button>
         ) : (
           <Button
+            type="submit"
             size="icon-sm"
             className="ml-auto"
             aria-label="Send"
