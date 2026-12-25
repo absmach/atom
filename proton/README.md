@@ -385,7 +385,7 @@ While `proton run` serves the UI, Studio's **UI → Canvas** shows every screen
 of a role on one board, signed in as a seeded person with that role, each on a
 record of their own. The board pans and zooms like a drawing tool: the wheel or
 a drag moves it, a pinch or Ctrl and the wheel zooms, space and a drag moves it
-in any mode, a double click fits one screen. **Use** works the chosen screen as
+in any mode, a double click fits one screen. **Play** works the chosen screen as
 its person would.
 
 **Point** shows where an element is written: the file, the line and the code

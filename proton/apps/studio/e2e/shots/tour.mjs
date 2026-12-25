@@ -127,7 +127,7 @@ export const reading = {
   },
   async access({ page, shot }) {
     const main = page.locator("main");
-    await open(page, `/access?model=Booking&id=${person(300)}`);
+    await open(page, `/access?view=ask&model=Booking&id=${person(300)}`);
     await as(page, main, "Ana");
     await page.waitForTimeout(1500);
     await page.locator("main summary").first().click();
@@ -216,12 +216,12 @@ export const changing = {
       top(page.getByLabel("Role")),
       top(button(page, "Find")),
       top(button(page, "Edit")),
-      top(button(page, "Use")),
+      top(button(page, "Play")),
       top(button(page, "Move")),
       top(button(page, "Notes")),
       top(button(page, "Theme")),
       top(button(page, "Check")),
-      top(page.getByLabel("Show every screen")),
+      top(button(page, "Fit")),
     ]);
     const element = page.getByRole("complementary", { name: "The element" });
     const heading = page
