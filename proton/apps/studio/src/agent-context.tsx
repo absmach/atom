@@ -3,6 +3,7 @@ import * as React from "react";
 import { toast } from "sonner";
 import { useProject } from "./project";
 import { ask } from "./server";
+import type { Left } from "./tasks";
 import type { Turns } from "./turns";
 import { keepView, loadView } from "./view";
 
@@ -45,6 +46,15 @@ function useTurns() {
   });
 }
 
+function useLeft() {
+  const { data: project } = useProject();
+  return useQuery({
+    enabled: project?.embedded === false,
+    queryKey: ["tasks"],
+    queryFn: ({ signal }) => ask<Left[]>("/tasks", { signal }),
+  });
+}
+
 /** The turn whose conversation the next one goes on with, if it can. */
 export function goesOn(turns: Turns | undefined, kind: string) {
   const last = turns?.turns.at(-1)?.turn;
@@ -57,6 +67,7 @@ function useAgentsState() {
   const client = useQueryClient();
   const { data } = useTerminals();
   const { data: turns } = useTurns();
+  const { data: tasks } = useLeft();
   /** The next request begins a conversation of its own. */
   const [afresh, setAfresh] = React.useState(false);
   /** Whether their pane is shown. */
@@ -68,10 +79,13 @@ function useAgentsState() {
     staleTime: Number.POSITIVE_INFINITY,
   });
   const [kind, setKind] = React.useState<string | null>(null);
+  const [leaves, setLeaves] = React.useState<boolean | null>(null);
 
   const installed = data?.agents.filter((a) => a.installed) ?? [];
   const picked = installed.find((a) => a.kind === (kind ?? left?.agent));
   const chosen = picked ?? installed[0];
+  // With none that Studio can run, only the person's own is left.
+  const own = !!data && (!chosen || (leaves ?? left?.own ?? false));
   const current = data?.open.find((t) => t.id === shown);
 
   const open = data?.open ?? [];
@@ -80,13 +94,23 @@ function useAgentsState() {
     agents:
       turns?.working || open.some((t) => t.working)
         ? ("working" as const)
-        : open.length || turns?.waiting
+        : open.length ||
+            turns?.waiting ||
+            tasks?.some((t) => t.state !== "done")
           ? ("waiting" as const)
           : ("none" as const),
     pane,
     setPane,
     terminals: data,
     turns,
+    /** What was left for an agent in the person's own terminal. */
+    tasks,
+    /** Whether requests are left there, and not run by Studio. */
+    own,
+    setOwn(own: boolean) {
+      keepView({ own });
+      setLeaves(own);
+    },
     afresh,
     setAfresh,
     installed,
@@ -100,16 +124,19 @@ function useAgentsState() {
     /** The terminal that is shown; none, the turns are. */
     current,
     show: setShown,
-    /** Ask the agent in the terminal that is shown, or for a turn. Whether
-     * it was asked. */
+    /** Leave it for the person's own agent, or ask the one in the terminal
+     * that is shown, or for a turn. Whether it was asked. */
     async request(task: Task) {
       setPane(true);
-      if (!chosen) {
-        toast.error("No agent is installed");
-        return false;
-      }
       try {
         await Promise.all([...beforeAgents].map((first) => first()));
+        if (own) {
+          await ask("/tasks", { body: task });
+          await client.invalidateQueries({ queryKey: ["tasks"] });
+          setShown(null);
+          return true;
+        }
+        if (!chosen) throw new Error("No agent is installed");
         if (current) {
           const { id } = await ask<{ id: number }>("/terminals/ask", {
             body: {

@@ -9,6 +9,8 @@ export type View = {
   path?: string;
   /** The agent chosen for the project. */
   agent?: string;
+  /** Whether requests are left for an agent in the person's own terminal. */
+  own?: boolean;
   /** The role the canvas shows. */
   role?: string;
   /** Whether the canvas shows the panel of the picked element. */

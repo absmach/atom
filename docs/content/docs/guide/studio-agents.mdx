@@ -35,6 +35,37 @@ request.
 An agent asks before it runs a command, as its own settings say. One that
 builds a plan you agreed to writes files without asking.
 
+## Use your own terminal
+
+An agent can run outside Studio too, in any terminal, and still do what you ask
+for in Studio.
+
+1. Give the agent Proton's tools, once.
+
+   ```bash
+   # Claude Code
+   claude plugin marketplace add absmach/atom@v2
+   claude plugin install proton@proton
+
+   # Codex
+   codex plugin marketplace add absmach/atom@v2
+   codex plugin add proton@proton
+   codex mcp add proton -- proton mcp .
+   ```
+
+2. In **Agents**, choose **My own terminal** where the agent's name is. What you
+   type there, and every button in the table above, now goes on a list.
+3. Start the agent in the project's folder and tell it **Do what waits in
+   Studio**. It takes the tasks one by one, and says on the list what it did.
+
+Several agents can work through one list: each task goes to one of them. If an
+agent ended before it was done, **Ask again** has the task wait once more. The
+cross takes a task back.
+
+Studio shows the agent's changes as it makes them, and access that got wider
+still waits for you under [Changes](/guide/studio-access#changes). Studio cannot
+undo this work: commit before you start.
+
 ## Turns that are checked
 
 Once the agent stops, Studio compares who may do what with what you last
@@ -77,7 +108,8 @@ files back when told. Rows in a database are never undone.
 
 `proton mcp .` gives the same tools to any MCP client: `check`, `prove`,
 `diff`, `matrix`, `explain`, `test`, `list`, `advise`, `migrate`, `rls`,
-`materialize`, `cedar`, and `ui_check`, `ui_prepare` and `ui_test`.
+`materialize`, `cedar`, `ui_check`, `ui_prepare` and `ui_test`, and `tasks` and
+`task_done` for what was asked for in Studio.
 
 These agents write the project. For an agent that uses the running app, see
 [Agents at runtime](/guide/agents).

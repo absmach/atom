@@ -589,7 +589,10 @@ MCP tools and skills. Under **Work** each request is a turn, as
 [on the command line](#agent-turns): the pane shows what the agent
 does, what the checks found and which files changed, with **Undo**, and
 **Accept** for what waits for you. The next request goes on with the
-conversation, unless **New conversation** is pressed. **+** runs an agent in a
+conversation, unless **New conversation** is pressed. With **My own terminal**
+chosen in place of an agent, what is asked anywhere in Studio is left in
+`.proton/tasks.json` for an agent that you run yourself, which takes it with the
+`tasks` tool. **+** runs an agent in a
 terminal instead; what is asked elsewhere in Studio goes to the one that is
 shown. Turns and terminals do not work at the same time. Claude Code loads Proton's plugin for that run only;
 Codex has no such option, so Studio links Proton's skills into the

@@ -11,33 +11,32 @@ import { ArrowUp, MessageSquarePlus, Square } from "lucide-react";
 import * as React from "react";
 import { useAgents } from "./agent-context";
 import { ask } from "./server";
+import { LeftTasks } from "./tasks";
 import { OneTurn } from "./turns";
 import { useWork } from "./work";
 
+/** Of the choice of an agent: the one the person runs themselves. */
+const OWN = "own";
+
 /** The turns of the agent, and where it is asked for the next. */
 export function Work() {
-  const { turns, chosen, installed, choose } = useAgents();
+  const { turns, tasks, own, setOwn, chosen, installed, choose } = useAgents();
   const end = React.useRef<HTMLDivElement>(null);
   const size = turns?.turns.reduce((n, t) => n + t.events.length, 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: what came is new
   React.useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [size, turns?.working]);
+  }, [size, turns?.working, tasks?.length]);
   if (!turns) return null;
-  if (!chosen)
-    return (
-      <p className="p-4 text-sm">
-        No agent is installed. Studio knows Claude Code, Codex, OpenCode and Pi.
-      </p>
-    );
   const last = turns.turns.at(-1)?.turn.id;
   return (
     <div className="flex min-h-0 grow flex-col">
       <div className="grid min-h-0 grow auto-rows-min gap-6 overflow-y-auto p-4">
-        {turns.turns.length ? null : (
+        {turns.turns.length || tasks?.length ? null : (
           <p className="text-sm text-muted-foreground">
-            Ask for a change. The agent works on the project's files, Studio
-            checks what it did, and you can undo it.
+            {own
+              ? "Ask for a change. It waits here until the agent in your own terminal takes it."
+              : "Ask for a change. The agent works on the project's files, Studio checks what it did, and you can undo it."}
           </p>
         )}
         {turns.turns.map((t) => (
@@ -48,10 +47,17 @@ export function Work() {
             waits={t.turn.id === turns.waiting}
           />
         ))}
+        <LeftTasks tasks={tasks ?? []} />
         <div ref={end} />
       </div>
       <Composer>
-        <Select value={chosen.kind} onValueChange={choose}>
+        <Select
+          value={own ? OWN : chosen?.kind}
+          onValueChange={(to) => {
+            setOwn(to === OWN);
+            if (to !== OWN) choose(to);
+          }}
+        >
           <SelectTrigger aria-label="Agent" size="sm">
             <SelectValue />
           </SelectTrigger>
@@ -61,6 +67,7 @@ export function Work() {
                 {a.label}
               </SelectItem>
             ))}
+            <SelectItem value={OWN}>My own terminal</SelectItem>
           </SelectContent>
         </Select>
       </Composer>
@@ -70,7 +77,7 @@ export function Work() {
 
 /** Where the agent is asked. What is typed stays until it is sent. */
 function Composer({ children }: { children: React.ReactNode }) {
-  const { turns, request, afresh, setAfresh } = useAgents();
+  const { turns, own, request, afresh, setAfresh } = useAgents();
   const [text, setText] = React.useState("");
   const [asking, setAsking] = React.useState(false);
   const stop = useWork(
@@ -78,7 +85,8 @@ function Composer({ children }: { children: React.ReactNode }) {
     () => "Stopping",
   );
   const { working, waiting } = turns ?? {};
-  const can = !!text.trim() && !working && !waiting && !asking;
+  // What is left for later waits for nothing.
+  const can = !!text.trim() && !asking && (own || (!working && !waiting));
   const send = async () => {
     if (!can) return;
     setAsking(true);
@@ -96,7 +104,9 @@ function Composer({ children }: { children: React.ReactNode }) {
       <Textarea
         aria-label="Ask the agent"
         placeholder={
-          waiting ? "Accept or undo its work first" : "Ask for a change…"
+          waiting && !own
+            ? "Accept or undo its work first"
+            : "Ask for a change…"
         }
         value={text}
         onChange={(e) => setText(e.target.value)}
@@ -109,18 +119,20 @@ function Composer({ children }: { children: React.ReactNode }) {
       />
       <div className="flex items-center gap-2">
         {children}
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          aria-pressed={afresh}
-          className="aria-pressed:bg-tint aria-pressed:text-link"
-          title="The agent forgets what was said before"
-          onClick={() => setAfresh(!afresh)}
-        >
-          <MessageSquarePlus /> New conversation
-        </Button>
-        {working ? (
+        {own ? null : (
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            aria-pressed={afresh}
+            className="aria-pressed:bg-tint aria-pressed:text-link"
+            title="The agent forgets what was said before"
+            onClick={() => setAfresh(!afresh)}
+          >
+            <MessageSquarePlus /> New conversation
+          </Button>
+        )}
+        {working && !own ? (
           <Button
             type="button"
             size="icon-sm"
