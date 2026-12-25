@@ -7,7 +7,66 @@ tenant membership and serves the application from one Rust binary.
 
 [Get started](docs/content/docs/quickstart.mdx) · [Product guide](docs/content/docs/index.mdx) · [Roadmap](product-docs/roadmap/MASTER-PLAN.md)
 
+## Build an app with your coding agent
+
+You need no Studio open for this. Install the tools once, from a checkout with
+the [build dependencies](proton/README.md#getting-started):
+
+```bash
+make install        # proton and atom-studio, into ~/.local/bin
+```
+
+Give them to your agent, once ([OpenCode and Pi](#coding-agents) too):
+
+```bash
+# Claude Code
+claude plugin marketplace add absmach/atom@v2
+claude plugin install proton@proton
+
+# Codex
+codex plugin marketplace add absmach/atom@v2
+codex plugin add proton@proton
+codex mcp add proton -- proton mcp .
+```
+
+Start the agent in an empty folder:
+
+```bash
+mkdir my-library && cd my-library
+claude              # or codex
+```
+
+Tell it what you want:
+
+> Create an Atom app: a library where members borrow books and librarians
+> manage them.
+
+It asks a few questions and shows a plan. Once you agree, it writes the models,
+access rules, tests, migrations and sample data, and proves the rules.
+
+Open Studio on the folder whenever you want to see the app:
+
+```bash
+atom-studio .       # or in a browser: proton serve .
+```
+
+**Run** starts it, in Docker. The published Atom image can be older than your
+checkout, and then says that the project does not compile. Build the image from
+the checkout, and have Studio use it:
+
+```bash
+make dev            # once, in the checkout
+ATOM_IMAGE=ghcr.io/absmach/atom:latest atom-studio .
+```
+
+To go on with the same agent, choose **My own terminal** in Studio's **Agents**
+pane. What you ask for in Studio then waits until you tell the agent **Do what
+waits in Studio**. If you would rather start in Studio, `atom-studio my-library`
+asks the questions itself.
+
 ## Quick start
+
+This runs Atom's built-in app, with no project of your own.
 
 From a fresh v2 checkout with Rust, a C toolchain, protoc, OpenSSL and
 the [host dependencies](docs/content/docs/quickstart.mdx), start the
@@ -133,8 +192,8 @@ rules), and two MCP servers:
   `ATOM_TOKEN`. [Mint one](docs/content/docs/operations/mcp.mdx#1-mint-a-token-for-the-agent)
   with only the scopes the agent needs. It is optional.
 
-Start the agent in your project's folder and ask, for example, "start a new
-Atom app for booking rooms".
+[Build an app with your coding agent](#build-an-app-with-your-coding-agent)
+shows how to use them.
 
 ### Claude Code
 

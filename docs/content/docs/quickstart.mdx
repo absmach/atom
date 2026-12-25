@@ -1,12 +1,73 @@
 ---
 title: Run your first app
-description: Start the default Atom app on SQLite, sign in and inspect the models. Then try an editable booking project.
+description: Have your coding agent build an app from a sentence, or start Atom's built-in app and sign in to it.
 ---
 
 Atom serves an app. Proton turns its Cedar schema and policies into database
-migrations and queries. Start with Atom's built-in app. It has tenants,
-identities and files, so you can make an authenticated request before writing
-any rules.
+migrations and queries. There are two ways to begin:
+
+- [Build an app of your own](#build-an-app-with-your-coding-agent) with Claude
+  Code, Codex or another coding agent.
+- [Start Atom's built-in app](#start-a-disposable-server). It has tenants,
+  identities and files, so you can make an authenticated request before writing
+  any rules.
+
+## Build an app with your coding agent
+
+You need no Studio open for this. From an Atom v2 checkout with the
+[build dependencies](https://github.com/absmach/atom/blob/v2/proton/README.md#getting-started),
+install the tools once. They go into `~/.local/bin`, which has to be on your
+PATH.
+
+```bash
+make install
+```
+
+Give them to your agent, once:
+
+```bash
+# Claude Code
+claude plugin marketplace add absmach/atom@v2
+claude plugin install proton@proton
+
+# Codex
+codex plugin marketplace add absmach/atom@v2
+codex plugin add proton@proton
+codex mcp add proton -- proton mcp .
+```
+
+Start the agent in an empty folder:
+
+```bash
+mkdir my-library && cd my-library
+claude              # or codex
+```
+
+Tell it what you want:
+
+> Create an Atom app: a library where members borrow books and librarians
+> manage them.
+
+It asks a few questions and shows a plan. Once you agree, it writes the models,
+access rules, tests, migrations and sample data, and proves the rules.
+
+Open Studio on the folder whenever you want to see the app:
+
+```bash
+atom-studio .       # or in a browser: proton serve .
+```
+
+**Run** starts it, in Docker. The published Atom image can be older than your
+checkout, and then says that the project does not compile. Build the image from
+the checkout, and have Studio use it:
+
+```bash
+make dev            # once, in the checkout
+ATOM_IMAGE=ghcr.io/absmach/atom:latest atom-studio .
+```
+
+To go on with the same agent, let it
+[take what you ask for in Studio](/guide/studio-agents#use-your-own-terminal).
 
 ## Start a disposable server
 
