@@ -11,7 +11,7 @@ use proton_core::screens::Rules;
 use proton_core::verify::Status;
 use proton_engine::studio::brief::{self, About};
 use proton_engine::studio::next::{Facts, Tab};
-use proton_engine::studio::{asks, database, drift, next, tasks};
+use proton_engine::studio::{asks, database, drift, next, outside, tasks};
 use proton_engine::ui::notes;
 use proton_engine::ui::settings::Settings;
 use proton_engine::ui::test::{Report, Visit};
@@ -182,6 +182,11 @@ impl App {
 /// What was left for an agent outside Studio, the oldest first.
 pub async fn left(State(app): Shared) -> Answer {
     work(app, |app| Ok(json!(tasks::load(&app.dir)?))).await
+}
+
+/// The names of the agents outside Studio that have Proton's tools now.
+pub async fn outside(State(app): Shared) -> Answer {
+    work(app, |app| Ok(json!(outside::there(&app.dir)))).await
 }
 
 /// Leave a task for an agent that the person runs themselves.

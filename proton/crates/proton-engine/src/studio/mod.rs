@@ -15,6 +15,7 @@ pub mod guide;
 pub mod layout;
 pub mod model;
 pub mod next;
+pub mod outside;
 pub mod project;
 pub mod ready;
 pub mod recent;

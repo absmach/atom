@@ -823,7 +823,7 @@ async fn the_pages_hear_what_an_agent_does_elsewhere() {
 /// What Studio's buttons ask for, left for an agent of the person's own.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_task_waits_for_an_agent_outside_studio() {
-    use proton_engine::studio::tasks;
+    use proton_engine::studio::{outside, tasks};
     let s = studio("tasks").await;
     let note = json!({ "id": 0, "screen": "home", "role": "member", "selector": "h1", "shows": "Hi", "text": "Larger", "at": null });
     let note = s.good("POST /api/ui/notes", note).await["id"].clone();
@@ -849,6 +849,16 @@ async fn a_task_waits_for_an_agent_outside_studio() {
     assert_eq!((first.unwrap().id, waiting), (1, 1));
     let heard = tokio::task::block_in_place(|| told(&news));
     assert!(heard.iter().any(|h| h == "tasks"), "{heard:?}");
+
+    // So they do when an agent comes and goes.
+    let there = || s.good("GET /api/outside", Value::Null);
+    assert_eq!(there().await, json!([]));
+    let here = outside::here(&s.dir, "claude-code");
+    let heard = tokio::task::block_in_place(|| told(&news));
+    assert!(heard.iter().any(|h| h == "outside"), "{heard:?}");
+    assert_eq!(there().await, json!(["Claude Code"]));
+    drop(here);
+    assert_eq!(there().await, json!([]));
 
     // Taken back, its notes are open again; the other waits again.
     let line = format!("DELETE /api/tasks/{id}");

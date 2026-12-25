@@ -83,6 +83,7 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   terminals: ["terminals"],
   turns: ["turns"],
   tasks: ["tasks"],
+  outside: ["outside"],
 };
 /**
  * The database's answers that the access rules shape, which project news

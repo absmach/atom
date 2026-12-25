@@ -55,6 +55,18 @@ function useLeft() {
   });
 }
 
+/** The names of the agents that run outside Studio, with Proton's tools. */
+export function useOutside() {
+  const { data: project } = useProject();
+  return useQuery({
+    enabled: project?.embedded === false,
+    queryKey: ["outside"],
+    queryFn: ({ signal }) => ask<string[]>("/outside", { signal }),
+    // One that is killed says nothing of it.
+    refetchInterval: (query) => (query.state.data?.length ? 10_000 : false),
+  });
+}
+
 /** The turn whose conversation the next one goes on with, if it can. */
 export function goesOn(turns: Turns | undefined, kind: string) {
   const last = turns?.turns.at(-1)?.turn;

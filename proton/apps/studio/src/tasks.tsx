@@ -24,7 +24,30 @@ const SAID = {
   done: "Done",
 };
 
-export function LeftTasks({ tasks }: { tasks: Left[] }) {
+/** Which agents would take what is left, or that there is none. */
+export function Outside({ names }: { names: string[] }) {
+  const each = [...new Set(names)].map((name) => {
+    const n = names.filter((other) => other === name).length;
+    return n > 1 ? `${n} × ${name}` : name;
+  });
+  return (
+    <p className="flex items-center gap-2 text-sm text-muted-foreground">
+      {each.length ? <StatusIcon status="good" /> : null}
+      {each.length
+        ? `Connected: ${each.join(", ")}`
+        : "No agent is connected. Start yours in this project's folder."}
+    </p>
+  );
+}
+
+export function LeftTasks({
+  tasks,
+  connected,
+}: {
+  tasks: Left[];
+  /** Whether an agent has Proton's tools, and need not be told of them. */
+  connected: boolean;
+}) {
   const again = useWork((id: number) => ask(`/tasks/${id}`, { method: "PUT" }));
   const remove = useWork((id: number) =>
     ask(`/tasks/${id}`, { method: "DELETE" }),
@@ -91,10 +114,12 @@ export function LeftTasks({ tasks }: { tasks: Left[] }) {
               <Copy />
             </Button>
           </div>
-          <p className="text-muted-foreground">
-            It needs Proton's tools once: the guide says how, under Work with a
-            coding agent.
-          </p>
+          {connected ? null : (
+            <p className="text-muted-foreground">
+              It needs Proton's tools once: the guide says how, under Work with
+              a coding agent.
+            </p>
+          )}
         </div>
       ) : null}
     </section>

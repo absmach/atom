@@ -17,6 +17,10 @@ pub const AGENTS: [(&str, &str); 4] = [
     ("Pi", "pi"),
 ];
 
+/// Set for the agents that Proton starts, and so for the `proton mcp` of
+/// each: one without it is the person's own.
+pub const INSIDE: &str = "PROTON_INSIDE";
+
 /// A program to run in a terminal.
 pub struct Command {
     pub program: String,
@@ -86,6 +90,7 @@ pub fn command(kind: &str, dir: &Path, tools: &Tools, begin: Begin) -> Result<Co
     let mut env = HashMap::from([
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
+        (INSIDE.to_string(), "1".to_string()),
     ]);
     let has_plugin = plugin.join(".claude-plugin/plugin.json").exists();
     if matches!(kind, "codex" | "opencode") {
@@ -232,6 +237,9 @@ fn args(kind: &str, begin: Begin, exe: &str, dir: &str, plugin: Option<&Path>) -
             format!("mcp_servers.proton.command={}", json!(exe)),
             "-c".into(),
             format!("mcp_servers.proton.args={}", json!(["mcp", dir])),
+            // It gives its servers few of its own variables.
+            "-c".into(),
+            format!("mcp_servers.proton.env.{INSIDE}=\"1\""),
         ],
     });
     if let Begin::Build(_) = begin {

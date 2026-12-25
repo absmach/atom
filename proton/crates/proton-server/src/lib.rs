@@ -329,6 +329,7 @@ impl Server {
                     // nobody watches.
                     app.tell("screens", Value::Null);
                 }
+                News::Outside => app.tell("outside", Value::Null),
                 News::Database => app.touched(),
                 News::Project(p) => app.reopen(|open| open.set(*p)),
             }

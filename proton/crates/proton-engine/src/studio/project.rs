@@ -2,6 +2,7 @@
 //! a file in the folder changes (an edit in Studio, an agent, an editor
 //! elsewhere).
 
+use crate::studio::outside;
 use notify::{RecursiveMode, Watcher};
 use proton_core::project::{self, Project};
 use proton_core::schema::Schema;
@@ -43,6 +44,8 @@ pub enum News {
     Notes,
     /// What waits for an agent outside Studio, or what one said of it.
     Tasks,
+    /// An agent outside Studio came or went.
+    Outside,
     /// An agent changed the database.
     Database,
     /// The project, read again.
@@ -150,6 +153,8 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
             let _ = tx.send(Seen::Tasks);
         } else if ev.paths.contains(&database) {
             let _ = tx.send(Seen::Database);
+        } else if ev.paths.iter().any(|p| outside::is_one(&root, p)) {
+            let _ = tx.send(Seen::Outside);
         }
     })
     .ok()?;
@@ -182,6 +187,9 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
             if all.contains(&Seen::Tasks) {
                 tell(News::Tasks);
             }
+            if all.contains(&Seen::Outside) {
+                tell(News::Outside);
+            }
             if all.contains(&Seen::Database) {
                 tell(News::Database);
             }
@@ -203,6 +211,7 @@ enum Seen {
     Ui,
     Notes,
     Tasks,
+    Outside,
     Database,
     /// A folder that is watched came or went.
     Folder,

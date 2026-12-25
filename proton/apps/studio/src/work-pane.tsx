@@ -9,9 +9,9 @@ import {
 import { Textarea } from "@atom/ui/textarea";
 import { ArrowUp, MessageSquarePlus, Square } from "lucide-react";
 import * as React from "react";
-import { useAgents } from "./agent-context";
+import { useAgents, useOutside } from "./agent-context";
 import { ask } from "./server";
-import { LeftTasks } from "./tasks";
+import { LeftTasks, Outside } from "./tasks";
 import { OneTurn } from "./turns";
 import { useWork } from "./work";
 
@@ -21,6 +21,7 @@ const OWN = "own";
 /** The turns of the agent, and where it is asked for the next. */
 export function Work() {
   const { turns, tasks, own, setOwn, chosen, installed, choose } = useAgents();
+  const { data: outside } = useOutside();
   const end = React.useRef<HTMLDivElement>(null);
   const size = turns?.turns.reduce((n, t) => n + t.events.length, 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: what came is new
@@ -47,9 +48,14 @@ export function Work() {
             waits={t.turn.id === turns.waiting}
           />
         ))}
-        <LeftTasks tasks={tasks ?? []} />
+        <LeftTasks tasks={tasks ?? []} connected={!!outside?.length} />
         <div ref={end} />
       </div>
+      {own && outside ? (
+        <div className="px-4 pb-2">
+          <Outside names={outside} />
+        </div>
+      ) : null}
       <Composer>
         <Select
           value={own ? OWN : chosen?.kind}

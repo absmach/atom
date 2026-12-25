@@ -592,7 +592,8 @@ does, what the checks found and which files changed, with **Undo**, and
 conversation, unless **New conversation** is pressed. With **My own terminal**
 chosen in place of an agent, what is asked anywhere in Studio is left in
 `.proton/tasks.json` for an agent that you run yourself, which takes it with the
-`tasks` tool. Claude Code loads Proton's plugin for that run only;
+`tasks` tool. The pane names the agents that are connected: each `proton mcp`
+holds a lock in `.proton/` while it runs. Claude Code loads Proton's plugin for that run only;
 Codex has no such option, so Studio links Proton's skills into the
 project's `.agents/skills` (with a `.gitignore` that keeps the links out of
 git). The server can also

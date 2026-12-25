@@ -7,6 +7,7 @@ mod studio;
 
 pub use studio::TOUCHED;
 
+use crate::studio::outside;
 use crate::{coverage, drift, explain, migrations, seeds, ui};
 use anyhow::{bail, Context, Result};
 use proton_core::project::{self, Project};
@@ -34,13 +35,25 @@ access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\")
 pub fn serve(root: PathBuf) -> Result<()> {
     let stdin = std::io::stdin();
     let mut out = std::io::stdout().lock();
+    let mut agent = None;
+    let mut _here = None;
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
         }
         let reply = match serde_json::from_str::<Value>(&line) {
-            Ok(msg) => handle(&root, &msg),
+            Ok(msg) => {
+                if msg["method"] == "initialize" {
+                    let name = msg["params"]["clientInfo"]["name"].as_str();
+                    agent = Some(name.unwrap_or_default().to_owned());
+                }
+                // Asked again until there is a project, which it may make.
+                if let (Some(name), None) = (&agent, &_here) {
+                    _here = outside::here(&root, name);
+                }
+                handle(&root, &msg)
+            }
             Err(e) => Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
         };
         if let Some(r) = reply {
