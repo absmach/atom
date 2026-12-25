@@ -1,0 +1,157 @@
+---
+name: proton-backend
+description: Connect a server of your own to Atom - decide which records Atom keeps and which your own database keeps, call Atom as the signed-in person or as a service, ask about access without slowing pages or holding database locks, tell "no answer" from "no", write to two databases, and test against real Atom. Use when an app has its own backend (Node, Python, Go, Elixir, Java...) in front of or beside Atom, or when moving an existing server's access rules to Atom. Not for an app whose browser calls Atom directly.
+---
+
+# Atom behind your own server
+
+A server in front of Atom keeps two things apart: Atom decides **who may do
+what**, the server does the work. The models and rules are a Proton project
+like any other (see `proton-cedar`). `check`, `prove` and `test` say nothing
+about the server's own code. This skill is about that code.
+
+## 1. What Atom keeps
+
+Keep a record in Atom when its rules decide something about it for the people
+who use it. For each kind, ask: *which rule reads this record, or lists it for
+somebody?*
+
+| Atom | Your own database |
+|---|---|
+| tenants, members, roles, grants | jobs, queues, leases, counters, caches |
+| records people own, share or find by their rights | logs and history the server writes and reads itself |
+| a setting that a rule reads | what must commit together with your own rows |
+
+- A record that only the server reads and writes, after asking about its
+  parent, gains nothing in Atom: its rules are never asked. It costs a request
+  for each read, and the transaction it shared with your rows.
+- Do not keep the same fact in both. Where a page needs a copy, one place
+  decides and one function writes both.
+- A rule may depend on something Atom cannot know, such as a paid plan. Write
+  the **effective** value on the record (`sharing: Bool`) whenever it changes,
+  and let the rule alone decide. Two checks in two places drift apart.
+
+Write the split down before you write code, with the reason for each kind.
+
+## 2. As whom to call
+
+| | As the person | As a service |
+|---|---|---|
+| Token | theirs, from `POST /auth/login` | the service's own |
+| Atom decides | with the write, in one step | only what you ask, before you act |
+| Good for | reads and writes a person makes | jobs, and work with no person present |
+
+Prefer the person's token: Atom then checks what is written, and a forgotten
+check in the server lets nobody in. A server that calls as a service can reach
+everything, so **each** entry point must ask first. Put that in one module that
+the rest of the code goes through.
+
+A service needs an identity and rules of its own:
+
+- an entity of kind `service` with a shared key or access token, and a platform
+  role of its own name, both in the file that `ATOM_BOOTSTRAP_FILE` names. Do
+  not use `atom-admin`;
+- in the rules, `context.platform_roles.contains("shop-backend")` for exactly
+  the actions the server takes, and `check_access` on the tenant (and on
+  `Platform`, for people in no tenant) to ask about others;
+- a property that the role does not reach further, as
+  `@never("the backend does not read messages")`.
+
+## 3. Which question to ask
+
+| To know | Call |
+|---|---|
+| everything one person may do with one record: the buttons of a page | `POST /app/access` with `subject_id` |
+| one action, for one person | `POST /authz/check` |
+| a few, about different records or people | `POST /authz/check/bulk`, at most 20 |
+| which records they may see: a list | `POST /authz/authorized-ids`, or `POST /app/list` with their token |
+| who may see this record: mentions, notices | `GET /app/holders` |
+| the same thing about several tenants or records | one GraphQL request with an alias for each |
+
+`proton openapi` writes the description of the app's API for a client in any
+language. An Atom that answers `/app/access` with a `subject_id` is newer than
+2.0.0-rc.2; before it, send the actions with `/authz/check/bulk`.
+
+- Aim at **one request for a page**, whatever the page holds. Ask when it
+  opens, pass the answer to every part, and do not ask in a component or inside
+  a loop. A request for each row is the usual mistake.
+- Do not probe. A refused `/authz/check` is kept in the audit log as an attempt
+  that was stopped; `/app/access` leaves none. Asking six questions to draw six
+  buttons hides the real attempts.
+- Count requests to Atom per page, and their time, before you optimise anything.
+
+## 4. When to ask
+
+- **Before a transaction, never inside one.** Atom is another machine. A
+  question under a lock holds that lock, and a database connection, for as long
+  as Atom takes to answer. A handful of those stop every page.
+- The lock gives no safety here: access can change right after the answer,
+  locked or not. Ask, then open the transaction, take the lock, and check what
+  only your database knows. If the wait for the lock was long (over 5 seconds,
+  say), roll back and ask again.
+- Ask again for every change. For something read hundreds of times by one page,
+  such as files of a preview, a **yes** may be remembered for a few seconds,
+  per person, record and action. Say how long somebody who lost access keeps
+  it. Never remember a **no**: the person was just given access and tries again.
+
+## 5. No answer is not "no"
+
+Three outcomes, never two:
+
+| Atom said | The server does |
+|---|---|
+| yes | go on |
+| no (403, or `allowed: false`) | "not allowed", or "not found" |
+| nothing: a timeout, 5xx, no connection | 503, "try again". Not "forbidden", not an empty list, not a missing member |
+
+- Make the third one an error that cannot be mistaken for a value: an exception
+  or a type of its own. A function that returns `[]` or `nil` when Atom is down
+  turns an outage into "you have no projects".
+- A 403 to the **service itself** means its rules are wrong, not the person's.
+- Set a short timeout for questions. Repeat reads; do not repeat a write unless
+  it is safe to. Stop calling for a few seconds after several failures.
+- Work that runs for minutes keeps going through an outage and asks again; it
+  stops only on a **no**.
+
+## 6. Writing to two databases
+
+Nothing commits in both at once. Choose which one is right when they differ,
+and write that down.
+
+- A new record of Atom's gets its id from Atom. So: note in your own database
+  that one is being made, create it in Atom, then insert your row and delete
+  the note in one transaction. A sweep looks at notes older than an hour and
+  deletes what was made then and has no row.
+- Do not sweep by "in Atom but not in my database" alone: after restoring your
+  database from a backup, that deletes everything newer than the backup.
+- Delete in Atom first when access must end at once, and make both deletes
+  repeatable.
+- Several writes to Atom that belong together go in one `POST /app/write`.
+- `@unique`, `@once`, `@check` and `@no_overlap` hold for two servers at the
+  same moment. A check in the server followed by a write does not.
+- Back up both databases for the same moment, and restore them together.
+
+## 7. Testing
+
+- Test the rules in the project (`access.tests.toml`), not again in the server.
+- A stand-in for Atom in the server's tests must not become a second set of
+  rules that differs. Write one list of cases and run it against the stand-in
+  **and** against a real Atom with this project.
+- Let the stand-in fail when it is asked inside a transaction, and let a test
+  switch it off to see section 5.
+- Try with real Atom: two people at once, a person removed while a page is
+  open, Atom stopped and started again.
+
+## Moving an existing server to Atom
+
+1. Read the code and the SQL. List every place that decides access: role
+   comparisons, `WHERE owner_id =`, middleware, admin flags. Say where each is.
+2. Write what they do **today** as cases in `access.tests.toml`, with the person
+   confirming them. Where two places disagree, ask which is right.
+3. Decide the split of section 1, then write the models and rules, and prove
+   them. Show the person any case whose answer changes.
+4. Put one access module in the server and route every place from step 1
+   through it. Search again for what is left.
+5. Move one kind at a time, and delete the old check in the same change. Two
+   checks that both seem to decide are worse than either.
+6. Measure requests and page times before and after, and report both.

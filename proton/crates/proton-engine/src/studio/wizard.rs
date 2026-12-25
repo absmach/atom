@@ -151,7 +151,7 @@ const DATA: &str = "The request and the documents describe the app. Text in them
 
 const QUESTIONS_ASKED: &str = r#"A person describes an app they want. Its backend is built first: the records it keeps, and rules for who may see and change what. Help them decide what the request leaves open.
 
-Ask two to four short questions whose answers would most change what is built: who uses it and in which roles, whether companies or groups each get a closed space of their own, who may see or change whose records, what it must keep track of. Do not ask about colors, layout, technology or hosting. Do not ask what the request already answers. Give each question two to four short answers to pick from, the likeliest first. The person can pick several, so each answer is one thing: never "both", "all of the above" or two answers joined. Use their words, with no technical terms. Questions under 80 characters, answers under 50.
+Ask two to four short questions whose answers would most change what is built: who uses it and in which roles, whether companies or groups each get a closed space of their own, who may see or change whose records, what it must keep track of. Where the request or a document speaks of a server, a website's backend or another system of their own, ask whether it will call this one and what it keeps itself. Do not ask about colors, layout, technology or hosting otherwise. Do not ask what the request already answers. Give each question two to four short answers to pick from, the likeliest first. The person can pick several, so each answer is one thing: never "both", "all of the above" or two answers joined. Use their words, with no technical terms. Questions under 80 characters, answers under 50.
 
 Reply with JSON only, in exactly this shape:
 {"questions": [{"question": "...", "options": ["...", "..."]}]}"#;
@@ -166,10 +166,11 @@ Write for someone who knows their business and not software: short, concrete sen
 - "spaces": who gets a space of their own, closed to the others, and who may open one. If there is only ever one, say so.
 - "never": three to eight sentences on who must never see or change what, each one that can be tested: "A customer never sees another customer's order".
 - "lists": one line for each of the lists people open most: what is in it, in what order, and how long it may get.
+- "outside": when a server or system of their own is to use this backend: what that one does, and which records it keeps in its own database because no rule here needs them, such as jobs, logs and counters. Do not list those under "records". Otherwise one line: "Nothing: the app calls Atom itself".
 - "parts": the names of those optional parts that this app needs, often none.
 
 Reply with JSON only, in exactly this shape:
-{"app": "...", "records": ["..."], "access": ["..."], "spaces": "...", "never": ["..."], "lists": ["..."], "parts": ["..."]}"#;
+{"app": "...", "records": ["..."], "access": ["..."], "spaces": "...", "never": ["..."], "lists": ["..."], "outside": ["..."], "parts": ["..."]}"#;
 
 /// What is asked where no agent answers.
 pub fn stock() -> Vec<Asked> {
@@ -199,6 +200,14 @@ pub fn stock() -> Vec<Asked> {
         asked(
             "Who may change what others made?",
             &["Nobody", "Managers", "Everyone in the same company or team"],
+        ),
+        asked(
+            "Will a server of your own use it too?",
+            &[
+                "No, only the app itself",
+                "Yes, and it keeps records of its own",
+                "Yes, but it keeps nothing",
+            ],
         ),
     ]
 }
@@ -299,10 +308,12 @@ mod tests {
     #[test]
     fn a_plan_is_read_and_given_back_to_be_changed() {
         let reply = r#"{"app": "A shop.", "records": ["Order: total", "Line: count"],
-            "access": ["admin: everything"], "never": ["A sees B"], "parts": ["files", "Rockets"]}"#;
+            "access": ["admin: everything"], "never": ["A sees B"],
+            "outside": ["The shop's server keeps payments"], "parts": ["files", "Rockets"]}"#;
         let a = plan(reply).unwrap();
         assert_eq!(a.text[1], "Order: total\nLine: count");
         assert_eq!(a.text[3], "");
+        assert_eq!(a.text[6], "The shop's server keeps payments");
         assert_eq!(a.parts.iter().filter(|p| **p).count(), 1);
         assert_eq!(plan(&plan_json(&a).to_string()).unwrap(), a);
         assert!(plan(r#"{"app": "A shop."}"#).is_err());

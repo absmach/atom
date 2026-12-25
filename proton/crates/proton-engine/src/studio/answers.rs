@@ -19,7 +19,7 @@ pub struct Question {
     pub hint: &'static str,
 }
 
-pub const QUESTIONS: [Question; 6] = [
+pub const QUESTIONS: [Question; 7] = [
     Question {
         key: "app",
         heading: "## The app",
@@ -55,6 +55,12 @@ pub const QUESTIONS: [Question; 6] = [
         heading: "## Main lists",
         label: "Main lists",
         hint: "The lists people open most, in what order. The indexes follow from this.",
+    },
+    Question {
+        key: "outside",
+        heading: "## What stays outside Atom",
+        label: "What stays outside Atom",
+        hint: "What a server of your own does, and keeps in its own database.",
     },
 ];
 
@@ -104,17 +110,18 @@ impl Answers {
         out
     }
 
-    /// Read back what [`Self::to_markdown`] wrote. Only our own headings, in
-    /// order, start an answer, so answers may hold Markdown themselves.
+    /// Read back what [`Self::to_markdown`] wrote, or a person changed: a
+    /// section may be gone. Only our own headings, in order, start an answer,
+    /// so answers may hold Markdown themselves.
     fn parse(text: &str) -> Self {
         let mut answers = Self::default();
         let mut parts = String::new();
         let mut at = None;
         for line in text.lines() {
-            let next = at.map_or(0, |i| i + 1);
-            let heading = QUESTIONS.get(next).map_or(PARTS_HEADING, |q| q.heading);
-            if next <= QUESTIONS.len() && line == heading {
-                at = Some(next);
+            let later = at.map_or(0, |i| i + 1);
+            let headings = QUESTIONS.iter().map(|q| q.heading).chain([PARTS_HEADING]);
+            if let Some(next) = headings.skip(later).position(|h| h == line) {
+                at = Some(later + next);
             } else if let Some(i) = at {
                 let into = answers.text.get_mut(i).unwrap_or(&mut parts);
                 into.push_str(line);
@@ -166,6 +173,12 @@ mod tests {
             assert_eq!(Answers::parse(&a.to_markdown()), a);
         }
         assert_eq!(Answers::parse("something else"), Answers::default());
+
+        let without = filled()
+            .to_markdown()
+            .replace("## What stays outside Atom\n\n(not answered)\n\n", "");
+        assert!(!without.contains("outside"));
+        assert_eq!(Answers::parse(&without), filled());
     }
 
     #[test]

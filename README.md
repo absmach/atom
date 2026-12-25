@@ -120,9 +120,9 @@ ATOM_IMAGE=ghcr.io/absmach/atom:latest atom-studio .
 
 ## Coding agents
 
-Atom has a plugin with two skills, **proton-new-app** (interviews you, then
-builds an app) and **proton-cedar** (writes and fixes models and access
-rules), and two MCP servers:
+Atom has a plugin with three skills, **proton-new-app** (interviews you, then
+builds an app), **proton-cedar** (writes and fixes models and access rules) and
+**proton-backend** (connects a server of your own), and two MCP servers:
 
 - **proton** works on the project in the current folder: it checks, proves
   and tests it. It runs the `proton` command, so [install Studio](#atom-studio)
