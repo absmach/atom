@@ -678,12 +678,14 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "app_access",
         title: "App access",
-        description: "All that you may do with a record and with each of its fields, and why.",
+        description: "All that you may do with a record and with each of its fields, and why. \
+                      For another, given `subject_id`, without why.",
         input_schema: || {
             app_schema(
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
-                "id": uuid("Record id.")
+                "id": uuid("Record id."),
+                "subject_id": uuid("Whose access, when not your own: needs check_access.")
                 }),
                 &["model", "id"],
             )

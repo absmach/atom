@@ -380,6 +380,12 @@ paths:
         whether it holds, and every field. Each is what `/app/explain` answers
         for it, at one moment, so that a page can offer no more than the
         caller may do. A record the caller may not read is not found.
+
+        With `subject_id`, the answer is about that person or device instead,
+        for a server that draws the page: the caller needs `check_access` in
+        the tenant or on the platform, as for `/authz/check`. `steps` is empty
+        then, and a subject that is unknown or not active may do nothing.
+        Nothing is audited.
       security:
         - bearerAuth: []
       requestBody:
@@ -394,6 +400,7 @@ paths:
                 tenant_id: { type: string, format: uuid }
                 model: { type: string }
                 id: { type: string, format: uuid }
+                subject_id: { type: string, format: uuid, description: "Whose access, when not the caller's own" }
       responses:
         "200":
           description: The answer

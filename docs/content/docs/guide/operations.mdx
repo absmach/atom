@@ -46,6 +46,7 @@ show the bodies and the answers.
 | What may I do with this record? | `POST /app/access` | Every action and field |
 | Why? | `POST /app/explain` | Each rule, and whether it held |
 | Who may do this? | `GET /app/holders` | The callers, page by page |
+| What may someone else do with it? | `POST /app/access` with `subject_id` | Every action and field, without the rules |
 | May someone else do this? | `POST /authz/check` | Yes or no, for a `subject_id` |
 | The same, for up to 20 | `POST /authz/check/bulk` | Answers in the same order |
 | Which records may they? | `POST /authz/authorized-ids` | Ids |
@@ -81,6 +82,11 @@ The answer is yes when the guard holds, no `deny` holds, and one `allow` holds
 for the record and one for the field.
 
 </details>
+
+To ask about someone else takes `check_access`, in the tenant or on the
+platform. A server that draws pages for people asks `POST /app/access` once for
+each record it shows: one answer has every button, and is not audited. A
+refused `/authz/check` is, as an attempt that was stopped.
 
 > **Note** Use a check to decide what a page shows. It reserves nothing: the
 > write checks again.

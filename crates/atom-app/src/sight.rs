@@ -45,6 +45,26 @@ impl App {
         Ok(survey.answer(held))
     }
 
+    /// [`Self::access`] of `subject`, for another who asks: without the steps
+    /// of the rules. A subject that is unknown or not active, or may not read
+    /// the record, is allowed nothing.
+    pub async fn access_of(
+        &self,
+        db: &Database,
+        subject: Uuid,
+        tenant: Option<Uuid>,
+        model: &str,
+        id: Uuid,
+    ) -> Result<Access, ListError> {
+        match self.access(db, subject.into(), tenant, model, id).await {
+            Ok(access) if access.readable() => Ok(access.without_steps()),
+            Ok(_) | Err(ListError::UnknownCaller | ListError::Inactive) => {
+                access::nothing(self.schema(), model).map_err(ListError::Plan)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Who is in set `field` of record `id` of `model`, by id, `limit` at
     /// most, after `after`. `None` when `who` may not read the record or the
     /// field, or there is no such record.

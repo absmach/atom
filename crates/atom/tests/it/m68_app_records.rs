@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::common::{
     app::World,
-    db::{query, query_as},
+    db::{query, query_as, query_scalar},
 };
 
 /// Atom's database, on Magistrala with an action of these tests' own. The app
@@ -467,6 +467,112 @@ async fn access_to_a_hidden_record_reads_as_to_a_missing_one() {
     // Missing for whoever may read it, too.
     let gone = rest(&ada_t, missing).await;
     assert_eq!(gone["found"], false, "{gone}");
+}
+
+/// A server that draws a page asks what the person it draws it for may do,
+/// where it may ask about others: without the steps, which tell what the
+/// record holds. Over REST, GraphQL and MCP alike, and with nothing audited.
+#[tokio::test]
+#[ignore]
+async fn a_server_asks_what_a_person_may_do_with_a_record() {
+    let db = pool().await;
+    let w = World::start(db.clone()).await;
+    let acme = w.tenant("Acme").await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, bob_t) = w.person("bob").await;
+    let (_, eve_t) = w.person("eve").await;
+    w.join(acme, ada, "admin").await;
+    w.join(acme, bob, "member").await;
+    let channel = create(&w, &ada_t, acme, "Channel", json!({ "name": "telemetry" })).await;
+    let asked = |who: Uuid, id: Uuid| json!({ "tenant_id": acme, "model": "Channel", "id": id, "subject_id": who });
+    let ask = |token: &str, body: Value| {
+        let (w, token) = (&w, token.to_string());
+        async move { post(w, &token, "/app/access", body).await }
+    };
+    let audited = || async {
+        let n: i64 = query_scalar("SELECT COUNT(*) FROM audit_logs")
+            .fetch_one(&db)
+            .await
+            .expect("audit");
+        n
+    };
+    let allowed = |a: &Value| -> Vec<String> {
+        let actions = a["actions"].as_array().expect("actions").iter();
+        actions
+            .filter(|a| a["allowed"] == true)
+            .map(|a| a["action"].as_str().expect("action").to_string())
+            .collect()
+    };
+
+    // Bob may not read it: as for a record that is not there.
+    let before = audited().await;
+    let (status, hidden) = ask(&ada_t, asked(bob, channel)).await;
+    assert_eq!(status, StatusCode::OK, "{hidden}");
+    assert_eq!(hidden["found"], false, "{hidden}");
+    assert_eq!(allowed(&hidden), [""; 0], "{hidden}");
+    let (_, missing) = ask(&ada_t, asked(bob, Uuid::new_v4())).await;
+    assert_eq!(hidden, missing);
+    assert_eq!(audited().await, before, "a page's question is no refusal");
+
+    let share = json!({ "tenant_id": acme, "template": "channel_viewer", "principal": { "type": "human", "id": bob }, "resource": { "type": "Channel", "id": channel } });
+    let (status, body) = w.grant(&ada_t, share).await;
+    assert!(status.is_success(), "{body}");
+    let (_, shared) = ask(&ada_t, asked(bob, channel)).await;
+    assert_eq!(
+        (&shared["found"], allowed(&shared)),
+        (&json!(true), vec!["read".to_string()])
+    );
+    // What Bob is told himself, but for the steps.
+    let (_, mut own) = ask(
+        &bob_t,
+        json!({ "tenant_id": acme, "model": "Channel", "id": channel }),
+    )
+    .await;
+    for action in own["actions"].as_array_mut().expect("actions") {
+        assert_ne!(action["steps"], json!([]), "{action}");
+        action["steps"] = json!([]);
+    }
+    assert_eq!(shared, own);
+    // To name oneself is to ask for oneself.
+    let (_, named) = ask(&bob_t, asked(bob, channel)).await;
+    assert_ne!(named["actions"][0]["steps"], json!([]), "{named}");
+
+    let document = "query($input: JSON!) { appAccess(input: $input) }";
+    let body = json!({ "query": document, "variables": { "input": asked(bob, channel) } });
+    let (_, body) = post(&w, &ada_t, "/graphql", body).await;
+    assert_eq!(body["data"]["appAccess"], shared, "GraphQL: {body}");
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "app_access", "arguments": asked(bob, channel) } });
+    let (_, answer) = post(&w, &ada_t, "/mcp", call).await;
+    let text = answer["result"]["content"][0]["text"].as_str();
+    let text = text.unwrap_or_else(|| panic!("{answer}"));
+    assert_eq!(
+        serde_json::from_str::<Value>(text).expect("JSON"),
+        shared,
+        "MCP"
+    );
+
+    // Neither a member nor an outsider asks about someone else, whatever they
+    // may do; an unknown model is said to be one.
+    for token in [&bob_t, &eve_t] {
+        let (status, body) = ask(token, asked(ada, channel)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    }
+    let mut unknown = asked(bob, channel);
+    unknown["model"] = json!("Chanel");
+    let (status, body) = ask(&ada_t, unknown).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // One who is not there, or no longer active, may do nothing. It is not
+    // the server that is refused.
+    query("UPDATE entities SET status = 'inactive' WHERE id = $1")
+        .bind(bob)
+        .execute(&db)
+        .await
+        .expect("disable");
+    for who in [bob, Uuid::new_v4()] {
+        let (status, body) = ask(&ada_t, asked(who, channel)).await;
+        assert_eq!((status, &body), (StatusCode::OK, &missing), "{who}");
+    }
 }
 
 /// Sharing again is the same share, and stopping it leaves no access behind.

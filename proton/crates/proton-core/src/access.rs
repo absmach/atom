@@ -27,6 +27,23 @@ pub struct Access {
     pub fields: Vec<Field>,
 }
 
+impl Access {
+    /// Whether there is such a record and the caller may read it.
+    pub fn readable(&self) -> bool {
+        let read = self.actions.iter().find(|a| a.action == "read");
+        self.found && read.is_some_and(|a| a.allowed)
+    }
+
+    /// The same answer without the steps of the rules, which tell what the
+    /// record holds: for one who asks about someone else.
+    pub fn without_steps(mut self) -> Self {
+        for action in &mut self.actions {
+            action.steps.clear();
+        }
+        self
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Answer {
     pub action: String,
@@ -58,6 +75,38 @@ pub struct Survey {
     asked: Vec<(Target, Vec<Step>)>,
     /// The fields, and whether each has rules of its own.
     fields: Vec<(String, bool)>,
+}
+
+/// The answer for a caller who is allowed nothing, or a record it does not
+/// see: every action and field of `model`, none allowed.
+pub fn nothing(schema: &Schema, model: &str) -> Result<Access, String> {
+    let m = schema
+        .models
+        .get(model)
+        .ok_or_else(|| format!("unknown model `{model}`"))?;
+    let of_record = [Action::Read, Action::Update, Action::Delete].map(|a| a.as_str().to_string());
+    let actions = of_record.into_iter().chain(m.actions.iter().cloned());
+    let ruled = |name: &str| m.access.fields.get(name).is_some_and(|r| !r.is_empty());
+    Ok(Access {
+        found: false,
+        actions: actions
+            .map(|action| Answer {
+                action,
+                allowed: false,
+                steps: Vec::new(),
+            })
+            .collect(),
+        fields: m
+            .fields
+            .values()
+            .map(|f| Field {
+                name: f.name.clone(),
+                read: false,
+                update: false,
+                ruled: ruled(&f.name),
+            })
+            .collect(),
+    })
 }
 
 /// Everything about record `id` of `model`, for a caller whose context is
@@ -179,5 +228,67 @@ impl Survey {
             actions,
             fields,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::contract::Caller;
+
+    /// One who asks cannot tell a record that someone may not read from one
+    /// that is not there, nor from someone who is not there: each answer has
+    /// the same actions and fields.
+    #[test]
+    fn nothing_is_shaped_as_an_answer() {
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = crate::schema::compile_for(
+            &[
+                source(
+                    "schema/app.cedarschema",
+                    r#"@tenant entity Shop { name: String, admin: Role };
+                       entity Order { shop: Shop, title: String, total: Long };
+                       action "publish" appliesTo { principal: [Human], resource: [Order] };"#,
+                ),
+                source(
+                    "schema/app.cedar",
+                    r#"permit (principal, action in [Action::"read", Action::"publish", Action::"update.total"], resource is Order)
+                       when { principal in resource.shop.admin };"#,
+                ),
+            ],
+            crate::Runtime::Atom,
+        );
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let id = "0b1c6a3e-5f0e-4d8e-9f39-6f1a1b2c3d4e";
+        let ctx = AccessContext {
+            caller: Caller {
+                kind: "human".into(),
+                id: Value::Text(id.into()),
+            },
+            tenant: Some(Value::Text(id.into())),
+            member: false,
+            roles: Default::default(),
+            scopes: None,
+            scoped_records: Vec::new(),
+            now: 0,
+            clock: crate::clock::Clock::at(0, None),
+            platform_roles: Default::default(),
+            context: Default::default(),
+        };
+        for d in [Dialect::Postgres, Dialect::Sqlite] {
+            let asked = survey(&schema, "Order", id, &ctx, d).expect("plans");
+            let columns = asked.columns();
+            let answer = asked.answer(vec![false; columns]);
+            assert!(answer.actions.iter().any(|a| a.action == "publish"));
+            assert!(answer.fields.iter().any(|f| f.ruled));
+            assert_eq!(
+                answer.without_steps(),
+                nothing(&schema, "Order").expect("a model")
+            );
+        }
+        assert!(nothing(&schema, "Odrer").is_err());
     }
 }

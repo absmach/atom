@@ -905,32 +905,41 @@ pub struct AccessRequest {
     tenant_id: Option<Uuid>,
     model: String,
     id: Uuid,
+    /// Whose access, when it is not the caller's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    subject_id: Option<Uuid>,
 }
 
 /// `POST /app/access`: all that the caller may do with a record, and with
 /// each of its fields: for a page that offers no more than that. A record it
 /// may not read is not found, and the answer says no more than for a record
 /// that is not there: the steps of the rules would tell what it holds.
+///
+/// A server that draws the page asks about the person it draws it for, as
+/// `subject_id`: that takes `check_access`, as `/authz/check` does, and is
+/// answered without the steps.
 pub async fn access(
     state: &AppState,
     auth: &AuthContext,
     req: AccessRequest,
 ) -> Result<Value, AppError> {
     callout(state, auth, "appAccess", || json!({"input": &req})).await?;
+    if let Some(subject) = req.subject_id.filter(|s| *s != auth.entity_id) {
+        let tenant = crate::checks::check_tenant(auth, req.tenant_id, &req.model)?;
+        crate::authz::access::require_authz_check_access(state.pool(), auth, subject, tenant)
+            .await?;
+        let access = app()?.access_of(state.pool(), subject, tenant, &req.model, req.id);
+        return Ok(json!(access.await.map_err(list_error)?));
+    }
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
     let app = app()?;
     let caller = who(auth)?;
     let survey = |id| app.access(state.pool(), caller, tenant, &req.model, id);
     let mut access = survey(req.id).await.map_err(list_error)?;
-    let readable = |a: &atom_app::access::Access| {
-        let read = a.actions.iter().find(|a| a.action == "read");
-        read.is_some_and(|a| a.allowed)
-    };
-    if !readable(&access) {
+    if !access.readable() {
         // Whether it is there or not, the answer is for a record that is not.
         access = survey(Uuid::new_v4()).await.map_err(list_error)?;
     }
-    access.found = access.found && readable(&access);
     Ok(json!(access))
 }
 
