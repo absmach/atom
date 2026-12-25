@@ -251,10 +251,18 @@ try {
   await pane.getByRole("button", { name: "Undo" }).click();
   await pane.getByText("Undone", { exact: true }).waitFor({ timeout: 20_000 });
   check("and is undone", !existsSync(join(dir, "mark.txt")));
-  await pane
-    .getByRole("button", { name: "Start an agent in a terminal" })
-    .click();
-  await page.getByRole("button", { name: "Start", exact: true }).click();
+  // The pane starts no terminal, but has a tab for one that runs.
+  await page.evaluate(() =>
+    fetch("/api/terminals", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${localStorage.getItem("proton-token")}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ kind: "claude", size: [100, 30] }),
+    }),
+  );
+  await pane.getByRole("button", { name: "Claude Code", exact: true }).click();
   await pane.getByText("stand-in agent ready").waitFor({ timeout: 20_000 });
   // Dragged wide in a large window, it still fits a small one.
   const edge = pane.getByRole("separator");

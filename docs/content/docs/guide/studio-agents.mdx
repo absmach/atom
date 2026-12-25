@@ -3,20 +3,21 @@ title: Work with a coding agent
 description: Run Claude Code, Codex, OpenCode or Pi beside the project, and let Proton check what they did.
 ---
 
-The **Agents** pane runs your own coding agents in terminals, in the project's
-folder, with your account and settings. Studio adds Proton's tools and skills,
-so the agent can check and prove its work.
+The **Agents** pane is where you ask for changes. Studio runs your own coding
+agent for each request, in the project's folder, with your account and settings,
+and adds Proton's tools and skills, so the agent can check and prove its work.
 
-![An agent beside the project](/shots/agents.webp)
+![A request, and what the agent did](/shots/agents.webp)
 
 | # | Part | What it does |
 |---|---|---|
-| 1 | **Agents** | Shows and hides the pane. The agents go on while it is hidden |
-| 2 | The pane | One tab for each agent. **+** starts another |
-| 3 | Pop out | Moves the terminal to a window of its own. Close that to bring it back |
-| 4 | Stop | Ends the agent |
+| 1 | **Agents** | Shows and hides the pane. The agent goes on while it is hidden |
+| 2 | **Undo** | Takes back every file the last request changed |
+| 3 | The box | What you want. **Enter** sends it |
+| 4 | The agent | Who does it, or **My own terminal** |
 
-**Start** begins a conversation, **Continue the last conversation** resumes it.
+One request runs at a time. The next one goes on with the conversation, unless
+you press **New conversation** or choose another agent.
 
 ## Hand over a task
 
@@ -32,8 +33,9 @@ request.
 | UI, an element | **Annotate**, then **Ask the agent** |
 | UI, Check | **Have the agent fix it** |
 
-An agent asks before it runs a command, as its own settings say. One that
-builds a plan you agreed to writes files without asking.
+The agent edits files and uses Proton's tools without asking. Studio cannot pass
+on a question about another command, so an agent that has to ask is refused. Use
+your own terminal for work that needs such commands.
 
 ## Use your own terminal
 

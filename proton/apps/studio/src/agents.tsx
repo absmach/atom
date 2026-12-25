@@ -18,6 +18,11 @@ import { ask } from "./server";
 import { atWork, bareTitle, TerminalView } from "./terminal";
 import { Work } from "./work-pane";
 
+/** Whether a terminal can be started from the pane. Not for now: an agent runs
+ * without one, or in a terminal of the person's own. One that the server was
+ * asked for still has its tab here. */
+const STARTS: boolean = false;
+
 /** The agents at work on the project: their turns, and those in terminals. */
 export function AgentPane() {
   const { setPane } = useAgents();
@@ -80,17 +85,21 @@ function Terminals() {
     <>
       <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
         <div className="flex min-w-0 grow items-center gap-1 overflow-x-auto">
-          <button
-            type="button"
-            aria-pressed={turns}
-            className="shrink-0 rounded-md px-2 py-1 text-sm hover:bg-muted aria-pressed:bg-tint aria-pressed:text-link"
-            onClick={() => {
-              setShown(null);
-              setStarting(false);
-            }}
-          >
-            Work
-          </button>
+          {STARTS || open.length ? (
+            <button
+              type="button"
+              aria-pressed={turns}
+              className="shrink-0 rounded-md px-2 py-1 text-sm hover:bg-muted aria-pressed:bg-tint aria-pressed:text-link"
+              onClick={() => {
+                setShown(null);
+                setStarting(false);
+              }}
+            >
+              Work
+            </button>
+          ) : (
+            <h2 className="px-2 text-sm font-medium">Agents</h2>
+          )}
           {open.map((t) => {
             const title = titles[t.id] ?? "";
             const label = data.agents.find((a) => a.kind === t.kind)?.label;
@@ -141,15 +150,17 @@ function Terminals() {
               </span>
             );
           })}
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="Start an agent in a terminal"
-            title="Start an agent in a terminal"
-            onClick={() => setStarting(true)}
-          >
-            <Plus />
-          </Button>
+          {STARTS ? (
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Start an agent in a terminal"
+              title="Start an agent in a terminal"
+              onClick={() => setStarting(true)}
+            >
+              <Plus />
+            </Button>
+          ) : null}
         </div>
         <PaneButtons />
       </div>

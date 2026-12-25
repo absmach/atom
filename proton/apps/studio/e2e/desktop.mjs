@@ -318,9 +318,19 @@ try {
 
   // An agent's terminal in a window of its own, and back in the pane.
   await click("Agents", "button", /^Agents$/);
-  await click("+", 'button[title="Start an agent in a terminal"]', /^/);
-  await click("Start", "button", /^Start$/);
   const pane = 'aside[aria-label="Agents"]';
+  // The pane starts no terminal, but has a tab for one that runs.
+  await run(() =>
+    fetch("/api/terminals", {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${localStorage.getItem("proton-token")}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ kind: "claude", size: [100, 30] }),
+    }).then((r) => r.status),
+  );
+  await click("the agent's tab", "button[aria-pressed]", /^Claude Code$/, pane);
   await shows("stand-in agent ready", pane);
   const [main] = await wd("GET", "/session/:s/window/handles");
   await click("Pop out", "button", /^Pop out/, pane);

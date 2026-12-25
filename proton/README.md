@@ -585,23 +585,20 @@ and reseed** there, or beside the open database, starts it over (see
 
 The **Agents** pane runs your own Claude Code, Codex, OpenCode or Pi in the
 project folder, with your own settings, skills and plugins, plus Proton's
-MCP tools and skills. Under **Work** each request is a turn, as
+MCP tools and skills. Each request is a turn, as
 [on the command line](#agent-turns): the pane shows what the agent
 does, what the checks found and which files changed, with **Undo**, and
 **Accept** for what waits for you. The next request goes on with the
 conversation, unless **New conversation** is pressed. With **My own terminal**
 chosen in place of an agent, what is asked anywhere in Studio is left in
 `.proton/tasks.json` for an agent that you run yourself, which takes it with the
-`tasks` tool. **+** runs an agent in a
-terminal instead; what is asked elsewhere in Studio goes to the one that is
-shown. Turns and terminals do not work at the same time. Claude Code loads Proton's plugin for that run only;
+`tasks` tool. Claude Code loads Proton's plugin for that run only;
 Codex has no such option, so Studio links Proton's skills into the
 project's `.agents/skills` (with a `.gitignore` that keeps the links out of
-git). In a terminal, **Continue** resumes the last
-conversation in the folder, and you select and copy
-(Ctrl+Shift+C), Ctrl+click links and drop files. **Pop out** beside a tab
-shows that terminal in a window of its own, which closes with its project's
-window; closing it brings the terminal back to the pane. While an agent runs, the
+git). The server can also
+run an agent in a terminal (`POST /api/terminals`), which then has a tab in the
+pane and a window of its own by **Pop out**; the pane starts none by itself.
+While an agent runs, the
 source editor is read-only. In a folder with no app yet
 (`atom-studio my-new-app` makes the folder), Studio asks what you want to
 build, in words or as a specification: PDF, Markdown, Word (.docx) or text

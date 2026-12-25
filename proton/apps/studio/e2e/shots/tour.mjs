@@ -257,16 +257,19 @@ export const changing = {
   async agents({ page, shot }) {
     await open(page, "/");
     await button(page, "Agents").click();
-    await button(page, /^Start$/).click();
-    await page.waitForTimeout(2500);
     const pane = page.getByRole("complementary", { name: "Agents" });
+    const box = pane.getByLabel("Ask the agent");
+    await box.fill("Write down how bookings work");
+    await box.press("Enter");
+    await pane.getByText("Done", { exact: true }).waitFor({ timeout: 90_000 });
     await shot("agents", [
       button(page, "Agents"),
-      pane,
-      top(button(pane, /^Pop out/)),
-      top(button(pane, /^Stop/)),
+      button(pane, "Undo"),
+      box,
+      top(pane.getByRole("combobox", { name: "Agent" })),
     ]);
-    await button(pane, /^Stop/).click();
+    await button(pane, "Undo").click();
+    await pane.getByText("Undone", { exact: true }).waitFor();
     await button(page, "Agents").click();
   },
 };
