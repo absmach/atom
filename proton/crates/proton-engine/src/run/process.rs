@@ -258,6 +258,8 @@ mod tests {
         let port = Port::free().unwrap();
         let (held, first) = (port.clone(), port.get());
         let mut tries = Vec::new();
+        // Held, or the next free port may be the same.
+        let _other = TcpListener::bind((Ipv4Addr::LOCALHOST, first));
         on_free(std::slice::from_ref(&port), &log, || {
             tries.push(port.get());
             match tries.len() {
