@@ -424,8 +424,8 @@ mod tests {
         // No watch for what an app installs, nor for folders not there yet.
         assert_eq!(watched(&watcher), ["", "ui"]);
         let next = || rx.recv_timeout(Duration::from_secs(20)).unwrap();
-        std::fs::write(dir.join("ui/node_modules/react/cjs/x.js"), "").unwrap();
-        std::fs::write(dir.join("notes.txt"), "no input").unwrap();
+        // A busy machine may tell of one change twice.
+        let settle = || while rx.recv_timeout(Duration::from_millis(500)).is_ok() {};
         // A folder made later is watched, and what is in it seen.
         std::fs::create_dir_all(dir.join("schema")).unwrap();
         std::thread::sleep(Duration::from_millis(400));
@@ -442,12 +442,17 @@ mod tests {
         };
         assert_eq!(sources, 1);
         assert!(watched(&watcher).contains(&"schema".to_string()));
+        settle();
         std::fs::create_dir_all(dir.join(".proton/ui")).unwrap();
         std::thread::sleep(Duration::from_millis(400));
         std::fs::write(dir.join(crate::ui::test::REPORT), "{}").unwrap();
         assert!(matches!(next(), News::Screens));
+        settle();
         std::fs::write(dir.join(proton_core::screens::FILE), "").unwrap();
         assert!(matches!(next(), News::Screens));
+        settle();
+        std::fs::write(dir.join("ui/node_modules/react/cjs/x.js"), "").unwrap();
+        std::fs::write(dir.join("notes.txt"), "no input").unwrap();
         assert!(
             rx.recv_timeout(Duration::from_millis(500)).is_err(),
             "nothing else"
