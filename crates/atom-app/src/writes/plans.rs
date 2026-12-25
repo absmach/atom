@@ -7,6 +7,7 @@
 use std::future::Future;
 
 use atom_core::{db::DbTransaction, error::is_write_conflict};
+use proton_core::contract::AccessContext;
 use proton_core::list::Value;
 use proton_core::write::{Changing, Values};
 use uuid::Uuid;
@@ -19,7 +20,7 @@ const ATTEMPTS: usize = 3;
 /// Run `write`, again when PostgreSQL undid it for another write of the same
 /// rows. Each run takes a new snapshot, so the caller's roles and the rules
 /// are read again on what the other write left.
-async fn retried<T, F>(write: impl Fn() -> F) -> Result<T, ListError>
+pub(super) async fn retried<T, F>(write: impl Fn() -> F) -> Result<T, ListError>
 where
     F: Future<Output = Result<T, ListError>>,
 {
@@ -45,23 +46,23 @@ pub struct Record<'a> {
 impl App {
     /// What a write that changed nothing is answered: [`ListError::Moved`] or
     /// [`ListError::Set`] when the caller may make it, but others came first.
-    async fn refused<T>(
+    async fn refused(
         &self,
         tx: &mut DbTransaction<'_>,
         of: Record<'_>,
         what: Changing<'_>,
-        ctx: &proton_core::contract::AccessContext,
-    ) -> Result<Option<T>, ListError> {
+        ctx: &AccessContext,
+    ) -> Result<bool, ListError> {
         let id = Value::Text(of.id.to_string());
         let d = crate::dialect(tx.kind());
         let plan =
             proton_core::write::lost_plan(self.schema(), of.model, &id, &what, of.expected, ctx, d);
         let Some(plan) = plan.map_err(ListError::Plan)? else {
-            return Ok(None);
+            return Ok(false);
         };
         let rows = crate::run(tx, &plan, "lost_sql").await?;
         let Some(row) = rows.first() else {
-            return Ok(None);
+            return Ok(false);
         };
         Err(match row.get("held").and_then(serde_json::Value::as_str) {
             Some(field) => ListError::Set(field.into()),
@@ -77,7 +78,7 @@ impl App {
         model: &str,
         id: Option<&Value>,
         values: &Values,
-        ctx: &proton_core::contract::AccessContext,
+        ctx: &AccessContext,
     ) -> Result<(), ListError> {
         let d = crate::dialect(tx.kind());
         let plan = proton_core::write::queue_plan(self.schema(), model, id, values, ctx, d);
@@ -199,22 +200,27 @@ impl App {
         model: &str,
         values: &Values,
     ) -> Result<Option<(Uuid, DbTransaction<'static>)>, ListError> {
-        let caller: crate::Who = caller.into();
         let mut tx = db.write_snapshot().await?;
-        let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
-        let plan = proton_core::write::create_plan(
-            self.schema(),
-            model,
-            values,
-            &ctx,
-            crate::dialect(db.kind()),
-        )
-        .map_err(ListError::Plan)?;
-        self.queue(&mut tx, model, None, values, &ctx).await?;
-        let rows = crate::run_returning_id(&mut tx, &plan)
+        let ctx = crate::context(&mut tx, self.schema(), caller.into(), tenant).await?;
+        let id = self.create_in(&mut tx, &ctx, model, values).await?;
+        Ok(id.map(|id| (id, tx)))
+    }
+
+    pub(super) async fn create_in(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        ctx: &AccessContext,
+        model: &str,
+        values: &Values,
+    ) -> Result<Option<Uuid>, ListError> {
+        let (s, d) = (self.schema(), crate::dialect(tx.kind()));
+        let plan = proton_core::write::create_plan(s, model, values, ctx, d);
+        let plan = plan.map_err(ListError::Plan)?;
+        self.queue(tx, model, None, values, ctx).await?;
+        let rows = crate::run_returning_id(tx, &plan)
             .await
             .map_err(|e| self.refused_value(model, values, e))?;
-        Ok(rows.into_iter().next().map(|id| (id, tx)))
+        Ok(rows.into_iter().next())
     }
 
     /// Update a record with `values`, where allowed: the
@@ -230,35 +236,37 @@ impl App {
         values: &Values,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller = caller.into();
-        retried(|| self.update_once(db, caller, of, values))
-            .await
-            .map_err(|e| self.refused_value(of.model, values, e))
+        retried(|| async move {
+            let mut tx = db.write_snapshot().await?;
+            let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
+            // Dropped, the transaction is undone.
+            let made = self.update_in(&mut tx, &ctx, of, values).await?;
+            Ok(made.then_some(tx))
+        })
+        .await
     }
 
-    async fn update_once(
+    pub(super) async fn update_in(
         &self,
-        db: &atom_core::db::Database,
-        caller: crate::Who,
+        tx: &mut DbTransaction<'_>,
+        ctx: &AccessContext,
         of: Record<'_>,
         values: &Values,
-    ) -> Result<Option<DbTransaction<'static>>, ListError> {
+    ) -> Result<bool, ListError> {
         use proton_core::write::{update_plan, update_result_plan};
-        let mut tx = db.write_snapshot().await?;
-        let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
+        let refused = |e| self.refused_value(of.model, values, e);
         let id = Value::Text(of.id.to_string());
-        let (s, d) = (self.schema(), crate::dialect(db.kind()));
+        let (s, d) = (self.schema(), crate::dialect(tx.kind()));
         let plan =
-            update_plan(s, of.model, &id, values, of.expected, &ctx, d).map_err(ListError::Plan)?;
-        self.queue(&mut tx, of.model, Some(&id), values, &ctx)
-            .await?;
-        if !Self::written("update_sql", &mut tx, Ok(plan)).await? {
+            update_plan(s, of.model, &id, values, of.expected, ctx, d).map_err(ListError::Plan)?;
+        self.queue(tx, of.model, Some(&id), values, ctx).await?;
+        let made = Self::written("update_sql", tx, Ok(plan)).await;
+        if !made.map_err(refused)? {
             let what = Changing::Fields(values);
-            return self.refused(&mut tx, of, what, &ctx).await;
+            return self.refused(tx, of, what, ctx).await;
         }
-        let after = update_result_plan(s, of.model, &id, values, &ctx, d);
-        // Dropped, the transaction is undone.
-        let holds = Self::written("update_check_sql", &mut tx, after).await?;
-        Ok(holds.then_some(tx))
+        let after = update_result_plan(s, of.model, &id, values, ctx, d);
+        Self::written("update_check_sql", tx, after).await
     }
 
     /// Delete a record, where allowed, with the grants on it
@@ -271,25 +279,29 @@ impl App {
         of: Record<'_>,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller = caller.into();
-        retried(|| self.delete_once(db, caller, of)).await
+        retried(|| async move {
+            let mut tx = db.write_snapshot().await?;
+            let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
+            Ok(self.delete_in(&mut tx, &ctx, of).await?.then_some(tx))
+        })
+        .await
     }
 
-    async fn delete_once(
+    pub(super) async fn delete_in(
         &self,
-        db: &atom_core::db::Database,
-        caller: crate::Who,
+        tx: &mut DbTransaction<'_>,
+        ctx: &AccessContext,
         of: Record<'_>,
-    ) -> Result<Option<DbTransaction<'static>>, ListError> {
+    ) -> Result<bool, ListError> {
         let Record { model, id, .. } = of;
-        let mut tx = db.write_snapshot().await?;
-        let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
+        let d = crate::dialect(tx.kind());
         let plan = proton_core::write::delete_plan(
             self.schema(),
             model,
             &Value::Text(id.to_string()),
             of.expected,
-            &ctx,
-            crate::dialect(db.kind()),
+            ctx,
+            d,
         )
         .map_err(ListError::Plan)?;
         // Only a cascade needs to discover rows before the guarded DELETE.
@@ -301,23 +313,23 @@ impl App {
                 model,
                 &Value::Text(id.to_string()),
                 proton_core::policy::Action::Delete,
-                &ctx,
-                crate::dialect(db.kind()),
+                ctx,
+                d,
             )
             .map_err(ListError::Plan)?;
-            if crate::run(&mut tx, &check, "check_sql").await?.is_empty() {
-                return Ok(None);
+            if crate::run(tx, &check, "check_sql").await?.is_empty() {
+                return Ok(false);
             }
-            self.cascaded(&mut tx, model, id).await?
+            self.cascaded(tx, model, id).await?
         };
-        if !Self::written("delete_sql", &mut tx, Ok(plan)).await? {
-            return self.refused(&mut tx, of, Changing::Gone, &ctx).await;
+        if !Self::written("delete_sql", tx, Ok(plan)).await? {
+            return self.refused(tx, of, Changing::Gone, ctx).await;
         }
         gone.push((model.to_string(), id));
         for (model, id) in gone {
-            self.forget_grants(&mut tx, &model, id).await?;
+            self.forget_grants(tx, &model, id).await?;
         }
-        Ok(Some(tx))
+        Ok(true)
     }
 
     /// Add `member` to set field `field` of a record, or remove it.
@@ -332,46 +344,50 @@ impl App {
         add: bool,
     ) -> Result<Option<DbTransaction<'static>>, ListError> {
         let caller = caller.into();
-        retried(|| self.member_once(db, caller, of, field, member, add)).await
+        retried(|| async move {
+            let mut tx = db.write_snapshot().await?;
+            let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
+            let made = self.member_in(&mut tx, &ctx, of, field, member, add);
+            Ok(made.await?.then_some(tx))
+        })
+        .await
     }
 
-    async fn member_once(
+    pub(super) async fn member_in(
         &self,
-        db: &atom_core::db::Database,
-        caller: crate::Who,
+        tx: &mut DbTransaction<'_>,
+        ctx: &AccessContext,
         of: Record<'_>,
         field: &str,
         member: Uuid,
         add: bool,
-    ) -> Result<Option<DbTransaction<'static>>, ListError> {
+    ) -> Result<bool, ListError> {
         use proton_core::write::{count_plan, member_plan};
-        let mut tx = db.write_snapshot().await?;
-        let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
-        let (s, d) = (self.schema(), crate::dialect(db.kind()));
+        let (s, d) = (self.schema(), crate::dialect(tx.kind()));
         let id = Value::Text(of.id.to_string());
         let member = Value::Text(member.to_string());
-        let plan = |add| member_plan(s, of.model, &id, field, &member, add, &ctx, d);
+        let plan = |add| member_plan(s, of.model, &id, field, &member, add, ctx, d);
         // What changes nothing is dropped, and with it the count.
-        let count = count_plan(s, of.model, &id, field, of.expected, &ctx, d);
+        let count = count_plan(s, of.model, &id, field, of.expected, ctx, d);
         if let Some(count) = count.map_err(ListError::Plan)? {
-            if !Self::written("member_sql", &mut tx, Ok(count)).await? {
+            if !Self::written("member_sql", tx, Ok(count)).await? {
                 let what = Changing::Set(field);
-                return self.refused(&mut tx, of, what, &ctx).await;
+                return self.refused(tx, of, what, ctx).await;
             }
         }
         let change = plan(add).map_err(ListError::Plan)?;
-        if !crate::run(&mut tx, &change, "member_sql").await?.is_empty() {
-            return Ok(Some(tx));
+        if !crate::run(tx, &change, "member_sql").await?.is_empty() {
+            return Ok(true);
         }
         // Not added: refused, or a member already. Removing it says which,
         // by the same rule; the transaction, dropped, undoes that.
         if add {
             let remove = plan(false).map_err(ListError::Plan)?;
-            if !crate::run(&mut tx, &remove, "member_sql").await?.is_empty() {
+            if !crate::run(tx, &remove, "member_sql").await?.is_empty() {
                 return Err(ListError::Member);
             }
         }
-        Ok(None)
+        Ok(false)
     }
 
     /// Why `caller` may or may not do `action` on record `id`: the tenant

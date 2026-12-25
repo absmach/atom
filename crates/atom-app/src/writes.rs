@@ -10,7 +10,9 @@ use proton_core::write::Values;
 
 use crate::{App, ListError};
 
+mod group;
 mod plans;
+pub use group::{Named, Unmade, Write, MAX_WRITES};
 pub use plans::Record;
 
 /// A write the rules refused, or that found nothing to write.
