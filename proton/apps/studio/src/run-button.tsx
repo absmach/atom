@@ -38,6 +38,7 @@ export function RunButton({
         <Button
           size="icon"
           variant="ghost"
+          className="text-success hover:text-success"
           aria-label="Run the app"
           title="Run the app"
           disabled={!data || start.isPending || project.schema === null}
