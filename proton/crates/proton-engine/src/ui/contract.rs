@@ -79,7 +79,9 @@ fn about_others(models: &[&str]) -> Map<String, Value> {
         object(p, needed.iter().map(ToString::to_string).collect())
     };
     let check = asks(
-        json!({ "id": uuid, "action": action }),
+        json!({ "id": uuid, "action": action, "context": {
+            "type": "object", "additionalProperties": { "type": "string" },
+            "description": "The request attributes the app declares on the action. One not given is empty to the rules" } }),
         &["subject_id", "model", "id", "action"],
     );
     let decision = json!({ "type": "object", "required": ["allowed", "reason"], "properties": {
@@ -712,6 +714,20 @@ mod tests {
         assert_eq!(asked["schema"]["required"], json!(["model", "id"]));
         let of_models = &asked["schema"]["properties"]["model"]["enum"];
         assert_eq!(*of_models, json!(["Order", "Page"]));
+        // What the app declares on the request goes with a check, as Atom takes it.
+        let body = |path: &str| {
+            paths[path]["post"]["requestBody"]["content"]["application/json"]["schema"].clone()
+        };
+        let one = body("/authz/check");
+        assert_eq!(
+            one["properties"]["context"]["additionalProperties"],
+            json!({ "type": "string" })
+        );
+        assert!(!one["required"].to_string().contains("context"));
+        assert_eq!(body("/authz/check/bulk")["items"], one);
+        for path in ["/app/access", "/authz/authorized-ids"] {
+            assert!(body(path)["properties"]["context"].is_null(), "{path}");
+        }
         // Every reference leads somewhere.
         let text = d.to_string();
         for r in text.split("#/components/schemas/").skip(1) {
