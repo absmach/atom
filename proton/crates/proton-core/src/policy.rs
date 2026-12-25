@@ -597,12 +597,15 @@ impl fmt::Display for Term {
             Term::Record => write!(f, "resource"),
             Term::Caller => write!(f, "principal"),
             Term::CallerKind => write!(f, "principal kind"),
-            Term::Lit { value: Lit::Str(s) } => write!(f, "\"{s}\""),
+            Term::Lit { value: Lit::Str(s) } => write!(f, "{s:?}"),
             Term::Lit { value } => write!(f, "{value}"),
             Term::Now => write!(f, "context.now"),
             Term::Clock { part } => write!(f, "context.{}", part.name()),
             Term::Add { lhs, rhs } => write!(f, "{lhs} + {rhs}"),
-            Term::Sub { lhs, rhs } => write!(f, "{lhs} - {rhs}"),
+            Term::Sub { lhs, rhs } => match **rhs {
+                Term::Add { .. } | Term::Sub { .. } => write!(f, "{lhs} - ({rhs})"),
+                _ => write!(f, "{lhs} - {rhs}"),
+            },
         }
     }
 }

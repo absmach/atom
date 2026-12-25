@@ -804,6 +804,33 @@ pub(crate) fn written(schema: &Schema) -> Vec<Written> {
     all
 }
 
+/// A condition on the record of `model`, as [`written`] gives it, in Cedar
+/// again. `None` when that would not compile, or say something else.
+pub(crate) fn in_cedar(schema: &Schema, model: &str, p: &Pred) -> Option<String> {
+    let text = match (p, Tr { schema, model }.text(p)) {
+        (Pred::Or { .. }, text) => format!("({text})"),
+        (_, text) => text,
+    };
+    let policy = format!(
+        "permit (principal, action == Action::\"read\", resource is {model}) when {{ {text} }};"
+    );
+    let (.., read) = property(schema, &cp::Policy::parse(None, policy).ok()?).ok()?;
+    let parts = |p| {
+        let mut parts = Vec::new();
+        joined(p, &mut parts);
+        parts
+    };
+    (parts(&read) == parts(p)).then_some(text)
+}
+
+/// What `p` joins with `&&`, however it is nested.
+pub(crate) fn joined<'a>(p: &'a Pred, out: &mut Vec<&'a Pred>) {
+    match p {
+        Pred::And { args } => args.iter().for_each(|a| joined(a, out)),
+        other => out.push(other),
+    }
+}
+
 struct Tr<'a> {
     schema: &'a Schema,
     model: &'a str,
@@ -864,6 +891,52 @@ impl Tr<'_> {
                 Some(Place::Context(attr))
             }
             _ => None,
+        }
+    }
+
+    /// `p` as its `Display` gives it, but for the values of an enum: here they
+    /// are named as Cedar needs them, `Status::"open"`.
+    fn text(&self, p: &Pred) -> String {
+        let join = |args: &[Pred], by: &str| {
+            let each = args.iter().map(|a| match a {
+                Pred::And { .. } | Pred::Or { .. } => format!("({})", self.text(a)),
+                _ => self.text(a),
+            });
+            each.collect::<Vec<_>>().join(by)
+        };
+        let enum_of = |t: &Term| match t {
+            Term::Field { path } => match self.walk(&path.0) {
+                Ok((_, Some(f))) => match &f.ty {
+                    FieldType::Enum { name, .. } => name.clone(),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        };
+        let named = |t: &Term, of: &Option<String>| match (t, of) {
+            (Term::Lit { value: Lit::Str(v) }, Some(name)) => format!("{name}::{v:?}"),
+            _ => t.to_string(),
+        };
+        match p {
+            Pred::And { args } => join(args, " && "),
+            Pred::Or { args } => join(args, " || "),
+            Pred::Not { arg } => format!("!({})", self.text(arg)),
+            Pred::Cmp { lhs, cmp, rhs } => {
+                let of = enum_of(lhs).or_else(|| enum_of(rhs));
+                format!("{} {} {}", named(lhs, &of), cmp.symbol(), named(rhs, &of))
+            }
+            Pred::InList { term, values } => {
+                let of = enum_of(term);
+                let values = values
+                    .iter()
+                    .map(|v| named(&Term::Lit { value: v.clone() }, &of));
+                format!(
+                    "[{}].contains({term})",
+                    values.collect::<Vec<_>>().join(", ")
+                )
+            }
+            _ => p.to_string(),
         }
     }
 

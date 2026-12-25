@@ -50,10 +50,13 @@ pub fn repeated(schema: &Schema) -> Vec<Repeated> {
         if policy.deny {
             continue;
         }
-        let mut conditions = BTreeSet::new();
-        joined(&policy.pred, &mut conditions);
+        let mut conditions = Vec::new();
+        shared(&policy.pred, &mut conditions);
         for condition in conditions {
-            let at = found.entry((policy.model.clone(), condition)).or_default();
+            let Some(text) = crate::cedar::in_cedar(schema, &policy.model, &condition) else {
+                continue;
+            };
+            let at = found.entry((policy.model.clone(), text)).or_default();
             at.0.insert(policy.path.clone());
             at.1.extend(policy.targets.iter().map(Target::id));
         }
@@ -86,42 +89,38 @@ pub fn repeated(schema: &Schema) -> Vec<Repeated> {
         .collect()
 }
 
-/// The conditions on the record alone that `p` joins with others by `&&`,
-/// each with the `has` it needs.
-fn joined(p: &Pred, out: &mut BTreeSet<String>) {
-    fn flat<'a>(p: &'a Pred, out: &mut Vec<&'a Pred>) {
-        match p {
-            Pred::And { args } => args.iter().for_each(|a| flat(a, out)),
-            other => out.push(other),
-        }
-    }
-    match p {
-        Pred::And { .. } => {
-            let mut parts = Vec::new();
-            flat(p, &mut parts);
-            for part in &parts {
-                // `has` alone guards what follows it, as in
-                // `resource has handler && resource.handler == principal`.
-                if matches!(part, Pred::IsSet { .. }) || !on_record(part) {
-                    joined(part, out);
-                    continue;
-                }
+/// The conditions on the record alone that `p` joins with others by `&&`, or
+/// that are all it asks for, each with the `has` it needs. One side of a `||`
+/// that is about the record alone is left out: it lets more people in, and
+/// asks nothing of the others.
+fn shared(p: &Pred, out: &mut Vec<Pred>) {
+    let mut parts = Vec::new();
+    crate::cedar::joined(p, &mut parts);
+    for part in &parts {
+        match part {
+            // `has` alone guards what follows it, as in
+            // `resource has handler && resource.handler == principal`.
+            Pred::IsSet { .. } => {}
+            p if on_record(p) => {
                 let mut read = Vec::new();
-                paths(part, &mut read);
+                paths(p, &mut read);
                 let guards = parts.iter().filter(|g| match g {
-                    Pred::IsSet { path } => read.contains(&path),
+                    Pred::IsSet { path } => read.iter().any(|r| r.0.starts_with(&path.0)),
                     _ => false,
                 });
-                let mut all: Vec<String> = guards.map(ToString::to_string).collect();
-                all.push(match part {
-                    Pred::Or { .. } => format!("({part})"),
-                    _ => part.to_string(),
+                let mut all: Vec<Pred> = guards.map(|g| (*g).clone()).collect();
+                all.push((*p).clone());
+                out.push(match all.len() {
+                    1 => all.remove(0),
+                    _ => Pred::and(all),
                 });
-                out.insert(all.join(" && "));
             }
+            Pred::Or { args } => {
+                let asks = args.iter().filter(|a| !on_record(a));
+                asks.for_each(|a| shared(a, out));
+            }
+            _ => {}
         }
-        Pred::Or { args } => args.iter().for_each(|a| joined(a, out)),
-        _ => {}
     }
 }
 
@@ -561,6 +560,100 @@ mod tests {
             "forbid (principal, action in [Action::\"publish\", Action::\"read\", Action::\"update.owner\"], resource is Item) unless { resource has open && resource.open == true };"
         );
         of(&format!("{rules}{shared}{forbid}"));
+    }
+
+    /// What is offered means what the permits say, whatever they compare; or
+    /// nothing is offered.
+    #[test]
+    fn offers_a_rule_that_means_the_same() {
+        let models = "@tenant entity Shop { name: String, admin: Role };
+            entity Status enum [\"open\", \"shut\", \"held\"];
+            entity Folder in [Shop] { shop: Shop, open: Bool, status: Status };
+            entity Item in [Shop] { shop: Shop, status: Status, folder?: Folder, budget: Long, used: Long, held: Long, code: String };";
+        let of = |rules: &str| {
+            let source = |name: &str, text: &str| crate::Source {
+                name: name.into(),
+                text: text.into(),
+            };
+            let c = crate::schema::compile_for(
+                &[
+                    source("schema/app.cedarschema", models),
+                    source("schema/app.cedar", rules),
+                ],
+                crate::Runtime::Atom,
+            );
+            c.schema
+                .unwrap_or_else(|| panic!("{rules}: {:?}", c.diagnostics))
+        };
+        // Three permits ask for it and something else, one for it alone.
+        let permits = |condition: &str| {
+            let of = |action: &str, when: String| {
+                format!("permit (principal, action == Action::\"{action}\", resource is Item) when {{ {when} }};\n")
+            };
+            let mut all = of("read", condition.to_string());
+            for action in ["create", "update", "delete"] {
+                all += &of(
+                    action,
+                    format!("principal in resource.shop.admin && ({condition})"),
+                );
+            }
+            all
+        };
+        for (condition, written) in [
+            (
+                "resource.budget - (resource.used + resource.held) > 0",
+                "resource.budget - (resource.used + resource.held) > 0",
+            ),
+            (
+                "resource.budget - (resource.used - resource.held) > 0",
+                "resource.budget - (resource.used - resource.held) > 0",
+            ),
+            (
+                "resource.budget - resource.used + resource.held > 0",
+                "resource.budget - resource.used + resource.held > 0",
+            ),
+            (
+                "resource.status == Status::\"open\"",
+                "resource.status == Status::\"open\"",
+            ),
+            (
+                "Status::\"shut\" != resource.status",
+                "Status::\"shut\" != resource.status",
+            ),
+            (
+                "[Status::\"open\", Status::\"held\"].contains(resource.status)",
+                "[Status::\"open\", Status::\"held\"].contains(resource.status)",
+            ),
+            (
+                "resource has folder && resource.folder.open",
+                "resource has folder && resource.folder.open == true",
+            ),
+            (
+                "resource has folder && !(resource.folder.status == Status::\"shut\")",
+                "resource has folder && !(resource.folder.status == Status::\"shut\")",
+            ),
+            (
+                r#"resource.code != "a \"b\" \\ c""#,
+                r#"resource.code != "a \"b\" \\ c""#,
+            ),
+            (
+                "resource.budget > 0 || resource.status == Status::\"open\"",
+                "(resource.budget > 0 || resource.status == Status::\"open\")",
+            ),
+        ] {
+            let rules = permits(condition);
+            let found = repeated(&of(&rules));
+            assert_eq!(found.len(), 1, "{condition}: {found:#?}");
+            assert_eq!(found[0].condition, written);
+            assert_eq!(found[0].permits.len(), 4, "{condition}");
+            of(&format!("{rules}{}", found[0].forbid));
+        }
+        // What opens a record to more people asks nothing of the others.
+        let public = "principal in resource.shop.admin || resource.status == Status::\"open\"";
+        assert_eq!(repeated(&of(&permits(public))), []);
+        // Nor is a guard alone a condition to share.
+        let has = "principal in resource.shop.admin && resource has folder";
+        assert_eq!(repeated(&of(&permits(has))), []);
     }
 
     const READ: &str =
