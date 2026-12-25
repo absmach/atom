@@ -108,10 +108,12 @@ const STYLE = `
 .tile { position: absolute; }
 /* Titles and pins, over the board and not on it: they stay the size to read,
    and WebKitGTK would draw them small and stretch them. A zoom under way
-   scales them all a little, between the times --z becomes the board's own. */
+   scales them all a little, between the times --z becomes the board's own.
+   Each begins and ends on a whole pixel of the display, --px, or its words
+   are drawn between two and look blurred. */
 .over { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; pointer-events: none; }
-.over > * { position: absolute; left: calc(var(--x) * var(--z) * 1px); top: calc(var(--y) * var(--z) * 1px); pointer-events: auto; cursor: pointer; }
-.head { width: calc(var(--w) * var(--z) * 1px); translate: 0 -100%; display: flex; align-items: baseline; gap: 8px; padding: 4px 0 6px; font-size: min(13px, calc(80px * var(--z))); font-weight: 500; line-height: 1.4; white-space: nowrap; overflow: hidden; }
+.over > * { position: absolute; left: round(var(--x) * var(--z) * 1px, var(--px, 1px)); top: round(var(--y) * var(--z) * 1px, var(--px, 1px)); pointer-events: auto; cursor: pointer; }
+.head { box-sizing: border-box; width: calc(var(--w) * var(--z) * 1px); height: round(1.4em + 10px, var(--px, 1px)); translate: 0 -100%; display: flex; align-items: baseline; gap: 8px; padding: 4px 0 6px; font-size: min(13px, calc(80px * var(--z))); font-weight: 500; line-height: 1.4; white-space: nowrap; overflow: hidden; }
 .head small { font-size: inherit; font-weight: 400; color: var(--canvas-muted, #6b6b66); }
 .head .alert { color: var(--canvas-alert, #c22f2f); }
 .head .work { color: var(--canvas-accent, #6d5dfc); }
@@ -726,13 +728,18 @@ export class AtomCanvas extends HTMLElement {
     if (this.#frame) return;
     this.#frame = requestAnimationFrame((now) => {
       this.#frame = 0;
-      const { x, y, zoom } = this.#view;
+      const { zoom } = this.#view;
+      // At rest on whole pixels of the display: see `.over`.
+      const dots = window.devicePixelRatio || 1;
+      const whole = (at: number) =>
+        this.hasAttribute("data-zooming") ? at : Math.round(at * dots) / dots;
+      const [x, y] = [whole(this.#view.x), whole(this.#view.y)];
       this.#board.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
       if (zoom !== this.#told) {
         this.#told = zoom;
         this.#emit("zoom", { zoom });
       }
-      this.#emit("view", { x, y, zoom });
+      this.#emit("view", { ...this.#view });
       const apart = DOTS * 2 ** (((Math.log2(zoom) % 1) + 1) % 1);
       const from = (at: number) => ((at % apart) + apart) % apart;
       this.#dots.style.backgroundSize = `${apart}px ${apart}px`;
@@ -743,6 +750,7 @@ export class AtomCanvas extends HTMLElement {
       if (off || (!this.hasAttribute("data-zooming") && zoom !== this.#drawn)) {
         this.#drawn = zoom;
         this.#over.style.setProperty("--z", String(zoom));
+        this.#over.style.setProperty("--px", `${1 / dots}px`);
         this.#board.style.setProperty("--z", String(zoom));
       }
       this.#over.style.transform = `translate(${x}px, ${y}px) scale(${zoom / this.#drawn})`;
