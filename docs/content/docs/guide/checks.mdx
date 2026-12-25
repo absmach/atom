@@ -108,6 +108,10 @@ when { resource.author == principal && resource.rating >= 1 && resource.rating <
 
 *Every review that anyone may create has these.*
 
+A property may name several actions, as in `action in [Action::"update",
+Action::"delete"]`. Each is proved on its own, and an example says which one
+broke it.
+
 | Annotation | Means |
 |---|---|
 | `@never("…")` | No allowed request is like this |

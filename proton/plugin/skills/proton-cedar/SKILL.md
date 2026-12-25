@@ -204,7 +204,9 @@ rules. The usual fixes:
   of the read rule, or widen the field's read rule to everyone who may read
   the record.
 - **no_dead_rules**: a policy can never fire (a role that cannot hold, a
-  forbid covered by another); delete or correct it.
+  forbid covered by another); delete or correct it. An action of your own that
+  nobody may do on purpose, as `manage_access` on records shared only with
+  their parent, needs a `forbid` and no `permit`.
 
 Declared properties go in `access.props.cedar`, as tagged `permit` policies:
 
@@ -219,8 +221,9 @@ when { resource.status != Status::"archived" || principal in resource.workspace.
 ```
 
 `@never`: no allowed request matches. `@always`: every allowed request on
-that action meets the `when` condition. Write one for each rule the user
-states in words.
+that action meets the `when` condition. `action in [...]` proves it for each of
+them; a bare `action` is refused. Write one for each rule the user states in
+words.
 
 ## Tests
 

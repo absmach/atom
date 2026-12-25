@@ -800,6 +800,12 @@ fn print_production(schema: &proton_core::Schema) {
     for r in &missing {
         println!("    {r}");
     }
+    if (missing.iter()).any(|r| r.action == proton_core::atom::MANAGE_ACCESS) {
+        println!(
+            "  a record that is shared only with what it is in: declare manage_access on it, and \
+             forbid it"
+        );
+    }
     let optional: Vec<&str> = (proton_core::atom::FEATURES.into_iter())
         .filter(|f| missing.iter().any(|r| r.feature() == Some(f)))
         .collect();

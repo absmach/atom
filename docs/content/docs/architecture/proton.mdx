@@ -315,7 +315,10 @@ no Proton tool at runtime.
   `provision_pki`, `call_endpoints`), each caller model (`read`, `update`,
   `delete`, `manage_credentials`) and `File` (`read`, `update`, `delete`). An
   app with `@grant` templates also needs `manage_access` on the models they can
-  point at: without it nobody makes grants there.
+  point at: without it nobody makes grants there. A model whose records are
+  shared only with what they are in, as a note's comments, declares the action
+  and has a `forbid` for it. Proton takes that as said on purpose, and an action
+  that no rule speaks of as forgotten (`no_dead_rules`).
   An action may be declared in any schema file, for models of any other.
   Atom validates these declarations before connecting to the database or
   applying migrations. Strict validation is the default. Missing requirements

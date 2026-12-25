@@ -643,9 +643,11 @@ impl<'a> Verifier<'a> {
             let mut enc = Encoder::new(self.schema);
             let r = enc.root(&m.name, "r");
             let goal = enc.allowed(self.schema, &r, &t, Roles::Held);
-            // A field with only a deny is locked on purpose: that nobody may
-            // write it is the point, not a dead rule.
-            let locked = matches!(&t, Target::Field(..))
+            // A field, or an action of the app's own, with only a deny is
+            // locked on purpose: that nobody may write it, or share the
+            // record on its own (`manage_access`), is the point, not a dead
+            // rule.
+            let locked = !matches!(&t, Target::Action(_))
                 && m.access.rule(&t).is_some_and(|r| r.allow.is_none());
             if !locked {
                 out.push(Query {
@@ -664,7 +666,10 @@ impl<'a> Verifier<'a> {
                 });
             }
             let deny = m.access.rule(&t).and_then(|r| r.deny.clone());
-            if let Some(deny) = deny {
+            // Nothing else decides an action of the app's own: there is
+            // nothing its deny could take away.
+            let nothing = locked && matches!(&t, Target::Custom(_));
+            if let Some(deny) = deny.filter(|_| !nothing) {
                 let mut enc = Encoder::new(self.schema);
                 let r = enc.root(&m.name, "r");
                 let rule = m.access.rule(&t);
@@ -1035,7 +1040,7 @@ pub struct Prop {
 /// with no grant made at runtime).
 ///
 /// - never: no allowed request matches the policy;
-/// - always: every allowed request on the policy's action meets its
+/// - always: every allowed request on the policy's actions meets its
 ///   condition.
 pub fn parse_props(schema: &Schema, file: &str, text: &str) -> Result<Props, Vec<Diagnostic>> {
     let ps = cedar_policy::PolicySet::from_str(text).map_err(|e| {
@@ -1056,7 +1061,7 @@ pub fn parse_props(schema: &Schema, file: &str, text: &str) -> Result<Props, Vec
     let mut diags = Vec::new();
     for (i, p) in list.into_iter().enumerate() {
         match prop(schema, p) {
-            Ok(p) => items.push(p),
+            Ok(each) => items.extend(each),
             Err(d) => diags.push(d.in_file(file).at(format!("policy {}", i + 1))),
         }
     }
@@ -1067,7 +1072,9 @@ pub fn parse_props(schema: &Schema, file: &str, text: &str) -> Result<Props, Vec
     }
 }
 
-fn prop(schema: &Schema, p: &cedar_policy::Policy) -> Result<Prop, Diagnostic> {
+/// A property, once for each action it names: a counterexample is then about
+/// one of them.
+fn prop(schema: &Schema, p: &cedar_policy::Policy) -> Result<Vec<Prop>, Diagnostic> {
     let (kind, name) = match (p.annotation("never"), p.annotation("always")) {
         (Some(n), None) => ("never", n),
         (None, Some(n)) => ("always", n),
@@ -1084,7 +1091,7 @@ fn prop(schema: &Schema, p: &cedar_policy::Policy) -> Result<Prop, Diagnostic> {
             "write a property as a permit policy describing the requests it is about",
         ));
     }
-    let (model, target, pred) = crate::cedar::property(schema, p)?;
+    let (model, targets, pred) = crate::cedar::property(schema, p)?;
     let as_role = p.annotation("as");
     let roles = match as_role {
         None => None,
@@ -1106,25 +1113,29 @@ fn prop(schema: &Schema, p: &cedar_policy::Policy) -> Result<Prop, Diagnostic> {
         })?;
         (None, Some(needs))
     };
-    let name = if name.is_empty() {
-        format!(
+    let several = targets.len() > 1;
+    let named = |target: &Target| match (name, several) {
+        ("", _) => format!(
             "{} {kind} {} {model}",
             as_role.unwrap_or("anyone"),
-            target_label(&target)
-        )
-    } else {
-        name.to_string()
+            target_label(target)
+        ),
+        (name, true) => format!("{name} ({})", target_label(target)),
+        (name, false) => name.to_string(),
     };
-    Ok(Prop {
-        name,
-        model,
-        target,
-        roles,
-        when,
-        needs_src: needs.as_ref().map(ToString::to_string),
-        needs,
-        without_grants: p.annotation("without_grants").is_some(),
-    })
+    Ok(targets
+        .into_iter()
+        .map(|target| Prop {
+            name: named(&target),
+            model: model.clone(),
+            target,
+            roles: roles.clone(),
+            when: when.clone(),
+            needs_src: needs.as_ref().map(ToString::to_string),
+            needs: needs.clone(),
+            without_grants: p.annotation("without_grants").is_some(),
+        })
+        .collect())
 }
 
 /// `f` of each item, in their order, on a few threads at once: for solver

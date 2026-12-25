@@ -634,3 +634,52 @@ fn a_property_skipped_on_an_attribute_is_skipped_for_that_field_only() {
         Some(Status::Proved)
     );
 }
+
+/// An action that nothing but a `forbid` speaks of is locked on purpose, as a
+/// field is; one that no rule speaks of was forgotten.
+#[test]
+fn an_action_locked_by_a_forbid_is_no_dead_rule() {
+    let models = r#"
+        @tenant entity Shop { name: String, admin: Role };
+        entity Order { shop: Shop };
+        action "manage_access" appliesTo { principal: [User], resource: [Order] };"#;
+    let read = r#"permit (principal, action == Action::"read", resource is Order) when { principal in resource.shop.admin };"#;
+    let lock = r#"forbid (principal, action == Action::"manage_access", resource is Order);"#;
+    let dead = |rules: &str| {
+        let s = schema(models, rules);
+        let z3 = Z3::default();
+        let found = Verifier::new(&s, &z3).builtins();
+        refuted(&found)
+    };
+    let forgotten = BTreeSet::from(["builtin.no_dead_rules.Order.manage_access".to_string()]);
+    assert_eq!(dead(read), forgotten);
+    assert_eq!(dead(&format!("{read}{lock}")), BTreeSet::new());
+}
+
+/// A property of several actions is proved for each, and what breaks it is
+/// about the one that does.
+#[test]
+fn a_property_of_several_actions_is_proved_for_each() {
+    let s = schema(
+        r#"
+        @tenant entity Shop { name: String, @includes("staff") admin: Role, staff: Role };
+        entity Order { shop: Shop, paid: Bool };"#,
+        r#"
+        permit (principal, action in [Action::"read", Action::"update"], resource is Order) when { principal in resource.shop.staff };
+        permit (principal, action == Action::"delete", resource is Order) when { principal in resource.shop.admin };"#,
+    );
+    let props = r#"
+        @never("staff only read") @as("staff")
+        permit (principal, action in [Action::"update", Action::"delete"], resource is Order);"#;
+    let props = parse_props(&s, "access.props.cedar", props).expect("parses");
+    let z3 = Z3::default();
+    let found = Verifier::new(&s, &z3).properties(&props);
+    let said: Vec<_> = found.iter().map(|f| (f.title.as_str(), f.status)).collect();
+    assert_eq!(
+        said,
+        [
+            ("staff only read (update)", Status::Refuted),
+            ("staff only read (delete)", Status::Proved),
+        ]
+    );
+}

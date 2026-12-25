@@ -691,12 +691,12 @@ pub(crate) fn translate_policy(
 }
 
 /// A property written as a Cedar policy: validated against the generated
-/// schema (on its record action), and translated. Returns the model, the
-/// one target it names and its condition.
+/// schema (on its record actions), and translated. Returns the model, the
+/// targets it names and its condition.
 pub(crate) fn property(
     schema: &Schema,
     p: &cp::Policy,
-) -> Result<(String, Target, Pred), Diagnostic> {
+) -> Result<(String, Vec<Target>, Pred), Diagnostic> {
     let j = p
         .to_json()
         .map_err(|e| Diagnostic::new("P0211", format!("Cedar: {e}")))?;
@@ -719,21 +719,27 @@ pub(crate) fn property(
         }
         return Err(d);
     }
-    let [target] =
-        <[_; 1]>::try_from(targets(schema, &model, &j["action"]).map_err(|e| diag("P0212", e))?)
-            .map_err(|_| Diagnostic::new("P0307", "a property names exactly one action"))?;
-    // Validate on the record action: a field action exists in the schema
-    // only when a policy uses it.
-    let base = match &target {
-        Target::Action(a) => Some(*a),
-        Target::Field(_, fa) => Some(fa.as_action()),
-        Target::Custom(_) => None,
-    };
-    let mut check = j.clone();
-    if let Some(base) = base {
-        check["action"] =
-            json!({ "op": "==", "entity": { "type": "Action", "id": base.as_str() } });
+    let named = targets(schema, &model, &j["action"]).map_err(|e| diag("P0212", e))?;
+    // A bare `action` would leave out the app's own actions without a word.
+    if named.is_empty() || j["action"]["op"] == "All" {
+        return Err(Diagnostic::new("P0307", "a property names its actions")
+            .help("`action == Action::\"read\"` or `action in [...]`"));
     }
+    // Validate on the record actions: a field action exists in the schema
+    // only when a policy uses it.
+    let ids: BTreeSet<&str> = named
+        .iter()
+        .map(|t| match t {
+            Target::Action(a) => a.as_str(),
+            Target::Field(_, fa) => fa.as_action().as_str(),
+            Target::Custom(name) => name,
+        })
+        .collect();
+    let ids: Vec<Value> = (ids.into_iter())
+        .map(|id| json!({ "type": "Action", "id": id }))
+        .collect();
+    let mut check = j.clone();
+    check["action"] = json!({ "op": "in", "entities": ids });
     check["annotations"] = json!({});
     let check = cp::Policy::from_json(Some(cp::PolicyId::new("property")), check)
         .map_err(|e| Diagnostic::new("P0211", format!("Cedar: {e}")))?;
@@ -749,10 +755,10 @@ pub(crate) fn property(
     {
         return Err(d);
     }
-    let [(_, _, pred)] =
-        <[_; 1]>::try_from(translate_policy(schema, &model, &j).map_err(|e| diag("P0212", e))?)
-            .map_err(|_| Diagnostic::new("P0307", "a property names exactly one action"))?;
-    Ok((model, target, pred))
+    // One condition, whichever of its actions is asked for.
+    let mut each = translate_policy(schema, &model, &j).map_err(|e| diag("P0212", e))?;
+    let (_, _, pred) = each.pop().expect("it names an action");
+    Ok((model, named, pred))
 }
 
 struct Tr<'a> {
@@ -1927,12 +1933,40 @@ mod tests {
             ok.items[0].when.is_some() && ok.items[0].roles.as_ref().is_some_and(|r| r.is_empty())
         );
         assert_eq!(ok.items[1].name, "anyone always delete Project");
+        // Several actions are a property each, so that an example names one.
+        let each = parse(
+            r#"
+            @never("viewers only look")
+            @as("viewer")
+            permit (principal, action in [Action::"update", Action::"delete", Action::"update.budget"], resource is Project)
+            when { resource.owner != principal };
+            @never("")
+            permit (principal, action in [Action::"create", Action::"delete"], resource is Project);
+            "#,
+        )
+        .expect("parses");
+        let names: Vec<&str> = each.items.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "viewers only look (update)",
+                "viewers only look (delete)",
+                "viewers only look (update .budget)",
+                "anyone never create Project",
+                "anyone never delete Project",
+            ]
+        );
+        assert!(each.items[..3]
+            .iter()
+            .all(|p| p.when.is_some() && p.roles.is_some()));
         for (text, code) in [
             ("permit (principal, action == Action::\"read\", resource is Project);", "P0302"),
             ("@never(\"x\") forbid (principal, action == Action::\"read\", resource is Project);", "P0308"),
             ("@never(\"x\") @as(\"auditor\") permit (principal, action == Action::\"read\", resource is Project);", "P0305"),
             ("@always(\"x\") permit (principal, action == Action::\"read\", resource is Project);", "P0306"),
-            ("@never(\"x\") permit (principal, action in [Action::\"read\", Action::\"delete\"], resource is Project);", "P0307"),
+            ("@never(\"x\") permit (principal, action, resource is Project);", "P0307"),
+            ("@never(\"x\") permit (principal, action in [], resource is Project);", "P0307"),
+            ("@never(\"x\") permit (principal, action in [Action::\"read\", Action::\"raed\"], resource is Project);", "P0212"),
             ("@never(\"x\") permit (principal, action == Action::\"read\", resource is Project) when { resource.ownr == principal };", "P0213"),
             ("@never(\"x\") permit (principal, action, resource);", "P0214"),
         ] {
