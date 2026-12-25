@@ -32,6 +32,112 @@ pub fn text(schema: &Schema, rules: &Rules) -> String {
     s
 }
 
+/// The same API for a server between the app's people and Atom, which answers
+/// at `url`. It calls with a token, a person's or its own, and may ask what
+/// someone else may do.
+pub fn for_server(schema: &Schema, rules: &Rules, url: &str) -> String {
+    let mut d = document(schema, rules);
+    d["info"]["description"] = json!(
+        "Written by `proton openapi` from the app's models. `The person` is whoever's token is \
+         sent: their rules decide. With a service account's token, the rules for that account do."
+    );
+    d["servers"] = json!([{ "url": url }]);
+    d["security"] = json!([{ "bearer": [] }]);
+    d["components"]["securitySchemes"] =
+        json!({ "bearer": { "type": "http", "scheme": "bearer" } });
+    let models: Vec<&str> = schema
+        .models
+        .values()
+        .filter(|m| !m.join && !m.access.is_empty())
+        .map(|m| m.name.as_str())
+        .collect();
+    if let Some(paths) = d["paths"].as_object_mut() {
+        // Signing in with a cookie is for a browser.
+        paths.retain(|path, _| !path.starts_with("/auth/"));
+        paths.extend(about_others(&models));
+    }
+    let mut s = serde_json::to_string_pretty(&d).unwrap_or_default();
+    s.push('\n');
+    s
+}
+
+/// Questions a server asks about the person it works for, as `subject_id`.
+fn about_others(models: &[&str]) -> Map<String, Value> {
+    let uuid = json!({ "type": "string", "format": "uuid" });
+    let subject = json!({ "type": "string", "format": "uuid",
+        "description": "Who it is about. About another than the caller takes `check_access`" });
+    let model = json!({ "type": "string", "enum": models });
+    let action = json!({ "type": "string",
+        "description": "`read`, `update`, `delete`, `update.<field>` or an action of the app's own" });
+    let asks = |fields: Value, needed: &[&str]| {
+        let mut p = Map::from_iter([
+            ("tenant_id".to_string(), uuid.clone()),
+            ("subject_id".to_string(), subject.clone()),
+            ("model".to_string(), model.clone()),
+        ]);
+        p.extend(fields.as_object().cloned().unwrap_or_default());
+        object(p, needed.iter().map(ToString::to_string).collect())
+    };
+    let check = asks(
+        json!({ "id": uuid, "action": action }),
+        &["subject_id", "model", "id", "action"],
+    );
+    let decision = json!({ "type": "object", "required": ["allowed", "reason"], "properties": {
+        "allowed": { "type": "boolean" }, "reason": { "type": "string" } } });
+    let access = json!({ "type": "object", "required": ["found", "actions", "fields"], "properties": {
+        "found": { "type": "boolean", "description": "Whether they may read such a record" },
+        "actions": { "type": "array", "items": { "type": "object", "required": ["action", "allowed"], "properties": {
+            "action": { "type": "string" }, "allowed": { "type": "boolean" } } } },
+        "fields": { "type": "array", "items": { "type": "object", "required": ["name", "read", "update"], "properties": {
+            "name": { "type": "string" }, "read": { "type": "boolean" }, "update": { "type": "boolean" } } } } } });
+    let ids = json!({ "type": "object", "required": ["ids"], "properties": {
+        "ids": { "type": "array", "items": uuid },
+        "next_after": { "type": ["string", "null"], "description": "Send as `after` for the next page" } } });
+    let post = |id: &str, says: &str, body: Value, answer: Value| json!({ "post": operation(id, says, Some(body), Some(("200", answer))) });
+    Map::from_iter([
+        (
+            "/app/access".to_string(),
+            post(
+                "access",
+                "Everything someone may do with a record, in one answer: for a page's buttons",
+                asks(json!({ "id": uuid }), &["model", "id"]),
+                access,
+            ),
+        ),
+        (
+            "/authz/check".to_string(),
+            post(
+                "checkFor",
+                "Whether someone may do an action on a record: before the server does it for them. A refusal is audited",
+                check.clone(),
+                decision.clone(),
+            ),
+        ),
+        (
+            "/authz/check/bulk".to_string(),
+            post(
+                "checkEach",
+                "Several of these, answered in order and about one moment",
+                json!({ "type": "array", "minItems": 1, "maxItems": 20, "items": check }),
+                json!({ "type": "array", "items": decision }),
+            ),
+        ),
+        (
+            "/authz/authorized-ids".to_string(),
+            post(
+                "idsFor",
+                "The records someone may do an action on, by id, a page at a time",
+                asks(
+                    json!({ "action": action, "after": uuid,
+                        "limit": { "type": "integer", "minimum": 1, "maximum": 1000 } }),
+                    &["subject_id", "model", "action"],
+                ),
+                ids,
+            ),
+        ),
+    ])
+}
+
 fn tenant_field(m: &Model) -> Option<&str> {
     match &m.scope {
         Scope::Tenant { field } => Some(field),
@@ -594,6 +700,18 @@ mod tests {
         // What is read may be hidden.
         let title = &of("Order")["properties"]["title"]["type"];
         assert_eq!(*title, json!(["string", "null"]));
+        // For a server: with a token, no signing in, and asking about others.
+        let served = for_server(&schema, &Rules::new(&schema, &matrix), "https://atom.test");
+        let served: Value = serde_json::from_str(&served).expect("JSON");
+        assert_eq!(served["security"], json!([{ "bearer": [] }]));
+        assert_eq!(served["servers"][0]["url"], "https://atom.test");
+        let paths = served["paths"].as_object().expect("paths");
+        assert!(paths.keys().all(|p| !p.starts_with("/auth/")));
+        assert_eq!(paths["/app/create"], d["paths"]["/app/create"]);
+        let asked = &paths["/app/access"]["post"]["requestBody"]["content"]["application/json"];
+        assert_eq!(asked["schema"]["required"], json!(["model", "id"]));
+        let of_models = &asked["schema"]["properties"]["model"]["enum"];
+        assert_eq!(*of_models, json!(["Order", "Page"]));
         // Every reference leads somewhere.
         let text = d.to_string();
         for r in text.split("#/components/schemas/").skip(1) {

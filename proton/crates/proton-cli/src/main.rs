@@ -317,6 +317,16 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Print the app's API as OpenAPI, with its own models, for a server of
+    /// yours in any language to make a client from: it calls Atom with a
+    /// token. `ui prepare` writes the one for the app's own UI.
+    Openapi {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Where Atom answers your server.
+        #[arg(long, default_value = "http://localhost:8080")]
+        server: String,
+    },
     /// Print the generated Cedar schema and policies, for another Cedar
     /// engine: they refuse everything until it has checked the tenant.
     Cedar {
@@ -1230,6 +1240,14 @@ fn run(cli: Cli) -> Result<bool> {
                     r.forbid
                 );
             }
+            Ok(true)
+        }
+        Cmd::Openapi { dir, server } => {
+            let p = load(&dir)?;
+            let schema = schema_of(&p)?;
+            let matrix = ui::plan::matrix(schema);
+            let rules = proton_core::screens::Rules::new(schema, &matrix);
+            print!("{}", ui::contract::for_server(schema, &rules, &server));
             Ok(true)
         }
         Cmd::Agent { cmd } => agent(cmd),
