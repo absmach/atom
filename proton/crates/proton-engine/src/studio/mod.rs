@@ -22,5 +22,6 @@ pub mod run;
 pub mod samples;
 pub mod schema_edit;
 pub mod spec;
+pub mod tasks;
 pub mod why;
 pub mod wizard;

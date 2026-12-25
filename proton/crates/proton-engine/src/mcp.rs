@@ -28,7 +28,8 @@ is allowed or denied, `test` to run access.tests.toml, and `migrate` for the SQL
 in migrations/<dialect>/ (you may edit those files; row filters stay generated). Sample data goes in seeds/NNNN_name.toml, \
 as fixtures: call `seeds` after writing one, and never fill a database with a script. When you build \
 the app's own UI in ui/, follow ui/AGENTS.md and call `ui_test` for each screen you finish. Properties live in \
-access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\").";
+access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\"). When the person says that something waits in Studio, call \
+`tasks`, do what it gives, and call `task_done`.";
 
 pub fn serve(root: PathBuf) -> Result<()> {
     let stdin = std::io::stdin();
@@ -407,6 +408,7 @@ fn without_smt(f: &proton_core::verify::Finding) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::studio::brief::About;
 
     fn example() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects")
@@ -430,7 +432,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 22);
+        assert_eq!(tools.as_array().unwrap().len(), 24);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }
@@ -517,6 +519,18 @@ mod tests {
         assert!(on(&dir, "query", write).is_err());
 
         assert_eq!(on(&dir, "notes", json!({})).unwrap()["open"], json!([]));
+
+        // What was asked for in Studio comes with the project as it is now.
+        assert_eq!(on(&dir, "tasks", json!({})).unwrap()["task"], json!(null));
+        let (said, text) = ("Shorter".to_owned(), "Make titles shorter".to_owned());
+        crate::studio::tasks::add(&dir, said, About::Project, text, vec![]).unwrap();
+        let task = on(&dir, "tasks", json!({})).unwrap();
+        let asked = task["asked"].as_str().unwrap();
+        assert!(asked.contains("title text"), "{asked}");
+        assert!(asked.ends_with("Task: Make titles shorter"), "{asked}");
+        let done = json!({ "id": task["task"], "report": "Done" });
+        on(&dir, "task_done", done).unwrap();
+        assert!(on(&dir, "task_done", json!({ "id": 9 })).is_err());
         assert!(on(&dir, "theme", json!({ "set": { "--x": "1" } })).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -41,6 +41,8 @@ pub enum News {
     Screens,
     /// The notes on the canvas.
     Notes,
+    /// What waits for an agent outside Studio, or what one said of it.
+    Tasks,
     /// An agent changed the database.
     Database,
     /// The project, read again.
@@ -119,6 +121,7 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
         .map(|n| dir.join(n))
         .collect();
     let notes = dir.join(crate::ui::notes::FILE);
+    let tasks = dir.join(crate::studio::tasks::FILE);
     let database = dir.join(crate::mcp::TOUCHED);
     let root = dir.to_path_buf();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -143,6 +146,8 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
             let _ = tx.send(Seen::Ui);
         } else if ev.paths.contains(&notes) {
             let _ = tx.send(Seen::Notes);
+        } else if ev.paths.contains(&tasks) {
+            let _ = tx.send(Seen::Tasks);
         } else if ev.paths.contains(&database) {
             let _ = tx.send(Seen::Database);
         }
@@ -174,6 +179,9 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
             if all.contains(&Seen::Notes) {
                 tell(News::Notes);
             }
+            if all.contains(&Seen::Tasks) {
+                tell(News::Tasks);
+            }
             if all.contains(&Seen::Database) {
                 tell(News::Database);
             }
@@ -194,6 +202,7 @@ enum Seen {
     /// Only the app's own UI: its plan, its look or its last check.
     Ui,
     Notes,
+    Tasks,
     Database,
     /// A folder that is watched came or went.
     Folder,

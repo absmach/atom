@@ -2,7 +2,7 @@
 //! so that an open Studio shows at once what an agent did with them. Not
 //! here is what only a person may do: accept, undo, and wipe a database.
 
-use crate::studio::{database, model, project::Open};
+use crate::studio::{database, model, project::Open, tasks};
 use crate::ui::{notes, theme};
 use crate::{explore, reset};
 use anyhow::{bail, Context as _, Result};
@@ -21,6 +21,10 @@ pub fn tools(dir: &Value) -> Vec<Value> {
     let object = |properties: Value, required: Value| json!({ "type": "object", "properties": properties, "required": required });
     let text = json!({ "type": "string" });
     vec![
+        json!({ "name": "tasks", "description": "What the person asked for in Studio and left for you: takes the task that waits longest, and says how many wait after it. Call it when they say that something waits in Studio. Do what it asks, call `task_done`, and call this again until none waits.",
+            "inputSchema": object(json!({ "dir": dir, "id": { "type": "integer", "description": "A task you took already, to read it again" } }), json!([])) }),
+        json!({ "name": "task_done", "description": "Say that a task from Studio is done, by its number, with a line or two on what you did or why it cannot be done. The person reads it in Studio.",
+            "inputSchema": object(json!({ "dir": dir, "id": { "type": "integer" }, "report": text }), json!(["id", "report"])) }),
         json!({ "name": "notes", "description": "The notes people left on the canvas that are not done, each with its screen, the element's place in the source and what is asked. Do them, and call `ui_note_done` for each.",
             "inputSchema": object(json!({ "dir": dir }), json!([])) }),
         json!({ "name": "model_change", "description": "Change the data model in its Cedar source, as Studio's Design page does, and compile it. `do`: save_field (model, name, type, optional; `old` to replace a field), remove_field (model, name), add_model (name), remove_model (name), set_index (model, fields, on). Types are String, Long, Bool, bigint, timestamp, date, duration, money, uuid, json, a model's name, or Set<Model>. For anything else edit the files.",
@@ -46,6 +50,8 @@ pub fn tools(dir: &Value) -> Vec<Value> {
 /// The answer of the tool `name`; none when it is not one of these.
 pub fn call(dir: &Path, name: &str, args: &Value) -> Option<Result<Value>> {
     Some(match name {
+        "tasks" => next_task(dir, args),
+        "task_done" => task_done(dir, args),
         "notes" => open_notes(dir),
         "model_change" => model_change(dir, args),
         "theme" => themed(dir, args),
@@ -53,6 +59,24 @@ pub fn call(dir: &Path, name: &str, args: &Value) -> Option<Result<Value>> {
         "query" => query(dir, args),
         _ => return None,
     })
+}
+
+fn next_task(dir: &Path, args: &Value) -> Result<Value> {
+    let id = match &args["id"] {
+        Value::Null => None,
+        id => Some(id.as_u64().context("`id` is a task's number")?),
+    };
+    let (Some(task), waiting) = tasks::take(dir, id)? else {
+        return Ok(json!({ "task": null, "waiting": 0 }));
+    };
+    let asked = task.about.with(&Open::new(dir.to_path_buf()), &task.text);
+    Ok(json!({ "task": task.id, "asked": asked, "waiting": waiting }))
+}
+
+fn task_done(dir: &Path, args: &Value) -> Result<Value> {
+    let id = args["id"].as_u64().context("which task: its number")?;
+    tasks::done(dir, id, args["report"].as_str().unwrap_or_default())?;
+    Ok(json!({ "done": id }))
 }
 
 fn open_notes(dir: &Path) -> Result<Value> {

@@ -323,6 +323,12 @@ impl Server {
             match news {
                 News::Screens => app.tell("screens", Value::Null),
                 News::Notes => app.tell("notes", Value::Null),
+                News::Tasks => {
+                    app.tell("tasks", Value::Null);
+                    // One that is done may have changed the UI, whose source
+                    // nobody watches.
+                    app.tell("screens", Value::Null);
+                }
                 News::Database => app.touched(),
                 News::Project(p) => app.reopen(|open| open.set(*p)),
             }

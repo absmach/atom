@@ -2,11 +2,41 @@
 //! project is, what its files are for, the data model and access rules as
 //! they stand, and how to work on them with Proton.
 
+use crate::reset;
 use crate::studio::layout::type_text;
+use crate::studio::project::Open;
 use proton_core::project::Project;
 use proton_core::schema::Scope;
+use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::path::Path;
+
+/// What of the project goes before a task.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum About {
+    /// The task says it all.
+    Nothing,
+    /// Where it is.
+    Place,
+    /// The model, the rules and how to work on them.
+    Project,
+}
+
+impl About {
+    /// The whole request, on the project as it stands.
+    pub fn with(self, open: &Open, task: &str) -> String {
+        let brief = match self {
+            Self::Nothing => return task.into(),
+            Self::Place => place(&open.dir),
+            Self::Project => {
+                let on = reset::describe(open.database());
+                brief(&open.dir, open.project.as_ref(), Some(&on))
+            }
+        };
+        request(&brief, task)
+    }
+}
 
 /// Where the project is, for a task that says itself what to read.
 pub fn place(dir: &Path) -> String {
