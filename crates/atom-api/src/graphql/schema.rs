@@ -23,6 +23,7 @@ pub fn build_schema(state: AppState) -> AtomSchema {
         .limit_depth(limits.max_depth)
         .limit_complexity(limits.max_complexity)
         .extension(super::deprecation_ext::DeprecationExtensionFactory)
+        .extension(super::null_variables_ext::NullVariablesExtensionFactory)
         .data(state)
         .disable_suggestions();
     if limits.introspection_enabled {
@@ -68,6 +69,28 @@ mod tests {
             response.data.into_json().unwrap(),
             serde_json::json!({"health": "ok"})
         );
+    }
+
+    #[tokio::test]
+    async fn null_is_refused_for_a_variable_that_must_have_a_value() {
+        let schema = build_schema(test_state());
+        let send = |query: &str, operation: Option<&str>, variables: Value| {
+            let mut request =
+                Request::new(query).variables(async_graphql::Variables::from_json(variables));
+            request.operation_name = operation.map(String::from);
+            let response = schema.execute(request);
+            async move { response.await.errors.into_iter().next().unwrap().message }
+        };
+        let id =
+            |ty: &str| format!("query Of($id: {ty}) {{ memberships(entityId: $id) {{ total }} }}");
+        let null = serde_json::json!({ "id": null });
+        let refused = "Variable \"$id\" of type \"ID!\" must not be null.";
+
+        assert_eq!(send(&id("ID!"), None, null.clone()).await, refused);
+        let two = format!("{} query Other($id: ID) {{ health }}", id("ID!"));
+        assert_eq!(send(&two, Some("Of"), null.clone()).await, refused);
+        // A variable that may be null goes on to the resolver, which asks who it is.
+        assert_eq!(send(&id("ID"), None, null).await, "missing authentication");
     }
 
     #[tokio::test]
