@@ -309,7 +309,8 @@ enum Cmd {
         to: Option<String>,
     },
     /// The indexes the row filters and list queries lean on that the schema
-    /// does not declare yet, with the reason for each.
+    /// does not declare yet, with the reason for each, and conditions that
+    /// many rules repeat where one could say them.
     Advise {
         #[arg(default_value = ".")]
         dir: PathBuf,
@@ -1183,9 +1184,13 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Advise { dir, json } => {
             let p = load(&dir)?;
             let advice = proton_core::advise::advise(schema_of(&p)?);
+            let repeated = proton_core::advise::repeated(schema_of(&p)?);
             if json {
-                println!("{}", serde_json::to_string_pretty(&advice)?);
-            } else if advice.is_empty() {
+                let all = serde_json::json!({ "indexes": advice, "repeated": repeated });
+                println!("{}", serde_json::to_string_pretty(&all)?);
+                return Ok(true);
+            }
+            if advice.is_empty() {
                 println!("the schema declares every index the rules use");
             } else {
                 let (missing, has): (Vec<_>, Vec<_>) = advice.iter().partition(|a| a.has.is_none());
@@ -1209,6 +1214,21 @@ fn run(cli: Cli) -> Result<bool> {
                         }
                     );
                 }
+            }
+            for r in &repeated {
+                println!(
+                    "\n{} permits of {} ask for the same: {}\n  {}",
+                    r.permits.len(),
+                    r.model,
+                    r.condition,
+                    r.permits.join("\n  ")
+                );
+                println!(
+                    "one rule can say it, for them and for those to come:\n  {}\n\
+                     add to its `unless` whoever keeps access without it, then take it out of \
+                     the permits; `proton diff` says whether anyone gained or lost access",
+                    r.forbid
+                );
             }
             Ok(true)
         }

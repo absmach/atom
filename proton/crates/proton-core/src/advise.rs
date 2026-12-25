@@ -19,9 +19,166 @@
 //! Advice already covered by the leading columns of an index, a unique
 //! constraint or the primary key is left out.
 
-use crate::policy::{Action, FieldAction, Pred, Rule, Term};
+use crate::policy::{Action, FieldAction, Pred, Rule, Target, Term};
 use crate::schema::{FieldType, Model, Schema, Scope};
 use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// In how many permits of a model a condition is worth one rule of its own.
+const REPEATED: usize = 4;
+
+/// A condition on the record or its tenant that many permits of a model ask
+/// for: one `forbid` can say it for all of them, and for those to come.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Repeated {
+    pub model: String,
+    pub condition: String,
+    /// Where the permits are: `schema/app.cedar policy 2`.
+    pub permits: Vec<String>,
+    /// The rule to start from. Whoever keeps access without the condition
+    /// belongs in its `unless` too.
+    pub forbid: String,
+}
+
+/// Conditions on the record that at least [`REPEATED`] permits of one model
+/// join with `&&`.
+pub fn repeated(schema: &Schema) -> Vec<Repeated> {
+    // By model and condition: the permits, and the actions they give.
+    type Found = (BTreeSet<String>, BTreeSet<String>);
+    let mut found: BTreeMap<(String, String), Found> = BTreeMap::new();
+    for policy in crate::cedar::written(schema) {
+        if policy.deny {
+            continue;
+        }
+        let mut conditions = BTreeSet::new();
+        joined(&policy.pred, &mut conditions);
+        for condition in conditions {
+            let at = found.entry((policy.model.clone(), condition)).or_default();
+            at.0.insert(policy.path.clone());
+            at.1.extend(policy.targets.iter().map(Target::id));
+        }
+    }
+    // Conditions that the same permits ask for are one.
+    let mut merged: BTreeMap<(String, Found), Vec<String>> = BTreeMap::new();
+    for ((model, condition), at) in found {
+        if at.0.len() >= REPEATED {
+            merged.entry((model, at)).or_default().push(condition);
+        }
+    }
+    merged
+        .into_iter()
+        .map(|((model, (permits, actions)), conditions)| {
+            let condition = conditions.join(" && ");
+            let actions: Vec<String> = actions
+                .iter()
+                .map(|a| format!("Action::\"{a}\""))
+                .collect();
+            Repeated {
+                forbid: format!(
+                    "forbid (principal, action in [{}], resource is {model}) unless {{ {condition} }};",
+                    actions.join(", ")
+                ),
+                model,
+                condition,
+                permits: permits.into_iter().collect(),
+            }
+        })
+        .collect()
+}
+
+/// The conditions on the record alone that `p` joins with others by `&&`,
+/// each with the `has` it needs.
+fn joined(p: &Pred, out: &mut BTreeSet<String>) {
+    fn flat<'a>(p: &'a Pred, out: &mut Vec<&'a Pred>) {
+        match p {
+            Pred::And { args } => args.iter().for_each(|a| flat(a, out)),
+            other => out.push(other),
+        }
+    }
+    match p {
+        Pred::And { .. } => {
+            let mut parts = Vec::new();
+            flat(p, &mut parts);
+            for part in &parts {
+                // `has` alone guards what follows it, as in
+                // `resource has handler && resource.handler == principal`.
+                if matches!(part, Pred::IsSet { .. }) || !on_record(part) {
+                    joined(part, out);
+                    continue;
+                }
+                let mut read = Vec::new();
+                paths(part, &mut read);
+                let guards = parts.iter().filter(|g| match g {
+                    Pred::IsSet { path } => read.contains(&path),
+                    _ => false,
+                });
+                let mut all: Vec<String> = guards.map(ToString::to_string).collect();
+                all.push(match part {
+                    Pred::Or { .. } => format!("({part})"),
+                    _ => part.to_string(),
+                });
+                out.insert(all.join(" && "));
+            }
+        }
+        Pred::Or { args } => args.iter().for_each(|a| joined(a, out)),
+        _ => {}
+    }
+}
+
+/// Whether `p` is about the record and what it refers to, whoever asks.
+fn on_record(p: &Pred) -> bool {
+    fn term(t: &Term) -> bool {
+        match t {
+            Term::Caller | Term::CallerKind => false,
+            Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => term(lhs) && term(rhs),
+            Term::Field { .. }
+            | Term::Record
+            | Term::Lit { .. }
+            | Term::Now
+            | Term::Clock { .. } => true,
+        }
+    }
+    match p {
+        Pred::And { args } | Pred::Or { args } => args.iter().all(on_record),
+        Pred::Not { arg } => on_record(arg),
+        Pred::Cmp { lhs, rhs, .. } => {
+            term(lhs) && term(rhs) && (lhs.reads_row() || rhs.reads_row())
+        }
+        Pred::InList { term: t, .. } | Pred::In { elem: t, .. } => term(t),
+        Pred::IsSet { .. } => true,
+        Pred::True
+        | Pred::False
+        | Pred::HasRole { .. }
+        | Pred::PlatformRole { .. }
+        | Pred::Context { .. }
+        | Pred::Fits { .. }
+        | Pred::Granted { .. } => false,
+    }
+}
+
+/// The fields `p` compares.
+fn paths<'a>(p: &'a Pred, out: &mut Vec<&'a crate::policy::Path>) {
+    fn term<'a>(t: &'a Term, out: &mut Vec<&'a crate::policy::Path>) {
+        match t {
+            Term::Field { path } => out.push(path),
+            Term::Add { lhs, rhs } | Term::Sub { lhs, rhs } => {
+                term(lhs, out);
+                term(rhs, out);
+            }
+            _ => {}
+        }
+    }
+    match p {
+        Pred::And { args } | Pred::Or { args } => args.iter().for_each(|a| paths(a, out)),
+        Pred::Not { arg } => paths(arg, out),
+        Pred::Cmp { lhs, rhs, .. } => {
+            term(lhs, out);
+            term(rhs, out);
+        }
+        Pred::InList { term: t, .. } | Pred::In { elem: t, .. } => term(t, out),
+        _ => {}
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Advice {
@@ -340,6 +497,70 @@ mod tests {
             crate::Runtime::Atom,
         );
         advise(&c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics)))
+    }
+
+    #[test]
+    fn says_when_many_permits_ask_for_the_same_of_the_record() {
+        let model =
+            "entity Item in [Shop] { shop: Shop, owner: Human, open?: Bool, handler?: Human };
+            action \"publish\" appliesTo { principal: [Human], resource: [Item] };";
+        let open = "resource has open && resource.open";
+        let permit = |action: &str, when: &str| {
+            format!("permit (principal, action == Action::\"{action}\", resource is Item) when {{ {when} }};\n")
+        };
+        let rules = [
+            permit(
+                "read",
+                &format!(
+                    "resource.owner == principal || (principal in resource.shop.member && {open})"
+                ),
+            ),
+            permit(
+                "update.owner",
+                &format!("principal in resource.shop.admin && {open}"),
+            ),
+            permit(
+                "publish",
+                &format!("principal in resource.shop.admin && ({open})"),
+            ),
+            // Who handles it is about the caller, however often it is asked.
+            ["read", "update", "publish", "delete"]
+                .map(|a| permit(a, "resource has handler && resource.handler == principal"))
+                .concat(),
+        ]
+        .concat();
+        let of = |rules: &str| {
+            let source = |name: &str, text: String| crate::Source {
+                name: name.into(),
+                text,
+            };
+            let c = crate::schema::compile_for(
+                &[
+                    source("schema/app.cedarschema", format!("@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{model}")),
+                    source("schema/app.cedar", rules.into()),
+                ],
+                crate::Runtime::Atom,
+            );
+            repeated(&c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics)))
+        };
+        assert_eq!(of(&rules), [], "three are no pattern");
+        let shared = format!(
+            "@grant(\"viewer\") permit (principal in ?principal, action == Action::\"read\", resource is Item in ?resource) when {{ {open} }};"
+        );
+        let found = of(&format!("{rules}{shared}"));
+        assert_eq!(found.len(), 1, "{found:#?}");
+        assert_eq!(
+            found[0].condition,
+            "resource has open && resource.open == true"
+        );
+        assert_eq!(found[0].permits.len(), 4);
+        // The rule it offers compiles, beside the others.
+        let forbid = &found[0].forbid;
+        assert_eq!(
+            forbid,
+            "forbid (principal, action in [Action::\"publish\", Action::\"read\", Action::\"update.owner\"], resource is Item) unless { resource has open && resource.open == true };"
+        );
+        of(&format!("{rules}{shared}{forbid}"));
     }
 
     const READ: &str =

@@ -193,6 +193,10 @@ records takes less than a millisecond. Without it, the database sorts them all
 for every page. `proton advise` cannot name these: it knows your rules, not your
 screens.
 
+It also names a condition that many `permit`s of a model repeat, such as *while
+the shop is open*, and writes the one `forbid` that says it for all of them. A
+permit that you add later then has it too.
+
 1. Load as many rows as you expect. `[[generate]]` in a [seed file](/guide/seeds)
    makes them.
 2. Look at the plan for a caller who sees little and for one who sees much.

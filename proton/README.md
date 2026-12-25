@@ -269,7 +269,7 @@ caller's role (`"member"` for a member with none).
 | `proton seeds [dir]` | check the sample data in `seeds/NNNN_name.toml` (fixtures, as a tests file has them) against the schema, and count the records; `--sql <dialect>` prints the SQL that loads it |
 | `proton db reset [dir]` | wipe the project's development database, which the app runs on, apply every migration and load every seed file; the old one stays when a file fails |
 | `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
-| `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already |
+| `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already; conditions that many `permit`s of a model repeat, with the one `forbid` that says each |
 | `proton rls [dir] [--to <login>]` | the Postgres row-level security script; on Atom, what that login may read |
 | `proton materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |
 | `proton ir [dir]` | the compiled Schema IR as JSON |

@@ -339,7 +339,9 @@ access lives in the Cedar policies.
   them as `@indexes` on the entity (field names, tenant field first) and
   write a migration. `has` names an index on the field alone, which may be
   enough. On a large Postgres table in use, write it with
-  `concurrent_indexes`, so building does not block writes.
+  `concurrent_indexes`, so building does not block writes. Under `repeated` it
+  names conditions that many permits of a model ask for, with one `forbid` for
+  each: use it, with whoever keeps access anyway in its `unless`, and `diff`.
 - `rls` is the Postgres row-level security script, applied as the tables'
   owner. On Atom it lets one other login (`to`) read what the caller it names
   in `atom.caller` and `atom.tenant` may read; apply it again after a rule or

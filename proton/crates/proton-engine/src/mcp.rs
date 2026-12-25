@@ -155,7 +155,7 @@ fn tools() -> Value {
               "after": { "type": "object", "description": "The previous page's last row: its sort value and id", "properties": { "sort": {}, "id": { "type": "integer" } }, "required": ["id"] },
               "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
             "required": ["model"] } },
-        { "name": "advise", "description": "Index advice: the indexes the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each. `has` names an index already on the compared field alone, which may be enough.", "inputSchema": only_dir },
+        { "name": "advise", "description": "`indexes`: those the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each. `has` names an index already on the compared field alone, which may be enough. `repeated`: conditions on the record that many permits of a model ask for, with the one `forbid` that could say each; put whoever keeps access without it in its `unless`, and call `diff` after.", "inputSchema": only_dir },
         { "name": "rls", "description": "The Postgres row-level security script for the project. On Atom: what one other database login (a reporting tool's) may read, as the caller and in the tenant it names in atom.caller and atom.tenant. On Proton alone: a policy per table and action, field rules as a trigger and a view; the application sets proton.caller, proton.caller_kind and proton.tenant.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "to": { "type": "string", "description": "On Atom, and required there: the database login that reads" } } } },
         { "name": "materialize", "description": "The access tables of the @materialize models (who may read each record, kept by triggers on the tables the read rule reads), with a first refresh, for the given dialect.",
@@ -362,9 +362,12 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         }
         "advise" => {
             let p = load(root, args, "dir")?;
-            Ok(serde_json::to_value(proton_core::advise::advise(schema(
-                &p,
-            )?))?)
+            let s = schema(&p)?;
+            let (indexes, repeated) = (
+                proton_core::advise::advise(s),
+                proton_core::advise::repeated(s),
+            );
+            Ok(json!({ "indexes": indexes, "repeated": repeated }))
         }
         "rls" => {
             let p = load(root, args, "dir")?;

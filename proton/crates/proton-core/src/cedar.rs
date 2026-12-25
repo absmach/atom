@@ -761,6 +761,49 @@ pub(crate) fn property(
     Ok((model, named, pred))
 }
 
+/// A policy as it was written, for advice about the rules.
+pub(crate) struct Written {
+    /// File and policy: `schema/app.cedar policy 2`.
+    pub path: String,
+    pub model: String,
+    pub deny: bool,
+    pub targets: Vec<Target>,
+    pub pred: Pred,
+}
+
+/// Every policy and grant template of `schema`, each on its own, by path.
+pub(crate) fn written(schema: &Schema) -> Vec<Written> {
+    let of = |set: &str| {
+        let set = schema.cedar.json[set].as_object();
+        set.into_iter().flatten().collect::<Vec<_>>()
+    };
+    let mut all = Vec::new();
+    for (path, policy) in of("staticPolicies").into_iter().chain(of("templates")) {
+        let Some(model) = policy["resource"]["entity_type"].as_str() else {
+            continue;
+        };
+        let mut j = policy.clone();
+        if j["principal"].get("slot").is_some() {
+            j["principal"] = json!({ "op": "All" });
+            j["resource"] = json!({ "op": "is", "entity_type": model });
+        }
+        let Ok(mut items) = translate_policy(schema, model, &j) else {
+            continue;
+        };
+        let targets = items.iter().map(|(t, ..)| t.clone()).collect();
+        if let Some((_, deny, pred)) = items.pop() {
+            all.push(Written {
+                path: path.clone(),
+                model: model.to_string(),
+                deny,
+                targets,
+                pred,
+            });
+        }
+    }
+    all
+}
+
 struct Tr<'a> {
     schema: &'a Schema,
     model: &'a str,

@@ -64,6 +64,17 @@ pub enum Target {
     Custom(String),
 }
 
+impl Target {
+    /// Its action as a policy names it: `update.budget`.
+    pub fn id(&self) -> String {
+        match self {
+            Target::Action(a) => a.as_str().into(),
+            Target::Field(name, fa) => format!("{}.{name}", fa.as_action().as_str()),
+            Target::Custom(name) => name.clone(),
+        }
+    }
+}
+
 impl fmt::Display for Target {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
