@@ -1,0 +1,115 @@
+---
+title: Atom behind your own server
+description: Decide what your server keeps, ask Atom about access without slowing pages or holding locks, and stay correct when Atom does not answer.
+---
+
+Many apps need no server: the browser calls Atom, and Atom checks every call.
+If you have one, Atom decides **who may do what** and your server does the work.
+
+Coding agents have the same advice in the **proton-backend** skill.
+
+## What each one keeps
+
+Ask of each kind of record: which rule reads it, or lists it for somebody?
+
+| Atom | Your own database |
+|---|---|
+| Tenants, members, roles, grants | Jobs, queues, counters, caches |
+| Records that people own, share or find by their rights | Logs and history that only the server reads |
+| A setting that a rule reads | What must commit together with your own rows |
+
+A record that only your server reads gains nothing in Atom, and costs a request
+each time. If a rule depends on something Atom cannot know, such as a paid plan,
+write the result on the record (`sharing: Bool`) and let the rule decide.
+
+## As whom to call
+
+| | As the person | As a service |
+|---|---|---|
+| Token | Theirs, from `POST /auth/login` | The service's own |
+| Atom decides | With the write, in one step | What you ask, before you act |
+| Good for | What a person reads and writes | Jobs, with nobody present |
+
+Prefer the person's token: a check you forget then lets nobody in.
+
+For a service, declare an entity of kind `service` and a platform role with a
+name of its own in the file that `ATOM_BOOTSTRAP_FILE` names. Then say in the
+rules what it may do, and no more:
+
+```cedar
+permit (principal, action in [Action::"read", Action::"update", Action::"check_access"], resource is Shop)
+when { context.platform_roles.contains("shop-backend") };
+```
+
+`check_access` lets it ask about other people.
+
+## Which question to ask
+
+| To know | Call |
+|---|---|
+| Which buttons to show on a record | `POST /app/access` with `subject_id` |
+| One action, for one person | `POST /authz/check` |
+| Which records they may see | `POST /app/list` with their token, or `POST /authz/authorized-ids` |
+| Who may see this record | `GET /app/holders` |
+| The same about several tenants or records | One GraphQL request, with an alias for each |
+
+Aim at one request for a page. Ask when it opens and pass the answer on. A
+request for each row, or for each button, is the usual mistake. A refused
+`/authz/check` also stays in the audit log as an attempt; `/app/access` leaves
+nothing there.
+
+[Atom operations](/guide/operations#questions-about-access) shows the calls.
+`proton openapi` writes a description of your app's API for a client in any
+language.
+
+## When to ask
+
+Ask **before** a database transaction, never inside one.
+
+| In a transaction | Before it |
+|---|---|
+| A lock and a connection are held while Atom answers | Nothing is held |
+| A few slow answers stop every page | Only this request waits |
+
+The lock would not make the answer safer: access can change right after it
+either way. If you waited long for the lock, roll back and ask again.
+
+For something one page reads hundreds of times, a yes may be remembered for a
+few seconds. Whoever loses access keeps it that long. Do not remember a no.
+
+## When Atom does not answer
+
+| Atom said | Your server says |
+|---|---|
+| Yes | Goes on |
+| No | Not allowed, or not found |
+| Nothing: a timeout, a 5xx | 503, try again |
+
+> **Important** Keep the last two apart in your code. A function that returns an
+> empty list when Atom is down tells people that their records are gone.
+
+## Write to both databases
+
+Nothing commits in both at once. Atom gives a new record its id, so:
+
+1. Note in your database that one is being made.
+2. Create it in Atom.
+3. Insert your row and delete the note, in one transaction.
+
+A job takes back what an old note left in Atom. Do not delete everything in
+Atom that your database lacks: after you restore a backup, that is everything
+newer than the backup.
+
+Rules about several records, such as one booking at a time, belong in the
+[model](/guide/writes#keep-a-slot-for-one-person). They hold for two servers at
+the same moment.
+
+> **Important** Back up both databases for the same moment, and restore them
+> together.
+
+## Test it
+
+Test the rules in the project, with `proton test`. If your server's tests use a
+stand-in for Atom, run the same cases against a real Atom too, so that the two
+cannot come to disagree. Then try what a stand-in does not show: two people at
+once, somebody removed while a page is open, and Atom stopped and started.

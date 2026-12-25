@@ -34,6 +34,7 @@
     "queries",
     "writes",
     "agents",
+    "backend",
     "integrations",
     "deployment",
     "---Reference---",
