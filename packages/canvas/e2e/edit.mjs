@@ -1075,6 +1075,15 @@ await on("plain", [
           document.querySelector("atom-canvas").grid = on;
         }, on);
       await grid(true);
+      // Alone on the page: a line of what is around it comes before the grid,
+      // and where text ends is up to the machine's fonts.
+      await t.home.locator("head").evaluate((head) => {
+        const alone = document.createElement("style");
+        alone.id = "alone";
+        alone.textContent =
+          "main > :not(#card) { display: none } #card { height: 120px }";
+        head.append(alone);
+      });
       try {
         const inside = () =>
           t.home.locator("#card").evaluate((el) => {
@@ -1087,7 +1096,7 @@ await on("plain", [
               parseFloat(s[`border${side}Width`]);
             return [r.x - p.x - pad("Left"), r.y - p.y - pad("Top"), r.width];
           });
-        const whole = (n) => Math.abs(n / 8 - Math.round(n / 8)) < 0.13;
+        const whole = (n) => Math.abs(n / 8 - Math.round(n / 8)) < 0.07;
         const first = await inside();
         await t.pick("#card", 0.5, 0.8);
         const [x, y] = await t.at("#card", 0.5, 0.8);
@@ -1096,6 +1105,7 @@ await on("plain", [
         assert(whole(now[0]) && whole(now[1]), String(now));
         assert(now[0] - first[0] >= 20 && now[1] - first[1] >= 6, String(now));
       } finally {
+        await t.home.locator("#alone").evaluate((alone) => alone.remove());
         await grid(false);
       }
     },
