@@ -28,6 +28,7 @@ import { Embedded } from "./embedded";
 import { Mark } from "./mark";
 import { Dot, type Next, NextLine, PATHS, type Tab, useNext } from "./next";
 import { type Project, useNews, useProject } from "./project";
+import { RunButton } from "./run-button";
 import { ask } from "./server";
 
 /** A part of Studio that loads when first shown, or when `preload` asks.
@@ -160,13 +161,20 @@ export function Shell() {
         <Mark className="mr-1" />
         <ProjectMenu project={project} />
         <Tabs
-          tabs={tabs}
+          tabs={tabs.filter((t) => t.tab !== "run")}
           current={guide ? null : tab}
           tones={project.empty ? undefined : next?.tones}
           className="ml-3"
         />
         <div className="ml-auto flex items-center gap-1">
           {connected ? null : <NotConnected />}
+          {project.empty ? null : (
+            <RunButton
+              project={project}
+              current={!guide && tab === "run"}
+              tone={next?.tones.run}
+            />
+          )}
           <Button
             size="sm"
             variant="ghost"

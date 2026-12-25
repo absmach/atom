@@ -74,7 +74,7 @@ export function ProjectDatabase({
         send(`/database${path}`, init),
       ),
       path: "/data",
-      accessPath: "/access",
+      accessPath: "/access?view=ask",
       tenant: null,
     }),
     [project.database],

@@ -20,11 +20,11 @@ import { useView, Views } from "./views";
 import { useWork } from "./work";
 
 const VIEWS = {
-  ask: { label: "Playground", View: Playground },
   roles: { label: "Roles", View: Roles },
   proofs: { label: "Proofs", View: Proofs },
   tests: { label: "Tests", View: Tests },
   changes: { label: "Changes", View: Changes },
+  ask: { label: "Playground", View: Playground },
 };
 type ViewsOf = Record<
   string,
@@ -35,8 +35,11 @@ const { changes: _, ...EMBEDDED } = VIEWS;
 
 /** Who may do what: asked, listed, proved, tested, and what changed. */
 export function AccessTab({ project }: { project: Project }) {
-  const views = useEmbedded() ? EMBEDDED : VIEWS;
-  const { View } = useView<ViewsOf>(views);
+  const { ask: playground, ...rest } = useEmbedded() ? EMBEDDED : VIEWS;
+  // Only an app on Atom has callers of its own to ask as.
+  const views: ViewsOf =
+    project.runtime === "atom" ? { ...rest, ask: playground } : rest;
+  const { View } = useView(views);
   return (
     <div className="grid gap-5 p-5">
       <Views label="Access" path="/access" views={views} />
@@ -47,13 +50,6 @@ export function AccessTab({ project }: { project: Project }) {
 
 function Playground({ project }: { project: Project }) {
   const embedded = useEmbedded();
-  if (project.runtime !== "atom")
-    return (
-      <p className="text-sm text-muted-foreground">
-        Only an app on Atom has callers of its own to ask as. Tests answer for
-        any app.
-      </p>
-    );
   return (
     <ProjectDatabase project={project}>
       {() => (

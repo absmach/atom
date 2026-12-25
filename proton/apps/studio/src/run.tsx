@@ -7,17 +7,14 @@ import * as React from "react";
 import { Reset } from "./data";
 import type { Project } from "./project";
 import { Log } from "./run-log";
-import { type Run, said, useRun, useStart } from "./running";
+import { type Run, said, useRun, useStart, useStop } from "./running";
 import { ask } from "./server";
 import { DATABASES, useWork } from "./work";
 
 export function RunTab({ project }: { project: Project }) {
   const { data, error } = useRun();
   const start = useStart();
-  const stop = useWork(
-    () => ask("/run", { method: "DELETE" }),
-    () => "The app has stopped",
-  );
+  const stop = useStop();
   if (error) {
     return <p className="p-6 text-sm text-destructive">{error.message}</p>;
   }

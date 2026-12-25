@@ -565,7 +565,8 @@ pictures, from [the tour](../docs/content/docs/guide/studio.mdx) on:
   opens the same list beside the screens: it has a browser open each as every
   role, shows what is wrong and the pictures, and has the agent fix it. A rule without which no UI can be made is added with
   **Add this rule**.
-- **Run** starts the app and lets you sign in to it as anyone in its database
+- **Run**, at the right of the header, starts and stops the app from any page. Its
+  page lets you sign in to it as anyone in its database
   ([Run the app](#run-the-app)).
 
 The header names the database the project runs on, Postgres or SQLite; click it
@@ -841,7 +842,7 @@ applying again.
 
 ## Run the app
 
-**Run the app** in Studio's Run tab, or `proton run [dir]`, starts Atom on a
+**Run the app** in Studio's header, or `proton run [dir]`, starts Atom on a
 project with `runtime = "atom"`, and Atom's console beside it. It runs on the
 project's [development database](#development-database), made from the
 migrations and seeds when there is none yet.

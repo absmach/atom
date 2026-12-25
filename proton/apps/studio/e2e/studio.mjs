@@ -205,10 +205,18 @@ try {
     "the database is made, and its tables listed",
     await tables.isVisible(),
   );
-  await page.getByRole("button", { name: "Run" }).first().waitFor();
+  await page
+    .locator("main")
+    .getByRole("button", { name: "Run" })
+    .first()
+    .waitFor();
   check(
     "a table's rows can be read",
-    await page.getByRole("button", { name: "Run" }).first().isVisible(),
+    await page
+      .locator("main")
+      .getByRole("button", { name: "Run" })
+      .first()
+      .isVisible(),
   );
 
   // The access tests run, and say how they did.

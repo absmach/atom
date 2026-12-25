@@ -52,6 +52,13 @@ export function useRun() {
   });
 }
 
+export function useStop() {
+  return useWork(
+    () => ask("/run", { method: "DELETE" }),
+    () => "The app has stopped",
+  );
+}
+
 export function useStart() {
   return useWork(
     () => ask("/run", { body: {} }),

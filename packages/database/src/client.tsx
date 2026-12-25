@@ -94,9 +94,11 @@ export function useDatabase() {
   return database;
 }
 
-/** The address that asks about a record. */
-export function accessHref(path: string, model: string, id: string) {
-  return `${path}?${new URLSearchParams({ model, id })}`;
+/** The address that asks about a record, or about a model when it names none.
+ * `path` may have parameters of its own. */
+export function accessHref(path: string, model: string, id?: string) {
+  const asked = new URLSearchParams(id ? { model, id } : { model });
+  return `${path}${path.includes("?") ? "&" : "?"}${asked}`;
 }
 
 /** The address that shows a table, or only its rows with a value. */

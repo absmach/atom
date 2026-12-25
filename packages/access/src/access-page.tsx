@@ -1,7 +1,7 @@
 "use client";
 
 import { CallerPicker } from "@atom/database/caller-picker";
-import { tableHref, useDatabase } from "@atom/database/client";
+import { accessHref, tableHref, useDatabase } from "@atom/database/client";
 import {
   type Catalog,
   type DbTable,
@@ -63,9 +63,10 @@ export function AccessPage({
   const model = table?.model;
 
   function ask(next: { model?: string; id?: string }) {
-    const params = new URLSearchParams({ model: next.model ?? model ?? "" });
-    if (next.id) params.set("id", next.id);
-    navigate(`${accessPath}?${params}`, { replace: true, scroll: false });
+    navigate(accessHref(accessPath, next.model ?? model ?? "", next.id), {
+      replace: true,
+      scroll: false,
+    });
   }
 
   if (error)
