@@ -14,14 +14,19 @@ migrations and queries. There are two ways to begin:
 
 ## Build an app with your coding agent
 
-You need no Studio open for this. From an Atom v2 checkout with the
-[build dependencies](https://github.com/absmach/atom/blob/v2/proton/README.md#getting-started),
-install the tools once. They go into `~/.local/bin`, which has to be on your
-PATH.
+You need no Studio open for this. Install the tools once:
 
 ```bash
-make install
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
 ```
+
+It downloads `proton` and `atom-studio` into `~/.local/bin`, which has to be on
+your PATH, and the Docker images that run an app. There is nothing to build. It
+asks before it installs what the system lacks: Docker, Node.js and, on Linux,
+WebKitGTK for Studio's window. The download is for Linux x86_64 with glibc 2.39 or
+newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) and for macOS on Apple
+silicon. On another system,
+[build them from source](https://github.com/absmach/atom/blob/v2/proton/README.md#getting-started).
 
 Give them to your agent, once:
 
@@ -57,14 +62,8 @@ Open Studio on the folder whenever you want to see the app:
 atom-studio .       # or in a browser: proton serve .
 ```
 
-**Run** starts it, in Docker. The published Atom image can be older than your
-checkout, and then says that the project does not compile. Build the image from
-the checkout, and have Studio use it:
-
-```bash
-make dev            # once, in the checkout
-ATOM_IMAGE=ghcr.io/absmach/atom:latest atom-studio .
-```
+**Run** starts it, in Docker. For now that needs Linux x86_64: there is no Atom
+image for Apple silicon yet.
 
 To go on with the same agent, let it
 [take what you ask for in Studio](/guide/studio-agents#use-your-own-terminal).

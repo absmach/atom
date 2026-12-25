@@ -9,12 +9,18 @@ tenant membership and serves the application from one Rust binary.
 
 ## Build an app with your coding agent
 
-You need no Studio open for this. Install the tools once, from a checkout with
-the [build dependencies](proton/README.md#getting-started):
+You need no Studio open for this. Install the tools once:
 
 ```bash
-make install        # proton and atom-studio, into ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
 ```
+
+It downloads `proton` and `atom-studio` into `~/.local/bin`, which has to be on
+your PATH, and the Docker images that run an app. There is nothing to build. It
+asks before it installs what the system lacks: Docker, Node.js and, on Linux,
+WebKitGTK for Studio's window. The download is for Linux x86_64 with glibc 2.39 or
+newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) and for macOS on Apple
+silicon. [More about the installer](proton/README.md#prebuilt-for-linux).
 
 Give them to your agent, once ([OpenCode and Pi](#coding-agents) too):
 
@@ -50,14 +56,8 @@ Open Studio on the folder whenever you want to see the app:
 atom-studio .       # or in a browser: proton serve .
 ```
 
-**Run** starts it, in Docker. The published Atom image can be older than your
-checkout, and then says that the project does not compile. Build the image from
-the checkout, and have Studio use it:
-
-```bash
-make dev            # once, in the checkout
-ATOM_IMAGE=ghcr.io/absmach/atom:latest atom-studio .
-```
+**Run** starts it, in Docker. For now that needs Linux x86_64: there is no Atom
+image for Apple silicon yet.
 
 To go on with the same agent, choose **My own terminal** in Studio's **Agents**
 pane. What you ask for in Studio then waits until you tell the agent **Do what
@@ -99,41 +99,26 @@ demo settings `make up` copies to `.env`, which are for local use only.
 ## Atom Studio
 
 Edit the [booking project](examples/proton-app/), inspect its SQL, test
-who can see each field and build a frontend. The current source build
-includes the searchable guide under **Guide** (the book icon) or **F1**. From a
-checkout with the [build dependencies](proton/README.md#getting-started), build and install
-Studio and the `proton` CLI into `~/.local`:
+who can see each field and build a frontend. The searchable guide is under
+**Guide** (the book icon) or **F1**.
 
-```bash
-make install
-```
-
-`proton/install.sh --uninstall` removes them again. Running an app also
-requires an [Atom server](docs/content/docs/guide/studio.mdx#start-the-runtime).
-
-<details>
-<summary>Install the prebuilt Studio on Linux x86_64</summary>
-
-The [release](https://github.com/absmach/atom/releases) has Studio, the `proton`
-CLI and Z3 in one archive. You need no Rust, but glibc 2.39 or newer (Ubuntu
-24.04, Debian 13, Fedora 40 and later).
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
-```
-
-It asks before it installs what the system lacks: WebKitGTK 4.1 for Studio's
-window, Docker to run PostgreSQL and Atom, and Node.js to check an app's UI.
-Then it checks the archive's checksum, installs into `~/.local` and pulls the
-images. [More about the installer](proton/README.md#prebuilt-for-linux).
-
-Open Studio from the desktop's menu, or with `atom-studio`. To remove it again:
+[Install it](#build-an-app-with-your-coding-agent), then open it from the
+desktop's menu, or with `atom-studio`. To remove it again:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --uninstall
 ```
 
-</details>
+To build it from a checkout instead, with the
+[build dependencies](proton/README.md#getting-started), run `make install`. A
+Studio built from the checkout can be newer than the published Atom image, and
+**Run** then says that the project does not compile. Build that image from the
+checkout too, and have Studio use it:
+
+```bash
+make dev
+ATOM_IMAGE=ghcr.io/absmach/atom:latest atom-studio .
+```
 
 ## Coding agents
 
