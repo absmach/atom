@@ -112,16 +112,21 @@ impl Answers {
 
     /// Read back what [`Self::to_markdown`] wrote, or a person changed: a
     /// section may be gone. Only our own headings, in order, start an answer,
-    /// so answers may hold Markdown themselves.
+    /// so answers may hold Markdown themselves, and even a later heading: one
+    /// that a section before it still follows is part of the answer.
     fn parse(text: &str) -> Self {
         let mut answers = Self::default();
         let mut parts = String::new();
         let mut at = None;
-        for line in text.lines() {
-            let later = at.map_or(0, |i| i + 1);
-            let headings = QUESTIONS.iter().map(|q| q.heading).chain([PARTS_HEADING]);
-            if let Some(next) = headings.skip(later).position(|h| h == line) {
-                at = Some(later + next);
+        let lines: Vec<&str> = text.lines().collect();
+        let headings = QUESTIONS.iter().map(|q| q.heading).chain([PARTS_HEADING]);
+        let headings: Vec<&str> = headings.collect();
+        for (n, line) in lines.iter().enumerate() {
+            let later = &headings[at.map_or(0, |i| i + 1)..];
+            let starts = later.iter().position(|h| h == line);
+            let gone = |skipped: &usize| !later[..*skipped].iter().any(|h| lines[n..].contains(h));
+            if let Some(next) = starts.filter(gone) {
+                at = Some(headings.len() - later.len() + next);
             } else if let Some(i) = at {
                 let into = answers.text.get_mut(i).unwrap_or(&mut parts);
                 into.push_str(line);
@@ -173,6 +178,14 @@ mod tests {
             assert_eq!(Answers::parse(&a.to_markdown()), a);
         }
         assert_eq!(Answers::parse("something else"), Answers::default());
+
+        // An answer may hold a line that is a later heading of ours.
+        let mut quoting = filled();
+        for a in &mut quoting.text {
+            *a = format!("more\n{a}").trim().into();
+        }
+        quoting.text[0] += &format!("\n{}\nand\n{PARTS_HEADING}\nand more", QUESTIONS[4].heading);
+        assert_eq!(Answers::parse(&quoting.to_markdown()), quoting);
 
         let without = filled()
             .to_markdown()
