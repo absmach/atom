@@ -61,6 +61,12 @@ pub fn for_server(schema: &Schema, rules: &Rules, url: &str) -> String {
     s
 }
 
+/// What a check may say of the request, for a rule that asks for it.
+fn attributes() -> Value {
+    json!({ "type": "object", "additionalProperties": { "type": "string" },
+        "description": "The request attributes the app declares on the action. One not given is empty to the rules" })
+}
+
 /// Questions a server asks about the person it works for, as `subject_id`.
 fn about_others(models: &[&str]) -> Map<String, Value> {
     let uuid = json!({ "type": "string", "format": "uuid" });
@@ -79,9 +85,7 @@ fn about_others(models: &[&str]) -> Map<String, Value> {
         object(p, needed.iter().map(ToString::to_string).collect())
     };
     let check = asks(
-        json!({ "id": uuid, "action": action, "context": {
-            "type": "object", "additionalProperties": { "type": "string" },
-            "description": "The request attributes the app declares on the action. One not given is empty to the rules" } }),
+        json!({ "id": uuid, "action": action, "context": attributes() }),
         &["subject_id", "model", "id", "action"],
     );
     let decision = json!({ "type": "object", "required": ["allowed", "reason"], "properties": {
@@ -371,6 +375,11 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
                 "expected_revision": { "type": "integer" },
                 "values": { "type": "object", "additionalProperties": true },
                 "field": { "type": "string" }, "member": named, "remove": { "type": "boolean" } } } } } });
+    let mut check = record(
+        json!({ "context": attributes(), "action": { "type": "string",
+        "description": "`update`, `delete`, `update.<field>`, `manage_access` (may they share it) or an action of the app's own" } }),
+    );
+    check["required"] = json!(["model", "id", "action"]);
     let allowed = json!({ "type": "object", "required": ["allowed"], "properties": { "allowed": { "type": "boolean" } } });
     let credentials = json!({ "type": "object", "additionalProperties": false, "required": ["identifier", "secret"],
         "properties": { "identifier": { "type": "string" }, "secret": { "type": "string", "format": "password" } } });
@@ -407,8 +416,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             "/tenants/{id}/my-roles": { "get": my_roles },
             "/app/list": { "post": operation("list", "The records the person may read, a page at a time", Some(list), Some(("200", page))) },
             "/app/get": { "post": operation("get", "One record by its id; 404 when it is not there or not theirs to read", Some(one), Some(("200", json!({ "anyOf": any })))) },
-            "/app/check": { "post": operation("check", "Whether the person may do an action on a record", Some(record(json!({
-                "action": { "type": "string", "description": "`update`, `delete`, `update.<field>`, `manage_access` (may they share it) or an action of the app's own" } }))), Some(("200", allowed))) },
+            "/app/check": { "post": operation("check", "Whether the person may do an action on a record", Some(check), Some(("200", allowed))) },
             "/app/create": { "post": operation("create", "Create a record", Some(per_model("Create", false)), Some(("201", made.clone()))) },
             "/app/update": { "post": operation("update", "Change a record: only the fields given", Some(per_model("Update", true)), Some(("200", made.clone()))) },
             "/app/delete": { "post": operation("delete", "Delete a record", Some(gone), None) },
@@ -719,11 +727,14 @@ mod tests {
             paths[path]["post"]["requestBody"]["content"]["application/json"]["schema"].clone()
         };
         let one = body("/authz/check");
-        assert_eq!(
-            one["properties"]["context"]["additionalProperties"],
-            json!({ "type": "string" })
-        );
-        assert!(!one["required"].to_string().contains("context"));
+        for check in [&one, &body("/app/check")] {
+            assert_eq!(
+                check["properties"]["context"]["additionalProperties"],
+                json!({ "type": "string" })
+            );
+            let needed = check["required"].to_string();
+            assert!(needed.contains("action") && !needed.contains("context"));
+        }
         assert_eq!(body("/authz/check/bulk")["items"], one);
         for path in ["/app/access", "/authz/authorized-ids"] {
             assert!(body(path)["properties"]["context"].is_null(), "{path}");
