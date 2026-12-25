@@ -26,6 +26,7 @@ export function RunButton({
         <Button
           size="icon"
           variant="ghost"
+          className="text-destructive hover:text-destructive"
           aria-label="Stop the app"
           title="Stop the app"
           disabled={stop.isPending}

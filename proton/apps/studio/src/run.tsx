@@ -63,7 +63,7 @@ export function RunTab({ project }: { project: Project }) {
             <Reset />
             <Button
               size="sm"
-              variant="outline"
+              variant="destructive"
               disabled={stop.isPending}
               onClick={() => stop.mutate()}
             >
