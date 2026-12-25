@@ -79,6 +79,8 @@ const HEAD = 40;
 const TITLE = 28;
 /** What is left free around one screen in view, and around several. */
 const AROUND = { one: 12, many: 32 };
+/** How much of a screen is in view, at least, when it is as wide as the board. */
+const SEEN = 0.75;
 /** How far the board goes for what the wheel turned: a little less than a page
  * scrolls, as there is more to go past. */
 const PAN = 0.6;
@@ -497,16 +499,33 @@ export class AtomCanvas extends HTMLElement {
       h: Math.max(...ys) - Math.min(...ys),
     };
     const free = 2 * (boxes.length > 1 ? AROUND.many : AROUND.one);
-    const zoom = Math.min(
-      2,
-      (width - free) / box.w,
-      (height - TITLE - free) / box.h,
-    );
+    const wide = (width - free) / box.w;
+    const high = (height - TITLE - free) / box.h;
+    // One is as wide as the board, though a little of its foot is out of view:
+    // the wheel brings that.
+    const most = boxes.length === 1 && high >= wide * SEEN;
+    const zoom = Math.min(2, wide, most ? wide : high);
+    const top = Math.max(TITLE + free / 2, (height + TITLE - box.h * zoom) / 2);
     this.#glide({
       zoom,
       x: (width - box.w * zoom) / 2 - box.x * zoom,
-      y: (height + TITLE - box.h * zoom) / 2 - box.y * zoom,
+      y: top - box.y * zoom,
     });
+  }
+
+  /** Of a move of the board, as much as brings more of a screen in view. */
+  #toward(key: string, dx: number, dy: number) {
+    const [w, h] = this.size;
+    const at = this.place(key, { x: 0, y: 0, width: w, height: h });
+    if (!at) return [0, 0] as const;
+    const some = (by: number, start: number, end: number, room: number) =>
+      by > 0
+        ? Math.min(by, Math.max(0, end + AROUND.one - room))
+        : Math.max(by, Math.min(0, start - AROUND.one));
+    return [
+      some(dx, at.x, at.x + at.width, this.#size.width),
+      some(dy, at.y - TITLE, at.y + at.height, this.#size.height),
+    ] as const;
   }
 
   /** Go to a view in a few frames, unless people asked for less motion. */
@@ -1087,11 +1106,19 @@ export class AtomCanvas extends HTMLElement {
         this.#swap(key);
         break;
       }
-      case "unused":
-        this.#view.x -= m.dx * this.#view.zoom * PAN;
-        this.#view.y -= m.dy * this.#view.zoom * PAN;
+      case "unused": {
+        const k = this.#view.zoom * PAN;
+        // An app in use stays where it is, but for what is out of view.
+        const [dx, dy] =
+          this.#mode === "edit"
+            ? [m.dx * k, m.dy * k]
+            : this.#toward(key, m.dx * k, m.dy * k);
+        if (!dx && !dy) break;
+        this.#view.x -= dx;
+        this.#view.y -= dy;
         this.#draw();
         break;
+      }
       // What was done by hand, for whoever writes it: see `editor.ts`.
       case "selected":
         if (m.element) this.#show(key);

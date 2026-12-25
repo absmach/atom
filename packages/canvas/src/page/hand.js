@@ -27,6 +27,25 @@ const MANY = 30;
 /** What is about an element at its place. */
 const PICKS = new Set(["point", "goto", "find", "type"]);
 
+/** What under a point of the page scrolls that way, if there is any. */
+export function scroller({ x, y, dx, dy }) {
+  const can = (e, by, from, size, whole) =>
+    by < 0 ? e[from] > 0 : by > 0 && e[from] + e[size] < e[whole] - 1;
+  for (let e = document.elementFromPoint(x, y); e; e = e.parentElement) {
+    const page = e === document.documentElement;
+    const s = getComputedStyle(e);
+    const flows = (o) => page || o === "auto" || o === "scroll";
+    if (
+      (flows(s.overflowY) &&
+        can(e, dy, "scrollTop", "clientHeight", "scrollHeight")) ||
+      (flows(s.overflowX) &&
+        can(e, dx, "scrollLeft", "clientWidth", "scrollWidth"))
+    )
+      return e;
+  }
+  return null;
+}
+
 export function hands(page) {
   const { say, closest, marksOf, describe, nameOf, textOf, wordsOf } = page;
   const { together } = page;
@@ -841,23 +860,9 @@ export function hands(page) {
 
   /** Scroll what is under the pointer, or say there is nothing to. */
   const scroll = ({ x, y, dx, dy }) => {
-    const can = (e, by, from, size, whole) =>
-      by < 0 ? e[from] > 0 : by > 0 && e[from] + e[size] < e[whole] - 1;
-    for (let e = document.elementFromPoint(x, y); e; e = e.parentElement) {
-      const page = e === document.documentElement;
-      const s = getComputedStyle(e);
-      const flows = (o) => page || o === "auto" || o === "scroll";
-      if (
-        (flows(s.overflowY) &&
-          can(e, dy, "scrollTop", "clientHeight", "scrollHeight")) ||
-        (flows(s.overflowX) &&
-          can(e, dx, "scrollLeft", "clientWidth", "scrollWidth"))
-      ) {
-        e.scrollBy({ left: dx, top: dy, behavior: "instant" });
-        return;
-      }
-    }
-    say("unused", { dx, dy });
+    const e = scroller({ x, y, dx, dy });
+    if (e) e.scrollBy({ left: dx, top: dy, behavior: "instant" });
+    else say("unused", { dx, dy });
   };
 
   addEventListener("scroll", () => on && paint(), true);

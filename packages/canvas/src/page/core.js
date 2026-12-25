@@ -32,7 +32,7 @@
 // A place is a string that only `origins` and who writes the source know the
 // meaning of.
 
-import { hands } from "./hand.js";
+import { hands, scroller } from "./hand.js";
 
 const VERSION = 8;
 
@@ -390,6 +390,20 @@ export function start(
   );
   addEventListener("scroll", place, true);
   setInterval(() => moved(pinned) && place(), 250);
+  // A turn of the wheel that nothing here scrolls by, or takes, is the board's:
+  // more of the page may be out of its view.
+  addEventListener(
+    "wheel",
+    (e) => {
+      if (e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+      const k = e.deltaMode ? 30 : 1;
+      const dx = (e.shiftKey ? e.deltaY : e.deltaX) * k;
+      const dy = (e.shiftKey ? 0 : e.deltaY) * k;
+      if (!scroller({ x: e.clientX, y: e.clientY, dx, dy }))
+        say("unused", { dx, dy });
+    },
+    { passive: true },
+  );
   // A pinch, or Ctrl and the wheel, zooms the board, not the page.
   addEventListener(
     "wheel",

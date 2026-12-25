@@ -90,6 +90,37 @@ function open(body: string) {
 }
 
 describe("the canvas's half in a page", () => {
+  it("leaves the board a turn of the wheel it has no use for", async () => {
+    const f = open('<div id="list" style="overflow-y: auto"><p>One</p></div>');
+    f.tell({ type: "hello" });
+    await f.next("ready");
+    const list = f.doc.querySelector("#list") as HTMLElement;
+    // jsdom lays nothing out: a list of 300 in a window of 100.
+    f.doc.elementFromPoint = () => list.firstElementChild;
+    Object.defineProperties(list, {
+      clientHeight: { value: 100 },
+      scrollHeight: { value: 300 },
+    });
+    const turn = (deltaY: number, over: WheelEventInit = {}) => {
+      const { WheelEvent } = f.win as unknown as typeof globalThis;
+      const e = { deltaY, bubbles: true, cancelable: true, ...over };
+      list.dispatchEvent(new WheelEvent("wheel", e));
+    };
+    turn(50);
+    list.scrollTop = 200;
+    turn(-50);
+    // The page's own, and one that zooms.
+    const mine = (e: Event) => e.preventDefault();
+    list.addEventListener("wheel", mine);
+    turn(50);
+    list.removeEventListener("wheel", mine);
+    turn(50, { ctrlKey: true });
+    turn(60);
+    const said = await f.next("unused");
+    expect(said).toMatchObject({ dx: 0, dy: 60 });
+    expect(f.heard.filter((m) => m.type === "unused")).toHaveLength(1);
+  });
+
   it("answers the board that knows its token, and nobody else", async () => {
     const f = open('<h1 data-at="src/app.tsx:3:4">Hi</h1>');
     f.tell({ type: "hello" }, "wrong");

@@ -310,30 +310,74 @@ describe("the board", () => {
     expect(said).toBe(0);
   });
 
-  it("fits one screen snugly, with its title, and many with more room", () => {
+  /** How far a screen's sides are from the board's: left, top, right, bottom. */
+  const around = (b: ReturnType<typeof board>, key: string) => {
+    const [width, height] = b.size;
+    const at = b.place(key, { x: 0, y: 0, width, height });
+    if (!at) throw new Error(key);
+    const right = 1600 - at.x - at.width;
+    return [at.x, at.y, right, 1000 - at.y - at.height].map(Math.round);
+  };
+
+  it("fits one screen snugly, and as wide as it is while most of it is seen", () => {
     const b = board(4);
-    const [w, h] = b.size;
-    const around = (key: string) => {
-      const at = b.place(key, { x: 0, y: 0, width: w, height: h });
-      if (!at) throw new Error(key);
-      const { x, y, width, height } = at;
-      return [x, y, 1600 - x - width, 1000 - y - height].map(Math.round);
-    };
+    // Less of its foot than a quarter is out of view: as wide as the board.
     b.fit("s3");
-    // As high as the board, but for the title above it.
-    const [left, top, right, bottom] = around("s3");
-    expect([top, bottom]).toEqual([40, 12]);
-    expect(left).toBe(right);
-    // One that is wide is as wide as the board.
+    expect(around(b, "s3")).toEqual([12, 40, 12, -25]);
+    // One lower than the board is seen whole, in its middle.
     b.size = [2400, 800];
     b.fit("s3");
-    const wide = b.place("s3", { x: 0, y: 0, width: 2400, height: 800 });
-    expect([wide?.x, wide?.width]).toEqual([12, 1576]);
-    b.size = [w, h];
+    expect(around(b, "s3")).toEqual([12, 251, 12, 223]);
+    // A phone's is as high as the board, but for the title above it.
+    b.size = [390, 844];
+    b.fit("s3");
+    const [left, top, right, bottom] = around(b, "s3");
+    expect([top, bottom]).toEqual([40, 12]);
+    expect(left).toBe(right);
+    // Several are all in view, with more room.
+    b.size = [1280, 800];
     b.fit();
-    const all = b.tiles.map((t) => around(t.key));
-    expect(Math.min(...all.map((a) => a[1] ?? 0))).toBeGreaterThanOrEqual(60);
+    const all = b.tiles.map((t) => around(b, t.key));
     expect(Math.min(...all.flat())).toBeGreaterThanOrEqual(32);
+    expect(Math.min(...all.map((a) => a[1] ?? 0))).toBeGreaterThanOrEqual(60);
+  });
+
+  it("brings in view what is not of a screen in use, and goes no further", async () => {
+    const b = board(4);
+    b.mode = "use";
+    b.selected = "s0";
+    b.fit("s0");
+    await wait(300);
+    await frames();
+    const f = [...live(b)].find((f) => f.title === "Screen 0");
+    const turn = (dx: number, dy: number) =>
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: f?.contentWindow ?? null,
+          data: {
+            atom: "canvas",
+            token: "t0k3n",
+            v: VERSION,
+            type: "unused",
+            dx,
+            dy,
+          },
+        }),
+      );
+    const before = around(b, "s0");
+    turn(0, 20);
+    expect(around(b, "s0")[1]).toBeLessThan(before[1] as number);
+    turn(0, 2000);
+    expect(around(b, "s0")[3]).toBe(12);
+    // Nothing more is hidden there, or at its sides.
+    turn(300, 2000);
+    expect(around(b, "s0")).toEqual([12, 3, 12, 12]);
+    turn(0, -2000);
+    expect(around(b, "s0")).toEqual(before);
+    // While it is changed the board goes anywhere.
+    b.mode = "edit";
+    turn(0, -100);
+    expect(around(b, "s0")[1]).toBeGreaterThan(before[1] as number);
   });
 
   it("tells the pages the zoom it came to, however it came there", async () => {
