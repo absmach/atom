@@ -4,8 +4,10 @@ description: Several checks in one call.
 ---
 
 `authzBulkCheck` takes up to 20 `authzCheck` inputs and answers each, in
-order. Use it when a UI needs to know several actions at once, for example to
-show the buttons a user may press.
+order and all about one moment. Use it for a few questions about different
+records or people. For everything one person may do with one record, such as the
+buttons to show, `appAccess` answers in one question, and leaves no refusals in
+the audit log.
 
 ```graphql
 mutation {
@@ -24,4 +26,4 @@ snake_case, and answers an array of decisions.
 
 Each input is checked, and audited, as `authzCheck` checks it. One refused
 input (asking on behalf of another without `check_access`, or an unknown
-model or action) fails the whole call.
+model or action) fails the whole call, before any is answered.

@@ -203,6 +203,58 @@ async fn the_apps_rules_answer_checks_for_the_caller_and_on_behalf_of_others() {
         .map(|a| a["allowed"].as_bool().expect("allowed"))
         .collect();
     assert_eq!(answers, [true, false]);
+
+    // Several people in one request, each with their own rights; one that is
+    // not there may do nothing.
+    let input = |subject: Uuid, action: &str| {
+        format!(
+            r#"{{ subjectId: "{subject}", model: "Tenant", id: "{tenant}", action: "{action}", tenantId: "{tenant}" }}"#
+        )
+    };
+    let bulk = |inputs: &[String]| {
+        format!(
+            "mutation {{ authzBulkCheck(input: [{}]) {{ allowed }} }}",
+            inputs.join(", ")
+        )
+    };
+    let nobody = Uuid::new_v4();
+    let of = [
+        input(bob, "update"),
+        input(ada, "update"),
+        input(nobody, "read"),
+        input(bob, "read"),
+        input(ada, "read"),
+    ];
+    let response = schema.execute(as_caller(ada, bulk(&of))).await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    let data = response.data.into_json().expect("json");
+    let answers: Vec<_> = data["authzBulkCheck"]
+        .as_array()
+        .expect("list")
+        .iter()
+        .map(|a| a["allowed"].as_bool().expect("allowed"))
+        .collect();
+    assert_eq!(answers, [false, true, false, true, true]);
+
+    // One that may not be asked, or that the app has no action for, fails all
+    // of them before any is answered: no refusal of the others is audited.
+    let audited = || async {
+        let n: i64 = common::db::query_scalar(
+            "SELECT COUNT(*) FROM audit_logs WHERE event = 'authz.check' AND tenant_id = $1",
+        )
+        .bind(tenant)
+        .fetch_one(&pool)
+        .await
+        .expect("audit");
+        n
+    };
+    let before = audited().await;
+    for last in [input(ada, "read"), input(bob, "publish")] {
+        let of = [input(bob, "update"), last];
+        let response = schema.execute(as_caller(bob, bulk(&of))).await;
+        assert!(!response.errors.is_empty(), "{of:?}");
+    }
+    assert_eq!(audited().await, before);
 }
 
 #[tokio::test]

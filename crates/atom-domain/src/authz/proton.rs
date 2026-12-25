@@ -213,6 +213,47 @@ pub async fn allowed_in_context(
     decide(DecisionDb::Pool(pool), auth, check, context).await
 }
 
+/// [`allowed_in_context`] for several checks, in order and all about one
+/// moment: what a subject holds in a tenant is read once.
+pub async fn allowed_each(
+    pool: &Database,
+    auth: &AuthContext,
+    checks: Vec<(Check<'_>, std::collections::BTreeMap<String, String>)>,
+) -> Result<Vec<bool>, AppError> {
+    let start = std::time::Instant::now();
+    let app = project()?;
+    let mut answers = vec![false; checks.len()];
+    let (mut at, mut asked) = (Vec::new(), Vec::new());
+    for (n, (check, context)) in checks.into_iter().enumerate() {
+        // As in `answer`: no rule for it, or an unknown credential, is a no.
+        let ruled = app.target(check.model, check.action).is_ok();
+        let Some(who) = who(auth, check.subject).filter(|_| ruled) else {
+            continue;
+        };
+        at.push(n);
+        asked.push(atom_app::Question {
+            who,
+            tenant: check.tenant,
+            model: check.model,
+            id: check.id,
+            action: check.action,
+            context,
+        });
+    }
+    let found = app
+        .check_each(pool, asked)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Proton on checks: {e}")))?;
+    for (n, allowed) in at.into_iter().zip(found) {
+        answers[n] = allowed;
+    }
+    let each = start.elapsed() / answers.len().max(1) as u32;
+    for allowed in &answers {
+        crate::metrics::record_decision(each, *allowed);
+    }
+    Ok(answers)
+}
+
 // Standalone decisions acquire a snapshot only after validating the target.
 // A listing already has one and must never borrow another connection.
 enum DecisionDb<'a, 'tx> {

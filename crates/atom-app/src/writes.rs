@@ -13,7 +13,7 @@ use crate::{App, ListError};
 mod group;
 mod plans;
 pub use group::{Named, Unmade, Write, MAX_WRITES};
-pub use plans::Record;
+pub use plans::{Question, Record};
 
 /// A write the rules refused, or that found nothing to write.
 pub const REFUSED: &str = "not allowed, or no such record";

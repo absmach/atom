@@ -20,7 +20,9 @@ mod sqlite;
 mod writes;
 
 pub use proton_core::access;
-pub use writes::{values as write_values, Named, Record, Unmade, Write, MAX_WRITES, REFUSED};
+pub use writes::{
+    values as write_values, Named, Question, Record, Unmade, Write, MAX_WRITES, REFUSED,
+};
 
 pub use grants::{GrantError, NewGrant, RecordRef, MANAGE_ACCESS};
 pub use models::{FieldInfo, ModelInfo};

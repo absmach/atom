@@ -2,7 +2,7 @@
 //! the app's model? The app's Cedar rules answer, through Proton. Each
 //! operation asks its callout first.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -193,8 +193,8 @@ pub async fn check(
     decide(state, auth, &request, "api").await
 }
 
-/// Answer at most [`BULK_LIMIT`] checks, in order. One the caller may not
-/// ask fails them all.
+/// Answer at most [`BULK_LIMIT`] checks, in order and all about one moment.
+/// One the caller may not ask fails them all, before any is answered.
 pub async fn bulk_check(
     state: &AppState,
     auth: &AuthContext,
@@ -213,9 +213,20 @@ pub async fn bulk_check(
         json!({ "input": input })
     };
     callout(state, auth, "authzBulkCheck", args).await?;
-    let mut decisions = Vec::with_capacity(requests.len());
+    // Whether the caller may ask depends on the subject and the tenant alone.
+    let mut asked = HashSet::new();
     for request in &requests {
-        decisions.push(decide(state, auth, request, "api").await?);
+        let (subject, tenant) = (request.subject_id, request.tenant_id);
+        if asked.insert((subject, tenant)) {
+            access::require_authz_check_access(state.pool(), auth, subject, tenant).await?;
+        }
+        proton::known(&request.model, &request.action)?;
+    }
+    let checks = requests.iter().map(|r| (r.check(), r.context())).collect();
+    let answers = proton::allowed_each(state.pool(), auth, checks).await?;
+    let mut decisions = Vec::with_capacity(requests.len());
+    for (request, allowed) in requests.iter().zip(answers) {
+        decisions.push(decided(state, auth, request, allowed, "api").await);
     }
     Ok(decisions)
 }
@@ -250,6 +261,17 @@ pub async fn decide(
     proton::known(&request.model, &request.action)?;
     let context = request.context();
     let allowed = proton::allowed_in_context(state.pool(), auth, request.check(), context).await?;
+    Ok(decided(state, auth, request, allowed, transport).await)
+}
+
+/// The answer to a check, audited.
+async fn decided(
+    state: &AppState,
+    auth: &AuthContext,
+    request: &CheckRequest,
+    allowed: bool,
+    transport: &str,
+) -> Decision {
     audit::write_hot_path(
         state.pool(),
         state.config.audit_policy,
@@ -258,10 +280,10 @@ pub async fn decide(
         record(auth, request, allowed, "authz.check", transport),
     )
     .await;
-    Ok(Decision {
+    Decision {
         allowed,
         reason: reason(allowed),
-    })
+    }
 }
 
 fn record(

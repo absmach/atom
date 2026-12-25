@@ -4,11 +4,13 @@
 //! caller to commit with what must go with it (its event). Dropped, it is
 //! undone.
 
+use std::collections::{hash_map::Entry, BTreeMap, HashMap};
 use std::future::Future;
 
 use atom_core::{db::DbTransaction, error::is_write_conflict};
 use proton_core::contract::AccessContext;
 use proton_core::list::Value;
+use proton_core::policy::Target;
 use proton_core::write::{Changing, Values};
 use uuid::Uuid;
 
@@ -41,6 +43,17 @@ pub struct Record<'a> {
     pub id: Uuid,
     /// The revision the caller read, for a model that keeps one.
     pub expected: Option<i64>,
+}
+
+/// One question of [`App::check_each`]: may `who` do `action` on record `id`
+/// of `model` in `tenant`, in a request with the attributes of `context`?
+pub struct Question<'a> {
+    pub who: crate::Who,
+    pub tenant: Option<Uuid>,
+    pub model: &'a str,
+    pub id: Uuid,
+    pub action: &'a str,
+    pub context: BTreeMap<String, String>,
 }
 
 impl App {
@@ -123,7 +136,7 @@ impl App {
         model: &str,
         id: Uuid,
         action: &str,
-        context: std::collections::BTreeMap<String, String>,
+        context: BTreeMap<String, String>,
     ) -> Result<bool, ListError> {
         let mut tx = db.read_snapshot().await?;
         self.check_in(&mut tx, caller.into(), tenant, model, id, action, context)
@@ -140,17 +153,63 @@ impl App {
         model: &str,
         id: Uuid,
         action: &str,
-        context: std::collections::BTreeMap<String, String>,
+        context: BTreeMap<String, String>,
     ) -> Result<bool, ListError> {
         let target = self.target(model, action)?;
         let mut ctx = crate::context(tx, self.schema(), caller, tenant).await?;
         ctx.context = context;
+        self.holds(tx, &ctx, model, id, &target).await
+    }
+
+    /// [`Self::check`] for several questions, answered in order and all about
+    /// one moment. What a caller holds in a tenant is read once. One that is
+    /// unknown or not active is allowed nothing.
+    pub async fn check_each(
+        &self,
+        db: &atom_core::db::Database,
+        asked: Vec<Question<'_>>,
+    ) -> Result<Vec<bool>, ListError> {
+        let mut tx = db.read_snapshot().await?;
+        let mut contexts = HashMap::new();
+        let mut answers = Vec::with_capacity(asked.len());
+        for of in asked {
+            let target = self.target(of.model, of.action)?;
+            let ctx = match contexts.entry((of.who, of.tenant)) {
+                Entry::Occupied(known) => known.into_mut(),
+                Entry::Vacant(new) => {
+                    match crate::context(&mut tx, self.schema(), of.who, of.tenant).await {
+                        Ok(ctx) => new.insert(Some(ctx)),
+                        Err(ListError::UnknownCaller | ListError::Inactive) => new.insert(None),
+                        Err(e) => return Err(e),
+                    }
+                }
+            };
+            answers.push(match ctx {
+                Some(ctx) => {
+                    ctx.context = of.context;
+                    self.holds(&mut tx, ctx, of.model, of.id, &target).await?
+                }
+                None => false,
+            });
+        }
+        Ok(answers)
+    }
+
+    /// Whether the rule for `target` holds on record `id` of `model`.
+    async fn holds(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        ctx: &AccessContext,
+        model: &str,
+        id: Uuid,
+        target: &Target,
+    ) -> Result<bool, ListError> {
         let plan = proton_core::contract::check_target_plan(
             self.schema(),
             model,
             &Value::Text(id.to_string()),
-            &target,
-            &ctx,
+            target,
+            ctx,
             crate::dialect(tx.kind()),
         )
         .map_err(ListError::Plan)?;
@@ -404,7 +463,7 @@ impl App {
         model: &str,
         id: Uuid,
         action: &str,
-        context: std::collections::BTreeMap<String, String>,
+        context: BTreeMap<String, String>,
     ) -> Result<serde_json::Value, ListError> {
         let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
