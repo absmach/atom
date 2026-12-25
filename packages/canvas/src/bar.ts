@@ -27,9 +27,12 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 const SWITCHES = {
   free: [
     "Free move",
-    "A drag puts an element anywhere, and Alt+drag in between others",
+    "A drag puts an element anywhere, in line with others unless Shift is held; Alt+drag puts it in between them",
   ],
-  grid: ["Grid", "Keep to a grid of 8 pixels as you move freely, or resize"],
+  grid: [
+    "Grid",
+    "Keep to a grid of 8 pixels as you move or resize; hold Shift not to",
+  ],
 } as const;
 type Switch = keyof typeof SWITCHES;
 const KEPT = (key: Switch) => `atom-canvas-${key}`;
@@ -85,7 +88,7 @@ export class AtomCanvasBar extends Drawn {
       } catch {
         // Nothing is remembered here.
       }
-      board[key] = kept ? kept === "on" : key === "grid";
+      board[key] = kept ? kept === "on" : key === "free";
     }
     for (const type of ["zoom", "locked", "grid", "free"])
       board.addEventListener(type, () => this.draw(), { signal });

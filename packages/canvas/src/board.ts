@@ -1188,11 +1188,17 @@ export class AtomCanvas extends HTMLElement {
     /** The screen a press began on, while it is changed by hand. */
     let hand: { key: string; id: number; x: number; y: number } | null = null;
     let over: string | null = null;
-    let next: { key: string; x: number; y: number; alt: boolean } | null = null;
+    let next: {
+      key: string;
+      x: number;
+      y: number;
+      alt: boolean;
+      loose: boolean;
+    } | null = null;
     // The page hears of a move once a frame.
     const point = (e: PointerEvent, key: string) => {
       const first = !next;
-      next = { key, ...this.#inPage(key, e), alt: e.altKey };
+      next = { key, ...this.#inPage(key, e), alt: e.altKey, loose: e.shiftKey };
       if (first)
         requestAnimationFrame(() => {
           const m = next;
@@ -1316,7 +1322,16 @@ export class AtomCanvas extends HTMLElement {
       const at = this.#inPage(key, e);
       // The last move, should its frame not have come.
       if (next && kind === "up")
-        this.say({ type: "point", kind: "move", ...at, alt: e.altKey }, key);
+        this.say(
+          {
+            type: "point",
+            kind: "move",
+            ...at,
+            alt: e.altKey,
+            loose: e.shiftKey,
+          },
+          key,
+        );
       next = null;
       this.say({ type: "point", kind, ...at }, key);
       if (kind === "up" && Math.hypot(e.clientX - x, e.clientY - y) < 4) tap(e);

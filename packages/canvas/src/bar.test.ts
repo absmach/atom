@@ -63,12 +63,12 @@ it("turns the grid and free moves on and off, and remembers them", async () => {
   });
   const { board, named } = await bar();
   const grid = board as unknown as { grid: boolean };
-  expect(grid.grid).toBe(true);
-  named("Grid").click();
   expect(grid.grid).toBe(false);
-  expect(board).toMatchObject({ free: false });
+  named("Grid").click();
+  expect(grid.grid).toBe(true);
+  expect(board).toMatchObject({ free: true });
   named("Free move").click();
-  expect((await bar()).board).toMatchObject({ grid: false, free: true });
+  expect((await bar()).board).toMatchObject({ grid: true, free: false });
   vi.unstubAllGlobals();
 });
 

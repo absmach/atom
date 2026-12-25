@@ -298,11 +298,11 @@ export function hands(page) {
 
   // ---- The pointer ----
 
-  const point = ({ kind, x, y, alt, add }) => {
+  const point = ({ kind, x, y, alt, loose, add }) => {
     if (!on) return;
     switch (kind) {
       case "move":
-        if (gesture) drag(x, y, alt);
+        if (gesture) drag(x, y, alt, loose);
         else {
           hovered = under(x, y);
           say("cursor", { cursor: cursorAt(x, y) });
@@ -379,14 +379,14 @@ export function hands(page) {
     return grip ? `${grip}-resize` : "default";
   };
 
-  const drag = (x, y, alt) => {
+  const drag = (x, y, alt, loose) => {
     const g = gesture;
     const dx = x - g.x;
     const dy = y - g.y;
     if (!g.moved && Math.hypot(dx, dy) * zoom < 4) return;
     g.moved = true;
-    if (g.grip) size(g, dx, dy, alt);
-    else if (!!alt !== free && !also.length) nudge(g, dx, dy);
+    if (g.grip) size(g, dx, dy, alt || loose);
+    else if (!!alt !== free && !also.length) nudge(g, dx, dy, loose);
     else carry(g, x, y, dx, dy);
     paint();
   };
@@ -478,21 +478,23 @@ export function hands(page) {
     tryStyle(style);
   };
 
-  /** The edges and middles of what is around an element, and around what holds
-   * it: what one that is moved comes in line with. */
+  /** The edges and middles of all else that shows on the screen: what one that
+   * is moved comes in line with. */
   const around = (el) => {
     const out = { x: [], y: [] };
-    let left = 200;
     const add = (r) => {
-      if (!r.width || !r.height) return;
       out.x.push(r.left, r.left + r.width / 2, r.right);
       out.y.push(r.top, r.top + r.height / 2, r.bottom);
     };
-    for (let e = el; e.parentElement && left > 0; e = e.parentElement) {
-      add(e.parentElement.getBoundingClientRect());
-      for (const o of e.parentElement.children)
-        if (o !== e && o !== host && left-- > 0) add(o.getBoundingClientRect());
-      if (e.parentElement === document.body) break;
+    add(new DOMRect(0, 0, innerWidth, innerHeight));
+    let left = 400;
+    for (const e of document.body.querySelectorAll("*")) {
+      if (e === host || el.contains(e) || closest(e) !== e) continue;
+      const r = e.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight)
+        continue;
+      add(r);
+      if (!--left) break;
     }
     return out;
   };
@@ -531,17 +533,20 @@ export function hands(page) {
     });
   };
 
-  const nudge = (g, dx, dy) => {
+  const nudge = (g, dx, dy, loose) => {
     const [x = 0, y = 0] = g.size.translate;
     g.drop = null;
     put(ghost, null);
     put(into, null);
     put(lines[0], null);
-    showGrid(g.from);
+    if (loose) put(net, null);
+    else showGrid(g.from);
     g.around ??= around(selected);
     const r = g.rect;
-    const across = lineUp(r.x + dx, r.width, g.around.x, g.from.x);
-    const down = lineUp(r.y + dy, r.height, g.around.y, g.from.y);
+    const to = (at, long, way) =>
+      loose ? { at, on: [] } : lineUp(at, long, g.around[way], g.from[way]);
+    const across = to(r.x + dx, r.width, "x");
+    const down = to(r.y + dy, r.height, "y");
     showGuides(across.on, down.on);
     const right = Math.round(x + across.at - r.x);
     tryStyle({ translate: `${right}px ${Math.round(y + down.at - r.y)}px` });

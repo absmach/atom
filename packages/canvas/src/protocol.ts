@@ -151,6 +151,8 @@ export type ToPage =
       x: number;
       y: number;
       alt?: boolean;
+      /** What is moved keeps to no line and no grid. */
+      loose?: boolean;
       /** Pick it too, or no longer, with what is picked already. */
       add?: boolean;
     }

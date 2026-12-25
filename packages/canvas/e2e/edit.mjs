@@ -90,13 +90,13 @@ async function on(app, tests) {
       carry: async (from, to, keys) => {
         await page.mouse.move(...from);
         await page.mouse.down();
-        if (keys) await page.keyboard.down(keys);
+        for (const k of keys?.split("+") ?? []) await page.keyboard.down(k);
         await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2);
         await page.waitForTimeout(40);
         await page.mouse.move(...to);
         await page.waitForTimeout(40);
         await page.mouse.up();
-        if (keys) await page.keyboard.up(keys);
+        for (const k of keys?.split("+") ?? []) await page.keyboard.up(k);
         await page.waitForTimeout(60);
         await t.drawn();
       },
@@ -1060,7 +1060,7 @@ await on("plain", [
     async (t) => {
       await t.pick("#card", 0.5, 0.8);
       const [x, y] = await t.at("#card", 0.5, 0.8);
-      await t.drag([x, y], [x + 24, y + 10], "Alt");
+      await t.drag([x, y], [x + 24, y + 10], "Alt+Shift");
       assert.match(
         t.src("App.tsx"),
         /<section style=\{\{ translate: "24px 10px" \}\} id="card"/,
