@@ -204,6 +204,19 @@ impl AppMutation {
             .map_err(gql_error)
     }
 
+    async fn app_write(
+        &self,
+        ctx: &Context<'_>,
+        input: Json<app::WriteRequest>,
+    ) -> Result<Json<Value>> {
+        let auth = require_auth(ctx)?;
+        let state = ctx.data::<AppState>()?;
+        app::write(state, &auth, input.0)
+            .await
+            .map(Json)
+            .map_err(gql_error)
+    }
+
     async fn app_delete(&self, ctx: &Context<'_>, input: Json<app::DeleteRequest>) -> Result<bool> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;

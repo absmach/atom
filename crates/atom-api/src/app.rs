@@ -3,7 +3,7 @@
 //! names unchanged. Caller identity and token scopes come from Atom.
 
 use crate::operation::callout;
-use atom_app::{GrantError, ListError, ListQuery, NewGrant, RecordRef};
+use atom_app::{GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Unmade, Write};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -613,12 +613,7 @@ pub async fn delete(
     let written = app()?
         .delete(state.pool(), who(auth)?, of)
         .await
-        .map_err(|e| match e {
-            ListError::Database(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => {
-                AppError::Conflict("other records still refer to this one".into())
-            }
-            e => list_error(e),
-        })?;
+        .map_err(delete_error)?;
     let details = json!({ "model": req.model });
     wrote(
         state,
@@ -631,6 +626,157 @@ pub async fn delete(
     )
     .await?;
     Ok(())
+}
+
+fn delete_error(e: ListError) -> AppError {
+    match e {
+        ListError::Database(sqlx::Error::Database(e)) if e.is_foreign_key_violation() => {
+            AppError::Conflict("other records still refer to this one".into())
+        }
+        e => list_error(e),
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct WriteRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    /// Made in order. A record that an earlier one created is named as
+    /// `{"created": 0}`, by the place of that write.
+    writes: Vec<Write>,
+}
+
+/// What a write of a group is on its own: its operation, event and details.
+fn alone(write: &Write) -> (&'static str, &'static str, Value) {
+    match write {
+        Write::Create { model, values } => {
+            ("appCreate", "app.record.create", fields(model, values))
+        }
+        Write::Update { model, values, .. } => {
+            ("appUpdate", "app.record.update", fields(model, values))
+        }
+        Write::Delete { model, .. } => {
+            ("appDelete", "app.record.delete", json!({ "model": model }))
+        }
+        Write::Members {
+            model,
+            field,
+            member,
+            remove,
+            ..
+        } => (
+            "appMembers",
+            "app.record.members",
+            json!({ "model": model, "field": field, "member": member, "removed": remove }),
+        ),
+    }
+}
+
+/// `POST /app/write`: several writes, all of them or none, each where the
+/// caller's rules allow it after those before it.
+pub async fn write(
+    state: &AppState,
+    auth: &AuthContext,
+    req: WriteRequest,
+) -> Result<Value, AppError> {
+    callout(state, auth, "appWrite", || json!({"input": &req})).await?;
+    let (max, writes) = (atom_app::MAX_WRITES, &req.writes);
+    if writes.is_empty() || writes.len() > max {
+        return Err(AppError::bad_request(format!("send 1 to {max} writes")));
+    }
+    let mut tenant = req.tenant_id;
+    for write in writes {
+        tenant = tenant_of(auth, req.tenant_id, Some(write.model()))?;
+        // A callout on an operation is asked however the operation is made.
+        callout(state, auth, alone(write).0, || {
+            let mut input = json!(write);
+            if let Some(input) = input.as_object_mut() {
+                input.remove("op");
+                input.insert("tenant_id".into(), json!(req.tenant_id));
+            }
+            json!({ "input": input })
+        })
+        .await?;
+    }
+    let of = |write: &Write, target_id| {
+        let (_, event, details) = alone(write);
+        audit::AuditEvent {
+            actor_entity_id: Some(auth.entity_id),
+            tenant_id: tenant,
+            target_kind: Some("app_record"),
+            target_id,
+            event,
+            outcome: AuditOutcome::Allow,
+            details,
+        }
+    };
+    let (app, db) = (app()?, state.pool());
+    let enabled = state.config.events.enabled();
+    let (ids, tx) = match app
+        .write(db, who(auth)?, tenant, writes)
+        .await
+        .map_err(list_error)?
+    {
+        Ok(made) => made,
+        Err(Unmade { at, why: None }) => {
+            let id = match &writes[at] {
+                Write::Update { id, .. } | Write::Delete { id, .. } | Write::Members { id, .. } => {
+                    match id {
+                        Named::Id(id) => Some(*id),
+                        Named::Created { .. } => None,
+                    }
+                }
+                Write::Create { .. } => None,
+            };
+            let mut event = of(&writes[at], id);
+            event.outcome = AuditOutcome::Deny;
+            audit::write(db, enabled, event).await;
+            return Err(AppError::Forbidden);
+        }
+        Err(Unmade { at, why: Some(e) }) => {
+            return Err(match (&writes[at], e) {
+                (Write::Delete { .. }, e) => at_write(at, delete_error(e)),
+                (_, e) => at_write(at, list_error(e)),
+            })
+        }
+    };
+    let events: Vec<_> = writes
+        .iter()
+        .zip(&ids)
+        .map(|(write, id)| (of(write, Some(*id)), !write.is_create()))
+        .collect();
+    audit::commit_all(db, tx, enabled, &events).await?;
+    let counted = |model: &str| app.schema().models.get(model)?.revision();
+    let items: Vec<Value> = writes
+        .iter()
+        .zip(ids)
+        .map(|(write, id)| match write {
+            Write::Create { model, .. } => changed(id, counted(model).map(|_| 0)),
+            Write::Update {
+                expected_revision, ..
+            }
+            | Write::Members {
+                expected_revision, ..
+            } => changed(id, *expected_revision),
+            Write::Delete { .. } => changed(id, None),
+        })
+        .collect();
+    Ok(json!({ "items": items }))
+}
+
+/// `e`, saying which write of the group it is of.
+fn at_write(at: usize, e: AppError) -> AppError {
+    let named = |m: String| format!("write {at}: {m}");
+    match e {
+        AppError::BadRequest(m) => AppError::BadRequest(named(m)),
+        AppError::Conflict(m) => AppError::Conflict(named(m)),
+        AppError::Moved { message, revision } => AppError::Moved {
+            message: named(message),
+            revision,
+        },
+        e => e,
+    }
 }
 
 #[derive(Deserialize, Serialize)]

@@ -707,6 +707,7 @@ type MutationRoot {
 	appDeleteRole(input: JSON!): Boolean!
 	appCreate(input: JSON!): JSON!
 	appUpdate(input: JSON!): JSON!
+	appWrite(input: JSON!): JSON!
 	appDelete(input: JSON!): Boolean!
 	appMembers(input: JSON!): JSON!
 }

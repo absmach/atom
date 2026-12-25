@@ -251,6 +251,18 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
         "description": "Reference fields whose records come along, as `customer.name`" } }),
     );
     one["required"] = json!(["model", "id"]);
+    let named = json!({ "anyOf": [uuid, { "type": "object", "additionalProperties": false, "required": ["created"],
+        "properties": { "created": { "type": "integer", "minimum": 0 } } }] });
+    let group = json!({ "type": "object", "additionalProperties": false, "required": ["writes"], "properties": {
+        "tenant_id": tenant,
+        "writes": { "type": "array", "minItems": 1, "maxItems": 100, "items": {
+            "type": "object", "additionalProperties": false, "required": ["op", "model"], "properties": {
+                "op": { "type": "string", "enum": ["create", "update", "delete", "members"], "description": "Takes what the call of that name takes" },
+                "model": { "type": "string", "enum": names },
+                "id": named,
+                "expected_revision": { "type": "integer" },
+                "values": { "type": "object", "additionalProperties": true },
+                "field": { "type": "string" }, "member": named, "remove": { "type": "boolean" } } } } } });
     let allowed = json!({ "type": "object", "required": ["allowed"], "properties": { "allowed": { "type": "boolean" } } });
     let credentials = json!({ "type": "object", "additionalProperties": false, "required": ["identifier", "secret"],
         "properties": { "identifier": { "type": "string" }, "secret": { "type": "string", "format": "password" } } });
@@ -291,7 +303,8 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
                 "action": { "type": "string", "description": "`update`, `delete`, `update.<field>`, `manage_access` (may they share it) or an action of the app's own" } }))), Some(("200", allowed))) },
             "/app/create": { "post": operation("create", "Create a record", Some(per_model("Create", false)), Some(("201", made.clone()))) },
             "/app/update": { "post": operation("update", "Change a record: only the fields given", Some(per_model("Update", true)), Some(("200", made.clone()))) },
-            "/app/delete": { "post": operation("delete", "Delete a record", Some(gone), None) }
+            "/app/delete": { "post": operation("delete", "Delete a record", Some(gone), None) },
+            "/app/write": { "post": operation("write", "Make several writes, all of them or none, in order: a record and its parts. A record an earlier write created is `{ created: 0 }`, by that write's place, in `id`, `member` or a value", Some(group), Some(("200", json!({ "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": made } } })))) }
         },
         "components": {
             "securitySchemes": { "cookie": { "type": "apiKey", "in": "cookie", "name": "atom_token" } },

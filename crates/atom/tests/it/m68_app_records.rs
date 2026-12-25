@@ -96,6 +96,12 @@ async fn a_record_write_whose_event_is_not_kept_is_undone() {
             "/app/delete",
             json!({ "tenant_id": acme, "model": "Group", "id": group }),
         ),
+        (
+            "/app/write",
+            json!({ "tenant_id": acme, "writes": [
+                { "op": "update", "model": "Channel", "id": channel, "values": { "name": "twice" } },
+                { "op": "create", "model": "Channel", "values": { "name": "third" } } ] }),
+        ),
     ];
     // The channels, who publishes on them, the groups, and how many events.
     let state = || async {
@@ -137,7 +143,7 @@ async fn a_record_write_whose_event_is_not_kept_is_undone() {
     }
     assert_eq!(
         state().await,
-        ("alerts,renamed".to_string(), "lathe".to_string(), 0, 8)
+        ("alerts,third,twice".to_string(), "lathe".to_string(), 0, 10)
     );
 }
 

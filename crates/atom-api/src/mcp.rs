@@ -586,6 +586,33 @@ const TOOLS: &[Tool] = &[
         wrap_input: true,
     },
     Tool {
+        name: "app_write",
+        title: "App write",
+        description: "Make several writes, all of them or none, in order: a record and its parts, say. Name a record that an earlier write created as {\"created\": 0}, by that write's place, in id, member or a value.",
+        input_schema: || {
+            let named = json!({"anyOf":[uuid("Record id."),object_schema(json!({"created":{"type":"integer","minimum":0}}), &["created"])]});
+            app_schema(
+                json!({
+                "writes": {"type":"array","minItems":1,"maxItems":atom_app::MAX_WRITES,"items":object_schema(json!({
+                    "op": {"enum":["create","update","delete","members"],"description":"Takes the fields of app_create, app_update, app_delete or app_members."},
+                    "model": {"type":"string","description":"Model name from app_models."},
+                    "id": named,
+                    "expected_revision": {"type":"integer"},
+                    "values": {"type":"object"},
+                    "field": {"type":"string"},
+                    "member": named,
+                    "remove": {"type":"boolean"}
+                    }), &["op", "model"])}
+                }),
+                &["writes"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppWrite($input: JSON!) { appWrite(input: $input) }",
+        field: "appWrite",
+        wrap_input: true,
+    },
+    Tool {
         name: "app_list_members",
         title: "App list members",
         description: "List the ids in a set field of a record, a page at a time. For what they are, call app_list on the set's target with an id filter with op in.",

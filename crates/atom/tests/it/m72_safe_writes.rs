@@ -197,6 +197,82 @@ async fn a_change_of_a_set_and_a_delete_count_too() {
 
 #[tokio::test]
 #[ignore]
+async fn a_group_of_writes_is_made_whole_or_not_at_all() {
+    let n = Notes::new(false).await;
+    let send = |token: &str, writes: Value| {
+        let (w, token) = (&n.w, token.to_string());
+        let body = json!({ "tenant_id": n.acme, "writes": writes });
+        async move { post(w, &token, "/app/write", body).await }
+    };
+    let titles = || async {
+        let body = json!({ "tenant_id": n.acme, "model": "Note", "sort": { "field": "title" } });
+        let page = post(&n.w, &n.ada, "/app/list", body).await.1;
+        let title = |i: &Value| i["title"].as_str().unwrap().to_string();
+        let items = page["items"].as_array().unwrap();
+        items.iter().map(title).collect::<Vec<_>>()
+    };
+    let create = |title: &str| json!({ "op": "create", "model": "Note", "values": { "title": title, "secret": false } });
+    let rename = |id: Value, at: i64, title: &str| json!({ "op": "update", "model": "Note", "id": id, "expected_revision": at, "values": { "title": title } });
+    let new = json!({ "created": 0 });
+    let join = json!({ "op": "members", "model": "Note", "id": new, "expected_revision": 1, "field": "readers", "member": n.ben_id });
+    let made = json!([
+        create("b"),
+        join,
+        rename(new.clone(), 2, "c"),
+        rename(n.note.clone(), 1, "z")
+    ]);
+    let (status, body) = send(&n.ada, made).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let at = |i: usize| body["items"][i]["revision"].clone();
+    assert_eq!([at(0), at(1), at(2), at(3)], [1, 2, 3, 2].map(Value::from));
+    assert_eq!(body["items"][0]["id"], body["items"][2]["id"]);
+    assert_eq!(titles().await, ["c", "z"]);
+
+    // Whatever stops one undoes those before it, and is said to be of it.
+    let memo = json!({ "op": "create", "model": "Slot", "values": { "startsAt": 2, "endsAt": 1, "seats": 1 } });
+    for (last, status, said) in [
+        (
+            rename(n.note.clone(), 1, "y"),
+            StatusCode::CONFLICT,
+            "write 1: ",
+        ),
+        (memo, StatusCode::BAD_REQUEST, "write 1: Slot must have"),
+        (
+            rename(json!({ "created": 1 }), 1, "y"),
+            StatusCode::BAD_REQUEST,
+            "not an earlier create",
+        ),
+        (
+            rename(json!(Uuid::new_v4()), 1, "y"),
+            StatusCode::FORBIDDEN,
+            "",
+        ),
+    ] {
+        let (answered, body) = send(&n.ada, json!([create("lost"), last])).await;
+        assert_eq!(answered, status, "{body}");
+        assert!(body.to_string().contains(said), "{body}");
+        assert_eq!(titles().await, ["c", "z"], "{body}");
+    }
+    // Ben may add a slot, but no note: with one, he adds neither.
+    let slot = json!({ "op": "create", "model": "Slot", "values": { "startsAt": 1, "endsAt": 2, "seats": 1 } });
+    assert_eq!(
+        send(&n.ben, json!([slot, create("no")])).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let slots = json!({ "tenant_id": n.acme, "model": "Slot" });
+    let slots = post(&n.w, &n.ben, "/app/list", slots).await.1;
+    assert_eq!(slots["items"], json!([]));
+    assert_eq!(send(&n.ada, json!([])).await.0, StatusCode::BAD_REQUEST);
+    let gone = json!({ "op": "delete", "model": "Note", "id": n.note, "expected_revision": 2 });
+    assert_eq!(
+        send(&n.ada, json!([gone, create("d")])).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(titles().await, ["c", "d"]);
+}
+
+#[tokio::test]
+#[ignore]
 async fn who_is_in_a_set_is_told_to_whoever_reads_it() {
     let n = Notes::new(false).await;
     let (_, stranger) = n.w.person("sam").await;

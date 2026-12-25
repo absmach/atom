@@ -795,6 +795,33 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
 
 /// Every operation the APIs share asks its callout, once, with the same
 /// arguments whichever API it is asked over, before it does anything.
+/// Who guards an operation guards it in a group of writes too.
+#[tokio::test]
+#[ignore]
+async fn a_write_in_a_group_asks_the_callout_of_its_operation() {
+    use serde_json::json;
+    let (url, mock, _stop) = spawn_http_mock(Behaviour::Deny("no".into())).await;
+    let cfg = CalloutsConfig::build(build_service(
+        vec![http_endpoint("policy", &url, OnError::Deny, 2000)],
+        vec![op("appDelete", &["policy"], &["args"])],
+    ))
+    .unwrap();
+    let (w, _, token) = world(cfg).await;
+    let id = uuid::Uuid::nil();
+    let writes = json!([
+        {"op":"create","model":"Tenant","values":{}},
+        {"op":"delete","model":"Tenant","id":{"created":0}}
+    ]);
+    let body = json!({"tenant_id":id,"writes":writes});
+    let (status, answer) = w.send(Method::POST, "/app/write", &token, Some(body)).await;
+    assert_eq!(status, 403, "{answer}");
+    let sent = mock.recorded.lock().unwrap();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0]["operation"], "appDelete");
+    let input = json!({"tenant_id":id,"model":"Tenant","id":{"created":0}});
+    assert_eq!(sent[0]["args"], json!({"input":input}));
+}
+
 #[tokio::test]
 #[ignore]
 async fn shared_operations_ask_their_callout_once() {
@@ -1351,6 +1378,13 @@ async fn shared_operations_ask_their_callout_once() {
             Method::POST,
             "/app/members".into(),
             json!({"tenant_id":id,"model":"Project","id":id,"field":"staff","member":id,"remove":false}),
+        ),
+        (
+            "appWrite",
+            "app_write",
+            Method::POST,
+            "/app/write".into(),
+            json!({"tenant_id":id,"writes":[{"op":"create","model":"Project","values":{"my_field":"a"}}]}),
         ),
         (
             "appListMembers",

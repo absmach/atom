@@ -557,6 +557,66 @@ paths:
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
 
+  /app/write:
+    post:
+      tags: [Apps]
+      operationId: appWrite
+      summary: Make several writes, all of them or none
+      description: >
+        Up to 100 writes in one transaction, in order. Each takes the fields of
+        `/app/create`, `/app/update`, `/app/delete` or `/app/members`, and is
+        checked as that is, after the writes before it. A record that an
+        earlier write created is named as `{"created": 0}`, by the place of
+        that write, in `id`, `member` or a value. A refusal says which write
+        it is of (`write 1: ...`) and nothing is changed. A callout on one of
+        the four operations is asked for each such write too.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [writes]
+              properties:
+                tenant_id: { type: string, format: uuid }
+                writes:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [op, model]
+                    additionalProperties: false
+                    properties:
+                      op: { type: string, enum: [create, update, delete, members] }
+                      model: { type: string }
+                      id: { description: "A record's id, or `{\"created\": 0}`" }
+                      expected_revision: { type: integer }
+                      values: { type: object, additionalProperties: true }
+                      field: { type: string }
+                      member: { description: "A record's id, or `{\"created\": 0}`" }
+                      remove: { type: boolean }
+      responses:
+        "200":
+          description: All made. An item for each write, in order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { type: object, properties: { id: { type: string, format: uuid }, revision: { type: integer } } }
+        "400": { description: "An unknown model or field, or a value the app does not take" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller's rules do not allow one of them, or there is no such record" }
+        "409": { description: "Someone else changed a record first, or other records still refer to one" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /app/members:
     get:
       tags: [Apps]

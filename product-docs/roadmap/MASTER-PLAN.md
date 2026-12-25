@@ -20,7 +20,7 @@ Its experiments are separate from the agreed milestones.
 | Milestone | What a developer can do when it ships | State |
 | --- | --- | --- |
 | [M72](#m72--conditional-writes-and-invariants) · Safe writes | Edit the revision they saw and trust the database to reject invalid records. | Done, 23 December 2026 |
-| [M73](#m73--transactional-application-operations) · Transactions | Make several authorized changes together and safely retry after a lost response. | Not started. Overlapping bookings are refused already |
+| [M73](#m73--transactional-application-operations) · Transactions | Make several authorized changes together and safely retry after a lost response. | Several writes are made whole or not at all (`/app/write`). Named operations, retry keys and delivery are not started |
 | [M74](#m74--complete-the-application-data-api) · Data API | Fetch one record, select related fields, compute summaries and write bounded batches. | One record by its id is read. The rest is not started |
 | [M75](#m75--typed-apis-and-clients) · Clients | Build against the app's actual models and catch mistakes before sending a request. | Not started. OpenAPI exists for generated UIs |
 | [M76](#m76--deployment-and-recovery) · Release | Preview a release on existing data, deploy it and rehearse recovery. | Partly: `proton deploy` refuses missing requirements and wider access that nobody accepted |
@@ -104,6 +104,9 @@ an unauthorized caller, a deleted row and a revoked token. Verify constraints
 on fresh and upgraded databases, including direct invalid inserts.
 
 ## M73 · Transactional application operations
+
+`/app/write` makes up to 100 writes in one transaction, each checked by the
+rules after those before it, with their events. What is below remains.
 
 Start with named operations implemented in a small Rust example outside the
 generic runtime. Prototype passing one transaction through existing Proton

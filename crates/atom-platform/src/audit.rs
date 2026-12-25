@@ -233,6 +233,29 @@ pub async fn commit_with_observation(
     Ok(())
 }
 
+/// Commits several mutations made in one transaction with the event of each,
+/// then audits those whose `bool` says so and logs the others.
+pub async fn commit_all(
+    pool: &Database,
+    mut tx: DbTransaction<'_>,
+    events_enabled: bool,
+    events: &[(AuditEvent<'_>, bool)],
+) -> Result<(), crate::error::AppError> {
+    for (event, _) in events {
+        enqueue(&mut tx, events_enabled, event).await?;
+    }
+    tx.commit()
+        .await
+        .map_err(crate::error::AppError::Database)?;
+    for (event, audited) in events {
+        match audited {
+            true => write_event(pool, false, event).await,
+            false => log_audit_event(event),
+        }
+    }
+    Ok(())
+}
+
 /// Commits a mutation whose observation event was already enqueued by its
 /// transaction-local repository function, then releases every cache barrier
 /// and emits the success log. Multi-category cache mutations use this helper
