@@ -3,7 +3,7 @@
 //! and one address for it and Atom.
 
 use super::gateway::Gateway;
-use super::process::{self, Beside, Log, Process};
+use super::process::{self, Beside, Log, Port, Process};
 use super::Event;
 use crate::deploy;
 use crate::stack::{self, Service, STACK};
@@ -42,7 +42,7 @@ exec sh -c \"$1\"";
 pub struct Web {
     gateway: Gateway,
     canvas: Gateway,
-    port: u16,
+    port: Port,
     /// The commands it runs with and what they install, and the server they
     /// started.
     runs: [String; 3],
@@ -53,11 +53,11 @@ pub struct Web {
 }
 
 impl Web {
-    pub fn start(dir: &Path, atom: u16, built: bool) -> Result<Self> {
-        let port = process::free_port()?;
+    pub fn start(dir: &Path, atom: &Port, built: bool) -> Result<Self> {
+        let port = Port::free()?;
         Ok(Self {
-            gateway: Gateway::start(atom, port)?,
-            canvas: Gateway::canvas(atom, port, &dir.join("ui"))?,
+            gateway: Gateway::start(atom.clone(), port.clone())?,
+            canvas: Gateway::canvas(atom.clone(), port.clone(), &dir.join("ui"))?,
             port,
             runs: Default::default(),
             built,
@@ -112,15 +112,15 @@ impl Web {
             url: self.canvas.address(),
             token: self.canvas.token.clone().unwrap_or_default(),
         };
-        let (port, address) = (self.port, self.address.clone());
+        let (port, address) = (self.port.clone(), self.address.clone());
         self.server = Some(Beside::start(move |stopping| {
             let heard = tell.clone();
             let log: Log = Arc::new(move |line| heard(Event::Log(line)));
             let no = |e: anyhow::Error| tell(Event::NoUi(format!("{e:#}")));
             let service = Service::new(&dir, "web");
             let up = match built {
-                true => build(&dir, &service, port, &log, stopping),
-                false => serve(&dir, &service, &runs, port, &log, stopping),
+                true => build(&dir, &service, &port, &log, stopping),
+                false => serve(&dir, &service, &runs, &port, &log, stopping),
             };
             match up {
                 Ok(mut p) => {
@@ -196,38 +196,44 @@ fn describe(dir: &Path, service: &Service, dev: &str, port: u16) -> Result<()> {
 fn build(
     dir: &Path,
     service: &Service,
-    port: u16,
+    port: &Port,
     log: &Log,
     stopping: &AtomicBool,
 ) -> Result<Process> {
     let file = deploy::write_web(dir, STACK)?;
-    service.write(
-        json!({
-            "build": { "context": dir, "dockerfile": file },
-            "stop_grace_period": "2s",
-            "ports": [format!("127.0.0.1:{port}:80")],
-        }),
-        json!({}),
-    )?;
+    let describe = || {
+        service.write(
+            json!({
+                "build": { "context": dir, "dockerfile": file },
+                "stop_grace_period": "2s",
+                "ports": [format!("127.0.0.1:{}:80", port.get())],
+            }),
+            json!({}),
+        )
+    };
+    describe()?;
     log("Building the UI".into());
     Process::start(service.attached(&["build", service.service]), log)?
         .finish(stopping)
         .context("the UI's build failed")?;
-    let mut p = Process::start(service.up(), log)?;
-    p.ready(port, "/", Duration::from_secs(30), stopping)?;
-    Ok(p)
+    process::on_free(std::slice::from_ref(port), log, || {
+        describe()?;
+        let mut p = Process::start(service.up(), log)?;
+        p.ready(port.get(), "/", Duration::from_secs(30), stopping)?;
+        Ok(p)
+    })
 }
 
 fn serve(
     dir: &Path,
     service: &Service,
     [install, dev, package]: &[String; 3],
-    port: u16,
+    port: &Port,
     log: &Log,
     stopping: &AtomicBool,
 ) -> Result<Process> {
     stack::pull(stack::NODE, |say| log(say))?;
-    describe(dir, service, dev, port)?;
+    describe(dir, service, dev, port.get())?;
     if !install.is_empty() {
         let wants = format!("{install}\n{package}");
         let done = dir.join(INSTALLED);
@@ -245,8 +251,11 @@ fn serve(
             fs::write(&done, format!("{install}\n{package}"))?;
         }
     }
-    let mut p = Process::start(service.up(), log)?;
-    p.ready(port, "/", Duration::from_secs(120), stopping)
-        .with_context(|| format!("`{dev}` should serve the UI on $PORT"))?;
-    Ok(p)
+    process::on_free(std::slice::from_ref(port), log, || {
+        describe(dir, service, dev, port.get())?;
+        let mut p = Process::start(service.up(), log)?;
+        p.ready(port.get(), "/", Duration::from_secs(120), stopping)
+            .with_context(|| format!("`{dev}` should serve the UI on $PORT"))?;
+        Ok(p)
+    })
 }

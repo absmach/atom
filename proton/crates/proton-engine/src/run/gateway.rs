@@ -15,6 +15,7 @@
 
 use super::database::PASSWORD;
 use super::http;
+use super::process::Port;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 use bytes::Bytes;
@@ -84,8 +85,8 @@ pub struct Gateway {
 
 struct Ports {
     own: u16,
-    atom: u16,
-    ui: u16,
+    atom: Port,
+    ui: Port,
     canvas: Option<Canvas>,
     client: Client<HttpConnector, Incoming>,
     /// One that keeps no connection, to ask again on a new one.
@@ -99,20 +100,24 @@ struct Canvas {
 }
 
 impl Gateway {
-    pub fn start(atom: u16, ui: u16) -> Result<Self> {
-        Self::listen(atom, ui, None)
+    pub fn start(atom: impl Into<Port>, ui: impl Into<Port>) -> Result<Self> {
+        Self::listen(atom.into(), ui.into(), None)
     }
 
     /// The canvas's: `root` is the folder of the UI's source.
-    pub fn canvas(atom: u16, ui: u16, root: &std::path::Path) -> Result<Self> {
+    pub fn canvas(
+        atom: impl Into<Port>,
+        ui: impl Into<Port>,
+        root: &std::path::Path,
+    ) -> Result<Self> {
         let mut token = [0u8; 16];
         getrandom::fill(&mut token).map_err(|e| anyhow::anyhow!("{e}"))?;
         let token: String = token.iter().map(|b| format!("{b:02x}")).collect();
         let root = format!("{}/", root.display());
-        Self::listen(atom, ui, Some(Canvas { token, root }))
+        Self::listen(atom.into(), ui.into(), Some(Canvas { token, root }))
     }
 
-    fn listen(atom: u16, ui: u16, canvas: Option<Canvas>) -> Result<Self> {
+    fn listen(atom: Port, ui: Port, canvas: Option<Canvas>) -> Result<Self> {
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
@@ -251,7 +256,7 @@ async fn answer(mut req: Request<Incoming>, ports: &Ports) -> Response<Body> {
         return out;
     }
     if let Some(who) = at.strip_prefix(SIGN_IN) {
-        let (who, atom) = (who.to_string(), ports.atom);
+        let (who, atom) = (who.to_string(), ports.atom.get());
         let signed = tokio::task::spawn_blocking(move || sign_in(&who, atom)).await;
         return match signed.map_err(anyhow::Error::from).and_then(|s| s) {
             Ok((cookies, to)) => {
@@ -275,9 +280,9 @@ async fn answer(mut req: Request<Incoming>, ports: &Ports) -> Response<Body> {
         };
     }
     let (port, path) = match at.strip_prefix("/atom") {
-        Some("") => (ports.atom, "/".to_string()),
-        Some(p) if p.starts_with('/') => (ports.atom, p.to_string()),
-        _ => (ports.ui, at.clone()),
+        Some("") => (ports.atom.get(), "/".to_string()),
+        Some(p) if p.starts_with('/') => (ports.atom.get(), p.to_string()),
+        _ => (ports.ui.get(), at.clone()),
     };
     let Ok(uri) = format!("http://127.0.0.1:{port}{path}").parse() else {
         return say(StatusCode::BAD_REQUEST, "not an address");

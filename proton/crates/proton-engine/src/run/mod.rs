@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
-use process::{Log, Process};
+use process::{Log, Port, Process};
 
 pub use console::sign_in_url;
 pub use web::ADDRESS as UI_ADDRESS;
@@ -101,11 +101,11 @@ impl Runner {
         let lock = only(&dir)?;
         stack::docker(&["version", "--format", "{{.Server.Version}}"])
             .context("the app runs in Docker, which does not answer")?;
-        let ports = [process::free_port()?, process::free_port()?];
+        let ports = [Port::free()?, Port::free()?];
         let mut run = Run {
             stopping: stopping.clone(),
             atom: Service::new(&dir, "atom"),
-            web: web::Web::start(&dir, ports[0], options.built)?,
+            web: web::Web::start(&dir, &ports[0], options.built)?,
             ports,
             dir,
             server: None,
@@ -239,8 +239,8 @@ struct Run {
     dir: PathBuf,
     atom: Service,
     stopping: Arc<AtomicBool>,
-    /// HTTP and gRPC, the same for the whole run.
-    ports: [u16; 2],
+    /// HTTP and gRPC, the same for the whole run unless one is taken.
+    ports: [Port; 2],
     web: web::Web,
     server: Option<Process>,
     /// The kind of database it ran on last, and the migrations that has,
@@ -296,7 +296,7 @@ impl Run {
                 self.tell(Event::Console(format!("{}/console", self.address())));
                 self.tell(Event::Running(self.address()));
                 if let Some((people, models)) = new {
-                    let seen = look::look(self.ports[0], &people, &models);
+                    let seen = look::look(self.ports[0].get(), &people, &models);
                     self.tell(Event::Seen(seen));
                 }
             }
@@ -350,12 +350,16 @@ impl Run {
     }
 
     fn address(&self) -> String {
-        format!("http://127.0.0.1:{}", self.ports[0])
+        format!("http://127.0.0.1:{}", self.ports[0].get())
     }
 
     /// Start Atom and wait until it answers.
     fn serve(&self, d: Dialect) -> Result<Process> {
-        let [http, grpc] = self.ports;
+        process::on_free(&self.ports, &self.log(), || self.serve_once(d))
+    }
+
+    fn serve_once(&self, d: Dialect) -> Result<Process> {
+        let [http, grpc] = self.ports.each_ref().map(Port::get);
         let local = self.dir.join(".proton");
         std::fs::create_dir_all(local.join("files"))?;
         let image = process::image();
@@ -428,7 +432,7 @@ impl Run {
         match ready {
             Ok(()) if took.load(Ordering::Relaxed) => Ok(p),
             Ok(()) => bail!("{}", older()),
-            Err(e) if took.load(Ordering::Relaxed) => Err(e),
+            Err(e) if took.load(Ordering::Relaxed) || process::from_docker(&e) => Err(e),
             Err(e) => Err(e.context(older())),
         }
     }

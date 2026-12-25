@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead as _, BufReader, Read};
 use std::net::{Ipv4Addr, TcpListener};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -28,10 +28,60 @@ pub fn image() -> String {
 }
 
 /// A port nobody listens on now.
-pub fn free_port() -> Result<u16> {
+fn free_port() -> Result<u16> {
     Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
         .local_addr()?
         .port())
+}
+
+/// The port a container is reached at. Another program can take it before
+/// Docker does: it then becomes another, for all who hold it.
+#[derive(Clone)]
+pub struct Port(Arc<AtomicU16>);
+
+impl Port {
+    pub fn free() -> Result<Self> {
+        Ok(free_port()?.into())
+    }
+
+    pub fn get(&self) -> u16 {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+impl From<u16> for Port {
+    fn from(port: u16) -> Self {
+        Self(Arc::new(port.into()))
+    }
+}
+
+/// Start what listens on `ports`, again on others while one of them is taken.
+pub fn on_free<T>(ports: &[Port], log: &Log, mut start: impl FnMut() -> Result<T>) -> Result<T> {
+    for _ in 0..3 {
+        match start() {
+            Err(e) if taken(&e) => {
+                log("Another program took the port: trying another".into());
+                for p in ports {
+                    p.0.store(free_port()?, Ordering::Relaxed);
+                }
+            }
+            done => return done,
+        }
+    }
+    start()
+}
+
+/// Whether Docker, not what runs in it, says why something did not start.
+pub fn from_docker(e: &anyhow::Error) -> bool {
+    e.root_cause()
+        .to_string()
+        .starts_with("Error response from daemon")
+}
+
+fn taken(e: &anyhow::Error) -> bool {
+    let why = e.root_cause().to_string();
+    from_docker(e)
+        && (why.contains("address already in use") || why.contains("port is already allocated"))
 }
 
 /// Work on a thread of its own beside the run, which ends when this is
@@ -200,6 +250,36 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(e.to_string(), "Error: no database");
+    }
+
+    #[test]
+    fn a_taken_port_becomes_another() {
+        let log: Log = Arc::new(|_| {});
+        let port = Port::free().unwrap();
+        let (held, first) = (port.clone(), port.get());
+        let mut tries = Vec::new();
+        on_free(std::slice::from_ref(&port), &log, || {
+            tries.push(port.get());
+            match tries.len() {
+                1 => bail!(
+                    "Error response from daemon: failed to bind host port \
+                     127.0.0.1:{first}/tcp: address already in use"
+                ),
+                _ => Ok(()),
+            }
+        })
+        .unwrap();
+        assert_eq!(tries.len(), 2);
+        assert_ne!(tries[1], first);
+        assert_eq!(held.get(), tries[1]);
+
+        let mut tries = 0;
+        let e = on_free(&[port], &log, || -> Result<()> {
+            tries += 1;
+            bail!("Error: P0109 unknown annotation")
+        });
+        assert!(e.is_err());
+        assert_eq!(tries, 1);
     }
 
     #[test]
