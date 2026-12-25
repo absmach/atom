@@ -100,9 +100,8 @@ demo settings `make up` copies to `.env`, which are for local use only.
 
 Edit the [booking project](examples/proton-app/), inspect its SQL, test
 who can see each field and build a frontend. The current source build
-includes the searchable guide under **Guide** (the book icon) or **F1**. The prebuilt RC
-predates that feature. From a checkout with the
-[build dependencies](proton/README.md#getting-started), build and install
+includes the searchable guide under **Guide** (the book icon) or **F1**. From a
+checkout with the [build dependencies](proton/README.md#getting-started), build and install
 Studio and the `proton` CLI into `~/.local`:
 
 ```bash
@@ -115,67 +114,24 @@ requires an [Atom server](docs/content/docs/guide/studio.mdx#start-the-runtime).
 <details>
 <summary>Install the prebuilt Studio on Linux x86_64</summary>
 
-### Linux dependencies
-
-The prebuilt x86_64 archive includes Studio, the Proton CLI, and Z3. You
-don't need Rust or a separate Z3 installation.
-
-Studio requires glibc 2.39 or newer, an X11 or Wayland desktop, XCB,
-xkbcommon with X11 support, and a Vulkan loader with a working GPU driver.
-Run the commands for your distribution to install the runtime libraries
-and the optional `vulkaninfo` diagnostic tool.
-
-**Ubuntu 24.04+ or Debian 13+**
+The [release](https://github.com/absmach/atom/releases) has Studio, the `proton`
+CLI and Z3 in one archive. You need no Rust, but glibc 2.39 or newer (Ubuntu
+24.04, Debian 13, Fedora 40 and later).
 
 ```bash
-sudo apt update
-sudo apt install libxcb1 libxkbcommon0 libxkbcommon-x11-0 libwayland-client0 libvulkan1 vulkan-tools
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
 ```
 
-**Fedora 40+**
+It asks before it installs what the system lacks: WebKitGTK 4.1 for Studio's
+window, Docker to run PostgreSQL and Atom, and Node.js to check an app's UI.
+Then it checks the archive's checksum, installs into `~/.local` and pulls the
+images. [More about the installer](proton/README.md#prebuilt-for-linux).
+
+Open Studio from the desktop's menu, or with `atom-studio`. To remove it again:
 
 ```bash
-sudo dnf install libxcb libxkbcommon libxkbcommon-x11 libwayland-client vulkan-loader vulkan-tools
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --uninstall
 ```
-
-**Arch Linux**
-
-```bash
-sudo pacman -S --needed libxcb libxkbcommon libxkbcommon-x11 wayland vulkan-icd-loader vulkan-tools
-```
-
-Run `vulkaninfo --summary` from your desktop session. If your GPU isn't
-listed, install the Vulkan driver for your GPU using your distribution's
-driver instructions.
-
-### Install and launch Studio
-
-After installing the libraries above, paste this
-block into a terminal. It uses `curl` to fetch the installer and the
-[Proton 2.0.0-rc.1 release](https://github.com/absmach/atom/releases/tag/proton-v2.0.0-rc.1),
-checks the archive with `sha256sum`, installs into `~/.local`, and opens Studio.
-This release still has Studio under its earlier name, Proton Studio.
-
-```bash
-(
-  set -e
-  installer="$HOME/.local/share/proton/install.sh"
-  mkdir -p "$(dirname "$installer")"
-  curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh -o "$installer"
-  sh "$installer" --download
-  ~/.local/bin/proton-studio
-)
-```
-
-To open Studio again, use the desktop application menu or run
-`~/.local/bin/proton-studio`. To remove Studio, the CLI, and the bundled plugin,
-run the following command.
-
-```bash
-sh ~/.local/share/proton/install.sh --uninstall
-```
-
-See the [Proton README](proton/README.md) for Studio usage and source builds.
 
 </details>
 

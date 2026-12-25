@@ -879,7 +879,7 @@ files of `ui/`. **Build** in the Run tab, or `--built`, builds the UI with the
 files of a deployment and shows that instead of the live one. One run at a time
 holds a project.
 
-Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.1`, or
+Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.2`, or
 the one `ATOM_IMAGE` names, which is pulled the first time. To run an Atom you
 changed, build its image with `make dev` at the repository's root and name it:
 `ATOM_IMAGE=ghcr.io/absmach/atom:latest`. It sees the project where it is, writes as its owner, has its
@@ -909,7 +909,7 @@ time and kept after, and `.gitignore` keeps it out of git. The UI is on port
 Atom and its database, on port 8080 (`ATOM_PORT`). Behind HTTPS, name the
 domain in the Caddyfile and set `ATOM_AUTH_COOKIE_SECURE=true`.
 
-Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.1`,
+Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.2`,
 or `ATOM_IMAGE`. `make release` at the repository's root builds that image
 from its release tag and publishes it;
 `ghcr.io/absmach/atom:latest` is the main branch's Atom, older than Proton
