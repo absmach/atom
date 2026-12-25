@@ -635,14 +635,15 @@ fn a_property_skipped_on_an_attribute_is_skipped_for_that_field_only() {
     );
 }
 
-/// An action that nothing but a `forbid` speaks of is locked on purpose, as a
-/// field is; one that no rule speaks of was forgotten.
+/// An action that nothing but a `forbid` without a condition speaks of is locked
+/// on purpose; one that no rule speaks of, or a `forbid` for some cases only,
+/// lacks its permit.
 #[test]
 fn an_action_locked_by_a_forbid_is_no_dead_rule() {
     let models = r#"
         @tenant entity Shop { name: String, admin: Role };
-        entity Order { shop: Shop };
-        action "manage_access" appliesTo { principal: [User], resource: [Order] };"#;
+        entity Order { shop: Shop, paid: Bool, till?: Device };
+        action "manage_access" appliesTo { principal: [User, Device], resource: [Order] };"#;
     let read = r#"permit (principal, action == Action::"read", resource is Order) when { principal in resource.shop.admin };"#;
     let lock = r#"forbid (principal, action == Action::"manage_access", resource is Order);"#;
     let dead = |rules: &str| {
@@ -654,6 +655,13 @@ fn an_action_locked_by_a_forbid_is_no_dead_rule() {
     let forgotten = BTreeSet::from(["builtin.no_dead_rules.Order.manage_access".to_string()]);
     assert_eq!(dead(read), forgotten);
     assert_eq!(dead(&format!("{read}{lock}")), BTreeSet::new());
+    let paid = r#"forbid (principal, action == Action::"manage_access", resource is Order) when { resource.paid };"#;
+    let devices =
+        r#"forbid (principal is Device, action == Action::"manage_access", resource is Order);"#;
+    for some in [paid, devices] {
+        assert_eq!(dead(&format!("{read}{some}")), forgotten, "{some}");
+        assert_eq!(dead(&format!("{read}{some}{lock}")), BTreeSet::new());
+    }
 }
 
 /// A property of several actions is proved for each, and what breaks it is

@@ -643,12 +643,17 @@ impl<'a> Verifier<'a> {
             let mut enc = Encoder::new(self.schema);
             let r = enc.root(&m.name, "r");
             let goal = enc.allowed(self.schema, &r, &t, Roles::Held);
-            // A field, or an action of the app's own, with only a deny is
-            // locked on purpose: that nobody may write it, or share the
-            // record on its own (`manage_access`), is the point, not a dead
-            // rule.
-            let locked = !matches!(&t, Target::Action(_))
-                && m.access.rule(&t).is_some_and(|r| r.allow.is_none());
+            // Locked on purpose, not a dead rule: a field with only a deny,
+            // which nobody may write, and an action of the app's own that is
+            // denied whatever the case (`manage_access`, on a record that is
+            // not shared on its own). One denied in some cases only lacks its
+            // permit: nobody ever has it.
+            let only_deny = m.access.rule(&t).filter(|r| r.allow.is_none());
+            let locked = match &t {
+                Target::Action(_) => false,
+                Target::Field(..) => only_deny.is_some(),
+                Target::Custom(_) => only_deny.and_then(|r| r.deny.as_ref()).is_some_and(always),
+            };
             if !locked {
                 out.push(Query {
                     id: format!("builtin.no_dead_rules.{}.{label}", m.name),
@@ -668,7 +673,7 @@ impl<'a> Verifier<'a> {
             let deny = m.access.rule(&t).and_then(|r| r.deny.clone());
             // Nothing else decides an action of the app's own: there is
             // nothing its deny could take away.
-            let nothing = locked && matches!(&t, Target::Custom(_));
+            let nothing = only_deny.is_some() && matches!(&t, Target::Custom(_));
             if let Some(deny) = deny.filter(|_| !nothing) {
                 let mut enc = Encoder::new(self.schema);
                 let r = enc.root(&m.name, "r");
@@ -1069,6 +1074,16 @@ pub fn parse_props(schema: &Schema, file: &str, text: &str) -> Result<Props, Vec
         Ok(Props { items })
     } else {
         Err(diags)
+    }
+}
+
+/// Whether a rule's condition holds for every caller and record: one of its
+/// policies has none.
+fn always(p: &Pred) -> bool {
+    match p {
+        Pred::True => true,
+        Pred::Or { args } => args.iter().any(always),
+        _ => false,
     }
 }
 
