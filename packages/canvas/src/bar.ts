@@ -23,6 +23,9 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 @media (max-width: 767px) { .wide { display: none; } }
 `;
 
+/** Where this browser keeps that the grid is off. */
+const GRID = "atom-canvas-grid";
+
 const MODES: Partial<Record<Mode, [string, string]>> = {
   edit: ["Edit", "Change what you click on a screen"],
   use: ["Play", "Click through the screens as someone who uses the app"],
@@ -67,7 +70,12 @@ export class AtomCanvasBar extends Drawn {
   override connect(editor: Editor, board: AtomCanvas) {
     this.#board = board;
     const signal = super.connect(editor, board);
-    for (const type of ["zoom", "locked"])
+    try {
+      board.grid = localStorage.getItem(GRID) !== "off";
+    } catch {
+      board.grid = true;
+    }
+    for (const type of ["zoom", "locked", "grid"])
       board.addEventListener(type, () => this.draw(), { signal });
     return signal;
   }
@@ -156,6 +164,27 @@ export class AtomCanvasBar extends Drawn {
         off || !one || !s.copied,
         then(() => editor.paste()),
         true,
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "icon wide",
+          "data-key": "grid",
+          "aria-label": "Grid",
+          "aria-pressed": String(board.grid),
+          title: "Keep to a grid of 8 pixels: Alt+drag to move, or resize",
+          disabled: off,
+          onclick: () => {
+            board.grid = !board.grid;
+            try {
+              localStorage.setItem(GRID, board.grid ? "on" : "off");
+            } catch {
+              // It is kept until the page is left.
+            }
+          },
+        },
+        glyph("grid"),
       ),
       see("Fit", "Show every screen", false),
       see("This screen", "Show the chosen screen", true, board.selected ?? ""),

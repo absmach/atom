@@ -478,6 +478,7 @@ const GLYPHS: Record<string, string> = {
   group: "M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 9h6v6H9z",
   duplicate: "M9 9h11v11H9zM5 15H4V4h11v1",
   less: "M6 12h12",
+  grid: "M4 4h16v16H4zM4 9.33h16M4 14.67h16M9.33 4v16M14.67 4v16",
   undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
   redo: "M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h3",
   paste: "M9 4h6v3H9zM9 5H6v15h12V5h-3",

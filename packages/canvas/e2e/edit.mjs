@@ -896,8 +896,9 @@ await on("plain", [
       for (let i = 0; i < 4; i++) await t.page.mouse.wheel(0, 25);
       await t.page.waitForTimeout(150);
       const wheeled = (await boxes())[1] - y0;
-      assert.equal(wheeled, -100);
-      await pan(100);
+      // A little less than a page would scroll.
+      assert.equal(wheeled, -60);
+      await pan(60);
       // With what the page scrolls.
       const first = await t.at("#first");
       await t.home.locator("body").evaluate(() => {
@@ -1064,6 +1065,39 @@ await on("plain", [
         t.src("App.tsx"),
         /<section style=\{\{ translate: "24px 10px" \}\} id="card"/,
       );
+    },
+  ],
+  [
+    "on the grid it is nudged and sized to whole steps of what holds it",
+    async (t) => {
+      const grid = (on) =>
+        t.page.evaluate((on) => {
+          document.querySelector("atom-canvas").grid = on;
+        }, on);
+      await grid(true);
+      try {
+        const inside = () =>
+          t.home.locator("#card").evaluate((el) => {
+            const [r, p] = [el, el.parentElement].map((e) =>
+              e.getBoundingClientRect(),
+            );
+            const s = getComputedStyle(el.parentElement);
+            const pad = (side) =>
+              parseFloat(s[`padding${side}`]) +
+              parseFloat(s[`border${side}Width`]);
+            return [r.x - p.x - pad("Left"), r.y - p.y - pad("Top"), r.width];
+          });
+        const whole = (n) => Math.abs(n / 8 - Math.round(n / 8)) < 0.13;
+        const first = await inside();
+        await t.pick("#card", 0.5, 0.8);
+        const [x, y] = await t.at("#card", 0.5, 0.8);
+        await t.drag([x, y], [x + 27, y + 13], "Alt");
+        const now = await inside();
+        assert(whole(now[0]) && whole(now[1]), String(now));
+        assert(now[0] - first[0] >= 20 && now[1] - first[1] >= 6, String(now));
+      } finally {
+        await grid(false);
+      }
     },
   ],
   [

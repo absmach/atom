@@ -75,9 +75,32 @@ type Ready = Extract<FromPage, { type: "ready" }>;
 
 const GAP = 160;
 const HEAD = 40;
+/** How far the board goes for what the wheel turned: a little less than a page
+ * scrolls, as there is more to go past. */
+const PAN = 0.6;
+/** A wheel's pixels, or lines, that make the board e times as near. */
+const NEARER = { pixels: 500, lines: 33 };
+/** The most of them that count at a time: a mouse's one notch is over 100. */
+const NOTCH = 60;
+/** The dots behind the screens: this far apart, or twice that. */
+const DOTS = 18;
+/** What elements moved or sized by hand keep to, in the page's pixels. */
+const GRID = 8;
+
+/** How many times as near one event of a wheel makes the board. */
+const nearer = (by: number, lines: boolean) => {
+  const most = lines ? NOTCH / 15 : NOTCH;
+  return Math.exp(
+    -Math.min(most, Math.max(-most, by)) /
+      (lines ? NEARER.lines : NEARER.pixels),
+  );
+};
 const STYLE = `
 :host { display: block; position: relative; overflow: hidden; contain: strict; background: var(--canvas-background, #f1f1ee); color: var(--canvas-foreground, #1d1d1b); font: 13px/1.4 system-ui, sans-serif; touch-action: none; user-select: none; }
 :host(:focus-visible) { outline: 2px solid var(--canvas-accent, #6d5dfc); outline-offset: -2px; }
+/* It moves with the board as a layer, by less than a dot's distance, and is
+   drawn anew only as that changes. */
+.dots { position: absolute; inset: -${DOTS * 2}px; pointer-events: none; will-change: transform; background-image: radial-gradient(circle, var(--canvas-dot, color-mix(in srgb, var(--canvas-foreground, #1d1d1b) 16%, transparent)) 1px, transparent 1.5px); }
 .board { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
 /* WebKit draws what may move once, at its own size, and stretches it: at
    rest, a screen shown larger than that is drawn anew, sharp. */
@@ -163,6 +186,8 @@ export class AtomCanvas extends HTMLElement {
   #frame = 0;
   #board: HTMLDivElement;
   #over: HTMLDivElement;
+  #dots: HTMLElement;
+  #grid = false;
   #heads = new Map<string, HTMLElement>();
   #smooth: Smooth = { frames: 0, slow: 0, worst: 0 };
   #last = 0;
@@ -202,7 +227,9 @@ export class AtomCanvas extends HTMLElement {
     this.#over.className = "over";
     const shield = document.createElement("div");
     shield.className = "shield";
-    root.append(style, this.#board, this.#over, shield);
+    this.#dots = document.createElement("div");
+    this.#dots.className = "dots";
+    root.append(style, this.#dots, this.#board, this.#over, shield);
     this.#listen();
   }
 
@@ -401,7 +428,20 @@ export class AtomCanvas extends HTMLElement {
   /** Whether a screen's elements are changed by hand, and at what zoom. */
   #hands(key: string) {
     const on = this.#mode === "edit";
-    this.say({ type: "edit", on, zoom: this.#view.zoom }, key);
+    const grid = this.#grid ? GRID : 0;
+    this.say({ type: "edit", on, zoom: this.#view.zoom, grid }, key);
+  }
+
+  /** Whether what is moved or sized by hand keeps to a grid. */
+  get grid() {
+    return this.#grid;
+  }
+
+  set grid(on: boolean) {
+    if (on === this.#grid) return;
+    this.#grid = on;
+    this.#handles();
+    this.#emit("grid", { on });
   }
 
   /** Where a part of a screen is on this element, from the page's pixels. */
@@ -678,6 +718,10 @@ export class AtomCanvas extends HTMLElement {
         this.#emit("zoom", { zoom });
       }
       this.#emit("view", { x, y, zoom });
+      const apart = DOTS * 2 ** (((Math.log2(zoom) % 1) + 1) % 1);
+      const from = (at: number) => ((at % apart) + apart) % apart;
+      this.#dots.style.backgroundSize = `${apart}px ${apart}px`;
+      this.#dots.style.transform = `translate(${from(x)}px, ${from(y)}px)`;
       // One property, which titles and pins read: no style per screen. In a
       // zoom it waits until they are visibly too large or small.
       const off = Math.abs(Math.log(zoom / this.#drawn)) > Math.log(1.2);
@@ -1028,8 +1072,8 @@ export class AtomCanvas extends HTMLElement {
         break;
       }
       case "unused":
-        this.#view.x -= m.dx * this.#view.zoom;
-        this.#view.y -= m.dy * this.#view.zoom;
+        this.#view.x -= m.dx * this.#view.zoom * PAN;
+        this.#view.y -= m.dy * this.#view.zoom * PAN;
         this.#draw();
         break;
       // What was done by hand, for whoever writes it: see `editor.ts`.
@@ -1068,7 +1112,7 @@ export class AtomCanvas extends HTMLElement {
           x: page.left + m.x * k - box.left,
           y: page.top + m.y * k - box.top,
         };
-        this.zoom(Math.exp(-m.dy / (m.lines ? 20 : 300)), at);
+        this.zoom(nearer(m.dy, !!m.lines), at);
         break;
       }
     }
@@ -1166,12 +1210,12 @@ export class AtomCanvas extends HTMLElement {
         const r = this.getBoundingClientRect();
         if (e.ctrlKey || e.metaKey) {
           // A pinch comes as a wheel with Ctrl.
-          this.zoom(Math.exp(-e.deltaY / (e.deltaMode ? 20 : 300)), {
+          this.zoom(nearer(e.deltaY, !!e.deltaMode), {
             x: e.clientX - r.left,
             y: e.clientY - r.top,
           });
         } else {
-          const lines = e.deltaMode ? 30 : 1;
+          const lines = (e.deltaMode ? 30 : 1) * PAN;
           this.#view.x -= (e.shiftKey ? e.deltaY : e.deltaX) * lines;
           this.#view.y -= (e.shiftKey ? 0 : e.deltaY) * lines;
           this.#draw();

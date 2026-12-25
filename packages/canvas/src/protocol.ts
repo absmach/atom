@@ -134,8 +134,9 @@ export type ToPage =
   | { type: "pins"; pins: Pin[] }
   | { type: "show"; at: string | null; selector: string }
   /** Elements are picked and changed by hand; `zoom` is the board's, so that
-   * handles keep their size. */
-  | { type: "edit"; on: boolean; zoom: number }
+   * handles keep their size, and `grid` how far apart the lines are that what
+   * is moved or sized keeps to, or none. */
+  | { type: "edit"; on: boolean; zoom: number; grid?: number }
   /** The pointer over the page, in its own pixels. */
   | {
       type: "point";

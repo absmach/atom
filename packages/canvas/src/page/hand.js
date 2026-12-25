@@ -15,6 +15,7 @@ div { position: fixed; box-sizing: border-box; pointer-events: none; display: no
 .same { border: calc(1px * var(--k)) dashed ${COLOUR}99; }
 .on { border: calc(2px * var(--k)) solid ${COLOUR}; }
 .ghost { background: ${COLOUR}22; border: calc(1px * var(--k)) solid ${COLOUR}; }
+.grid { inset: 0; }
 .line { background: #ec4899; }
 .into { border: calc(2px * var(--k)) solid #ec4899; background: #ec489914; }
 .grip { width: calc(${HANDLE}px * var(--k)); height: calc(${HANDLE}px * var(--k)); background: #fff; border: calc(1.5px * var(--k)) solid ${COLOUR}; border-radius: calc(2px * var(--k)); transform: translate(-50%, -50%); }
@@ -33,6 +34,8 @@ export function hands(page) {
   let on = false;
   /** The board's zoom: what is one pixel there is `1 / zoom` here. */
   let zoom = 1;
+  /** How far apart the lines are that moves and sizes keep to; 0 for none. */
+  let grid = 0;
   let selected = null;
   /** Others picked with it, that what is done to it is done to. */
   let also = [];
@@ -64,6 +67,7 @@ export function hands(page) {
   const sames = make("");
   const rest = make("");
   sames.style.display = rest.style.display = "contents";
+  const net = make("grid");
   const over = make("over");
   const box = make("on");
   const ghost = make("ghost");
@@ -323,6 +327,7 @@ export function hands(page) {
           rect: rectOf(selected),
           size: getComputedStyle(selected),
           lines: grip ? linesFor(selected) : null,
+          from: cornerOf(selected.parentElement ?? selected),
         };
         const { width, height, translate } = gesture.size;
         gesture.size = {
@@ -409,6 +414,30 @@ export function hands(page) {
     }
     return out;
   };
+  /** Where the grid begins: inside what holds the element, so that it comes to
+   * whole steps from its edges, wherever the page is scrolled to. */
+  const cornerOf = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    const at = (side) =>
+      (parseFloat(s[`padding${side}`]) || 0) +
+      (parseFloat(s[`border${side}Width`]) || 0);
+    return { x: r.left + at("Left"), y: r.top + at("Top") };
+  };
+  const toGrid = (edge, from) =>
+    grid ? from + Math.round((edge - from) / grid) * grid : edge;
+  /** Show it, with fewer of its lines where they would be too close to see. */
+  const showGrid = (from) => {
+    let step = grid;
+    while (step && step * zoom < 8) step *= 2;
+    const line = `${COLOUR}40 ${1 / zoom}px, transparent ${1 / zoom}px`;
+    Object.assign(net.style, {
+      display: step ? "block" : "none",
+      backgroundImage: `linear-gradient(90deg, ${line}), linear-gradient(${line})`,
+      backgroundSize: `${step}px ${step}px`,
+      backgroundPosition: `${from.x}px ${from.y}px`,
+    });
+  };
   const snap = (edge, to) => {
     const near = to.filter((l) => Math.abs(l - edge) <= SNAP / zoom);
     return near.sort((a, b) => Math.abs(a - edge) - Math.abs(b - edge))[0];
@@ -420,11 +449,14 @@ export function hands(page) {
     put(lines[0], null);
     put(lines[1], null);
     const thin = 1 / zoom;
+    if (!free) showGrid(g.from);
+    else put(net, null);
     if (/[ew]/.test(g.grip)) {
       const west = g.grip.includes("w");
       const edge = (west ? r.x : r.x + r.width) + dx;
       const line = free ? undefined : snap(edge, g.lines.x);
-      const by = (line ?? edge) - (west ? r.x : r.x + r.width);
+      const to = line ?? (free ? edge : toGrid(edge, g.from.x));
+      const by = to - (west ? r.x : r.x + r.width);
       style.width = `${Math.max(1, Math.round(g.size.width + (west ? -by : by)))}px`;
       if (line !== undefined)
         put(lines[0], { x: line, y: 0, width: thin, height: innerHeight });
@@ -433,7 +465,8 @@ export function hands(page) {
       const north = g.grip.includes("n");
       const edge = (north ? r.y : r.y + r.height) + dy;
       const line = free ? undefined : snap(edge, g.lines.y);
-      const by = (line ?? edge) - (north ? r.y : r.y + r.height);
+      const to = line ?? (free ? edge : toGrid(edge, g.from.y));
+      const by = to - (north ? r.y : r.y + r.height);
       style.height = `${Math.max(1, Math.round(g.size.height + (north ? -by : by)))}px`;
       if (line !== undefined)
         put(lines[1], { x: 0, y: line, width: innerWidth, height: thin });
@@ -447,7 +480,11 @@ export function hands(page) {
     put(ghost, null);
     put(into, null);
     put(lines[0], null);
-    tryStyle({ translate: `${Math.round(x + dx)}px ${Math.round(y + dy)}px` });
+    showGrid(g.from);
+    const by = (d, at, from) => toGrid(at + d, from) - at;
+    const right = Math.round(x + by(dx, g.rect.x, g.from.x));
+    const down = Math.round(y + by(dy, g.rect.y, g.from.y));
+    tryStyle({ translate: `${right}px ${down}px` });
   };
 
   /** Drag it over the page: a line says where it would go. */
@@ -456,6 +493,7 @@ export function hands(page) {
       page.untry();
       g.style = null;
     }
+    put(net, null);
     put(ghost, { ...g.rect, x: g.rect.x + dx, y: g.rect.y + dy });
     g.drop = placeAt(x, y);
     const d = g.drop;
@@ -528,7 +566,7 @@ export function hands(page) {
   };
 
   const clear = () => {
-    for (const d of [ghost, into, ...lines]) put(d, null);
+    for (const d of [net, ghost, into, ...lines]) put(d, null);
     paint();
   };
   /** Whether it would be put where it is: no change. */
@@ -818,6 +856,7 @@ export function hands(page) {
         }
         on = !!m.on;
         zoom = m.zoom > 0 ? m.zoom : 1;
+        grid = m.grid > 0 ? m.grid : 0;
         paint();
         break;
       case "point":

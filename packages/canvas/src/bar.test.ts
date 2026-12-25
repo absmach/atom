@@ -1,6 +1,6 @@
 // The bar at the foot of the board.
 
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { AtomCanvasBar } from "./bar";
 import type { AtomCanvas } from "./board";
 import type { Editor } from "./editor";
@@ -53,6 +53,21 @@ it("does what is done with the board as a whole", async () => {
     true,
     false,
   ]);
+});
+
+it("turns the grid on and off, and remembers it", async () => {
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (k: string) => kept.get(k) ?? null,
+    setItem: (k: string, v: string) => kept.set(k, v),
+  });
+  const { board, named } = await bar();
+  const grid = board as unknown as { grid: boolean };
+  expect(grid.grid).toBe(true);
+  named("Grid").click();
+  expect(grid.grid).toBe(false);
+  expect((await bar()).board).toMatchObject({ grid: false });
+  vi.unstubAllGlobals();
 });
 
 it("has the same buttons as its screens are played, and asks for a mode", async () => {
