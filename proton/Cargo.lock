@@ -3368,7 +3368,7 @@ dependencies = [
 
 [[package]]
 name = "proton-cli"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "anyhow",
  "clap",
@@ -3382,7 +3382,7 @@ dependencies = [
 
 [[package]]
 name = "proton-core"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "cedar-policy",
  "indexmap 2.14.2",
@@ -3396,7 +3396,7 @@ dependencies = [
 
 [[package]]
 name = "proton-desktop"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "anyhow",
  "open",
@@ -3410,7 +3410,7 @@ dependencies = [
 
 [[package]]
 name = "proton-engine"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3439,7 +3439,7 @@ dependencies = [
 
 [[package]]
 name = "proton-harness"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "anyhow",
  "serde",
@@ -3449,7 +3449,7 @@ dependencies = [
 
 [[package]]
 name = "proton-server"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "anyhow",
  "axum",
@@ -3467,7 +3467,7 @@ dependencies = [
 
 [[package]]
 name = "proton-z3"
-version = "2.0.0-rc.2"
+version = "2.0.0-rc.3"
 dependencies = [
  "proton-core",
  "z3",

@@ -22,7 +22,7 @@
 # PROTON_PG_IMAGE name other images than Atom's and PostgreSQL's.
 set -eu
 
-version=2.0.0-rc.2
+version=2.0.0-rc.3
 atom_image=${ATOM_IMAGE:-ghcr.io/absmach/atom:$version}
 pg_image=${PROTON_PG_IMAGE:-postgres:18.4-alpine}
 node_image=node:24-bookworm-slim
@@ -76,12 +76,19 @@ local_bin() {
 	return 1
 }
 
+# Stop where the release has nothing for this machine.
+prebuilt() {
+	readme=https://github.com/absmach/atom/blob/v2/proton/README.md
+	case "$os-$arch" in
+	linux-x86_64) ;;
+	macos-*) fail "releases are for Linux only for now: $readme#macos says how to build from source, and which was the last for Apple silicon" ;;
+	*) fail "there is no prebuilt Proton for $os $arch: build it from source, as $readme says" ;;
+	esac
+}
+
 # Fetch the release for this machine and run its install.sh.
 download() {
-	case "$os-$arch" in
-	linux-x86_64 | macos-aarch64) ;;
-	*) fail "there is no prebuilt Proton for $os $arch: build it from source, as README.md says" ;;
-	esac
+	prebuilt
 	base=https://github.com/absmach/atom/releases/download/proton-v$version
 	dir=proton-$version-$os-$arch
 	tmp=$(mktemp -d)
@@ -175,6 +182,8 @@ docker_as() {
 }
 
 setup() {
+	# Before anything is installed.
+	local_bin || prebuilt
 	packages
 	say "Setting Proton up on $os $arch${pm:+, with $pm}."
 	want=
