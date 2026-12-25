@@ -36,6 +36,8 @@ export function hands(page) {
   let zoom = 1;
   /** How far apart the lines are that moves and sizes keep to; 0 for none. */
   let grid = 0;
+  /** Whether a drag without Alt moves to anywhere. */
+  let free = false;
   let selected = null;
   /** Others picked with it, that what is done to it is done to. */
   let also = [];
@@ -73,6 +75,8 @@ export function hands(page) {
   const ghost = make("ghost");
   const into = make("into");
   const lines = [make("line"), make("line")];
+  /** Those of what a moved element is in line with, across and down. */
+  const guides = [0, 1].map(() => [0, 1, 2].map(() => make("guide")));
   const grips = GRIPS.map(() => make("grip"));
 
   /** What was drawn around, and where that was. */
@@ -382,7 +386,7 @@ export function hands(page) {
     if (!g.moved && Math.hypot(dx, dy) * zoom < 4) return;
     g.moved = true;
     if (g.grip) size(g, dx, dy, alt);
-    else if (alt && !also.length) nudge(g, dx, dy);
+    else if (!!alt !== free && !also.length) nudge(g, dx, dy);
     else carry(g, x, y, dx, dy);
     paint();
   };
@@ -474,6 +478,59 @@ export function hands(page) {
     tryStyle(style);
   };
 
+  /** The edges and middles of what is around an element, and around what holds
+   * it: what one that is moved comes in line with. */
+  const around = (el) => {
+    const out = { x: [], y: [] };
+    let left = 200;
+    const add = (r) => {
+      if (!r.width || !r.height) return;
+      out.x.push(r.left, r.left + r.width / 2, r.right);
+      out.y.push(r.top, r.top + r.height / 2, r.bottom);
+    };
+    for (let e = el; e.parentElement && left > 0; e = e.parentElement) {
+      add(e.parentElement.getBoundingClientRect());
+      for (const o of e.parentElement.children)
+        if (o !== e && o !== host && left-- > 0) add(o.getBoundingClientRect());
+      if (e.parentElement === document.body) break;
+    }
+    return out;
+  };
+  /** Where something that is `long` comes to from `at`: in line with another,
+   * by its edges or its middle, or else to the grid. */
+  const lineUp = (at, long, to, from) => {
+    const own = [0, long / 2, long];
+    const [best] = own
+      .map((o) => (snap(at + o, to) ?? Number.NaN) - at - o)
+      .filter((by) => !Number.isNaN(by))
+      .sort((a, b) => Math.abs(a) - Math.abs(b));
+    if (best === undefined) return { at: toGrid(at, from), on: [] };
+    const there = at + best;
+    const on = own.filter((o) => to.some((l) => Math.abs(l - there - o) < 0.5));
+    return { at: there, on: on.map((o) => there + o) };
+  };
+  const showGuides = (across, down) => {
+    const thin = 1 / zoom;
+    const dots = (way) =>
+      `repeating-linear-gradient(${way}, #f59e0b 0 ${2 * thin}px, transparent 0 ${5 * thin}px)`;
+    guides[0].forEach((d, i) => {
+      const x = across[i];
+      d.style.backgroundImage = dots("180deg");
+      put(
+        d,
+        x === undefined ? null : { x, y: 0, width: thin, height: innerHeight },
+      );
+    });
+    guides[1].forEach((d, i) => {
+      const y = down[i];
+      d.style.backgroundImage = dots("90deg");
+      put(
+        d,
+        y === undefined ? null : { x: 0, y, width: innerWidth, height: thin },
+      );
+    });
+  };
+
   const nudge = (g, dx, dy) => {
     const [x = 0, y = 0] = g.size.translate;
     g.drop = null;
@@ -481,10 +538,13 @@ export function hands(page) {
     put(into, null);
     put(lines[0], null);
     showGrid(g.from);
-    const by = (d, at, from) => toGrid(at + d, from) - at;
-    const right = Math.round(x + by(dx, g.rect.x, g.from.x));
-    const down = Math.round(y + by(dy, g.rect.y, g.from.y));
-    tryStyle({ translate: `${right}px ${down}px` });
+    g.around ??= around(selected);
+    const r = g.rect;
+    const across = lineUp(r.x + dx, r.width, g.around.x, g.from.x);
+    const down = lineUp(r.y + dy, r.height, g.around.y, g.from.y);
+    showGuides(across.on, down.on);
+    const right = Math.round(x + across.at - r.x);
+    tryStyle({ translate: `${right}px ${Math.round(y + down.at - r.y)}px` });
   };
 
   /** Drag it over the page: a line says where it would go. */
@@ -494,6 +554,7 @@ export function hands(page) {
       g.style = null;
     }
     put(net, null);
+    showGuides([], []);
     put(ghost, { ...g.rect, x: g.rect.x + dx, y: g.rect.y + dy });
     g.drop = placeAt(x, y);
     const d = g.drop;
@@ -566,7 +627,8 @@ export function hands(page) {
   };
 
   const clear = () => {
-    for (const d of [net, ghost, into, ...lines]) put(d, null);
+    for (const d of [net, ghost, into, ...lines, ...guides.flat()])
+      put(d, null);
     paint();
   };
   /** Whether it would be put where it is: no change. */
@@ -857,6 +919,7 @@ export function hands(page) {
         on = !!m.on;
         zoom = m.zoom > 0 ? m.zoom : 1;
         grid = m.grid > 0 ? m.grid : 0;
+        free = !!m.free;
         paint();
         break;
       case "point":

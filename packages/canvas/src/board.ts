@@ -188,6 +188,7 @@ export class AtomCanvas extends HTMLElement {
   #over: HTMLDivElement;
   #dots: HTMLElement;
   #grid = false;
+  #free = false;
   #heads = new Map<string, HTMLElement>();
   #smooth: Smooth = { frames: 0, slow: 0, worst: 0 };
   #last = 0;
@@ -429,7 +430,8 @@ export class AtomCanvas extends HTMLElement {
   #hands(key: string) {
     const on = this.#mode === "edit";
     const grid = this.#grid ? GRID : 0;
-    this.say({ type: "edit", on, zoom: this.#view.zoom, grid }, key);
+    const free = this.#free;
+    this.say({ type: "edit", on, zoom: this.#view.zoom, grid, free }, key);
   }
 
   /** Whether what is moved or sized by hand keeps to a grid. */
@@ -442,6 +444,19 @@ export class AtomCanvas extends HTMLElement {
     this.#grid = on;
     this.#handles();
     this.#emit("grid", { on });
+  }
+
+  /** Whether a drag moves an element to anywhere, and not in between others.
+   * With Alt held it does the other of the two. */
+  get free() {
+    return this.#free;
+  }
+
+  set free(on: boolean) {
+    if (on === this.#free) return;
+    this.#free = on;
+    this.#handles();
+    this.#emit("free", { on });
   }
 
   /** Where a part of a screen is on this element, from the page's pixels. */

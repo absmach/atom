@@ -55,7 +55,7 @@ it("does what is done with the board as a whole", async () => {
   ]);
 });
 
-it("turns the grid on and off, and remembers it", async () => {
+it("turns the grid and free moves on and off, and remembers them", async () => {
   const kept = new Map<string, string>();
   vi.stubGlobal("localStorage", {
     getItem: (k: string) => kept.get(k) ?? null,
@@ -66,7 +66,9 @@ it("turns the grid on and off, and remembers it", async () => {
   expect(grid.grid).toBe(true);
   named("Grid").click();
   expect(grid.grid).toBe(false);
-  expect((await bar()).board).toMatchObject({ grid: false });
+  expect(board).toMatchObject({ free: false });
+  named("Free move").click();
+  expect((await bar()).board).toMatchObject({ grid: false, free: true });
   vi.unstubAllGlobals();
 });
 

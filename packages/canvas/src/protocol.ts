@@ -135,8 +135,15 @@ export type ToPage =
   | { type: "show"; at: string | null; selector: string }
   /** Elements are picked and changed by hand; `zoom` is the board's, so that
    * handles keep their size, and `grid` how far apart the lines are that what
-   * is moved or sized keeps to, or none. */
-  | { type: "edit"; on: boolean; zoom: number; grid?: number }
+   * is moved or sized keeps to, or none. `free`: a drag moves to anywhere,
+   * and Alt in between others; otherwise it is the other way round. */
+  | {
+      type: "edit";
+      on: boolean;
+      zoom: number;
+      grid?: number;
+      free?: boolean;
+    }
   /** The pointer over the page, in its own pixels. */
   | {
       type: "point";

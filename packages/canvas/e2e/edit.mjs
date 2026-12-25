@@ -1101,6 +1101,31 @@ await on("plain", [
     },
   ],
   [
+    "moved freely it comes in line with what is around it",
+    async (t) => {
+      const free = (on) =>
+        t.page.evaluate((on) => {
+          document.querySelector("atom-canvas").free = on;
+        }, on);
+      await free(true);
+      try {
+        await t.pick("#card", 0.5, 0.8);
+        const [x, y] = await t.at("#card", 0.5, 0.8);
+        const z = await t.page.evaluate(
+          () => document.querySelector("atom-canvas").zoomLevel,
+        );
+        // Beside its column by less than counts: it stays in line with that.
+        await t.drag([x, y], [x + 3 * z, y + 37 * z]);
+        assert.match(
+          t.src("App.tsx"),
+          /<section style=\{\{ translate: "0px [34]\d(\.\d+)?px" \}\} id="card"/,
+        );
+      } finally {
+        await free(false);
+      }
+    },
+  ],
+  [
     "rows keep their order, and the page says why",
     async (t) => {
       await t.pick("li");

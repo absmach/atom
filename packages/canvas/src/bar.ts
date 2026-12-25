@@ -23,8 +23,16 @@ svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width:
 @media (max-width: 767px) { .wide { display: none; } }
 `;
 
-/** Where this browser keeps that the grid is off. */
-const GRID = "atom-canvas-grid";
+/** How elements are moved by hand, which this browser remembers. */
+const SWITCHES = {
+  free: [
+    "Free move",
+    "A drag puts an element anywhere, and Alt+drag in between others",
+  ],
+  grid: ["Grid", "Keep to a grid of 8 pixels as you move freely, or resize"],
+} as const;
+type Switch = keyof typeof SWITCHES;
+const KEPT = (key: Switch) => `atom-canvas-${key}`;
 
 const MODES: Partial<Record<Mode, [string, string]>> = {
   edit: ["Edit", "Change what you click on a screen"],
@@ -70,12 +78,16 @@ export class AtomCanvasBar extends Drawn {
   override connect(editor: Editor, board: AtomCanvas) {
     this.#board = board;
     const signal = super.connect(editor, board);
-    try {
-      board.grid = localStorage.getItem(GRID) !== "off";
-    } catch {
-      board.grid = true;
+    for (const key of ["free", "grid"] as const) {
+      let kept: string | null = null;
+      try {
+        kept = localStorage.getItem(KEPT(key));
+      } catch {
+        // Nothing is remembered here.
+      }
+      board[key] = kept ? kept === "on" : key === "grid";
     }
-    for (const type of ["zoom", "locked", "grid"])
+    for (const type of ["zoom", "locked", "grid", "free"])
       board.addEventListener(type, () => this.draw(), { signal });
     return signal;
   }
@@ -122,6 +134,28 @@ export class AtomCanvasBar extends Drawn {
         },
         label,
       );
+    const turn = (key: Switch, picture: string) =>
+      h(
+        "button",
+        {
+          type: "button",
+          class: "icon wide",
+          "data-key": key,
+          "aria-label": SWITCHES[key][0],
+          "aria-pressed": String(board[key]),
+          title: SWITCHES[key].join(": "),
+          disabled: off,
+          onclick: () => {
+            board[key] = !board[key];
+            try {
+              localStorage.setItem(KEPT(key), board[key] ? "on" : "off");
+            } catch {
+              // It is kept until the page is left.
+            }
+          },
+        },
+        glyph(picture),
+      );
     // Its keys go on from there.
     const then = (run: () => void) => () => {
       board.focus({ preventScroll: true });
@@ -165,27 +199,8 @@ export class AtomCanvasBar extends Drawn {
         then(() => editor.paste()),
         true,
       ),
-      h(
-        "button",
-        {
-          type: "button",
-          class: "icon wide",
-          "data-key": "grid",
-          "aria-label": "Grid",
-          "aria-pressed": String(board.grid),
-          title: "Keep to a grid of 8 pixels: Alt+drag to move, or resize",
-          disabled: off,
-          onclick: () => {
-            board.grid = !board.grid;
-            try {
-              localStorage.setItem(GRID, board.grid ? "on" : "off");
-            } catch {
-              // It is kept until the page is left.
-            }
-          },
-        },
-        glyph("grid"),
-      ),
+      turn("free", "move"),
+      turn("grid", "grid"),
       see("Fit", "Show every screen", false),
       see("This screen", "Show the chosen screen", true, board.selected ?? ""),
       h("hr"),
