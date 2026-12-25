@@ -37,7 +37,7 @@ url="https://raw.githubusercontent.com/${UPSTREAM_REPO}/${ref}/${UPSTREAM_PATH}"
 upstream="$(mktemp)"
 trap 'rm -f "${upstream}"' EXIT
 
-if ! curl -fsSL "${url}" -o "${upstream}"; then
+if ! curl -fsSL --retry 5 "${url}" -o "${upstream}"; then
   echo "error: could not fetch ${url}" >&2
   echo "       check that ${REF_FILE} names a ref that exists upstream" >&2
   exit 2

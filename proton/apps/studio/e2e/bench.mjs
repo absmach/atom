@@ -113,6 +113,33 @@ function inDocker() {
   return id && Number(docker("inspect", "--format", "{{.State.Pid}}", id));
 }
 
+/** In the page: `window.shown` is the time from the next click to `source`
+ * being seen in the page's main part. Playwright's own wait looks 270 ms
+ * after it starts and then only at 770, so it would make 300 ms into 800. */
+function untilShown(source) {
+  const text = new RegExp(source);
+  const seen = () =>
+    [...document.querySelectorAll("main *")].some(
+      (el) =>
+        text.test(el.textContent) &&
+        ![...el.children].some((child) => text.test(child.textContent)) &&
+        el.checkVisibility({ visibilityProperty: true }),
+    );
+  window.shown = new Promise((ok, fail) => {
+    const clicked = () => {
+      const t = performance.now();
+      const look = () => {
+        const ms = performance.now() - t;
+        if (seen()) ok(ms);
+        else if (ms > 30000) fail(new Error(`${source} was not shown`));
+        else requestAnimationFrame(look);
+      };
+      requestAnimationFrame(look);
+    };
+    addEventListener("click", clicked, { capture: true, once: true });
+  });
+}
+
 function serve() {
   return new Promise((ok, fail) => {
     const p = spawn(resolve(proton), ["serve", "."], { cwd: dir, env });
@@ -205,18 +232,14 @@ try {
   const slowest = {};
   for (let i = 0; i < rounds; i++)
     for (const [tab, text] of tabs) {
-      const t = Date.now();
+      await page.evaluate(untilShown, text.source);
       await page
         .getByRole("link", { name: new RegExp(`^${tab}\\b`) })
         .first()
         .click();
-      await page
-        .locator("main")
-        .getByText(text)
-        .first()
-        .waitFor({ timeout: 30000 });
-      switches.push(Date.now() - t);
-      slowest[tab] = Math.max(slowest[tab] ?? 0, Date.now() - t);
+      const ms = Math.round(await page.evaluate(() => window.shown));
+      switches.push(ms);
+      slowest[tab] = Math.max(slowest[tab] ?? 0, ms);
     }
   out.studio.tabSwitchMs = {
     median: median(switches),
