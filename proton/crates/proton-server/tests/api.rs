@@ -819,3 +819,45 @@ async fn the_pages_hear_what_an_agent_does_elsewhere() {
     assert_eq!(heard, ["database", "notes"]);
     std::fs::remove_dir_all(&s.dir).unwrap();
 }
+
+/// What Studio's buttons ask for, left for an agent of the person's own.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_task_waits_for_an_agent_outside_studio() {
+    use proton_engine::studio::tasks;
+    let s = studio("tasks").await;
+    let note = json!({ "id": 0, "screen": "home", "role": "member", "selector": "h1", "shows": "Hi", "text": "Larger", "at": null });
+    let note = s.good("POST /api/ui/notes", note).await["id"].clone();
+    let noted = |all: &Value| all[0]["state"].clone();
+    let said = json!({ "task": "said", "text": "Add a color to Tag" });
+    s.good("POST /api/tasks", said).await;
+    let notes = json!({ "task": "notes", "ids": [note] });
+    let id = s.good("POST /api/tasks", notes).await["id"].clone();
+    // What cannot be asked for is not left either.
+    let bad = json!({ "task": "fix_check", "id": "none" });
+    assert_eq!(s.ask("POST /api/tasks", bad).await.0, 400);
+    let all = s.good("GET /api/tasks", Value::Null).await;
+    assert_eq!(all.as_array().unwrap().len(), 2, "{all}");
+    assert_eq!(all[0]["said"], "Add a color to Tag");
+    let is = s.good("GET /api/ui/notes", Value::Null).await;
+    assert_eq!(noted(&is), "taken");
+
+    // The pages hear what the agent does with them.
+    let news = tokio::task::block_in_place(|| listen(&s));
+    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    while news.try_recv().is_ok() {}
+    let (first, waiting) = tasks::take(&s.dir, None).unwrap();
+    assert_eq!((first.unwrap().id, waiting), (1, 1));
+    let heard = tokio::task::block_in_place(|| told(&news));
+    assert!(heard.iter().any(|h| h == "tasks"), "{heard:?}");
+
+    // Taken back, its notes are open again; the other waits again.
+    let line = format!("DELETE /api/tasks/{id}");
+    s.good(&line, Value::Null).await;
+    let is = s.good("GET /api/ui/notes", Value::Null).await;
+    assert_eq!(noted(&is), "open");
+    s.good("PUT /api/tasks/1", Value::Null).await;
+    let all = s.good("GET /api/tasks", Value::Null).await;
+    assert_eq!(all.as_array().unwrap().len(), 1, "{all}");
+    assert_eq!(all[0]["state"], "open");
+    std::fs::remove_dir_all(&s.dir).unwrap();
+}

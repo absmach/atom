@@ -4,13 +4,14 @@
 use crate::api::{compiled, on, work, Answer, Shared};
 use crate::App;
 use anyhow::{anyhow, bail, Context as _, Result};
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::Json;
 use proton_core::schema::Runtime;
 use proton_core::screens::Rules;
 use proton_core::verify::Status;
+use proton_engine::studio::brief::{self, About};
 use proton_engine::studio::next::{Facts, Tab};
-use proton_engine::studio::{asks, brief, database, drift, next};
+use proton_engine::studio::{asks, database, drift, next, tasks};
 use proton_engine::ui::notes;
 use proton_engine::ui::settings::Settings;
 use proton_engine::ui::test::{Report, Visit};
@@ -62,15 +63,21 @@ impl Task {
     /// The whole request, after a brief on the project as it stands where the
     /// task needs one.
     pub fn text(&self, app: &App) -> Result<String> {
+        let (about, task) = self.words(app)?;
+        Ok(about.with(&app.open(), &task))
+    }
+
+    /// The words of the task, and what of the project goes before them.
+    pub fn words(&self, app: &App) -> Result<(About, String)> {
         let open = app.open();
         let plugin = proton_engine::shared::plugin_dir();
         let d = open.database();
         let task = match self {
-            Self::NewApp => return Ok(brief::new_app(&app.dir, &plugin)),
+            Self::NewApp => return Ok((About::Nothing, brief::new_app(&app.dir, &plugin))),
             // A change to a screen needs neither the data model nor the rules.
             Self::Notes { ids } => {
                 let notes = proton_engine::ui::notes::ask(&app.dir, ids)?;
-                return Ok(brief::request(&brief::place(&app.dir), &notes));
+                return Ok((About::Place, notes));
             }
             Self::Said { text } => text.clone(),
             Self::Seed => asks::SEED.into(),
@@ -124,12 +131,7 @@ impl Task {
                 asks::fix_ui(&wrong)
             }
         };
-        let on = reset::describe(d);
-        let project = open.project.as_ref();
-        Ok(brief::request(
-            &brief::brief(&app.dir, project, Some(&on)),
-            &task,
-        ))
+        Ok((About::Project, task))
     }
 }
 
@@ -175,6 +177,50 @@ impl App {
         }
         Ok(())
     }
+}
+
+/// What was left for an agent outside Studio, the oldest first.
+pub async fn left(State(app): Shared) -> Answer {
+    work(app, |app| Ok(json!(tasks::load(&app.dir)?))).await
+}
+
+/// Leave a task for an agent that the person runs themselves.
+pub async fn leave(State(app): Shared, Json(task): Json<Task>) -> Answer {
+    work(app, move |app| {
+        // The screens stay as they are asked for until they are being made.
+        let _held = matches!(task, Task::BuildUi).then(|| app.screens());
+        let (about, text) = task.words(app)?;
+        let notes = match &task {
+            Task::Notes { ids } => ids.clone(),
+            _ => Vec::new(),
+        };
+        let left = tasks::add(&app.dir, task.said(), about, text, notes)?;
+        app.asked(&task)?;
+        app.tell("tasks", Value::Null);
+        Ok(json!({ "id": left.id }))
+    })
+    .await
+}
+
+/// Have a task wait again, as when the agent that took it ended.
+pub async fn leave_again(State(app): Shared, Path(id): Path<u64>) -> Answer {
+    work(app, move |app| {
+        tasks::reopen(&app.dir, id)?;
+        app.tell("tasks", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+pub async fn take_back(State(app): Shared, Path(id): Path<u64>) -> Answer {
+    work(app, move |app| {
+        tasks::remove(&app.dir, id)?;
+        for what in ["tasks", "notes"] {
+            app.tell(what, Value::Null);
+        }
+        Ok(Value::Null)
+    })
+    .await
 }
 
 /// The questions Studio offers about a table.

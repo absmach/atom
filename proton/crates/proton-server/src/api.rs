@@ -122,6 +122,11 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/turns/{id}/accept", post(turns::accept))
         .route("/turns/{id}/undo", post(turns::undo))
+        .route("/tasks", get(asked::left).post(asked::leave))
+        .route(
+            "/tasks/{id}",
+            put(asked::leave_again).delete(asked::take_back),
+        )
         .route("/terminals", get(terminal::list).post(terminal::start))
         .route("/terminals/ask", post(terminal::ask))
         .route("/terminals/{id}", delete(terminal::stop))
