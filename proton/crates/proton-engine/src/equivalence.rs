@@ -8,7 +8,9 @@ use crate::sandbox::{Sandbox, V};
 use anyhow::{Context, Result};
 use proton_core::cases::{self, Suite};
 use proton_core::contract::{self, Bind, ColumnType, Plan};
-use proton_core::list::{self, Cursor, Filter, ListQuery, ListSql, Op, Sort, Strategy, Value};
+use proton_core::list::{
+    self, Cursor, Filter, ListQuery, ListSql, Op, Sort, Strategy, Summary, Value,
+};
 use proton_core::schema::{FieldType, Model, Scalar, Schema};
 use proton_core::sql::{ident, Dialect};
 use rusqlite::types::Value as Sq;
@@ -294,7 +296,73 @@ fn walk(
         "{strategy:?}: the pages of {} did not end after 200",
         serde_json::to_string(&q).unwrap_or_default()
     );
+    grouped(db, schema, &q, roles, member, caller, strategy, &pages)?;
     Ok((pages, count.unwrap_or_default()))
+}
+
+/// The groups of `q` by each of its first fields are those of its `pages`.
+#[allow(clippy::too_many_arguments)]
+fn grouped(
+    db: &mut dyn Db,
+    schema: &Schema,
+    q: &ListQuery,
+    roles: &std::collections::BTreeSet<String>,
+    member: bool,
+    caller: &[(String, V)],
+    strategy: Strategy,
+    pages: &[Rows],
+) -> Result<()> {
+    // `id`, and the two after it.
+    for (i, f) in schema.models[&q.model].fields.values().take(2).enumerate() {
+        let of = Summary {
+            model: q.model.clone(),
+            filters: q.filters.clone(),
+            search: q.search.clone(),
+            by: vec![f.name.clone()],
+            limit: Some(list::MAX_LIMIT),
+            ..Summary::default()
+        };
+        // JSON and sets make no groups; the kind of a caller has a column.
+        let Ok(l) = list::summary_using(
+            schema,
+            &of,
+            Some(roles),
+            Some(member),
+            db.dialect(),
+            strategy,
+        ) else {
+            return Ok(());
+        };
+        let mut params = caller.to_vec();
+        params.extend(l.params.iter().map(|(n, v)| (n.clone(), from_value(v))));
+        // PostgreSQL's come as text.
+        let plain = |v: &V| match v {
+            V::Null => "null".to_string(),
+            V::Int(n) => n.to_string(),
+            V::Text(t) => t.clone(),
+            V::Bool(b) => b.to_string(),
+        };
+        let mut found: Vec<(String, String)> = (db.rows(&l.sql, &params)?.iter())
+            .map(|r| (plain(&r[0]), plain(&r[1])))
+            .collect();
+        let mut expected = std::collections::BTreeMap::<String, i64>::new();
+        for row in pages.iter().flatten() {
+            *expected.entry(plain(&row[i + 1])).or_default() += 1;
+        }
+        let expected = expected.into_iter().map(|(of, n)| (of, n.to_string()));
+        let expected: Vec<(String, String)> = expected.collect();
+        found.sort();
+        anyhow::ensure!(
+            found == expected,
+            "{strategy:?}: the groups of {} by {} are {found:?}, and its records make {expected:?}",
+            serde_json::to_string(&q).unwrap_or_default(),
+            f.name
+        );
+        if matches!(f.ty, FieldType::PrincipalRef) {
+            return Ok(());
+        }
+    }
+    Ok(())
 }
 
 /// The ids `q` gives in its order, asked at once: the list without a sort,

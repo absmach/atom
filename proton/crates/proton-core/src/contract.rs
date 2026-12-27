@@ -9,7 +9,7 @@
 //! SQL and every value it needs is already bound, so it cannot be run for
 //! anyone else, and running it needs no other check.
 
-use crate::list::{self, ListQuery, Strategy, Value};
+use crate::list::{self, ListQuery, Strategy, Summary, Value};
 use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{FieldType, Scalar, Schema};
 use crate::sql::{self, Dialect};
@@ -326,6 +326,18 @@ pub fn count_plan_using(
     list_or_count(schema, q, ctx, d, Shape::Count, strategy)
 }
 
+/// The records the caller may read in groups, as `of` asks, finding them by
+/// `strategy`. An average comes as `avg.f`, the sum, and `of.f`, how many.
+pub fn summary_plan_using(
+    schema: &Schema,
+    of: &Summary,
+    ctx: &AccessContext,
+    d: Dialect,
+    strategy: Strategy,
+) -> Result<Plan, String> {
+    list_or_count(schema, &of.records(), ctx, d, Shape::Groups(of), strategy)
+}
+
 /// The ids of every record of `models` the caller may read in the tenants of
 /// `ctxs`, the contexts of one caller, as one column `id`: a subquery (see
 /// [`shift`]) that puts what the caller may read into another query. None
@@ -483,11 +495,13 @@ pub fn ids_plan(
     }))
 }
 
-/// What a list plan returns: the page of rows, or their count.
-#[derive(Clone, Copy, PartialEq)]
-enum Shape {
+/// What a list plan returns: the page of rows, their count, or groups.
+#[derive(Clone, Copy)]
+enum Shape<'a> {
     Rows,
     Count,
+    /// Or their groups: the query is of their records.
+    Groups(&'a Summary),
 }
 
 /// `sql` with each placeholder (`$n` or `?n`, outside quoted strings) moved
@@ -557,14 +571,17 @@ fn list_or_count(
         }
         _ => q,
     };
-    let l = list::list_using(
-        schema,
-        q,
-        Some(&roles),
-        Some(ctx.admitted(schema)),
-        d,
-        strategy,
-    )?;
+    let member = Some(ctx.admitted(schema));
+    let l = match shape {
+        Shape::Groups(of) => {
+            let of = Summary {
+                filters: q.filters.clone(),
+                ..of.clone()
+            };
+            list::summary_using(schema, &of, Some(&roles), member, d, strategy)?
+        }
+        _ => list::list_using(schema, q, Some(&roles), member, d, strategy)?,
+    };
     // A scoped token reads only the models it names: none of the listed
     // model, or a refusal for a related one asked for alongside it, or
     // reached by a filter or search, which tells what it holds as well.
@@ -573,9 +590,11 @@ fn list_or_count(
     }
     let scoped_out = reach == Reach::Nothing;
     let text = match (shape, scoped_out) {
-        (Shape::Rows, false) => l.sql.clone(),
+        (Shape::Rows | Shape::Groups(_), false) => l.sql.clone(),
         (Shape::Count, false) => l.count_sql.clone(),
-        (Shape::Rows, true) => format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql),
+        (Shape::Rows | Shape::Groups(_), true) => {
+            format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql)
+        }
         (Shape::Count, true) => format!(
             "SELECT count(*) AS count FROM ({}) scoped WHERE 1 = 0",
             l.count_sql
@@ -614,7 +633,7 @@ fn list_or_count(
         };
         Ok(Bind { source, value, ty })
     })?;
-    if shape != Shape::Rows {
+    if matches!(shape, Shape::Count) {
         let columns = vec![PlanColumn {
             name: "count".into(),
             model: q.model.clone(),
@@ -1306,6 +1325,10 @@ pub(crate) fn bind(
 pub(crate) fn column_type(schema: &Schema, c: &list::Column) -> Result<ColumnType, String> {
     if c.field == "id" {
         return Ok(ColumnType::Id);
+    }
+    if c.field == list::COUNTED {
+        let scalar = Scalar::BigInt;
+        return Ok(ColumnType::Scalar { scalar });
     }
     let ty = schema
         .models

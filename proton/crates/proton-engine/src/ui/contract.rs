@@ -404,6 +404,16 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             searched.join("; ")
         ),
     };
+    let filters = json!({ "type": "array", "items": {
+        "type": "object", "required": ["field", "op"], "additionalProperties": false,
+        "properties": {
+            "field": { "type": "string" },
+            "op": { "type": "string", "enum": ["eq", "ne", "lt", "le", "gt", "ge", "in", "is_null", "not_null"] },
+            "value": { "type": ["string", "integer", "boolean"] },
+            "values": { "type": "array", "items": {}, "description": "For `in`" } } } });
+    let some =
+        |says: &str| json!({ "type": "array", "items": { "type": "string" }, "description": says });
+    let returned = "The fields to return, `customer.name` for a joined record's; all without it. The id always comes, and in a list the field of the sort";
     let list = json!({
         "type": "object", "additionalProperties": false, "required": ["model"],
         "properties": {
@@ -411,17 +421,11 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             "tenant_id": tenant,
             "search": { "type": "string", "description": searches },
             "total": { "type": "boolean", "description": "Also count every record the person may read" },
-            "filters": { "type": "array", "items": {
-                "type": "object", "required": ["field", "op"], "additionalProperties": false,
-                "properties": {
-                    "field": { "type": "string" },
-                    "op": { "type": "string", "enum": ["eq", "ne", "lt", "le", "gt", "ge", "in", "is_null", "not_null"] },
-                    "value": { "type": ["string", "integer", "boolean"] },
-                    "values": { "type": "array", "items": {}, "description": "For `in`" } } } },
+            "filters": filters,
             "sort": { "type": "object", "required": ["field"], "additionalProperties": false,
                 "properties": { "field": { "type": "string", "description": "A field of the model, or `id`" }, "desc": { "type": "boolean" } } },
-            "joins": { "type": "array", "items": { "type": "string" },
-                "description": "Reference fields whose records come along, as `customer.name`" },
+            "joins": some("Reference fields whose records come along, as `customer.name`"),
+            "fields": some(returned),
             "limit": { "type": "integer", "minimum": 1 },
             "after": { "type": "object", "required": ["id"], "additionalProperties": false,
                 "description": "The last record of the page before: its id, and its value of the sort field",
@@ -446,10 +450,32 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
     let mut gone = record(gone);
     // Only some models take it.
     gone["required"] = json!(["model", "id"]);
-    let mut one = record(
-        json!({ "joins": { "type": "array", "items": { "type": "string" },
-        "description": "Reference fields whose records come along, as `customer.name`" } }),
-    );
+    let mut one = record(json!({
+        "joins": some("Reference fields whose records come along, as `customer.name`"),
+        "fields": some(returned) }));
+    let summary = json!({
+        "type": "object", "additionalProperties": false, "required": ["model"],
+        "properties": {
+            "model": { "type": "string", "enum": names },
+            "tenant_id": tenant,
+            "filters": filters,
+            "search": { "type": "string", "description": searches },
+            "by": some("One group for each value of these fields, `customer.region` through a reference. One group of all without it"),
+            "sum": some("Numbers to add up"),
+            "avg": some("Numbers to take the average of"),
+            "min": some("Numbers or times to find the least of"),
+            "max": some("Numbers or times to find the most of"),
+            "sort": { "type": "object", "required": ["field"], "additionalProperties": false,
+                "properties": { "field": { "type": "string", "description": "`count`, `sum.price`, or a field of `by`" }, "desc": { "type": "boolean" } } },
+            "limit": { "type": "integer", "minimum": 1 } }
+    });
+    let numbers =
+        json!({ "type": "object", "additionalProperties": { "type": ["number", "null"] } });
+    let groups = json!({ "type": "object", "required": ["items"], "properties": { "items": { "type": "array", "items": {
+        "type": "object", "required": ["by", "count"], "properties": {
+            "by": { "type": "object", "additionalProperties": true },
+            "count": { "type": "integer" },
+            "sum": numbers, "avg": numbers, "min": numbers, "max": numbers } } } } });
     one["required"] = json!(["model", "id"]);
     let named = json!({ "anyOf": [uuid, { "type": "object", "additionalProperties": false, "required": ["created"],
         "properties": { "created": { "type": "integer", "minimum": 0 } } }] });
@@ -504,6 +530,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
             "/tenants": { "get": operation("tenants", "The tenants the person may see", None, Some(("200", tenants))) },
             "/tenants/{id}/my-roles": { "get": my_roles },
             "/app/list": { "post": operation("list", "The records the person may read, a page at a time", Some(list), Some(("200", page))) },
+            "/app/summary": { "post": operation("summary", "The records the person may read, in groups and added up, for a total or a report. Values they may not read are in no sum", Some(summary), Some(("200", groups))) },
             "/app/get": { "post": operation("get", "One record by its id; 404 when it is not there or not theirs to read", Some(one), Some(("200", json!({ "anyOf": any })))) },
             "/app/check": { "post": operation("check", "Whether the person may do an action on a record", Some(check), Some(("200", allowed))) },
             "/app/create": { "post": operation("create", "Create a record", Some(per_model("Create", false)), Some(("201", made.clone()))) },

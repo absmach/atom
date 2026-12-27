@@ -295,6 +295,9 @@ enum Cmd {
         /// Reference fields to join; repeatable.
         #[arg(long = "join")]
         joins: Vec<String>,
+        /// Return only these fields; repeatable.
+        #[arg(long = "field")]
+        fields: Vec<String>,
         #[arg(long)]
         limit: Option<u32>,
         /// Fold roles in, as if the caller held exactly this role.
@@ -1178,6 +1181,7 @@ fn run(cli: Cli) -> Result<bool> {
             sort,
             search,
             joins,
+            fields,
             limit,
             as_role,
             strategy,
@@ -1229,6 +1233,7 @@ fn run(cli: Cli) -> Result<bool> {
                     field: s.trim_start_matches('-').to_string(),
                 }),
                 joins,
+                fields,
                 limit,
                 after: None,
             };

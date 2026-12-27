@@ -11,7 +11,7 @@
 //!   they stay stable as rows are added.
 
 use crate::policy::{Action, Target};
-use crate::schema::{FieldType, Model, Schema};
+use crate::schema::{FieldType, Model, Scalar, Schema};
 use crate::sql::{self, ident, kind_column, Dialect};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -48,10 +48,206 @@ pub struct ListQuery {
     /// Reference fields whose records come along.
     #[serde(default)]
     pub joins: Vec<String>,
+    /// The fields to return, a joined record's as `service.name`; none for
+    /// all. The id and the field of the sort always come, for the next page.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
     #[serde(default)]
     pub limit: Option<u32>,
     #[serde(default)]
     pub after: Option<Cursor>,
+}
+
+/// The records a caller may read, in groups and added up: how many, and of
+/// the values they may read the sum, the average, the least and the most.
+/// Hidden values are in no sum, and their records in the group of those
+/// without one.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Summary {
+    pub model: String,
+    #[serde(default)]
+    pub filters: Vec<Filter>,
+    #[serde(default)]
+    pub search: Option<String>,
+    /// One group for each of their values, `service.name` through a
+    /// reference; none for one group of all.
+    #[serde(default)]
+    pub by: Vec<String>,
+    #[serde(default)]
+    pub sum: Vec<String>,
+    #[serde(default)]
+    pub avg: Vec<String>,
+    #[serde(default)]
+    pub min: Vec<String>,
+    #[serde(default)]
+    pub max: Vec<String>,
+    /// `count`, `sum.price`, or a field of `by`. By those in turn without it.
+    #[serde(default)]
+    pub sort: Option<Sort>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}
+
+/// In place of a field, for what a summary counts or adds up.
+pub(crate) const COUNTED: &str = "()";
+
+impl Summary {
+    /// The records it is of, with the references its fields go through.
+    pub fn records(&self) -> ListQuery {
+        let fields = [&self.by, &self.sum, &self.avg, &self.min, &self.max];
+        let through = fields
+            .into_iter()
+            .flatten()
+            .filter_map(|f| f.split_once('.'));
+        let joins: BTreeSet<&str> = through.map(|(reference, _)| reference).collect();
+        ListQuery {
+            model: self.model.clone(),
+            filters: self.filters.clone(),
+            search: self.search.clone(),
+            joins: joins.into_iter().map(String::from).collect(),
+            ..ListQuery::default()
+        }
+    }
+
+    /// What it selects of `cols`, the columns of its records. An average is
+    /// a sum and a number of values, for a runtime to divide: databases
+    /// differ in what they make of it.
+    fn select(
+        &self,
+        schema: &Schema,
+        cols: &[(String, Column)],
+        d: Dialect,
+    ) -> Result<Vec<(String, Column)>, String> {
+        let find = |name: &str| {
+            let found = cols.iter().find(|(_, c)| c.name == name);
+            let (sql, c) = found.ok_or_else(|| format!("{} has no field `{name}`", self.model))?;
+            let expr = sql.strip_suffix(&format!(" AS {}", ident(name)));
+            Ok::<_, String>((expr.unwrap_or(sql).to_string(), c))
+        };
+        let scalar = |c: &Column| match schema.models[&c.model].fields.get(&c.field) {
+            Some(f) => match f.ty {
+                FieldType::Scalar { scalar } => Some(scalar),
+                _ => None,
+            },
+            None => None,
+        };
+        let mut out = Vec::new();
+        let mut add = |expr: String, name: String, field: String, c: &Column| {
+            let (model, masked) = (c.model.clone(), c.masked);
+            out.push((
+                expr,
+                Column {
+                    name,
+                    model,
+                    field,
+                    masked,
+                },
+            ));
+        };
+        for name in &self.by {
+            let (expr, c) = find(name)?;
+            if scalar(c) == Some(Scalar::Json) {
+                return Err(format!("`{name}` is JSON, which makes no groups"));
+            }
+            add(expr, format!("by.{name}"), c.field.clone(), c);
+        }
+        let every = Column {
+            name: String::new(),
+            model: self.model.clone(),
+            field: String::new(),
+            masked: false,
+        };
+        add("count(*)".into(), "count".into(), COUNTED.into(), &every);
+        // Seconds since 1970 have a first and a last, and no sum.
+        let amount = |s: Scalar| s.is_numeric() && !matches!(s, Scalar::Timestamp | Scalar::Date);
+        let sum = |expr: &str| match d {
+            Dialect::Postgres => format!("CAST(sum({expr}) AS bigint)"),
+            Dialect::Sqlite => format!("sum({expr})"),
+        };
+        for (what, names) in [("sum", &self.sum), ("avg", &self.avg)] {
+            for name in names {
+                let (expr, c) = find(name)?;
+                if !scalar(c).is_some_and(amount) {
+                    return Err(format!("`{name}` is no number to add up"));
+                }
+                add(sum(&expr), format!("{what}.{name}"), COUNTED.into(), c);
+                if what == "avg" {
+                    let of = format!("count({expr})");
+                    add(of, format!("of.{name}"), COUNTED.into(), c);
+                }
+            }
+        }
+        for (what, names) in [("min", &self.min), ("max", &self.max)] {
+            for name in names {
+                let (expr, c) = find(name)?;
+                if !scalar(c).is_some_and(Scalar::is_numeric) {
+                    return Err(format!("`{name}` is no number or time"));
+                }
+                let expr = format!("{what}({expr})");
+                add(expr, format!("{what}.{name}"), c.field.clone(), c);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The groups of the records that each of `ways` finds, one of which
+    /// applies.
+    fn sql(
+        &self,
+        select: &[(String, Column)],
+        ways: &[(String, Vec<String>)],
+        from: &str,
+        d: Dialect,
+    ) -> Result<String, String> {
+        let columns: Vec<String> = select
+            .iter()
+            .map(|(expr, c)| format!("{expr} AS {}", ident(&c.name)))
+            .collect();
+        let columns = columns.join(",\n  ");
+        let keys: Vec<String> = (1..=self.by.len()).map(|n| n.to_string()).collect();
+        let group = match keys.is_empty() {
+            true => String::new(),
+            false => format!("\nGROUP BY {}", keys.join(", ")),
+        };
+        let each: Vec<String> = (ways.iter().enumerate())
+            .map(|(i, (when, wh))| {
+                let mut wh: Vec<String> = wh.iter().map(|w| format!("({w})")).collect();
+                // SQLite runs a subquery whatever is asked of it outside.
+                if !when.is_empty() && d == Dialect::Sqlite {
+                    wh.insert(0, format!("({when})"));
+                }
+                let wh = wh.join("\n  AND ");
+                let when = match when.as_str() {
+                    "" => String::new(),
+                    when => format!(" WHERE {when}"),
+                };
+                let groups = format!("SELECT {columns}\nFROM {from}\nWHERE {wh}{group}");
+                format!("SELECT * FROM (\n{groups}\n) way{i}{when}")
+            })
+            .collect();
+        let by = |name: &str, desc: bool| {
+            let f = format!("x.{}", ident(name));
+            let dir = if desc { " DESC" } else { "" };
+            format!("({f}) IS NULL, {f}{dir}")
+        };
+        let mut order = Vec::new();
+        if let Some(s) = &self.sort {
+            let named = |c: &&(String, Column)| {
+                c.1.name == s.field || c.1.name.strip_prefix("by.") == Some(&s.field)
+            };
+            let (_, c) = (select.iter().find(named))
+                .ok_or_else(|| format!("`{}` is not in the summary to sort by", s.field))?;
+            order.push(by(&c.name, s.desc));
+        }
+        order.extend(self.by.iter().map(|name| by(&format!("by.{name}"), false)));
+        let order = match order.is_empty() {
+            true => String::new(),
+            false => format!("\nORDER BY {}", order.join(", ")),
+        };
+        let limit = self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+        let each = each.join("\nUNION ALL\n");
+        Ok(format!("SELECT * FROM ({each}) x{order}\nLIMIT {limit}"))
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -591,6 +787,30 @@ pub fn list_using(
     d: Dialect,
     strategy: Strategy,
 ) -> Result<ListSql, String> {
+    build(schema, q, None, roles, member, d, strategy)
+}
+
+/// The groups of `of`, as `sql`, found as a list finds its records.
+pub fn summary_using(
+    schema: &Schema,
+    of: &Summary,
+    roles: Option<&BTreeSet<String>>,
+    member: Option<bool>,
+    d: Dialect,
+    strategy: Strategy,
+) -> Result<ListSql, String> {
+    build(schema, &of.records(), Some(of), roles, member, d, strategy)
+}
+
+fn build(
+    schema: &Schema,
+    q: &ListQuery,
+    summary: Option<&Summary>,
+    roles: Option<&BTreeSet<String>>,
+    member: Option<bool>,
+    d: Dialect,
+    strategy: Strategy,
+) -> Result<ListSql, String> {
     let m = schema
         .models
         .get(&q.model)
@@ -621,6 +841,19 @@ pub fn list_using(
             ident(&f.column)
         ));
         columns(schema, n, roles, d, &a, &format!("{j}."), &mut cols);
+    }
+
+    if !q.fields.is_empty() {
+        for name in &q.fields {
+            if !cols.iter().any(|(_, c)| c.name == *name) {
+                return Err(format!("{} has no field `{name}` to return", m.name));
+            }
+        }
+        let sorted = q.sort.as_ref().map(|s| &s.field);
+        cols.retain(|(_, c)| {
+            let asked = |f: &String| c.name == *f || c.name.strip_suffix("_kind") == Some(f);
+            c.name == "id" || Some(&c.name) == sorted || q.fields.iter().any(asked)
+        });
     }
 
     // Beside the read rule, which goes in where the records are found.
@@ -910,6 +1143,18 @@ pub fn list_using(
         with => format!("WITH {with}\n"),
     };
     let table = ident(&m.table);
+    if let Some(of) = summary {
+        let select = of.select(schema, &cols, d)?;
+        let from = format!("{table} t{joins}");
+        return Ok(ListSql {
+            sql: with + &of.sql(&select, &ways, &from, d)?,
+            count_sql: String::new(),
+            params,
+            columns: select.into_iter().map(|c| c.1).collect(),
+            compared,
+            reached,
+        });
+    }
     let count = |wh: &[String]| {
         format!(
             "SELECT count(*)\nFROM {table} t{joins}\nWHERE {}",
@@ -1405,5 +1650,60 @@ mod tests {
         let inlined = inline(&l.sql, &l.params, Dialect::Sqlite);
         assert!(inlined.contains("> ('Launch', 100)"), "{inlined}");
         assert!(inlined.contains(":tenant"), "caller parameters stay");
+    }
+
+    #[test]
+    fn returns_only_the_fields_asked_for() {
+        let s = schema();
+        let all = list(
+            &s,
+            &q(r#"{"model": "Task", "joins": ["project"]}"#),
+            None,
+            Dialect::Sqlite,
+        );
+        let of = q(
+            r#"{"model": "Task", "joins": ["project"], "fields": ["title", "project.name"],
+            "sort": {"field": "done"}}"#,
+        );
+        let some = list(&s, &of, None, Dialect::Sqlite).unwrap();
+        let names: Vec<&str> = some.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["id", "done", "title", "project.name"]);
+        assert!(some.sql.len() < all.unwrap().sql.len());
+        let no = list(
+            &s,
+            &q(r#"{"model": "Task", "fields": ["nope"]}"#),
+            None,
+            Dialect::Sqlite,
+        );
+        assert!(no.unwrap_err().contains("no field `nope`"));
+    }
+
+    #[test]
+    fn a_summary_adds_up_only_numbers_that_are_there() {
+        let s = schema();
+        let of = |json: &str| {
+            let of: Summary = serde_json::from_str(json).unwrap();
+            summary_using(&s, &of, None, None, Dialect::Postgres, Strategy::default())
+        };
+        let groups = of(r#"{"model": "Task", "by": ["done", "project.name"]}"#).unwrap();
+        assert!(groups.sql.contains("GROUP BY 1, 2"), "{}", groups.sql);
+        assert!(groups.reached.contains("Project"));
+        for (json, why) in [
+            (
+                r#"{"model": "Task", "sum": ["title"]}"#,
+                "no number to add up",
+            ),
+            (
+                r#"{"model": "Task", "min": ["title"]}"#,
+                "no number or time",
+            ),
+            (r#"{"model": "Task", "by": ["nope"]}"#, "no field `nope`"),
+            (
+                r#"{"model": "Task", "by": ["done"], "sort": {"field": "sum.x"}}"#,
+                "not in the summary",
+            ),
+        ] {
+            assert!(of(json).unwrap_err().contains(why), "{json}");
+        }
     }
 }

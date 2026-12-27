@@ -389,6 +389,9 @@ way.
 - The UI and Atom have one address: Atom is under `/atom`, so a list is
   `POST /atom/app/list`. `proton run` sets this up; in production the web
   server forwards `/atom/` to Atom and drops the prefix.
+- Ask for what a page shows: `fields` in a list keeps the rest out of the
+  answer. The numbers of a dashboard come from `POST /atom/app/summary`, which
+  counts in groups and adds up, in one request: never walk the pages for them.
 - Code on a server of the UI's own reaches Atom at `$ATOM_URL`, without the
   prefix, and sends the `atom_token` cookie's value as `Authorization: Bearer`.
 - **Sign-in** is `POST /atom/auth/login` with `identifier` and `secret`. Atom

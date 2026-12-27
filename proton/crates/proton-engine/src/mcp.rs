@@ -153,6 +153,7 @@ fn tools() -> Value {
               "sort": { "type": "object", "properties": { "field": { "type": "string" }, "desc": { "type": "boolean" } }, "required": ["field"] },
               "search": { "type": "string", "description": "Words to find, each in any field marked @search that the caller may read" },
               "joins": { "type": "array", "items": { "type": "string" }, "description": "Reference fields whose records come along" },
+              "fields": { "type": "array", "items": { "type": "string" }, "description": "The fields to return, `customer.name` for a joined record's; all without it" },
               "limit": { "type": "integer" },
               "after": { "type": "object", "description": "The previous page's last row: its sort value and id", "properties": { "sort": {}, "id": { "type": "integer" } }, "required": ["id"] },
               "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
@@ -359,7 +360,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
                     .context("dialect is postgres or sqlite")?;
             let q: proton_core::list::ListQuery = serde_json::from_value(args.clone()).context(
-                "list takes a model, and optionally filters, sort, joins, limit and after",
+                "list takes a model, and optionally filters, sort, joins, fields, limit and after",
             )?;
             let roles = args["as"]
                 .as_str()
