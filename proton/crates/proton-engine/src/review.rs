@@ -22,12 +22,12 @@ use std::time::UNIX_EPOCH;
 pub const ACCEPTED: &str = ".proton/accepted";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Files(BTreeMap<String, Vec<u8>>);
+pub(crate) struct Files(BTreeMap<String, Vec<u8>>);
 
 impl Files {
     /// The files of a project that say who may do what, and those that check
     /// it.
-    fn of(dir: &Path) -> Result<Self> {
+    pub(crate) fn of(dir: &Path) -> Result<Self> {
         let mut names = vec![
             "proton.toml".into(),
             "access.props.cedar".into(),
@@ -52,7 +52,7 @@ impl Files {
         Ok(Self(all))
     }
 
-    fn id(&self) -> String {
+    pub(crate) fn id(&self) -> String {
         let mut of = Sha256::new();
         for (name, text) in &self.0 {
             for part in [name.as_bytes(), text] {

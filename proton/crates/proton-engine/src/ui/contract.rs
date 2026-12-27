@@ -4,6 +4,7 @@
 
 use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, Scope, GRANT};
 use proton_core::screens::Rules;
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +31,78 @@ pub fn text(schema: &Schema, rules: &Rules) -> String {
     let mut s = serde_json::to_string_pretty(&document(schema, rules)).unwrap_or_default();
     s.push('\n');
     s
+}
+
+/// A change to the API that a client sees.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Change {
+    pub text: String,
+    /// A client made for the API as it was may stop working.
+    pub breaks: bool,
+}
+
+/// How the API's models changed from `old` to `new`, whoever may use them.
+pub fn changes(old: &Schema, new: &Schema) -> Vec<Change> {
+    let seen = |s: &Schema| -> BTreeMap<String, Map<String, Value>> {
+        let models = s.models.values();
+        let models = models.filter(|m| !m.join && !m.membership && !m.access.is_empty());
+        let shapes = models.map(|m| {
+            let mut shapes = Map::new();
+            add_model(m, &mut shapes, &|_| true);
+            (m.name.clone(), shapes)
+        });
+        shapes.collect()
+    };
+    let (old, new) = (seen(old), seen(new));
+    // Once each: a field is in up to three shapes.
+    let mut out = BTreeSet::new();
+    for (model, shapes) in &new {
+        let Some(was) = old.get(model) else {
+            out.insert((false, format!("{model} is new")));
+            continue;
+        };
+        for (shape, is) in shapes {
+            let was = &was[shape];
+            let needs = |v: &Value, f: &str| {
+                shape.ends_with("Create")
+                    && (v["required"].as_array()).is_some_and(|all| all.iter().any(|r| r == f))
+            };
+            let empty = Map::new();
+            let before = was["properties"].as_object().unwrap_or(&empty);
+            let after = is["properties"].as_object().unwrap_or(&empty);
+            for (f, now) in after {
+                match before.get(f) {
+                    None => out.insert((false, format!("{model}.{f} is new"))),
+                    Some(then) if undescribed(then) != undescribed(now) => {
+                        out.insert((true, format!("{model}.{f} takes or gives other values")))
+                    }
+                    Some(_) => false,
+                };
+                if needs(is, f) && !needs(was, f) {
+                    out.insert((true, format!("{model}.{f} has to be given to create one")));
+                }
+            }
+            for f in before.keys().filter(|f| !after.contains_key(*f)) {
+                out.insert((true, format!("{model}.{f} is gone")));
+            }
+        }
+    }
+    for model in old.keys().filter(|m| !new.contains_key(*m)) {
+        out.insert((true, format!("{model} is gone")));
+    }
+    let changes = out.into_iter().rev();
+    changes
+        .map(|(breaks, text)| Change { text, breaks })
+        .collect()
+}
+
+/// A field without its words, which no client depends on.
+fn undescribed(field: &Value) -> Value {
+    let mut field = field.clone();
+    if let Some(of) = field.as_object_mut() {
+        of.remove("description");
+    }
+    field
 }
 
 /// The same API for a server between the app's people and Atom, which answers
@@ -212,7 +285,7 @@ fn object(fields: Map<String, Value>, required: Vec<String>) -> Value {
     o
 }
 
-fn add_model(m: &Model, out: &mut Map<String, Value>, rules: &Rules) {
+fn add_model(m: &Model, out: &mut Map<String, Value>, writes: &dyn Fn(&str) -> bool) {
     let fields = || {
         m.fields
             .values()
@@ -227,7 +300,6 @@ fn add_model(m: &Model, out: &mut Map<String, Value>, rules: &Rules) {
     // Joined records come along as `customer.name`.
     seen["additionalProperties"] = json!(true);
     out.insert(m.name.clone(), seen);
-    let writes = |action: &str| rules.people().iter().any(|r| rules.can(&m.name, action, r));
     let written: Vec<&Field> = fields()
         .filter(|f| !f.implicit && f.stamp.is_none() && Some(f.name.as_str()) != tenant_field(m))
         .collect();
@@ -264,7 +336,8 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
     let models = models(schema, rules);
     let mut schemas = Map::new();
     for m in &models {
-        add_model(m, &mut schemas, rules);
+        let writes = |action: &str| (rules.people().iter()).any(|r| rules.can(&m.name, action, r));
+        add_model(m, &mut schemas, &writes);
     }
     let names: Vec<&str> = models.iter().map(|m| m.name.as_str()).collect();
     let uuid = json!({ "type": "string", "format": "uuid" });

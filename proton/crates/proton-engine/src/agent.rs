@@ -67,13 +67,35 @@ impl Held {
 /// are gone or changed: the checks themselves are not an agent's to
 /// loosen.
 pub fn held(before: &Project, now: &Project) -> Vec<Held> {
+    held_for(before, now, &access(before, now))
+}
+
+/// Who gained and who lost what; nothing when either does not compile.
+pub fn access(before: &Project, now: &Project) -> Vec<Finding> {
+    let (Some(old), Some(schema)) = (&before.schema, &now.schema) else {
+        return Vec::new();
+    };
+    let z3 = Z3::default();
+    let mut found = Verifier::new(schema, &z3).diff(old);
+    found.retain(|f| f.status != Status::Proved);
+    for f in &mut found {
+        f.smt = String::new();
+    }
+    found
+}
+
+/// [`held`], with the [`access`] that changed.
+pub fn held_for(before: &Project, now: &Project, access: &[Finding]) -> Vec<Held> {
     let mut held = Vec::new();
     let rules = now.schema.as_ref();
     match (&before.schema, &now.schema) {
         (Some(_), None) => held.push(Held::said(
             "whether access widened is not known: the rules no longer compile",
         )),
-        (Some(old), Some(schema)) => held.extend(widened(schema, old)),
+        (Some(old), Some(schema)) => {
+            held.extend(widened(access));
+            held.extend(skipped(schema, old));
+        }
         (None, _) => {}
     }
     if let Some(old) = &before.suite {
@@ -222,10 +244,8 @@ fn named(v: &Val) -> &[Ent] {
 }
 
 /// What `schema` lets someone do that `old` did not.
-fn widened(schema: &Schema, old: &Schema) -> Vec<Held> {
-    let z3 = Z3::default();
-    let gained = Verifier::new(schema, &z3).diff(old);
-    let gained = gained.into_iter().filter(|f| f.property == "gained");
+fn widened(access: &[Finding]) -> Vec<Held> {
+    let gained = access.iter().filter(|f| f.property == "gained");
     gained
         .filter_map(|f| {
             let text = match f.status {
@@ -236,10 +256,27 @@ fn widened(schema: &Schema, old: &Schema) -> Vec<Held> {
                 ),
                 _ => return None,
             };
-            let finding = Some(f);
+            let finding = Some(f.clone());
             Some(Held { text, finding })
         })
         .collect()
+}
+
+/// The built-in checks that `@skip_…` switches off now and did not before.
+fn skipped(schema: &Schema, old: &Schema) -> Vec<Held> {
+    let mut held = Vec::new();
+    for m in schema.models.values() {
+        let was = old.models.get(&m.name).map(|o| &o.skip);
+        for (what, why) in &m.skip {
+            if !was.is_some_and(|w| w.contains_key(what)) {
+                let m = &m.name;
+                held.push(Held::said(format!(
+                    "{m} is no longer checked for `{what}`: {why}"
+                )));
+            }
+        }
+    }
+    held
 }
 
 fn same(a: &impl serde::Serialize, b: &impl serde::Serialize) -> bool {

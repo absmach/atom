@@ -145,7 +145,10 @@ pub fn app(
         _ if !dir.join("access.tests.toml").is_file() => Part::missing(TESTS),
         (Some(c), Some(p)) => Part::found(
             TESTS,
-            c.tests.map_or_else(|| vec![why_no_cases(p)], failing),
+            c.tests.map_or_else(
+                || vec![why_no_cases(p)],
+                |r| r.wrong().into_iter().collect(),
+            ),
         ),
         _ => Part::found(TESTS, waits()),
     };
@@ -195,22 +198,6 @@ pub fn app(
         }
     };
     vec![records, rules, tests, migrations, seeds, database]
-}
-
-/// What is wrong with the access tests. Tests that did not run have not
-/// passed.
-fn failing(run: &Run) -> Vec<String> {
-    if run.results.is_empty() && run.listed.is_empty() {
-        return vec!["There is no test in access.tests.toml".into()];
-    }
-    if let Some(e) = &run.sql_error {
-        return vec![format!("They did not run in SQL: {e}")];
-    }
-    match run.failing() {
-        0 => Vec::new(),
-        1 => vec!["1 test fails".into()],
-        n => vec![format!("{n} tests fail")],
-    }
 }
 
 /// The planned screens, each valid once a browser opened it as every role it

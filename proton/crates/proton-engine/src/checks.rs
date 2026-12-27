@@ -79,6 +79,22 @@ impl Run {
                     .is_some_and(|s| s.sql_allowed == r.decision.allowed))
     }
 
+    /// What is wrong with the tests, if anything. Tests that did not run have
+    /// not passed.
+    pub fn wrong(&self) -> Option<String> {
+        if self.results.is_empty() && self.listed.is_empty() {
+            return Some("There is no test in access.tests.toml".into());
+        }
+        if let Some(e) = &self.sql_error {
+            return Some(format!("They did not run in SQL: {e}"));
+        }
+        match self.failing() {
+            0 => None,
+            1 => Some("1 test fails".into()),
+            n => Some(format!("{n} tests fail")),
+        }
+    }
+
     /// How many cases and lists do not give what they should.
     pub fn failing(&self) -> usize {
         let cases = (0..self.results.len()).filter(|&i| !self.ok(i)).count();
