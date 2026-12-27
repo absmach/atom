@@ -20,7 +20,7 @@ const OWN = "own";
 
 /** The turns of the agent, and where it is asked for the next. */
 export function Work() {
-  const { turns, tasks, own, setOwn, chosen, installed, choose } = useAgents();
+  const { turns, tasks, own } = useAgents();
   const { data: outside } = useOutside();
   const end = React.useRef<HTMLDivElement>(null);
   const size = turns?.turns.reduce((n, t) => n + t.events.length, 0);
@@ -56,34 +56,57 @@ export function Work() {
           <Outside names={outside} />
         </div>
       ) : null}
-      <Composer>
-        <Select
-          value={own ? OWN : chosen?.kind}
-          onValueChange={(to) => {
-            setOwn(to === OWN);
-            if (to !== OWN) choose(to);
-          }}
+      <Composer />
+    </div>
+  );
+}
+
+/** Who is asked, and whether it goes on with what was said before. */
+export function Asked() {
+  const { own, setOwn, chosen, installed, choose, afresh, setAfresh } =
+    useAgents();
+  return (
+    <div className="flex shrink-0 items-center gap-1">
+      <Select
+        value={own ? OWN : chosen?.kind}
+        onValueChange={(to) => {
+          setOwn(to === OWN);
+          if (to !== OWN) choose(to);
+        }}
+      >
+        <SelectTrigger aria-label="Agent" size="sm">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {installed.map((a) => (
+            <SelectItem key={a.kind} value={a.kind}>
+              {a.label}
+            </SelectItem>
+          ))}
+          <SelectItem value={OWN}>My own terminal</SelectItem>
+        </SelectContent>
+      </Select>
+      {own ? null : (
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="New conversation"
+          aria-pressed={afresh}
+          className="aria-pressed:bg-tint aria-pressed:text-link"
+          title="New conversation: the agent forgets what was said before"
+          onClick={() => setAfresh(!afresh)}
         >
-          <SelectTrigger aria-label="Agent" size="sm">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {installed.map((a) => (
-              <SelectItem key={a.kind} value={a.kind}>
-                {a.label}
-              </SelectItem>
-            ))}
-            <SelectItem value={OWN}>My own terminal</SelectItem>
-          </SelectContent>
-        </Select>
-      </Composer>
+          <MessageSquarePlus />
+          <span className="@max-md:hidden">New conversation</span>
+        </Button>
+      )}
     </div>
   );
 }
 
 /** Where the agent is asked. What is typed stays until it is sent. */
-function Composer({ children }: { children: React.ReactNode }) {
-  const { turns, own, request, afresh, setAfresh } = useAgents();
+function Composer() {
+  const { turns, own, request } = useAgents();
   const [text, setText] = React.useState("");
   const [asking, setAsking] = React.useState(false);
   const stop = useWork(
@@ -101,7 +124,7 @@ function Composer({ children }: { children: React.ReactNode }) {
   };
   return (
     <form
-      className="grid shrink-0 gap-2 border-t p-3"
+      className="relative shrink-0 border-t p-3"
       onSubmit={(e) => {
         e.preventDefault();
         send();
@@ -109,6 +132,7 @@ function Composer({ children }: { children: React.ReactNode }) {
     >
       <Textarea
         aria-label="Ask the agent"
+        className="max-h-60 resize-none pr-12"
         placeholder={
           waiting && !own
             ? "Accept or undo its work first"
@@ -123,45 +147,28 @@ function Composer({ children }: { children: React.ReactNode }) {
           send();
         }}
       />
-      <div className="flex items-center gap-2">
-        {children}
-        {own ? null : (
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            aria-pressed={afresh}
-            className="aria-pressed:bg-tint aria-pressed:text-link"
-            title="The agent forgets what was said before"
-            onClick={() => setAfresh(!afresh)}
-          >
-            <MessageSquarePlus /> New conversation
-          </Button>
-        )}
-        {working && !own ? (
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="outline"
-            className="ml-auto"
-            aria-label="Stop the agent"
-            disabled={stop.isPending}
-            onClick={() => stop.mutate(undefined)}
-          >
-            <Square />
-          </Button>
-        ) : (
-          <Button
-            type="submit"
-            size="icon-sm"
-            className="ml-auto"
-            aria-label="Send"
-            disabled={!can}
-          >
-            <ArrowUp />
-          </Button>
-        )}
-      </div>
+      {working && !own ? (
+        <Button
+          size="icon"
+          className="absolute right-5 bottom-5 rounded-full"
+          aria-label="Stop the agent"
+          title="Stop the agent"
+          disabled={stop.isPending}
+          onClick={() => stop.mutate(undefined)}
+        >
+          <Square className="size-3 fill-current" />
+        </Button>
+      ) : (
+        <Button
+          type="submit"
+          size="icon"
+          className="absolute right-5 bottom-5 rounded-full"
+          aria-label="Send"
+          disabled={!can}
+        >
+          <ArrowUp />
+        </Button>
+      )}
     </form>
   );
 }

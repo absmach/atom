@@ -16,7 +16,7 @@ import { useAgents } from "./agent-context";
 import { poppedPath } from "./popped";
 import { ask } from "./server";
 import { atWork, bareTitle, TerminalView } from "./terminal";
-import { Work } from "./work-pane";
+import { Asked, Work } from "./work-pane";
 
 /** Whether a terminal can be started from the pane. Not for now: an agent runs
  * without one, or in a terminal of the person's own. One that the server was
@@ -83,7 +83,7 @@ function Terminals() {
   const turns = !starting && !current;
   return (
     <>
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b px-2">
+      <div className="@container flex h-10 shrink-0 items-center gap-1 border-b px-2">
         <div className="flex min-w-0 grow items-center gap-1 overflow-x-auto">
           {STARTS || open.length ? (
             <button
@@ -162,6 +162,7 @@ function Terminals() {
             </Button>
           ) : null}
         </div>
+        {turns ? <Asked /> : null}
         <PaneButtons />
       </div>
       {turns ? <Work /> : null}
