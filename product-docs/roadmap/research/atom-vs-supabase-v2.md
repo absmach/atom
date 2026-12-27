@@ -18,6 +18,21 @@ who gained access, which fields they can see, which operations they can
 perform and what the database will do. Let the developer keep the example
 as a regression test. This should work equally well for a hand-written change.
 
+## Since then
+
+28 December 2026, at Atom `d87c2bbc`. What the text below says of Atom predates this. The Supabase
+side was not checked again.
+
+- **The opportunity above exists.** `proton release` compares a project with what is out, and blocks
+  wider access until a person approves it. It is in the CLI, in Studio and for agents. Keeping its example
+  as a test is still done by hand.
+- **Several writes together** have `/app/write`, retry keys and amounts to add. A shop can take the
+  last item from stock once without code of its own.
+- **Reports** have `/app/summary`: groups and sums over what the caller may read.
+- **A first app** takes five minutes on SQLite, with no agent and no account.
+- **Still behind**: code of one's own inside a transaction, a TypeScript client, nested lists of related
+  records, scheduled jobs and live updates.
+
 ## A difference we could demonstrate
 
 We added one permit to a temporary copy of the booking example. Marketplace
