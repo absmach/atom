@@ -29,9 +29,9 @@ another, 16 do so at once.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | owned: a page | 3 | 0.03 | 0.5 | 0.5 | 2118 | 2.0 | 2.4 | 7707 |
 | owned: a search | 3 | 0.05 | 2.9 | 3.2 | 343 | 11.8 | 15.6 | 1285 |
-| shared: a page | 3 | 0.10 | 1.4 | 1.6 | 709 | 5.6 | 6.3 | 2830 |
-| shared: a page and total | 4 | 0.10 | 2.0 | 2.2 | 495 | 8.4 | 9.5 | 1893 |
-| nested: a page | 3 | 0.16 | 2.3 | 2.6 | 427 | 9.1 | 10.5 | 1740 |
+| shared: a page | 3 | 0.10 | 1.1 | 1.2 | 923 | 4.4 | 5.0 | 3585 |
+| shared: a page and total | 4 | 0.10 | 1.6 | 1.9 | 627 | 6.5 | 7.3 | 2441 |
+| nested: a page | 3 | 0.16 | 2.0 | 2.2 | 495 | 8.1 | 9.2 | 1964 |
 | broad: a page | 3 | 0.02 | 0.5 | 0.6 | 1938 | 2.1 | 2.4 | 7537 |
 | broad: a page and total | 4 | 0.02 | 4.3 | 4.6 | 232 | 16.9 | 20.3 | 917 |
 | uneven: a small tenant | 4 | 0.02 | 0.5 | 0.6 | 1999 | 1.9 | 2.1 | 8497 |
@@ -51,9 +51,9 @@ another, 16 do so at once.
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | owned: a page | 3 | 0.03 | 1.1 | 1.4 | 913 | 4.0 | 5.1 | 3670 |
 | owned: a search | 3 | 0.05 | 3.3 | 3.6 | 299 | 8.9 | 11.7 | 1735 |
-| shared: a page | 3 | 0.10 | 3.4 | 5.6 | 266 | 9.4 | 13.0 | 1626 |
-| shared: a page and total | 4 | 0.10 | 6.6 | 7.2 | 151 | 18.5 | 22.5 | 844 |
-| nested: a page | 3 | 0.15 | 3.9 | 8.4 | 202 | 10.4 | 15.1 | 1447 |
+| shared: a page | 3 | 0.10 | 2.5 | 4.1 | 369 | 7.1 | 9.6 | 2158 |
+| shared: a page and total | 4 | 0.10 | 5.4 | 5.8 | 184 | 15.1 | 18.7 | 1033 |
+| nested: a page | 3 | 0.15 | 3.1 | 6.1 | 275 | 8.6 | 12.1 | 1770 |
 | broad: a page | 3 | 0.02 | 1.2 | 1.5 | 791 | 3.8 | 4.7 | 4115 |
 | broad: a page and total | 4 | 0.03 | 7.3 | 7.8 | 136 | 19.3 | 23.3 | 813 |
 | uneven: a small tenant | 4 | 0.02 | 1.4 | 1.6 | 690 | 4.4 | 5.3 | 3570 |
@@ -77,6 +77,7 @@ another, 16 do so at once.
 | Reading one record by its id first counted all the caller holds | A list that names ids only checks them | 306 a second on PostgreSQL, 454 on SQLite | 721, 1947 |
 | An update was committed, then its audit row was | One commit, the audit row in a savepoint | 121 a second on PostgreSQL | 236 |
 | A page of what a caller owns gathered and sorted all it owns | Where owners alone read, it is read from an index on the owner and the sort field | 206 pages a second on SQLite, 277 on PostgreSQL | 2118, 913 |
+| What a caller holds through grants was looked up three times for a page | Once, in a materialized CTE | 687 shared pages a second on SQLite, 259 on PostgreSQL | 923, 369 |
 | Of 16 who changed one record at once, some were undone until they gave up (503) | Those undone try again one at a time | Failed | 236 a second, none refused |
 
 ## What the figures say

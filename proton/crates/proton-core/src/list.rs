@@ -1098,16 +1098,12 @@ fn build(
     };
     // Where to look: the whole tenant in order where the caller may read all
     // of it, what it holds otherwise. Each with when to.
-    let whole = paths.as_ref().and_then(|p| whole(p, d));
-    let mut with = few.as_ref().map_or(String::new(), |f| f.with.clone());
-    let whole = match (whole, &few) {
+    let mut with: Vec<String> = few.iter().map(|f| f.with.clone()).collect();
+    let whole = paths.as_ref().and_then(|p| whole(p, d)).map(|w| {
         // Asked for each way, and worked out once.
-        (Some(w), Some(_)) => {
-            with.push_str(&format!(",\nwide AS MATERIALIZED (SELECT {w} AS it)"));
-            Some("(SELECT it FROM wide)".to_string())
-        }
-        (w, _) => w,
-    };
+        with.extend(w);
+        "(SELECT it FROM wide)".to_string()
+    });
     let rule = |every| {
         let mut wh = vec![readable(schema, m, roles, d, every).sql];
         if outsider(m) {
@@ -1145,9 +1141,9 @@ fn build(
             ways.push((when.join(" AND "), wh));
         }
     }
-    let with = match with.as_str() {
-        "" => String::new(),
-        with => format!("WITH {with}\n"),
+    let with = match with.as_slice() {
+        [] => String::new(),
+        with => format!("WITH {}\n", with.join(",\n")),
     };
     let table = ident(&m.table);
     if let Some(of) = summary {
@@ -1284,44 +1280,48 @@ struct Part {
 }
 
 /// When a list reads the tenant in order: the request-wide conditions of
-/// `p` (the caller may read the whole tenant), as one never NULL; none when
-/// it never does.
+/// `p` (the caller may read the whole tenant), as `it` of `wide`, never NULL;
+/// none when it never does. What the caller holds comes before it, as `mine`.
 ///
 /// A caller holding more than [`MANY`] records takes the same way: gathering
 /// them all costs more than reading the tenant in order (about a second for
 /// a million), and a probe that stops at `MANY + 1` tells.
-fn whole(p: &sql::ReadPaths, d: Dialect) -> Option<String> {
+fn whole(p: &sql::ReadPaths, d: Dialect) -> Option<Vec<String>> {
     let mut gate = p.whole.clone();
+    let mut with = Vec::new();
     if !p.sources.is_empty() {
-        gate.push(format!(
-            "(SELECT count(*) FROM (SELECT 1 FROM ({}) held LIMIT {}) probe) > {MANY}",
+        with.push(format!(
+            "mine(id) AS MATERIALIZED (SELECT * FROM ({}) held LIMIT {})",
             p.sources.join("\n  UNION ALL "),
             MANY + 1
         ));
+        gate.push(format!("(SELECT count(*) FROM mine) > {MANY}"));
     }
     if gate.is_empty() {
         return None;
     }
-    Some(format!(
-        "COALESCE(({}), {})",
+    with.push(format!(
+        "wide AS MATERIALIZED (SELECT COALESCE(({}), {}) AS it)",
         gate.join(") OR ("),
         d.bool_lit(false)
-    ))
+    ));
+    Some(with)
 }
 
 /// Past this many records held, a list reads the tenant in order instead.
 const MANY: u32 = 10_000;
 
-/// The record is among those the sources of `p` find.
+/// The record is among those the sources of `p` find: all of them, where the
+/// tenant is not read in order (see [`whole`]).
 fn held(p: &sql::ReadPaths, d: Dialect) -> String {
     if p.sources.is_empty() {
         return "1 = 0".into();
     }
-    let ids = p.sources.join("\n  UNION ");
     match d {
-        Dialect::Postgres => format!("t.id = ANY(ARRAY({ids}))"),
-        Dialect::Sqlite => format!("t.id IN ({ids})"),
+        Dialect::Postgres => "t.id = ANY(ARRAY(SELECT id FROM mine))",
+        Dialect::Sqlite => "t.id IN (SELECT id FROM mine)",
     }
+    .into()
 }
 
 /// `sql` with `:name` parameters replaced by literals (outside quoted
@@ -1575,11 +1575,8 @@ mod tests {
             .sql
             .matches(r#") AND (t."workspace_id" = :tenant)"#)
             .count();
-        assert!(
-            sources >= 4,
-            "owned and member-of, in the probe and the candidates: {}",
-            l.sql
-        );
+        // Owned and member-of, once: the probe and the candidates share them.
+        assert_eq!(sources, 2, "{}", l.sql);
         assert_eq!(sources, guarded, "{}", l.sql);
     }
 
