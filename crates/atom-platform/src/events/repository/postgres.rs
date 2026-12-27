@@ -15,45 +15,46 @@ where
     Ok(())
 }
 
-/// Distinct from the purge cleanup lock — guards the
-/// event-outbox delivery batch specifically, so a multi-instance deployment
-/// never has two instances publishing (and marking delivered) the same rows
-/// concurrently. Transaction-scoped (`pg_try_advisory_xact_lock`), so it
-/// releases automatically on commit or rollback — no explicit unlock needed.
-pub(super) async fn claim_delivery(
-    conn: &mut Connection,
+pub(super) async fn claim(
+    pool: &Database,
+    claim: Uuid,
+    lease_secs: i64,
     batch_size: i64,
     max_attempts: i32,
 ) -> Result<Vec<OutboxRow>, AppError> {
-    const EVENT_OUTBOX_ADVISORY_LOCK_ID: i64 = 0x4154_4f4d_4556_4e54;
-    let acquired: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock($1)")
-        .bind(EVENT_OUTBOX_ADVISORY_LOCK_ID)
-        .fetch_one(&mut *conn)
-        .await
-        .map_err(db_err)?;
-    if !acquired {
-        return Ok(Vec::new());
-    }
+    // What another publisher is claiming right now is passed over.
     sqlx::query_as(
-        "SELECT id, payload FROM event_outbox
-        WHERE delivered_at IS NULL AND (NOT unparseable OR attempts < $2)
-        ORDER BY created_at ASC LIMIT $1",
+        "UPDATE event_outbox
+         SET claim_id = $1, available_at = now() + make_interval(secs => $2)
+         WHERE id = ANY(ARRAY(
+           SELECT id FROM event_outbox
+           WHERE delivered_at IS NULL AND (NOT unparseable OR attempts < $4)
+             AND (available_at IS NULL OR available_at <= now())
+           ORDER BY created_at LIMIT $3
+           FOR UPDATE SKIP LOCKED))
+         RETURNING id, payload, created_at",
     )
+    .bind(claim)
+    .bind(lease_secs as f64)
     .bind(batch_size)
     .bind(max_attempts)
-    .fetch_all(conn)
+    .fetch_all(pool)
     .await
     .map_err(db_err)
 }
 
-pub(super) async fn record_delivery_failure(
+pub(super) async fn release(
     conn: &mut Connection,
+    claim: Uuid,
     ids: &[Uuid],
     error: &str,
 ) -> Result<(), AppError> {
     sqlx::query(
-        "UPDATE event_outbox SET attempts = attempts + 1, last_error = $2 WHERE id = ANY($1)",
+        "UPDATE event_outbox
+         SET attempts = attempts + 1, last_error = $3, claim_id = NULL, available_at = NULL
+         WHERE id = ANY($2) AND claim_id = $1",
     )
+    .bind(claim)
     .bind(ids)
     .bind(error)
     .execute(conn)
@@ -62,22 +63,64 @@ pub(super) async fn record_delivery_failure(
     Ok(())
 }
 
-pub(super) async fn mark_delivered(conn: &mut Connection, ids: &[Uuid]) -> Result<(), AppError> {
-    sqlx::query("UPDATE event_outbox SET delivered_at = now() WHERE id = ANY($1)")
-        .bind(ids)
-        .execute(conn)
-        .await
-        .map_err(db_err)?;
+pub(super) async fn refused(
+    conn: &mut Connection,
+    claim: Uuid,
+    id: Uuid,
+    error: &str,
+    max_wait_secs: i64,
+) -> Result<(), AppError> {
+    sqlx::query(
+        "UPDATE event_outbox
+         SET attempts = attempts + 1, last_error = $3, claim_id = NULL,
+             available_at = now() + make_interval(secs => LEAST($4, 1 << LEAST(attempts, 16)))
+         WHERE id = $2 AND claim_id = $1",
+    )
+    .bind(claim)
+    .bind(id)
+    .bind(error)
+    .bind(max_wait_secs as f64)
+    .execute(conn)
+    .await
+    .map_err(db_err)?;
+    Ok(())
+}
+
+pub(super) async fn mark_delivered(
+    conn: &mut Connection,
+    claim: Uuid,
+    ids: &[Uuid],
+) -> Result<(), AppError> {
+    sqlx::query(
+        "UPDATE event_outbox SET delivered_at = now(), claim_id = NULL, available_at = NULL
+         WHERE id = ANY($2) AND claim_id = $1",
+    )
+    .bind(claim)
+    .bind(ids)
+    .execute(conn)
+    .await
+    .map_err(db_err)?;
     Ok(())
 }
 
 pub(super) async fn quarantine(
     conn: &mut Connection,
+    claim: Uuid,
     ids: &[Uuid],
     error: &str,
 ) -> Result<Vec<(Uuid, i32)>, AppError> {
-    sqlx::query_as("UPDATE event_outbox SET attempts = attempts + 1, last_error = $2, unparseable = true WHERE id = ANY($1) RETURNING id, attempts")
-        .bind(ids).bind(error).fetch_all(conn).await.map_err(db_err)
+    sqlx::query_as(
+        "UPDATE event_outbox
+         SET attempts = attempts + 1, last_error = $3, unparseable = true,
+             claim_id = NULL, available_at = NULL
+         WHERE id = ANY($2) AND claim_id = $1 RETURNING id, attempts",
+    )
+    .bind(claim)
+    .bind(ids)
+    .bind(error)
+    .fetch_all(conn)
+    .await
+    .map_err(db_err)
 }
 
 pub(super) async fn purge_batch(

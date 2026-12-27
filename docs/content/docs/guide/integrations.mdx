@@ -52,7 +52,9 @@ on.
 | A grant is made or taken back | `app.grant`, `app.revoke` |
 | A custom role is made or removed | `app.role.create`, `app.role.delete` |
 
-An event can arrive twice. Remember the ids you have handled.
+An event can arrive twice. Remember the ids you have handled. Events usually
+arrive in the order they happened, but an event that is tried again, or a second
+Atom process, can overtake: go by `occurred_at` or the record's revision.
 
 <details>
 <summary>A callout or an event?</summary>

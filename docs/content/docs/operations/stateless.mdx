@@ -87,7 +87,9 @@ coordination and optional integrations before expanding to multiple replicas.
   invalidation and recovery contract: never flush/restart Redis while Atom
   writers are running. Stateless Atom does not remove that coordination need.
 - Domain events are transactional in the outbox. Broker delivery may be
-  repeated after a crash; consumers must handle duplicates.
+  repeated after a crash; consumers must handle duplicates. A process that stops
+  holds the batch it was sending until its claim ends, 30 seconds after
+  `ATOM_EVENTS_PUBLISH_TIMEOUT_SECS`; then another one sends it.
 - Audit writes retain their existing best-effort behavior. An abrupt failure
   can lose an audit record; this change does not promise exactly-once audit.
 - Process-local rate-limit counters reset, and live connections must reconnect.

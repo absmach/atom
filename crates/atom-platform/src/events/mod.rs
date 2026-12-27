@@ -16,6 +16,8 @@
 pub mod publisher;
 mod repository;
 
+use std::time::Duration;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -92,6 +94,12 @@ where
     Ok(())
 }
 
+/// The longest wait before one refused event is tried again.
+const MAX_BACKOFF_SECS: u64 = 60;
+/// How much longer than a publish may take a claim lasts: time to record the
+/// result. After it, another publisher may take the events over.
+const CLAIM_MARGIN_SECS: u64 = 30;
+
 /// Starts a tracked worker. An active pass finishes before observing shutdown.
 pub fn spawn_event_publisher_with_shutdown(
     state: AppState,
@@ -140,37 +148,54 @@ pub async fn deliver_outbox_batch(
     publisher: &dyn EventPublisher,
     cfg: &crate::config::EventsConfig,
 ) -> Result<usize, AppError> {
-    let mut tx = pool.begin().await.map_err(db_err)?;
+    deliver_batch(pool, publisher, cfg).await
+}
+
+/// One batch: claim it for a limited time, publish it, record the results.
+///
+/// The broker is waited on between two short transactions, so a slow one holds
+/// no connection and no lock. What keeps two publishers apart is the claim: a
+/// result is recorded only by the claim that still holds the event. If a
+/// publisher stops in between, its claim runs out and another publishes the
+/// same events again under the same ids. Delivery is at least once, and in no
+/// promised order: a second publisher, or an event that is tried again, can
+/// overtake.
+async fn deliver_batch(
+    pool: &Database,
+    publisher: &dyn EventPublisher,
+    cfg: &crate::config::EventsConfig,
+) -> Result<usize, AppError> {
     // `outbox_max_attempts` only ever excludes an `unparseable` row: whether
     // a row's payload deserializes into the current `DomainEventPayload` is
     // a fixed, structural fact about that row (the `payload` column is never
     // updated after insert), so if it fails once it will fail identically
-    // forever — safe to stop retrying once we've logged it enough times.
-    // A publish failure is different: it may be a transient broker outage,
-    // and `unparseable` is never set for it, so it keeps passing the `NOT
-    // unparseable` half of this filter and stays eligible no matter how long
-    // the outage lasts or how high its `attempts` climbs — capping those
-    // too would silently and permanently drop otherwise-valid events the
-    // moment an outage outlasts `outbox_max_attempts` polls.
-    let rows =
-        repository::claim_delivery(&mut tx, cfg.outbox_batch_size, cfg.outbox_max_attempts).await?;
-
-    if rows.is_empty() {
+    // forever, and it is safe to stop retrying once we've logged it enough
+    // times. A publish failure is different: it may be a transient broker
+    // outage, and capping it would drop otherwise-valid events the moment an
+    // outage outlasts the limit.
+    if !repository::due(pool, cfg.outbox_max_attempts).await? {
         return Ok(0);
     }
+    let claim = Uuid::new_v4();
+    let lease = cfg.publish_timeout_secs.saturating_add(CLAIM_MARGIN_SECS);
+    let rows = repository::claim(
+        pool,
+        claim,
+        i64::try_from(lease).unwrap_or(i64::MAX),
+        cfg.outbox_batch_size,
+        cfg.outbox_max_attempts,
+    )
+    .await?;
 
-    // Split the batch: a row whose payload fails to deserialize must never be
-    // marked delivered (it was never actually published) or handed to
-    // `publisher.publish`, but it also must not silently vanish. It's left
-    // undelivered with `attempts`/`last_error` recorded, same as a publish
-    // failure, so it stays visible for operator follow-up instead of being
-    // dropped.
-    let mut ids: Vec<Uuid> = Vec::with_capacity(rows.len());
+    // A row whose payload fails to deserialize must never be marked delivered
+    // or handed to `publisher.publish`, but it also must not silently vanish.
+    // It's left undelivered with `attempts`/`last_error` recorded, so it stays
+    // visible for operator follow-up.
     let mut events: Vec<DomainEventPayload> = Vec::with_capacity(rows.len());
-    let mut unparseable_ids: Vec<Uuid> = Vec::new();
-
-    for row in &rows {
-        match serde_json::from_value(row.payload.clone()) {
+    let mut ids: Vec<Uuid> = Vec::with_capacity(rows.len());
+    let mut unparseable: Vec<Uuid> = Vec::new();
+    for row in rows {
+        match serde_json::from_value(row.payload) {
             Ok(event) => {
                 ids.push(row.id);
                 events.push(event);
@@ -180,85 +205,57 @@ pub async fn deliver_outbox_batch(
                     "event_outbox row {} has an unparseable payload, will not be published: {err}",
                     row.id
                 );
-                unparseable_ids.push(row.id);
+                unparseable.push(row.id);
             }
         }
     }
 
-    if !unparseable_ids.is_empty() {
-        crate::metrics::record_outbox_publish_failure(unparseable_ids.len() as u64);
-        record_unparseable_failure(
-            &mut tx,
-            &unparseable_ids,
-            "payload does not deserialize into the current DomainEventPayload schema",
-            cfg.outbox_max_attempts,
-        )
-        .await?;
-    }
-
-    if ids.is_empty() {
-        tx.commit().await.map_err(db_err)?;
-        return Ok(0);
-    }
-
-    // Bounded rather than a bare `.await`: a broker that accepts the TCP
-    // connection but then stalls internally (rather than erroring outright —
-    // a disconnect or a Nack both return promptly) would otherwise hang
-    // `publisher.publish` indefinitely. Since that call runs inside this
-    // function's still-open transaction, an indefinite hang would hold the
-    // checked-out pool connection and the transaction-scoped advisory lock
-    // for as long as the stall lasts, and the poller's single background
-    // task would simply stop ticking with nothing logged — a quieter version
-    // of the same "queued events stop moving" failure mode fixed above for
-    // explicit broker errors. A timeout turns a stall into an ordinary,
-    // visible publish failure instead: the affected rows stay undelivered
-    // and retryable (never `unparseable`, so `outbox_max_attempts` never
-    // excludes them), and the connection/lock are released for the next
-    // tick.
-    let publish_timeout = std::time::Duration::from_secs(cfg.publish_timeout_secs);
-    let publish_result =
-        match tokio::time::timeout(publish_timeout, publisher.publish(&events)).await {
-            Ok(result) => result,
-            Err(_elapsed) => Err(publisher::PublishError(format!(
-                "publish timed out after {publish_timeout:?} waiting on the broker"
+    let results = if events.is_empty() {
+        Ok(Vec::new())
+    } else {
+        // A broker that accepts the connection but then stalls would otherwise
+        // keep the publisher waiting for ever, with nothing logged.
+        let timeout = Duration::from_secs(cfg.publish_timeout_secs);
+        tokio::select! {
+            biased;
+            results = publisher.publish(&events) => results,
+            _ = tokio::time::sleep(timeout) => Err(publisher::PublishError(format!(
+                "publish timed out after {timeout:?} waiting on the broker"
             ))),
-        };
+        }
+    };
 
-    match publish_result {
-        Ok(per_event_results) => {
-            let mut delivered_ids = Vec::new();
-            let mut failed_count = 0;
-
-            for (id, res) in ids.iter().zip(per_event_results) {
-                match res {
-                    Ok(()) => {
-                        delivered_ids.push(*id);
-                    }
+    let mut tx = pool.begin().await.map_err(db_err)?;
+    if !unparseable.is_empty() {
+        crate::metrics::record_outbox_publish_failure(unparseable.len() as u64);
+        record_unparseable_failure(&mut tx, claim, &unparseable, cfg.outbox_max_attempts).await?;
+    }
+    let mut delivered = Vec::with_capacity(ids.len());
+    match results {
+        Ok(results) => {
+            for (id, result) in ids.iter().zip(results) {
+                match result {
+                    Ok(()) => delivered.push(*id),
+                    // This event was refused, others may not be: it steps
+                    // aside for a while.
                     Err(err) => {
-                        failed_count += 1;
-                        repository::record_delivery_failure(&mut tx, &[*id], &err.0).await?;
+                        repository::refused(&mut tx, claim, *id, &err.0, MAX_BACKOFF_SECS as i64)
+                            .await?
                     }
                 }
             }
-
-            if !delivered_ids.is_empty() {
-                repository::mark_delivered(&mut tx, &delivered_ids).await?;
-            }
-
-            if failed_count > 0 {
-                crate::metrics::record_outbox_publish_failure(failed_count as u64);
-            }
-
-            tx.commit().await.map_err(db_err)?;
-            Ok(delivered_ids.len())
+            repository::mark_delivered(&mut tx, claim, &delivered).await?;
         }
-        Err(err) => {
-            crate::metrics::record_outbox_publish_failure(ids.len() as u64);
-            repository::record_delivery_failure(&mut tx, &ids, &err.0).await?;
-            tx.commit().await.map_err(db_err)?;
-            Ok(0)
-        }
+        // The broker is away: the batch keeps its place, and the worker waits.
+        Err(err) => repository::release(&mut tx, claim, &ids, &err.0).await?,
     }
+    tx.commit().await.map_err(db_err)?;
+
+    let failed = ids.len() - delivered.len();
+    if failed > 0 {
+        crate::metrics::record_outbox_publish_failure(failed as u64);
+    }
+    Ok(delivered.len())
 }
 
 /// Deletes delivered and exhausted/unparseable outbox rows older than the
@@ -286,18 +283,19 @@ pub async fn cleanup_expired_outbox(
 
 /// Increments `attempts`, records `last_error`, and marks a set of rows
 /// `unparseable` — the only rows `outbox_max_attempts` is ever allowed to
-/// exclude (see the SELECT comment in [`deliver_outbox_batch`]). A row that
+/// exclude (see [`deliver_batch`]). A row that
 /// reaches the limit here stops being selected by every future poll, so
 /// this is the only point where that transition — a row giving up for good
 /// — is observable; it's logged and counted here rather than silently
 /// happening.
 async fn record_unparseable_failure(
     tx: &mut DbTransaction<'_>,
+    claim: Uuid,
     ids: &[Uuid],
-    error: &str,
     max_attempts: i32,
 ) -> Result<(), AppError> {
-    let updated = repository::quarantine(tx, ids, error).await?;
+    let error = "payload does not deserialize into the current DomainEventPayload schema";
+    let updated = repository::quarantine(tx, claim, ids, error).await?;
 
     for (id, attempts) in updated {
         if attempts >= max_attempts {

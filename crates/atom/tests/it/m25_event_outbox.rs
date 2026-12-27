@@ -327,8 +327,7 @@ impl EventPublisher for StallingPublisher {
 /// A publish call that never resolves must not hang `deliver_outbox_batch`
 /// forever — `publish_timeout_secs` bounds it, so the row still ends up
 /// undelivered-and-retryable (not `unparseable`) within a bounded time
-/// instead of holding the transaction, pool connection, and advisory lock
-/// indefinitely.
+/// instead of holding its claim indefinitely.
 #[tokio::test]
 #[ignore]
 async fn a_stalled_publish_times_out_instead_of_hanging_forever() {
@@ -591,4 +590,193 @@ async fn outbox_retention_cleanup_deletes_old_delivered_and_unparseable_rows() {
         attempts, 1,
         "retryable unparseable row must not be deleted by retention cleanup"
     );
+}
+
+/// Tells when it has a batch, and answers when it is let go.
+#[derive(Default)]
+struct GatedPublisher {
+    reached: tokio::sync::Notify,
+    gate: tokio::sync::Notify,
+    seen: Mutex<Vec<Uuid>>,
+}
+
+#[async_trait]
+impl EventPublisher for GatedPublisher {
+    async fn publish(
+        &self,
+        events: &[DomainEventPayload],
+    ) -> Result<Vec<Result<(), PublishError>>, PublishError> {
+        let ids: Vec<Uuid> = events.iter().map(|event| event.event_id).collect();
+        self.seen.lock().unwrap().extend(ids);
+        self.reached.notify_one();
+        self.gate.notified().await;
+        Ok(vec![Ok(()); events.len()])
+    }
+}
+
+/// A pass of `publisher` in a task of its own, once it has its batch.
+async fn start_pass(
+    pool: &Database,
+    publisher: &std::sync::Arc<GatedPublisher>,
+) -> tokio::task::JoinHandle<usize> {
+    let (db, theirs) = (pool.clone(), publisher.clone());
+    let pass = tokio::spawn(async move {
+        deliver_outbox_batch(&db, theirs.as_ref(), &test_events_config())
+            .await
+            .expect("deliver batch")
+    });
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        publisher.reached.notified(),
+    )
+    .await
+    .expect("the publisher gets a batch");
+    pass
+}
+
+/// Ends every claim, as time would.
+async fn expire_claims(pool: &Database) {
+    crate::common::db::query(
+        "UPDATE event_outbox SET available_at = now() - interval '1 second' WHERE claim_id IS NOT NULL",
+    )
+    .on_sqlite("UPDATE event_outbox SET available_at = atom_ts_add(now(), -1) WHERE claim_id IS NOT NULL")
+    .execute(pool)
+    .await
+    .expect("expire claims");
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_write_completes_while_the_broker_is_waited_on() {
+    let pool = common::pool().await;
+    truncate_event_outbox(&pool).await;
+    let id = insert_outbox_row(&pool, &sample_payload("resource.create")).await;
+
+    let publisher = std::sync::Arc::new(GatedPublisher::default());
+    let pass = start_pass(&pool, &publisher).await;
+
+    let other = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        let mut tx = pool.begin().await.expect("begin");
+        let payload = sample_payload("tenant.create");
+        crate::common::db::query(
+            "INSERT INTO event_outbox (id, event, payload) VALUES ($1, $2, $3)",
+        )
+        .bind(payload.event_id)
+        .bind(&payload.event)
+        .bind(serde_json::to_value(&payload).unwrap())
+        .execute(&mut tx)
+        .await
+        .expect("write");
+        tx.commit().await.expect("commit");
+        payload.event_id
+    })
+    .await
+    .expect("a write must not wait for the broker");
+    assert!(!pass.is_finished(), "the broker is still waited on");
+    assert!(delivered_at(&pool, id).await.is_none());
+
+    publisher.gate.notify_one();
+    assert_eq!(pass.await.unwrap(), 1);
+    assert!(delivered_at(&pool, id).await.is_some());
+    assert!(delivered_at(&pool, other).await.is_none());
+}
+
+/// Stopped after claiming, or after publishing but before recording it: the
+/// events are nobody else's until the claim ends, then published again under
+/// the same ids.
+#[tokio::test]
+#[ignore]
+async fn a_batch_of_a_stopped_publisher_is_taken_over_when_its_claim_ends() {
+    let pool = common::pool().await;
+    truncate_event_outbox(&pool).await;
+    let id = insert_outbox_row(&pool, &sample_payload("resource.create")).await;
+
+    let stopped = std::sync::Arc::new(GatedPublisher::default());
+    let pass = start_pass(&pool, &stopped).await;
+    pass.abort();
+    assert!(pass.await.unwrap_err().is_cancelled());
+    assert_eq!(*stopped.seen.lock().unwrap(), vec![id]);
+
+    let next = MockPublisher::default();
+    let cfg = test_events_config();
+    assert_eq!(deliver_outbox_batch(&pool, &next, &cfg).await.unwrap(), 0);
+    assert_eq!(next.call_count(), 0, "a live claim is respected");
+
+    expire_claims(&pool).await;
+    assert_eq!(deliver_outbox_batch(&pool, &next, &cfg).await.unwrap(), 1);
+    assert_eq!(next.event_ids_seen(), vec![id]);
+    assert!(delivered_at(&pool, id).await.is_some());
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_late_result_does_not_overwrite_a_newer_claim() {
+    let pool = common::pool().await;
+    truncate_event_outbox(&pool).await;
+    let id = insert_outbox_row(&pool, &sample_payload("resource.create")).await;
+
+    let first = std::sync::Arc::new(GatedPublisher::default());
+    let late = start_pass(&pool, &first).await;
+    expire_claims(&pool).await;
+    let second = std::sync::Arc::new(GatedPublisher::default());
+    let current = start_pass(&pool, &second).await;
+
+    first.gate.notify_one();
+    late.await.unwrap();
+    assert!(
+        delivered_at(&pool, id).await.is_none(),
+        "the second publisher still has the event"
+    );
+    let next = MockPublisher::default();
+    let cfg = test_events_config();
+    assert_eq!(deliver_outbox_batch(&pool, &next, &cfg).await.unwrap(), 0);
+    assert_eq!(next.call_count(), 0, "the second claim still stands");
+
+    second.gate.notify_one();
+    assert_eq!(current.await.unwrap(), 1);
+    assert!(delivered_at(&pool, id).await.is_some());
+    assert_eq!(attempts_and_error(&pool, id).await, (0, None));
+}
+
+#[tokio::test]
+#[ignore]
+async fn two_publishers_never_hold_the_same_event() {
+    let pool = common::pool().await;
+    truncate_event_outbox(&pool).await;
+    for _ in 0..150 {
+        insert_outbox_row(&pool, &sample_payload("resource.create")).await;
+    }
+    let publisher = MockPublisher::default();
+    let cfg = EventsConfig {
+        outbox_batch_size: 10,
+        ..test_events_config()
+    };
+    let passes = (0..20).map(|_| deliver_outbox_batch(&pool, &publisher, &cfg));
+    let delivered: usize = futures_util::future::join_all(passes)
+        .await
+        .into_iter()
+        .map(|pass| pass.expect("deliver batch"))
+        .sum();
+    let mut seen = publisher.event_ids_seen();
+    assert_eq!(seen.len(), delivered);
+    seen.sort();
+    seen.dedup();
+    assert_eq!(seen.len(), delivered, "an event went to two publishers");
+    assert_eq!(delivered, 150);
+}
+
+/// A refused event waits before its next attempt, so that going from batch to
+/// batch without a pause does not become a busy loop.
+#[tokio::test]
+#[ignore]
+async fn a_refused_event_steps_aside_for_a_while() {
+    let pool = common::pool().await;
+    truncate_event_outbox(&pool).await;
+    let id = insert_outbox_row(&pool, &sample_payload("bad.event")).await;
+    let publisher = SelectivePublisher { reject_id: id };
+    let cfg = test_events_config();
+    for _ in 0..3 {
+        deliver_outbox_batch(&pool, &publisher, &cfg).await.unwrap();
+    }
+    assert_eq!(attempts_and_error(&pool, id).await.0, 1);
 }

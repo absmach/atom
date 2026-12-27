@@ -83,9 +83,9 @@ fn confirmation_result(
 }
 
 /// Delivers a batch of domain events to wherever they're consumed.
-/// Implementations must not panic; a delivery failure is reported per event
-/// so the outbox poller can retry failing rows without losing or duplicate-delivering
-/// healthy rows.
+/// Implementations must not panic. An event the broker refused is reported for
+/// that event, and steps aside for a while. `Err` means that the broker itself
+/// is away: the whole batch keeps its place in the queue.
 #[async_trait]
 pub trait EventPublisher: Send + Sync {
     async fn publish(
@@ -367,19 +367,20 @@ impl EventPublisher for AmqpPublisher {
                 .await
             {
                 Ok(confirm) => pending.push((event.event_id, Ok(confirm))),
+                // The channel is gone, for the rest of the batch too.
                 Err(e) => {
-                    pending.push((
-                        event.event_id,
-                        Err(PublishError(format!(
-                            "publish event {}: {e}",
-                            event.event_id
-                        ))),
-                    ));
+                    return Err(PublishError(format!(
+                        "publish event {}: {e}",
+                        event.event_id
+                    )));
                 }
             }
         }
 
         let mut results = Vec::with_capacity(pending.len());
+        // A broken connection fails every event of the batch: that says nothing
+        // about the events.
+        let mut lost = None;
         for (event_id, confirm_res) in pending {
             match confirm_res {
                 Ok(confirm) => match confirm.await {
@@ -389,11 +390,16 @@ impl EventPublisher for AmqpPublisher {
                         confirmation,
                     )),
                     Err(e) => {
-                        results.push(Err(PublishError(format!("confirm event {event_id}: {e}"))))
+                        let error = PublishError(format!("confirm event {event_id}: {e}"));
+                        lost = Some(error.clone());
+                        results.push(Err(error));
                     }
                 },
                 Err(err) => results.push(Err(err)),
             }
+        }
+        if let Some(error) = lost.filter(|_| !results.iter().any(Result::is_ok)) {
+            return Err(error);
         }
         Ok(results)
     }
