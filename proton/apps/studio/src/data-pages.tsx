@@ -35,6 +35,7 @@ type Data = {
     reason: string;
     has: string[] | null;
   }[];
+  unindexed_names: string[];
 };
 
 function useData() {
@@ -401,6 +402,18 @@ export function IndexAdvice() {
             </li>
           ))}
         </ul>
+      ) : null}
+      {data && data.unindexed_names.length > 0 ? (
+        <section className="grid gap-2">
+          <h2 className="text-sm font-semibold">Names searched one by one</h2>
+          <p className="text-sm text-muted-foreground">
+            A search looks through the names of{" "}
+            {data.unindexed_names.join(", ")}. PostgreSQL reads every record for
+            it, even where other fields have an index. Where there will be many,
+            write <code>@search name: String</code> in the entity, and a
+            migration adds the index.
+          </p>
+        </section>
       ) : null}
       {plans.data ? (
         <section className="grid gap-2">

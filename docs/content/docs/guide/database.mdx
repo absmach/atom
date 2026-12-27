@@ -193,6 +193,12 @@ records takes less than a millisecond. Without it, the database sorts them all
 for every page. `proton advise` cannot name these: it knows your rules, not your
 screens.
 
+A search looks through the names of people, devices and other callers without
+being told to, but such a name has an index only where the model declares it:
+`@search name: String`. Without it, PostgreSQL reads every record, even where
+other fields have an index. On 958,000 devices a search with its total took
+2.8 seconds, and 60 ms with it. `proton advise` names the models.
+
 It also names a condition that many `permit`s of a model repeat, such as *while
 the shop is open*, and writes the one `forbid` that says it for all of them. A
 permit that you add later then has it too.

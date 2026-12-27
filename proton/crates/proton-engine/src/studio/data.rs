@@ -32,6 +32,8 @@ pub struct Data {
     /// There are `@materialize` models, with access tables.
     pub materialize: bool,
     pub advice: Vec<proton_core::advise::Advice>,
+    /// The models whose names a search reads one by one. SQLite always does.
+    pub unindexed_names: Vec<String>,
     pub indexes: Vec<Row>,
     /// The table of each model.
     pub tables: HashMap<String, String>,
@@ -90,6 +92,10 @@ pub fn load(ws: &Open, role: Option<&str>) -> Result<Data, String> {
         rls: d == Dialect::Postgres && s.runtime == Runtime::Proton,
         materialize: s.models.values().any(|m| m.materialize),
         advice: proton_core::advise::advise(s),
+        unindexed_names: match d {
+            Dialect::Postgres => proton_core::advise::unindexed_names(s),
+            Dialect::Sqlite => Vec::new(),
+        },
         indexes: indexes::list(s, &migrations),
         tables: (s.models.values())
             .map(|m| (m.name.clone(), m.table.clone()))

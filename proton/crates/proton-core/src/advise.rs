@@ -20,7 +20,7 @@
 //! constraint or the primary key is left out.
 
 use crate::policy::{Action, FieldAction, Pred, Rule, Target, Term};
-use crate::schema::{FieldType, Model, Schema, Scope};
+use crate::schema::{Field, FieldType, Model, Schema, Scope};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -298,6 +298,22 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
         }
     }
     kept
+}
+
+/// The models of callers whose names a search reads one by one. It looks
+/// through them without being told, but only `@search name: String` in the
+/// entity gives them an index, on PostgreSQL. A record is found by any of its
+/// fields, so without this index those of the others do not help either.
+pub fn unindexed_names(schema: &Schema) -> Vec<String> {
+    let afar = schema.searched_from_afar();
+    let bare = schema.models.values().filter(|m| {
+        let reached = |f: &Field| {
+            afar.iter()
+                .any(|(n, g)| (&n.name, &g.name) == (&m.name, &f.name))
+        };
+        m.searched().any(|f| f.search.is_none() && !reached(f))
+    });
+    bare.map(|m| m.name.clone()).collect()
 }
 
 /// What would be advised if `model` did not declare its index on `fields`:
@@ -738,6 +754,31 @@ mod tests {
         for ix in [by_item, by_user] {
             assert!(fields(ix, &update).is_empty(), "{ix}");
         }
+    }
+
+    #[test]
+    fn a_searched_name_wants_an_index() {
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let of = |model: &str| {
+            let schema = format!("@tenant entity Shop {{ name: String, admin: Role }};\n{model}");
+            let sources = [
+                source("schema/app.cedarschema", &schema),
+                source("schema/app.cedar", ""),
+            ];
+            let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+            let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+            let ddl = crate::sql::ddl(&s, crate::sql::Dialect::Postgres);
+            let human = unindexed_names(&s).iter().any(|m| m == "Human");
+            (human, ddl.contains("human_name_search"))
+        };
+        assert_eq!(of(""), (true, false));
+        assert_eq!(of("entity Human { @search name: String };"), (false, true));
+        // Another model's search reaches it, which gives it an index too.
+        let afar = "@search(\"owner.name\") entity Item in [Shop] { shop: Shop, owner: Human };";
+        assert_eq!(of(afar), (false, true));
     }
 
     #[test]

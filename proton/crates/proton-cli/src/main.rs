@@ -1245,9 +1245,12 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Advise { dir, json } => {
             let p = load(&dir)?;
             let advice = proton_core::advise::advise(schema_of(&p)?);
+            let search = proton_core::advise::unindexed_names(schema_of(&p)?);
             let repeated = proton_core::advise::repeated(schema_of(&p)?);
             if json {
-                let all = serde_json::json!({ "indexes": advice, "repeated": repeated });
+                let all = serde_json::json!({
+                    "indexes": advice, "search": search, "repeated": repeated
+                });
                 println!("{}", serde_json::to_string_pretty(&all)?);
                 return Ok(true);
             }
@@ -1275,6 +1278,13 @@ fn run(cli: Cli) -> Result<bool> {
                         }
                     );
                 }
+            }
+            if !search.is_empty() {
+                println!(
+                    "`@search name: String` in {}, where there will be many: a search looks \
+                     through their names, and without this index PostgreSQL reads every record",
+                    search.join(", ")
+                );
             }
             for r in &repeated {
                 println!(

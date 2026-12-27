@@ -982,7 +982,10 @@ rule follows references to the caller (`resource.post.author == principal`). The
 by its id, so only their membership checks count. Advice says when an index
 on the field alone is there, which may be enough; filters and sorts of your
 own are not in the rules, so declare indexes for them yourself. Studio's **Add to model** writes it as `@indexes`, and the
-next migration creates it. On a connected database, **Explain lists** runs
+next migration creates it. Advice also names the callers whose names have no
+search index: a `search` looks through a caller's name without being told, and
+PostgreSQL then reads every record, even where other `@search` fields have an
+index. `@search name: String` in the entity adds one. On a connected database, **Explain lists** runs
 every list query through the planner and flags whole-table scans.
 
 **Row-level security on Atom** (`proton rls --to <login>`, Postgres). Lets one
