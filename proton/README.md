@@ -879,8 +879,8 @@ password, `atom-development`, which is written to the development database only.
 console fills the form in from the link, on this machine only.
 
 The run is the project's Docker Compose project: PostgreSQL, unless the app is
-on SQLite, Atom, and the UI's development server on Node.js, which follows the
-files of `ui/`. **Build** in the Run tab, or `--built`, builds the UI with the
+on SQLite, Atom, the UI's development server on Node.js, which follows the
+files of `ui/`, and [the project's own services](#other-services). **Build** in the Run tab, or `--built`, builds the UI with the
 files of a deployment and shows that instead of the live one. One run at a time
 holds a project.
 
@@ -890,6 +890,22 @@ changed, build its image with `make dev` at the repository's root and name it:
 `ATOM_IMAGE=ghcr.io/absmach/atom:latest`. It sees the project where it is, writes as its owner, has its
 own console and is taken away with the run. An Atom older than Proton apps is
 refused, and the run says to pull a newer one.
+
+### Other services
+
+What else the app needs, such as Redis, a broker or a server of your own, is in
+`compose.yaml` beside `proton.toml`, a Docker Compose file. Its services start
+once Atom runs, in the same Compose project and network, and stop with it. What
+it says under `atom` or `web` is added to those two containers, and a service
+that `atom` depends on starts before it. The file is
+read by `docker compose config`, so includes, `.env` and profiles work as they
+do there.
+
+A container can be given any part of the machine, and an agent may edit the
+file. So nothing of it runs before a person agreed to exactly what Compose read
+from it: **Run them** in the Run tab, or `proton run --accept-services`. The
+checksum of that is kept in `~/.config/proton/run-services/`, outside the
+project. Until they agree to a change, what runs stays as it was.
 
 ## Deploy the app
 

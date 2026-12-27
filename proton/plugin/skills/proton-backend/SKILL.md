@@ -131,7 +131,23 @@ and write that down.
   same moment. A check in the server followed by a write does not.
 - Back up both databases for the same moment, and restore them together.
 
-## 7. Testing
+## 7. Running it beside Atom
+
+Your server, and what it needs (Redis, a broker, a database of its own), go in
+`compose.yaml` beside `proton.toml`, a Docker Compose file that `proton run`,
+Studio's **Run** and `proton deploy` all start with the app. Do not write a
+script that starts them.
+
+- Reach Atom at `http://atom:8080`, or gRPC at `atom:8081`, by name. Do not add
+  Atom, its PostgreSQL or the UI as services: `atom` and `web` in the file only
+  add settings and files to those two.
+- Pass the UI's development server the address of yours under `web`, and proxy
+  to it there.
+- Publish ports on `127.0.0.1` only, and give a service no more of the machine
+  than it needs: the person reads the file and agrees to it before any of it
+  runs, after each change. Tell them that it waits in Studio's Run tab.
+
+## 8. Testing
 
 - Test the rules in the project (`access.tests.toml`), not again in the server.
 - A stand-in for Atom in the server's tests must not become a second set of

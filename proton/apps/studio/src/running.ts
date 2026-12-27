@@ -15,6 +15,30 @@ type Person = {
 /** `"starting"`, or one of these with an address or a reason. */
 type Said = string | { [state: string]: string } | null;
 
+/** A `compose.yaml` the person has not agreed to yet as it is. */
+export type Offer = {
+  id: string;
+  /** They agreed to it before, as it was then. */
+  changed: boolean;
+  /** Each service, and what it is made of. */
+  services: [string, string][];
+  text: string;
+};
+
+/** One of the project's own services. */
+export type Service = {
+  name: string;
+  state:
+    | "running"
+    | "done"
+    | "starting"
+    | "unhealthy"
+    | "restarting"
+    | { failed: number };
+  /** Where it answers on this machine. */
+  ports: string[];
+};
+
 export type Run = {
   on: boolean;
   /** Some version of the app answers. */
@@ -29,6 +53,10 @@ export type Run = {
     web: Said;
     /** The UI is shown as it is built for production, not live. */
     built: boolean;
+    /** What became of the project's `compose.yaml`. */
+    compose: "taken" | { waits: Offer } | { wrong: string };
+    services: Service[];
+    no_services: string | null;
     people: Person[];
     seen: {
       people: [string, [string, number][]][];

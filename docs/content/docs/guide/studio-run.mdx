@@ -34,6 +34,58 @@ back to the one that follows your files.
 Everyone has the same password, `atom-development`. It exists in the
 development database only.
 
+## Other services
+
+An app often needs more than Atom: Redis, a message broker, a server of your
+own. Name them in `compose.yaml`, beside `proton.toml`, as [Docker
+Compose](https://docs.docker.com/reference/compose-file/) has it:
+
+```yaml
+services:
+  redis:
+    image: redis:8-alpine
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: ["redis:/data"]
+
+  # A program of your own, from server/Dockerfile
+  server:
+    build: ./server
+    depends_on: [redis]
+
+  # Added to the Atom that runs, and to the UI's development server
+  atom:
+    environment:
+      ATOM_EVENTS_AMQP_URL: amqp://broker:5672
+  web:
+    environment:
+      SERVER_URL: http://server:9000
+
+volumes:
+  redis:
+```
+
+They start once Atom runs, stop with the app, and share a network with it. By
+name, a service reaches Atom at `atom:8080` and gRPC at `atom:8081`, and the
+UI's server reaches the service. Your own programs on this machine, and your
+browser, reach only what `ports` publishes.
+
+**Run** shows how each one is, and its lines are in the log. **Start again**
+restarts them all and builds your images anew: use it after a change to a file
+they read. The data in a named volume stays.
+
+> **Important** A service can be given any file of your machine, and an agent
+> may write `compose.yaml`. So nothing of it runs before you agree to it, once
+> for each change: with **Run them** in Studio, or
+> `proton run --accept-services`.
+
+| In `compose.yaml` | Is |
+|---|---|
+| `atom`, `web` | Added to Atom and to the UI's server, which start before the others |
+| `depends_on` of `atom` | What has to be there before Atom, such as a service that makes its certificates. It starts with Atom each time, so let it keep what it made before |
+| `postgres` | Taken by the app's own database: give yours another name |
+| `${NAME}` | From `.env` beside it, or your shell |
+| `profiles` | Leaves a service out, unless `COMPOSE_PROFILES` names it |
+
 ## When you change something
 
 | You change | What happens |
@@ -42,6 +94,7 @@ development database only.
 | The model, with an open draft | The migration follows, and the database with it |
 | The model, without a migration | The last version keeps running, and the state says why |
 | A file of `ui/` | The open page follows |
+| `compose.yaml`, or its `.env` | Waits until you agree, then what changed starts again |
 | A seed, or a migration already applied | Needs **Reset and reseed** |
 
 ## From the command line
@@ -50,6 +103,7 @@ development database only.
 proton run                  # Ctrl+C stops everything it started
 proton run --fresh          # with a new database
 proton run --built          # with the UI built as for production
+proton run --accept-services  # with compose.yaml as it is now
 ```
 
 <details>

@@ -116,6 +116,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/run", get(running).post(start).delete(stop))
         .route("/run/reset", post(rerun))
         .route("/run/ui", post(show))
+        .route("/run/services", post(services))
         .route(
             "/turns",
             get(turns::list).post(turns::ask).delete(turns::stop),
@@ -787,6 +788,27 @@ async fn show(State(app): Shared, Json(how): Json<Show>) -> Answer {
     work(app, move |app| {
         let runner = app.runner();
         (runner.as_ref().context("the app does not run")?).show(how.built);
+        Ok(Value::Null)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Agreed {
+    /// The id of the `compose.yaml` the person was shown; without it, what
+    /// runs starts again.
+    id: Option<String>,
+}
+
+/// Run the project's own services, or start them again.
+async fn services(State(app): Shared, Json(agreed): Json<Agreed>) -> Answer {
+    work(app, move |app| {
+        let runner = app.runner();
+        let runner = runner.as_ref().context("the app does not run")?;
+        match agreed.id {
+            Some(id) => runner.accept(id),
+            None => runner.restart_services(),
+        }
         Ok(Value::Null)
     })
     .await

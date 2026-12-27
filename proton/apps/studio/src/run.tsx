@@ -9,6 +9,7 @@ import type { Project } from "./project";
 import { Log } from "./run-log";
 import { type Run, said, useRun, useStart, useStop } from "./running";
 import { ask } from "./server";
+import { Services } from "./services";
 import { DATABASES, useWork } from "./work";
 
 export function RunTab({ project }: { project: Project }) {
@@ -89,6 +90,7 @@ export function RunTab({ project }: { project: Project }) {
         </Alert>
       ) : null}
       {up ? <WebApp heard={heard} /> : null}
+      {on ? <Services heard={heard} /> : null}
       {on || heard.log.length > 0 ? (
         // Open by itself while it starts or after it failed.
         <Log lines={heard.log} open={!!failed || !!kept || (on && !at)} />
