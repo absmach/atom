@@ -285,7 +285,7 @@ impl<'a> Verifier<'a> {
             for q in self.no_self_grant(m) {
                 push(q, &mut out);
             }
-            for q in self.no_gain_by_moving(m) {
+            for q in self.no_gain_elsewhere(m) {
                 push(q, &mut out);
             }
             for q in self.no_dead_rules(m) {
@@ -461,12 +461,17 @@ impl<'a> Verifier<'a> {
     /// role that the rule on the moved field itself asks for, as in
     /// `permit (principal, action == Action::"update.group", …) when { … }`:
     /// whoever holds it is trusted to say what is where.
-    fn no_gain_by_moving(&self, m: &Model) -> Vec<Query> {
+    ///
+    /// Nor may naming callers in a record, as the members of a project, give
+    /// the writer access to what is decided by them elsewhere: to its tasks.
+    /// No role is trusted with that, as in [`Self::no_self_grant`], which asks
+    /// about the record itself.
+    fn no_gain_elsewhere(&self, m: &Model) -> Vec<Query> {
         let mut out = Vec::new();
         if m.access.action(Action::Update).is_none() {
             return out;
         }
-        for (of, path, t) in self.leaning_on(m) {
+        for (of, path, t, people) in self.leaning_on(m) {
             let (f, up) = path.split_last().expect("a way ends with the moved field");
             let label = target_label(&t);
             let mut enc = Encoder::new(self.schema);
@@ -477,15 +482,20 @@ impl<'a> Verifier<'a> {
             let r2 = enc.overridden_at(&r, path.clone());
             let upd = Target::Field(f.clone(), FieldAction::Update);
             let leaves = enc.allowed(self.schema, &moved, &upd, Roles::Held);
-            // The write is checked on the record as it is left, too.
-            let lands = enc.allowed(self.schema, &put, &upd, Roles::Held);
+            // The write is checked on the record as it is left, too. Not a
+            // change to a set: that is checked on the record as it was.
+            let twice = !matches!(m.fields[f].ty, FieldType::Many { .. });
+            let lands = match twice {
+                true => enc.allowed(self.schema, &put, &upd, Roles::Held),
+                false => "true".into(),
+            };
             let trusted = match m.access.field(f, FieldAction::Update).cloned() {
-                Some(own) => enc.rule(self.schema, &moved, &own, Roles::None),
-                None => "true".into(),
+                Some(own) if !people => enc.rule(self.schema, &moved, &own, Roles::None),
+                _ => "true".into(),
             };
             let before = enc.allowed(self.schema, &r, &t, Roles::Subset);
             let after = enc.allowed(self.schema, &r2, &t, Roles::Subset);
-            if !up.is_empty() {
+            if !up.is_empty() && crate::cedar::is_way_up(self.schema, of, up) {
                 enc.grants_reach_down(&moved, &r, up);
             }
             let goal = format!("(and {is_in} {leaves} {lands} {trusted} (not {before}) {after})");
@@ -504,24 +514,68 @@ impl<'a> Verifier<'a> {
                 true => format!("builtin.no_self_grant.{}.{f}.{label}", m.name),
                 false => format!("builtin.no_self_grant.{}.{f}.{}.{label}", m.name, of.name),
             };
+            let (title, pass_msg, fail_msg) = match people {
+                true => (
+                    format!("writing {}.{f} cannot grant {whose} to the writer", m.name),
+                    format!("no value of `{f}` gives the writer {whose} they would not otherwise have"),
+                    format!(
+                        "a caller who may update `{f}` can set it so that they keep {whose} after losing roles"
+                    ),
+                ),
+                false => (
+                    format!("moving {what} by `{f}` cannot grant {whose} to the mover"),
+                    format!("no value of `{f}` gives the mover {whose} they would not otherwise have"),
+                    format!(
+                        "a caller who may update `{f}` can move the record to where they have `{label}`: \
+                         give `update.{f}` a rule that asks for a role"
+                    ),
+                ),
+            };
+            let mut claims = vec![
+                Claim {
+                    on: up.to_vec(),
+                    ..claim(&format!("update {field} (held roles)"), upd.clone(), true)
+                },
+                Claim {
+                    on: up.to_vec(),
+                    after: true,
+                    ..claim(
+                        &format!("update {field} where it goes (held roles)"),
+                        upd,
+                        true,
+                    )
+                },
+                Claim {
+                    subset: true,
+                    ..claim(
+                        &format!("{label} before the write (remaining roles)"),
+                        t.clone(),
+                        false,
+                    )
+                },
+                Claim {
+                    subset: true,
+                    after: true,
+                    ..claim(
+                        &format!("{label} after the write (remaining roles)"),
+                        t,
+                        true,
+                    )
+                },
+            ];
+            if !twice {
+                claims.remove(1);
+            }
             out.push(Query {
                 id,
                 group: "builtin",
                 property: "no_self_grant".into(),
                 model: m.name.clone(),
-                title: format!("moving {what} by `{f}` cannot grant {whose} to the mover"),
+                title,
                 holds_if_unsat: true,
-                pass_msg: format!("no value of `{f}` gives the mover {whose} they would not otherwise have"),
-                fail_msg: format!(
-                    "a caller who may update `{f}` can move the record to where they have `{label}`: \
-                     give `update.{f}` a rule that asks for a role"
-                ),
-                claims: vec![
-                    Claim { on: up.to_vec(), ..claim(&format!("update {field} (held roles)"), upd.clone(), true) },
-                    Claim { on: up.to_vec(), after: true, ..claim(&format!("update {field} where it goes (held roles)"), upd, true) },
-                    Claim { subset: true, ..claim(&format!("{label} before the write (remaining roles)"), t.clone(), false) },
-                    Claim { subset: true, after: true, ..claim(&format!("{label} after the write (remaining roles)"), t, true) },
-                ],
+                pass_msg,
+                fail_msg,
+                claims,
                 script: enc.script(&goal),
                 enc,
                 ns: Roles::Subset,
@@ -530,10 +584,12 @@ impl<'a> Verifier<'a> {
         out
     }
 
-    /// What is decided by where a record of `m` is: the model and the target,
-    /// and the path from its record to the field of the `m` record. By the
-    /// rule reading through that field, or by a grant on what it holds.
-    fn leaning_on(&self, m: &Model) -> Vec<(&'a Model, Vec<String>, Target)> {
+    /// What is decided by where a record of `m` is, or by the callers named in
+    /// it: the model and the target, the path from its record to the field of
+    /// the `m` record, and whether that names callers. By the rule reading
+    /// through that field, or by a grant on what it holds. Not what callers
+    /// named in the record itself may do: [`Self::no_self_grant`] asks that.
+    fn leaning_on(&self, m: &Model) -> Vec<(&'a Model, Vec<String>, Target, bool)> {
         let schema = self.schema;
         let mut out = Vec::new();
         for of in self.models() {
@@ -553,28 +609,32 @@ impl<'a> Verifier<'a> {
                 for path in read {
                     let mut at = of;
                     for (i, f) in path.iter().enumerate() {
-                        let (target, one) = match &at.fields[f].ty {
-                            FieldType::Ref { target } => (target, true),
-                            FieldType::Many { target, .. } => (target, false),
+                        let to = match &at.fields[f].ty {
+                            FieldType::Ref { target } | FieldType::Many { target, .. } => {
+                                Some(&schema.models[target])
+                            }
+                            FieldType::PrincipalRef => None,
                             _ => break,
                         };
-                        let to = &schema.models[target];
-                        // Whoever may name a caller is asked about above, and
-                        // no write changes the tenant.
-                        let moves = at.name == m.name
+                        let people = to.is_none_or(|to| to.principal.is_some());
+                        // No write changes the tenant.
+                        let written = at.name == m.name
                             && !at.fields[f].implicit
-                            && to.principal.is_none()
                             && schema.tenant_field(at) != Some(f.as_str());
-                        if moves {
-                            found.insert(path[..=i].to_vec());
+                        if written && !(people && i == 0) {
+                            found.insert((path[..=i].to_vec(), people));
                         }
-                        match one {
-                            true => at = to,
-                            false => break,
+                        match (to, &at.fields[f].ty) {
+                            (Some(to), FieldType::Ref { .. }) => at = to,
+                            _ => break,
                         }
                     }
                 }
-                out.extend(found.into_iter().map(|p| (of, p, t.clone())));
+                out.extend(
+                    found
+                        .into_iter()
+                        .map(|(p, people)| (of, p, t.clone(), people)),
+                );
             }
         }
         out

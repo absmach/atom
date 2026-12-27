@@ -40,6 +40,11 @@ fn projects_example_finds_the_escalations() {
         "builtin.no_self_grant.Project.owner.update",
         "builtin.no_self_grant.Project.owner.delete",
         "builtin.no_self_grant.Project.members.read",
+        // What the project's people may do on its tasks.
+        "builtin.no_self_grant.Project.owner.Task.read",
+        "builtin.no_self_grant.Project.owner.Task.update",
+        "builtin.no_self_grant.Project.owner.Task.delete",
+        "builtin.no_self_grant.Project.members.Task.read",
         "builtin.no_self_grant.Task.assignee.update",
         "builtin.no_self_grant.Task.project.read",
         "builtin.no_self_grant.Task.project.update",
@@ -601,6 +606,74 @@ fn moving_a_record_cannot_grant_what_comes_with_the_place() {
     let by_owner = r#"permit (principal, action == Action::"update.room", resource is Sensor)
         when { resource.owner == principal };"#;
     assert_eq!(gains(by_owner), ["Reading.read", "calibrate"]);
+}
+
+/// A letter in a circle, whose members and keeper `rules` lets read it. A
+/// clerk writes both. What that gives a clerk on its letters.
+fn named(rules: &str, skip: &str) -> Vec<String> {
+    let s = schema(
+        &format!(
+            r#"
+            @tenant entity Shop {{ name: String, clerk: Role, member: Role }};
+            entity User;
+            entity Circle in [Shop] {{ shop: Shop, {skip} members: Set<User>, keeper: User }};
+            entity Letter in [Shop] {{ shop: Shop, circle: Circle }};
+            "#
+        ),
+        &format!(
+            r#"
+            permit (principal, action in [Action::"read", Action::"update"], resource is Circle)
+            when {{ principal in resource.shop.clerk }};
+            {rules}
+            "#
+        ),
+    );
+    let z3 = Z3::default();
+    let mut fs = Verifier::new(&s, &z3).builtins();
+    fs.retain(|f| f.id.starts_with("builtin.no_self_grant.Circle."));
+    // The circle itself is read by role alone.
+    assert!(!fs.is_empty());
+    for f in &fs {
+        assert_ne!(f.status, Status::Unknown, "{}", f.id);
+        if let Some(cx) = &f.counterexample {
+            assert!(
+                cx.replay_agrees && cx.cedar_agrees,
+                "{}: {:#?}",
+                f.id,
+                cx.steps
+            );
+        }
+    }
+    let id = |id: String| id["builtin.no_self_grant.Circle.".len()..].to_string();
+    refuted(&fs).into_iter().map(id).collect()
+}
+
+#[test]
+fn naming_callers_cannot_grant_what_is_decided_by_them_elsewhere() {
+    let members = r#"permit (principal, action == Action::"read", resource is Letter)
+        when { resource.circle.members.contains(principal) };"#;
+    assert_eq!(named(members, ""), ["members.Letter.read"]);
+    let keeper = r#"permit (principal, action == Action::"read", resource is Letter)
+        when { resource.circle.keeper == principal };"#;
+    assert_eq!(named(keeper, ""), ["keeper.Letter.read"]);
+    // Asked for by a rule of its own, the role is still lost one day.
+    let own = r#"permit (principal, action == Action::"update.members", resource is Circle)
+        when { principal in resource.shop.clerk };"#;
+    assert_eq!(
+        named(&format!("{members}{own}"), ""),
+        ["members.Letter.read"]
+    );
+    // Asking for the role as well does not help: they gain while they hold it.
+    let both = r#"permit (principal, action == Action::"read", resource is Letter)
+        when { principal in resource.shop.clerk && resource.circle.members.contains(principal) };"#;
+    assert_eq!(named(both, ""), ["members.Letter.read"]);
+    // The keeper gains nothing, who reads them already.
+    let theirs = r#"permit (principal, action == Action::"update.members", resource is Circle)
+        when { resource.keeper == principal };
+        forbid (principal, action == Action::"update.keeper", resource is Circle);"#;
+    assert_eq!(named(&format!("{members}{keeper}{theirs}"), ""), [""; 0]);
+    let skip = r#"@skip_no_self_grant("clerks look after the circles")"#;
+    assert_eq!(named(members, skip), [""; 0]);
 }
 
 #[test]

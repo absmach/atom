@@ -28,7 +28,7 @@ proton prove
 |---|---|---|
 | `writes_imply_reads` | Can anyone change or delete what they cannot read, or whose [revision](/guide/models#revisions) they cannot? | A person may delete a record they are not shown |
 | `open_to_members` | Can every member, without a role or a grant, change or delete every record, or do your own actions to it? | `permit` for `delete` with no condition |
-| `no_self_grant` | Can someone who may edit give themselves access that outlives their role, or that comes with the place a record is moved to? | Editors may set `owner`, and owners read |
+| `no_self_grant` | Can someone who may edit give themselves access that outlives their role, to the record or to what is decided through it, or that comes with the place a record is moved to? | Editors may set `owner`, and owners read |
 | `no_hidden_read` | Does a hidden field show through who sees the record? | A list of patients that depends on a private flag |
 | `no_dead_rules` | Is there a rule that never does anything? | A `permit` that a `forbid` always beats |
 | `sql_is_the_rule` | Does the SQL allow anything else than the rule it was made from? | None of yours: this one checks Proton. Report it |
@@ -55,8 +55,31 @@ members of a project.
 ```
 
 Someone who leaves the team adds themselves to a project first, and goes on
-reading it. Two ways out: let only admins change `members`, or ask for the role
-as well as the membership of the project.
+reading it. The same is asked of what other models decide by these people: with
+tasks that the members of their project read, it is refuted once more, for `read`
+on its Task.
+
+A role does not help here, not even the admin's: whoever has it can lose it, and
+stays a member. Let only those change `members` who have the access already, as the
+owner:
+
+```cedar
+permit (principal, action == Action::"update.members", resource is Project)
+when { resource.owner == principal };
+```
+
+Or have admins add others, but not themselves. A rule on a set does not see who
+is added, so make the link a record of its own, whose rule does:
+
+```cedar
+permit (principal, action == Action::"create", resource is ProjectMember)
+when { principal in resource.project.workspace.admin && resource.user != principal };
+forbid (principal, action == Action::"update.members", resource is Project);
+```
+
+> **Important** `no_self_grant` does not check who may create such a record, or
+> who may put a caller in a group that grants are given to. Write
+> `resource.user != principal` there yourself.
 
 It asks the same of moving a record. Access often comes from what a record is in:
 a grant on a group covers its channels, a project's owner changes its tasks. So

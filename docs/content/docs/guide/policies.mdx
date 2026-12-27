@@ -65,6 +65,7 @@ A hidden field cannot be found out by a filter or a sort either: a filter on
 |---|---|
 | `create` | The new record, as it was sent |
 | `update` | The record before and after. The rule has to hold for both |
+| `update` of a set | The record before. Not who is added or taken out |
 | `delete` | The record as it is |
 
 So a rule can also say what a good record is:
@@ -86,7 +87,7 @@ sum does not fit, a `permit` gives nothing and a `forbid` applies.
 
 > **Important** Keep whoever writes from giving themselves more. If an editor
 > may set `owner`, and owners may delete, every editor can delete. Forbid
-> `update.owner`, or give it to admins only. The `no_self_grant` proof finds
+> `update.owner`, or give it to the owner only. The `no_self_grant` proof finds
 > these.
 
 ## Investigate a denial

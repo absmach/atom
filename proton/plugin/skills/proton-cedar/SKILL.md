@@ -187,7 +187,13 @@ rules. The usual fixes:
   field can set it to themselves and keep access after losing their role,
   so a role-based field rule (even admin-only) does not fix it. Let only the
   current holder write it: `update.owner` / `update.members` when
-  `resource.owner == principal`. If role holders must reassign it, that is
+  `resource.owner == principal`. The same goes for what another model decides
+  through it (`read on its Task`: tasks that the project's members read). A
+  rule on a set does not see who is added: to let admins add others only,
+  declare the link (`@through("ProjectMember")`), permit its `create` when
+  `resource.user != principal`, and forbid `update.members`. No proof asks who
+  may create a link, or put a caller in a group with grants: check that by
+  hand. If role holders must reassign it, that is
   a deliberate exception: ask, then `@skip_no_self_grant("reason")`.
 - **no_self_grant refuted** on a reference (`moving a Channel by group`): access
   comes with the place, so whoever may set the field takes the record to where
