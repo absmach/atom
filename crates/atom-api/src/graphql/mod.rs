@@ -28,6 +28,7 @@ use serde::Deserialize;
 use crate::{
     auth::{authenticate_token, require_trusted_origin, token_from_headers, AuthTokenSource},
     error::AppError,
+    rate_limit,
     request_id::RequestId,
     state::AppState,
 };
@@ -49,6 +50,7 @@ pub struct GraphqlHttpRequest {
 pub async fn graphql_handler(
     Extension(schema): Extension<AtomSchema>,
     Extension(request_id): Extension<RequestId>,
+    client: Option<Extension<rate_limit::Client>>,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<GraphqlHttpRequest>,
@@ -83,6 +85,9 @@ pub async fn graphql_handler(
     };
 
     let mut req = Request::new(body.query).data(request_id.clone());
+    if let Some(Extension(client)) = client {
+        req = req.data(client);
+    }
     if let Some(operation_name) = body.operation_name {
         req = req.operation_name(operation_name);
     }

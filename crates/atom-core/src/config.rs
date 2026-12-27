@@ -869,6 +869,8 @@ pub struct RateLimitConfig {
     pub auth_routes: RateLimitPolicyConfig,
     pub public_routes: RateLimitPolicyConfig,
     pub enrollment: RateLimitPolicyConfig,
+    /// Every operation, whichever way it is asked: GraphQL, REST, MCP or
+    /// Atom's gRPC services.
     pub graphql: RateLimitPolicyConfig,
     pub custom_endpoints: RateLimitPolicyConfig,
     pub admin_routes: RateLimitPolicyConfig,
@@ -896,12 +898,15 @@ impl Default for RateLimitConfig {
                 max_requests: 1_000,
                 window_secs: 60,
             },
+            // An address is often a whole office, or an app's own server that
+            // asks for all of its users: these two only stop a client that runs
+            // wild. Signing in has the strict limit.
             graphql: RateLimitPolicyConfig {
-                max_requests: 120,
+                max_requests: 60_000,
                 window_secs: 60,
             },
             custom_endpoints: RateLimitPolicyConfig {
-                max_requests: 120,
+                max_requests: 60_000,
                 window_secs: 60,
             },
             admin_routes: RateLimitPolicyConfig {
@@ -954,9 +959,8 @@ pub struct EventsConfig {
     /// both one outbox delivery tick and the initial connect at startup
     /// (`AmqpPublisher::connect`). Guards against a broker that accepts the
     /// connection but stalls internally rather than erroring outright, which
-    /// would otherwise hang indefinitely — the delivery task while holding a
-    /// pool connection and the outbox's advisory lock, or Atom's startup
-    /// itself.
+    /// would otherwise hang indefinitely. The claim on a batch lasts 30 seconds
+    /// longer than this.
     pub publish_timeout_secs: u64,
 }
 

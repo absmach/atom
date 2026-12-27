@@ -262,8 +262,8 @@ the agent's token.
   `Origin` header must match `ATOM_CORS_ALLOWED_ORIGINS`, which blocks DNS
   rebinding attacks from web pages. Trusted browser clients may send the
   `MCP-Protocol-Version` header through CORS.
-- **Rate limits.** `/mcp` shares the GraphQL rate-limit bucket and request body
-  limit.
+- **Rate limits.** `/mcp` shares one limit per client address with GraphQL, REST
+  and Atom's gRPC services, and GraphQL's request body limit.
 - **Use TLS.** The token is a bearer credential; expose `/mcp` only over HTTPS
   outside localhost.
 - **Revoke** an agent's access at any time with `revokeAccessToken`; the next

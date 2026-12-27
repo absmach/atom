@@ -29,7 +29,9 @@ this should read **off** in any environment holding real secrets.
 
 **Rate Limits** — whether enabled, trusted proxy configuration, and the per-route-class
 limits (`auth_routes`, `public_routes`, `graphql`, `custom_endpoints`, `admin_routes`) as
-requests-per-window pairs.
+requests-per-window pairs. `graphql` counts every operation of a client address, whether it
+comes over GraphQL, REST (`/app` included), MCP or Atom's gRPC services. Signing in through any
+of them also counts under `auth_routes`. The broker's gRPC callout is not limited.
 
 ![System Health page](/img/user-guide/operations/system-health.png)
 

@@ -17,6 +17,7 @@ use crate::{
     identity::service as identity_service,
     models::enums::{AuditOutcome, CredentialKind},
     operation,
+    rate_limit::{self, Client, RateLimitCategory},
     state::{AppState, GrpcRuntimeStatus},
 };
 
@@ -629,20 +630,47 @@ where
         .set_grpc_status(GrpcRuntimeStatus::serving(addr.to_string()))
         .await;
 
+    // Atom's own services count with the same operations over HTTP. The broker's
+    // callout does not: it asks once for each message of a whole fleet.
+    let limited = {
+        let state = state.clone();
+        #[allow(clippy::result_large_err)]
+        move |request: Request<()>| {
+            let client = Client::of(
+                &state.config.rate_limits,
+                &request.metadata().clone().into_headers(),
+                request.remote_addr(),
+            );
+            rate_limit::admit(&state, RateLimitCategory::Graphql, &client)?;
+            Ok(request)
+        }
+    };
     let mut router = builder
         .add_service(health_service)
-        .add_service(AuthzServiceServer::new(AtomAuthz {
-            state: state.clone(),
-        }))
-        .add_service(AuthServiceServer::new(AtomAuth {
-            state: state.clone(),
-        }))
-        .add_service(CertificateServiceServer::new(AtomCertificates {
-            state: state.clone(),
-        }))
-        .add_service(AliasServiceServer::new(AtomAlias {
-            state: state.clone(),
-        }));
+        .add_service(AuthzServiceServer::with_interceptor(
+            AtomAuthz {
+                state: state.clone(),
+            },
+            limited.clone(),
+        ))
+        .add_service(AuthServiceServer::with_interceptor(
+            AtomAuth {
+                state: state.clone(),
+            },
+            limited.clone(),
+        ))
+        .add_service(CertificateServiceServer::with_interceptor(
+            AtomCertificates {
+                state: state.clone(),
+            },
+            limited.clone(),
+        ))
+        .add_service(AliasServiceServer::with_interceptor(
+            AtomAlias {
+                state: state.clone(),
+            },
+            limited,
+        ));
 
     // The broker callout is the one service here with no bearer token to check —
     // a broker's callout client cannot send one — so its caller is authenticated
@@ -828,6 +856,47 @@ mod tests {
             state.grpc_status().await.state,
             crate::state::GrpcRuntimeState::Serving
         );
+    }
+
+    #[tokio::test]
+    async fn grpc_calls_count_with_http_requests_of_the_same_client() {
+        use proto::authz_service_client::AuthzServiceClient;
+
+        let mut state = test_state();
+        state.config.rate_limits.enabled = true;
+        state.config.rate_limits.graphql.max_requests = 2;
+        let listener = bind_listener("127.0.0.1:0".parse().expect("addr"))
+            .await
+            .expect("listener");
+        let addr = listener.local_addr().expect("local addr");
+        let grpc_state = state.clone();
+        tokio::spawn(async move {
+            let _ = serve(listener, grpc_state, None).await;
+        });
+        let mut health = health_client(addr).await;
+        let mut client = AuthzServiceClient::connect(format!("http://{addr}"))
+            .await
+            .expect("connect");
+        // One over HTTP, one here, and the limit of two is used up.
+        let http = Client::of(
+            &state.config.rate_limits,
+            &Default::default(),
+            Some(([127, 0, 0, 1], 1).into()),
+        );
+        rate_limit::admit(&state, RateLimitCategory::Graphql, &http).expect("the first");
+        let mut codes = Vec::new();
+        for _ in 0..2 {
+            let refused = client.check(CheckRequest::default()).await;
+            codes.push(refused.expect_err("no token").code());
+        }
+        assert_eq!(
+            codes,
+            [tonic::Code::Unauthenticated, tonic::Code::ResourceExhausted]
+        );
+        let request = HealthCheckRequest {
+            service: String::new(),
+        };
+        health.check(request).await.expect("health is not limited");
     }
 
     async fn health_client(addr: SocketAddr) -> HealthClient<tonic::transport::Channel> {

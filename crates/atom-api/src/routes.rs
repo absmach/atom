@@ -491,6 +491,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn one_limit_covers_every_interface_and_signing_in_has_its_own() {
+        let mut state = test_state();
+        state.config.rate_limits.enabled = true;
+        state.config.rate_limits.graphql.max_requests = 4;
+        state.config.rate_limits.auth_routes.max_requests = 1;
+        let app = create_router(state);
+        let send = |uri: &'static str, body: &'static str| {
+            let request = Request::builder()
+                .method("POST")
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body))
+                .expect("request");
+            let app = app.clone();
+            async move {
+                let response = app.oneshot(request).await.expect("response");
+                let status = response.status();
+                let body = to_bytes(response.into_body(), 1 << 16).await.expect("body");
+                (status, String::from_utf8_lossy(&body).into_owned())
+            }
+        };
+
+        // Two sign-ins in one document count twice under the strict limit. The
+        // kind of the first is refused before any database is asked.
+        let sign_in = r#"{"query":"mutation { a: refreshToken(input: {refreshToken: \"x\"}) { token } b: refreshToken(input: {refreshToken: \"x\"}) { token } }"}"#;
+        let (_, body) = send("/graphql", sign_in).await;
+        assert!(body.contains("RATE_LIMITED"), "{body}");
+        for uri in ["/app/list", "/mcp", "/authz/check"] {
+            let (status, _) = send(uri, "{}").await;
+            assert_ne!(status, StatusCode::TOO_MANY_REQUESTS, "{uri}");
+        }
+        for uri in ["/app/list", "/graphql", "/mcp", "/tenants"] {
+            let (status, _) = send(uri, "{}").await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{uri}");
+        }
+    }
+
+    #[tokio::test]
     async fn legacy_graphql_playground_route_is_not_registered() {
         let app = create_router(test_state());
 

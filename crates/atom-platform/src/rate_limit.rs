@@ -71,10 +71,38 @@ struct Bucket {
     reset_at: Instant,
 }
 
+/// Whom a request counts for: its address, or its proxy's word for it. The
+/// middleware leaves it with the request, for operations that count again under
+/// a stricter policy.
+#[derive(Debug, Clone)]
+pub struct Client(String);
+
+impl Client {
+    pub fn of(cfg: &RateLimitConfig, headers: &HeaderMap, peer: Option<SocketAddr>) -> Self {
+        Self(client_key(
+            headers,
+            peer,
+            &cfg.trusted_proxy_cidrs,
+            cfg.ipv6_prefix_len,
+        ))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct RateLimiter {
-    buckets: Mutex<HashMap<BucketKey, Bucket>>,
+    buckets: Mutex<Buckets>,
 }
+
+#[derive(Debug, Default)]
+struct Buckets {
+    by_client: HashMap<BucketKey, Bucket>,
+    /// When to look for ended windows again, so that a request does not go
+    /// through every client's bucket.
+    sweep_at: Option<Instant>,
+}
+
+/// How often ended windows are dropped.
+const SWEEP_EVERY: Duration = Duration::from_secs(10);
 
 impl RateLimiter {
     pub fn check(
@@ -90,9 +118,12 @@ impl RateLimiter {
             .buckets
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        buckets.retain(|_, bucket| bucket.reset_at > now);
+        if buckets.sweep_at.is_none_or(|at| at <= now) {
+            buckets.by_client.retain(|_, bucket| bucket.reset_at > now);
+            buckets.sweep_at = Some(now + SWEEP_EVERY);
+        }
 
-        let bucket = buckets.entry(key).or_insert_with(|| Bucket {
+        let bucket = buckets.by_client.entry(key).or_insert_with(|| Bucket {
             count: 0,
             reset_at: now + window,
         });
@@ -114,7 +145,30 @@ impl RateLimiter {
     }
 }
 
-pub async fn middleware(State(state): State<AppState>, req: Request<Body>, next: Next) -> Response {
+/// Counts one request of `client`, and refuses it over the limit.
+pub fn admit(
+    state: &AppState,
+    category: RateLimitCategory,
+    client: &Client,
+) -> Result<(), AppError> {
+    let cfg = &state.config.rate_limits;
+    if !cfg.enabled {
+        return Ok(());
+    }
+    let policy = policy_for_category(cfg, category);
+    (state.rate_limiter)
+        .check(category, client.0.clone(), policy)
+        .map_err(|retry_after_secs| {
+            crate::metrics::record_rate_limit_rejection(category.as_str());
+            AppError::rate_limited("rate limit exceeded", retry_after_secs)
+        })
+}
+
+pub async fn middleware(
+    State(state): State<AppState>,
+    mut req: Request<Body>,
+    next: Next,
+) -> Response {
     let cfg = &state.config.rate_limits;
     let Some(category) = category_for_path(req.uri().path()) else {
         return next.run(req).await;
@@ -123,24 +177,16 @@ pub async fn middleware(State(state): State<AppState>, req: Request<Body>, next:
         return next.run(req).await;
     }
 
-    let policy = policy_for_category(cfg, category);
     let peer_addr = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|connect_info| connect_info.0);
-    let client = client_key(
-        req.headers(),
-        peer_addr,
-        &cfg.trusted_proxy_cidrs,
-        cfg.ipv6_prefix_len,
-    );
-    match state.rate_limiter.check(category, client, policy) {
-        Ok(()) => next.run(req).await,
-        Err(retry_after_secs) => {
-            crate::metrics::record_rate_limit_rejection(category.as_str());
-            rate_limited_response(retry_after_secs)
-        }
+    let client = Client::of(cfg, req.headers(), peer_addr);
+    if let Err(refused) = admit(&state, category, &client) {
+        return refused.into_response();
     }
+    req.extensions_mut().insert(client);
+    next.run(req).await
 }
 
 pub fn status(cfg: &RateLimitConfig) -> RateLimitStatus {
@@ -197,6 +243,8 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     // MCP tools and REST do GraphQL's operations, so they draw from the same
     // bucket.
     let rest = [
+        "/app",
+        "/database",
         "/tenants",
         "/invitations",
         "/memberships",
@@ -311,10 +359,6 @@ fn is_trusted_proxy(ip: IpAddr, trusted_proxy_cidrs: &[IpNet]) -> bool {
     trusted_proxy_cidrs.iter().any(|cidr| cidr.contains(&ip))
 }
 
-fn rate_limited_response(retry_after_secs: u64) -> Response {
-    AppError::rate_limited("rate limit exceeded", retry_after_secs).into_response()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,7 +384,7 @@ mod tests {
 
     #[test]
     fn rate_limited_response_keeps_429_and_retry_after() {
-        let response = rate_limited_response(7);
+        let response = AppError::rate_limited("rate limit exceeded", 7).into_response();
 
         assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
         assert_eq!(
@@ -396,8 +440,23 @@ mod tests {
     }
 
     #[test]
-    fn mcp_shares_the_graphql_rate_limit() {
-        assert_eq!(category_for_path("/mcp"), Some(RateLimitCategory::Graphql));
+    fn every_interface_shares_one_limit_for_operations() {
+        for path in [
+            "/graphql",
+            "/mcp",
+            "/app/list",
+            "/app/write",
+            "/database/query",
+            "/authz/check",
+            "/tenants",
+        ] {
+            assert_eq!(
+                category_for_path(path),
+                Some(RateLimitCategory::Graphql),
+                "{path}"
+            );
+        }
+        assert_eq!(category_for_path("/application"), None);
     }
 
     #[test]

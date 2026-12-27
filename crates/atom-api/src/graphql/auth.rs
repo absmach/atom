@@ -8,6 +8,7 @@ use crate::{
         enums::CredentialKind,
         session::{LoginRequest, SignupRequest},
     },
+    rate_limit::{self, RateLimitCategory},
     state::AppState,
 };
 
@@ -22,6 +23,17 @@ pub struct AuthQuery;
 /// The caller, or nobody: the sign-in operations are open.
 fn caller(ctx: &Context<'_>) -> AuthContext {
     ctx.data_opt::<AuthContext>().cloned().unwrap_or_default()
+}
+
+/// Signing in, up and on counts under the limit of `/auth/*` too, once for each
+/// time a document asks for it.
+fn admit(ctx: &Context<'_>, state: &AppState) -> Result<()> {
+    match ctx.data_opt::<rate_limit::Client>() {
+        Some(client) => {
+            rate_limit::admit(state, RateLimitCategory::AuthRoutes, client).map_err(gql_error)
+        }
+        None => Ok(()),
+    }
 }
 
 #[Object]
@@ -51,6 +63,7 @@ pub struct AuthMutation;
 impl AuthMutation {
     async fn login(&self, ctx: &Context<'_>, input: LoginInput) -> Result<LoginResponse> {
         let state = ctx.data::<AppState>()?;
+        admit(ctx, state)?;
         let request = LoginRequest {
             kind: parse_login_credential_kind(&input.kind)?,
             identifier: input.identifier,
@@ -66,6 +79,7 @@ impl AuthMutation {
 
     async fn signup(&self, ctx: &Context<'_>, input: SignupInput) -> Result<SignupResponse> {
         let state = ctx.data::<AppState>()?;
+        admit(ctx, state)?;
         let request = SignupRequest {
             name: input.name,
             email: input.email,
@@ -95,6 +109,7 @@ impl AuthMutation {
         input: RefreshTokenInput,
     ) -> Result<TokenPairResponse> {
         let state = ctx.data::<AppState>()?;
+        admit(ctx, state)?;
         let request = sign_in::Refresh {
             refresh_token: input.refresh_token,
         };
