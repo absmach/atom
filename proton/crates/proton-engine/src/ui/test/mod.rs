@@ -9,6 +9,8 @@ pub(crate) mod visits;
 use super::browser::Browser;
 use super::settings::Settings;
 use crate::kept;
+use crate::run::compose::{self, Said};
+use crate::run::services::State;
 use crate::run::{self, database, http, Event, Runner};
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::project;
@@ -232,17 +234,30 @@ fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
     let runner = Runner::start(dir, options, move |e| {
         let _ = tx.send(e);
     })?;
-    let (mut atom, mut ui) = (false, None);
+    let (mut atom, mut ui, mut starting) = (false, None, false);
+    let without = |why| say(format!("without the app's other services: {why}"));
     loop {
         match rx.recv_timeout(Duration::from_secs(300)) {
             Ok(Event::Running(_)) => atom = true,
             Ok(Event::Ui(url)) => ui = Some(url),
             Ok(Event::Failed(why)) => bail!("the app does not run: {why}"),
             Ok(Event::NoUi(why)) => bail!("the UI does not run: {why}"),
+            Ok(Event::Services(all)) => {
+                starting = all.iter().any(|c| c.state == State::Starting);
+            }
+            Ok(Event::NoServices(why)) => {
+                starting = false;
+                without(why);
+            }
+            Ok(Event::Compose(Said::Wrong(why))) => without(why),
+            Ok(Event::Compose(Said::Waits(_))) => without(format!(
+                "a person has to agree to {} first, in Studio's Run tab",
+                compose::FILE
+            )),
             Ok(_) => {}
             Err(_) => bail!("the app did not start within 5 minutes"),
         }
-        if let (true, Some(url)) = (atom, &ui) {
+        if let (true, Some(url), false) = (atom, &ui, starting) {
             return Ok((url.clone(), Some(runner)));
         }
     }

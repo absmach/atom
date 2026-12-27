@@ -1,6 +1,6 @@
 //! Run the app: Atom on the project's folder and its database, with its
-//! console, and the app's own UI when it has one, each a container of the
-//! project's stack ([`crate::stack`]). When the schema, policies or
+//! console, the app's own UI when it has one, and the services the project
+//! names itself, each a container of the project's stack ([`crate::stack`]). When the schema, policies or
 //! migrations change, Atom starts again on them, but only once they would
 //! work: until then the last version that did keeps running.
 
@@ -11,6 +11,7 @@ pub mod gateway;
 pub mod http;
 pub mod look;
 pub mod process;
+pub mod services;
 mod web;
 
 use crate::db;
@@ -63,9 +64,17 @@ pub enum Event {
     },
     /// The app's UI does not run, why.
     NoUi(String),
+    /// What became of the project's `compose.yaml`.
+    Compose(compose::Said),
+    /// How each of the project's own services is.
+    Services(Vec<services::Container>),
+    /// They do not run, why.
+    NoServices(String),
     /// A line Atom or the console printed, or a step of the run.
     Log(String),
 }
+
+type Tell = Arc<dyn Fn(Event) + Send + Sync>;
 
 #[derive(Debug, Clone, Default)]
 pub struct Options {
@@ -73,10 +82,16 @@ pub struct Options {
     pub fresh: bool,
     /// The app's UI as it is built for production, in place of the live one.
     pub built: bool,
+    /// The person agrees to `compose.yaml` as it is.
+    pub services: bool,
 }
 
 enum Order {
     Reset,
+    /// The person agrees to the `compose.yaml` with this id.
+    Accept(String),
+    /// Start the project's own services again.
+    Services,
     /// Show the UI built, or live.
     Built(bool),
     Stop,
@@ -107,6 +122,8 @@ impl Runner {
             stopping: stopping.clone(),
             atom: Service::new(&dir, "atom"),
             web: web::Web::start(&dir, &ports[0], options.built)?,
+            services: services::Services::new(&dir),
+            compose: compose::Compose::default(),
             ports,
             dir,
             server: None,
@@ -118,19 +135,39 @@ impl Runner {
         let (orders, inbox) = mpsc::channel();
         let thread = std::thread::spawn(move || {
             let mut seen = inputs(&run.dir);
+            let mut composed = compose::inputs(&run.dir);
+            run.adopt(|_| options.services);
             run.launch(options.fresh);
             loop {
-                run.web.follow(&run.dir, &run.tell);
+                run.web
+                    .follow(&run.dir, run.compose.web.as_ref(), &run.tell);
+                if run.server.is_some() {
+                    let own = run.compose.services.as_ref();
+                    let before = &run.compose.before;
+                    run.services.follow(own, before, &run.tell);
+                }
                 match inbox.recv_timeout(Duration::from_millis(400)) {
                     Ok(Order::Reset) => {
                         seen = inputs(&run.dir);
                         run.launch(true);
                     }
                     Ok(Order::Built(built)) => run.web.show(built),
+                    Ok(Order::Accept(id)) => {
+                        if run.adopt(|now| now == id) {
+                            run.launch(false);
+                        }
+                    }
+                    Ok(Order::Services) => run.services.stop(),
                     Ok(Order::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         let now = inputs(&run.dir);
-                        if now != seen {
+                        if compose::inputs(&run.dir) != composed {
+                            std::thread::sleep(Duration::from_millis(200));
+                            composed = compose::inputs(&run.dir);
+                            if run.adopt(|_| false) {
+                                run.launch(false);
+                            }
+                        } else if now != seen {
                             // Let an editor or agent finish writing.
                             std::thread::sleep(Duration::from_millis(200));
                             seen = inputs(&run.dir);
@@ -153,6 +190,18 @@ impl Runner {
     /// Build the database anew from the migrations and seeds, and run on it.
     pub fn reset(&self) {
         let _ = self.orders.send(Order::Reset);
+    }
+
+    /// Run what the project's `compose.yaml` says, which a person agreed to
+    /// as it was with this id.
+    pub fn accept(&self, id: String) {
+        let _ = self.orders.send(Order::Accept(id));
+    }
+
+    /// Start the project's own services again, as after a change to a file
+    /// they read or are built from.
+    pub fn restart_services(&self) {
+        let _ = self.orders.send(Order::Services);
     }
 
     /// Build the UI as for production and show that, anew each time it is
@@ -243,18 +292,22 @@ struct Run {
     /// HTTP and gRPC, the same for the whole run unless one is taken.
     ports: [Port; 2],
     web: web::Web,
+    services: services::Services,
+    /// What the project's `compose.yaml` says, as a person agreed to it.
+    compose: compose::Compose,
     server: Option<Process>,
     /// The kind of database it ran on last, and the migrations that has,
     /// with their checksums.
     ran: Option<(Dialect, Vec<(String, String)>)>,
     /// What the running Atom runs, as [`check`] says it.
     runs: Option<String>,
-    tell: Arc<dyn Fn(Event) + Send + Sync>,
+    tell: Tell,
     _lock: std::fs::File,
 }
 
 impl Drop for Run {
     fn drop(&mut self) {
+        self.services.stop();
         self.server = None;
         self.atom.remove();
         self.web.stop();
@@ -270,6 +323,34 @@ impl Run {
     fn log(&self) -> Log {
         let tell = self.tell.clone();
         Arc::new(move |line| tell(Event::Log(line)))
+    }
+
+    /// Take in the project's `compose.yaml`, if a person agreed to it as it
+    /// is, or does so now; what runs stays as it is until then. Whether Atom
+    /// is to start again with it.
+    fn adopt(&mut self, agrees: impl Fn(&str) -> bool) -> bool {
+        let taken = compose::read(&self.dir).and_then(|c| {
+            let offer = (!c.accepted(&self.dir)).then(|| c.offer(&self.dir));
+            match offer {
+                Some(offer) if !agrees(&offer.id) => return Ok(Err(offer)),
+                Some(_) => c.accept(&self.dir)?,
+                None => {}
+            }
+            Ok(Ok(c))
+        });
+        let (said, new) = match taken {
+            Ok(Ok(c)) => (compose::Said::Taken, Some(c)),
+            Ok(Err(offer)) => (compose::Said::Waits(offer), None),
+            Err(e) => (compose::Said::Wrong(format!("{e:#}")), None),
+        };
+        self.tell(Event::Compose(said));
+        let Some(new) = new else { return false };
+        if let (Some(own), true) = (&new.services, new.services != self.compose.services) {
+            self.tell(Event::Services(services::starting(own)));
+        }
+        let atom = new.atom != self.compose.atom;
+        self.compose = new;
+        atom
     }
 
     /// Run the project as it is now, if it would work.
@@ -312,6 +393,9 @@ impl Run {
     fn try_launch(&mut self, fresh: bool) -> Result<Option<(Vec<Person>, Vec<String>)>> {
         let (d, runs) = check(&self.dir)?;
         self.runs = None;
+        let (own, log) = (&self.compose, self.log());
+        self.services
+            .prepare(own.services.as_ref(), &own.before, &log)?;
         self.tell(Event::Database(reset::describe(d)));
         // Atom holds the database: stop it before touching that.
         self.server = None;
@@ -406,6 +490,7 @@ impl Run {
             },
         });
         self.atom.write(service, json!({}))?;
+        self.atom.add(self.compose.atom.as_ref())?;
         // An Atom that does not take the project runs an app of its own.
         let took = Arc::new(AtomicBool::new(false));
         let log = {
@@ -434,6 +519,16 @@ impl Run {
             Ok(()) if took.load(Ordering::Relaxed) => Ok(p),
             Ok(()) => bail!("{}", older()),
             Err(e) if took.load(Ordering::Relaxed) || process::from_docker(&e) => Err(e),
+            Err(e) if self.compose.atom.is_some() => {
+                let before = &self.compose.before;
+                if !before.is_empty() {
+                    self.services.last_words(before, &self.log());
+                }
+                Err(e.context(format!(
+                    "Atom does not start with what {} adds to it",
+                    compose::FILE
+                )))
+            }
             Err(e) => Err(e.context(older())),
         }
     }

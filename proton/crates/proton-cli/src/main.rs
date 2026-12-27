@@ -138,6 +138,10 @@ enum Cmd {
         /// Show the app's UI as it is built for production, not live.
         #[arg(long)]
         built: bool,
+        /// Agree to the other services the project's compose.yaml starts, as
+        /// it is now.
+        #[arg(long)]
+        accept_services: bool,
         /// Print what Atom and the console print.
         #[arg(long, short)]
         verbose: bool,
@@ -757,7 +761,8 @@ async fn stop_signal() -> Result<()> {
 }
 
 fn print_run(e: app::Event, verbose: bool) {
-    use app::{database::PASSWORD, Event};
+    use app::compose::{Said, FILE};
+    use app::{database::PASSWORD, services::State, Event};
     match e {
         Event::Starting => println!("starting Atom"),
         Event::Database(what) => println!("database: {what}"),
@@ -772,6 +777,38 @@ fn print_run(e: app::Event, verbose: bool) {
         Event::Canvas { .. } => {}
         Event::Ui(url) => println!("\x1b[32mthe app's UI\x1b[0m at {url}"),
         Event::NoUi(why) => println!("no UI of the app's own: {why}"),
+        Event::Compose(Said::Taken) => {}
+        Event::Compose(Said::Wrong(why)) => {
+            println!("\x1b[33mthe app's other services\x1b[0m are left as they were: {why}");
+        }
+        Event::Compose(Said::Waits(offer)) => {
+            let how = if offer.changed { "changed" } else { "is new" };
+            println!(
+                "\x1b[33m{FILE} {how}\x1b[0m and does not run before you agree to it, with \
+                 `--accept-services`: it can reach any part of this machine it asks for"
+            );
+            for (name, of) in offer.services {
+                println!("  {name}  {of}");
+            }
+        }
+        Event::Services(all) => {
+            for c in all {
+                let at = c.ports.join(", ");
+                match c.state {
+                    State::Starting => println!("starting {}…", c.name),
+                    State::Running => println!("\x1b[32m{} runs\x1b[0m {at}", c.name),
+                    State::Done => println!("{} is done", c.name),
+                    State::Unhealthy => println!("\x1b[31m{} is not healthy\x1b[0m", c.name),
+                    State::Restarting => println!("\x1b[31m{} keeps ending\x1b[0m", c.name),
+                    State::Failed(code) => {
+                        println!("\x1b[31m{} ended\x1b[0m with code {code}", c.name);
+                    }
+                }
+            }
+        }
+        Event::NoServices(why) => {
+            println!("\x1b[31mthe app's other services do not run\x1b[0m: {why}");
+        }
         Event::OldSeeds => println!(
             "\x1b[33mthe seeds changed\x1b[0m since the database was built, or were never loaded: \
              `--fresh` builds it anew with them, without what was done in it since"
@@ -1054,10 +1091,24 @@ fn run(cli: Cli) -> Result<bool> {
             dir,
             fresh,
             built,
+            accept_services,
             verbose,
         } => {
-            let options = app::Options { fresh, built };
-            let runner = app::Runner::start(&dir, options, move |e| print_run(e, verbose))?;
+            let options = app::Options {
+                fresh,
+                built,
+                services: accept_services,
+            };
+            let said = std::sync::Mutex::new(Vec::new());
+            let runner = app::Runner::start(&dir, options, move |mut e| {
+                // Only those that changed.
+                if let (app::Event::Services(all), Ok(mut said)) = (&mut e, said.lock()) {
+                    let now = all.clone();
+                    all.retain(|c| !said.contains(c));
+                    *said = now;
+                }
+                print_run(e, verbose);
+            })?;
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?

@@ -4,19 +4,17 @@
 
 use super::gateway::Gateway;
 use super::process::{self, Beside, Log, Port, Process};
-use super::Event;
+use super::{Event, Tell};
 use crate::deploy;
 use crate::stack::{self, Service, STACK};
 use crate::ui::settings::Settings;
 use anyhow::{Context as _, Result};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
-
-type Tell = Arc<dyn Fn(Event) + Send + Sync>;
 
 /// Where a run keeps the address of its UI, for checks from elsewhere.
 pub const ADDRESS: &str = ".proton/ui-address";
@@ -46,6 +44,8 @@ pub struct Web {
     /// The commands it runs with and what they install, and the server they
     /// started.
     runs: [String; 3],
+    /// What the project's `compose.yaml` adds to its container.
+    added: Option<Value>,
     /// Shown as it is built for production, not live.
     built: bool,
     server: Option<Beside>,
@@ -60,6 +60,7 @@ impl Web {
             canvas: Gateway::canvas(atom.clone(), port.clone(), &dir.join("ui"))?,
             port,
             runs: Default::default(),
+            added: None,
             built,
             server: None,
             address: dir.join(ADDRESS),
@@ -83,8 +84,8 @@ impl Web {
     }
 
     /// Start the UI once its commands are there, and again when they or the
-    /// packages it wants change.
-    pub fn follow(&mut self, dir: &Path, tell: &Tell) {
+    /// packages it wants change, or what is `added` to its container.
+    pub fn follow(&mut self, dir: &Path, added: Option<&Value>, tell: &Tell) {
         // Half-written settings are read on the next turn.
         let Ok(s) = Settings::load(dir) else { return };
         let package = fs::read_to_string(dir.join("ui/package.json")).unwrap_or_default();
@@ -94,11 +95,12 @@ impl Web {
             true => [String::new(), s.build.trim().into(), "built".into()],
             false => [s.install.trim().into(), s.dev.trim().into(), package],
         };
-        if runs == self.runs {
+        if runs == self.runs && added == self.added.as_ref() {
             return;
         }
         self.server = None;
         self.runs = runs.clone();
+        self.added = added.cloned();
         forget(&self.address, &self.address());
         if runs[1].is_empty() {
             let command = if built { "build" } else { "dev" };
@@ -113,15 +115,16 @@ impl Web {
             token: self.canvas.token.clone().unwrap_or_default(),
         };
         let (port, address) = (self.port.clone(), self.address.clone());
+        let added = self.added.clone();
         self.server = Some(Beside::start(move |stopping| {
             let heard = tell.clone();
             let log: Log = Arc::new(move |line| heard(Event::Log(line)));
             let no = |e: anyhow::Error| tell(Event::NoUi(format!("{e:#}")));
             let service = Service::new(&dir, "web");
-            let up = match built {
+            let up = service.add(added.as_ref()).and_then(|()| match built {
                 true => build(&dir, &service, &port, &log, stopping),
                 false => serve(&dir, &service, &runs, &port, &log, stopping),
-            };
+            });
             match up {
                 Ok(mut p) => {
                     let _ = fs::write(&address, &url);

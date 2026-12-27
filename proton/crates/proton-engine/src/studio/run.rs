@@ -1,7 +1,9 @@
 //! The app as it runs: what its runner has said so far.
 
+use crate::run::compose;
 use crate::run::database::Person;
 use crate::run::look::Seen;
+use crate::run::services::Container;
 use crate::run::Event;
 use crate::studio::next::Running;
 use std::collections::VecDeque;
@@ -38,6 +40,11 @@ pub struct Heard {
     pub built: bool,
     /// Where the canvas shows the UI, and the token its pages answer to.
     pub canvas: Option<(String, String)>,
+    /// What became of the project's `compose.yaml`, its own services, and why
+    /// those do not run.
+    pub compose: compose::Said,
+    pub services: Vec<Container>,
+    pub no_services: Option<String>,
     pub people: Vec<Person>,
     /// What some of them see of the seeds, once a database was filled.
     pub seen: Option<Seen>,
@@ -88,6 +95,15 @@ impl Heard {
             Event::NoUi(why) => {
                 self.web = Web::Missing(why);
                 self.canvas = None;
+            }
+            Event::Compose(said) => self.compose = said,
+            Event::Services(all) => {
+                self.services = all;
+                self.no_services = None;
+            }
+            Event::NoServices(why) => {
+                self.services.clear();
+                self.no_services = Some(why);
             }
             Event::Log(line) => {
                 self.log.push_back(line);
