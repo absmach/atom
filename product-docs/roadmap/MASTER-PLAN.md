@@ -1,249 +1,230 @@
 # Atom v2 roadmap
 
-This is the active plan for Atom and Proton, updated 23 December 2026, and
-the one place that says what is done and what is next. For shipping behavior
-see the [product guide](../../docs/content/docs/index.mdx). The order below
-describes dependencies and priority, without promising delivery dates.
+This is the active plan for Atom and Proton, updated 27 December 2026, and the one place that says
+what is done and what is next. For shipping behavior see the
+[product guide](../../docs/content/docs/index.mdx). The order gives priority and dependencies,
+without promising dates.
 
-An app author should be able to define records, relationships and access
-rules together, then ship a working app without writing a second copy of
-those rules. Simple apps should need only a Proton project and Atom.
-More complex apps need a way to add business logic without taking over
+An app author should be able to define records, relationships and access rules together, then ship a
+working app without writing a second copy of those rules. Simple apps should need only a Proton
+project and Atom. More complex apps need a way to add business logic without taking over
 authentication, authorization, transactions and event delivery.
 
-The [Supabase comparison](research/atom-vs-supabase-v2.md) explains where
-developers still need more flexibility and proposes ways to test the design.
-Its experiments are separate from the agreed milestones.
+## How the order is decided
+
+1. Defects that lose, expose or block data.
+2. Architecture that later work builds on and that is costly to change.
+3. Speed, measured before and after.
+4. Features on top of these.
+5. Convenience.
+
+**Atom stays independent of any example.** Work is judged by the workload shapes below. A feature
+needs two unrelated schemas that use it. Example apps are a second check. They never set a limit, an
+index or a target.
+
+| Shape | What it tests |
+| --- | --- |
+| Owned | A caller sees a few of many records, through a field on them |
+| Shared | Sparse direct and group grants that overlap |
+| Nested | Containers many levels deep, with grants at any level |
+| Broad | A role that sees the whole tenant, with exact totals |
+| Uneven | A small tenant beside one 10,000 times its size |
+| Contended | Many writers on one record, quantity or time interval |
+| Decisions | Single checks at a high rate, denials included |
 
 ## Status
 
-| Milestone | What a developer can do when it ships | State |
-| --- | --- | --- |
-| [M72](#m72--conditional-writes-and-invariants) · Safe writes | Edit the revision they saw and trust the database to reject invalid records. | Done, 23 December 2026 |
-| [M73](#m73--transactional-application-operations) · Transactions | Make several authorized changes together and safely retry after a lost response. | Several writes are made whole or not at all (`/app/write`). Named operations, retry keys and delivery are not started |
-| [M74](#m74--complete-the-application-data-api) · Data API | Fetch one record, select related fields, compute summaries and write bounded batches. | One record by its id is read. The rest is not started |
-| [M75](#m75--typed-apis-and-clients) · Clients | Build against the app's actual models and catch mistakes before sending a request. | Not started. OpenAPI exists for generated UIs |
-| [M76](#m76--deployment-and-recovery) · Release | Preview a release on existing data, deploy it and rehearse recovery. | Partly: `proton deploy` refuses missing requirements and wider access that nobody accepted |
-| [M77](#m77--delegated-agents) · Delegation | Give an agent limited authority for a task and trace who authorized each action. | Partly: agents have identities, and tokens can be scoped to an app's own actions |
+| Order | Milestone | True when it is done | State |
+| --- | --- | --- | --- |
+| 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Speed is known for every shape, and nothing outside Atom can stop a write | Not started |
+| 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). The rest is not started |
+| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id. The rest is not started |
+| 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
+| 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | `proton deploy` writes Compose files |
+| 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
+| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI refuses a change that widens access or breaks a proof | Works only on a machine with an accepted state |
 
-Two plans beside the milestones are finished and archived: the
-[shared core](archive/SHARED-CORE-PLAN.md) of Atom and Atom Studio, and the
-[hardening](archive/HARDENING-PLAN.md) of both, which M72 was part of.
-Since 24 December 2026 `proton prove` also shows that the generated SQL allows
-what the rules allow, `proton fuzz` runs the writes, and `proton check --database`
-compares a running database with the model.
+M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
+[hardening](archive/HARDENING-PLAN.md).
 
-### Next
+M79 touches Proton's tools and not the runtime, so it can go on beside M78 and M73. M74 needs the
+baseline of M78. M75 waits for M73 and M74 to settle. M77 builds on M73.
 
-1. The small leftovers below.
-2. M73, led by one real case: publishing moves the active version and records the
-   deployment in one transaction.
-3. The rest of M74, then M75 on an API that has settled.
-4. M76 and M77 when an app needs them.
+## M78 · A fast and measured runtime
 
-Correctness and performance regressions block the affected milestone.
-Existing deployment and credential defects take priority over new features.
+1. **Delivery that holds nothing.** Claim events for a limited time, commit, publish, then mark them
+   delivered. Continue until the queue is empty. An empty poll takes no write lock. Delivery stays at
+   least once. Keep today's order, or document what changes.
+2. **One request limit per operation**, the same over REST, GraphQL, MCP and gRPC. `/app/*` over REST
+   has none today.
+3. **A baseline.** A load tool in the repository with generated data for every shape: release build,
+   both databases, 100k, 1M and 3M records, 1 to 100 clients. Cover filters, search, sorting, joins,
+   totals, cursor walks and scoped tokens. Record p50 and p95, throughput, queries per request, time to
+   compile a plan, database plans and index cost, with the hardware. CI checks query counts and plan
+   shapes on small data, because times vary there.
+4. **Concurrency.** Early measurements showed concurrent checks served one at a time. Find out whether
+   that is still so, and why.
+5. **Less work per request.** Set targets from the baseline, take the largest cost first, and stop when
+   the targets hold. Candidates:
+   - Answer a bulk check with one query per model and action.
+   - Insert the events of a group together, and its audit rows together.
+   - Save round trips between beginning a read and its result.
+   - Size the statement cache for the number of different plans.
+   - Let writers of one record wait in line, or pause between tries.
+   - Page Atom's own lists by cursor, as app records are.
 
-### Small leftovers
+**Exit test.** With a broker that accepts and never answers, writes on both databases take as long as
+without one. A backlog of 100,000 events drains without waiting between batches. Each change of step 5
+shows the same rows, fields, order and totals as before, a gain in at least one shape, and no shape
+more than 0.5 ms slower at p50.
 
-- The script that takes the guide's pictures stops at `design-problem`: it waits for
-  a Source button that does not come.
-- `m28_amqp_mtls_local_principal` runs only by hand: it needs a FluxMQ broker with
-  certificates.
-- One app template end to end on v2, built through `proton agent run`.
+## M73 · Transactional operations
 
-### Waiting for a decision
+`/app/write` makes up to 100 authorized writes in one transaction. What remains:
 
-- **Limits on sharing.** Whether someone who may share a record can be limited in
-  which grants they give out. Proposed: an optional `grant_access` action that sees
-  the template. Open: must an app declare it, at least where owners share their own
-  records?
-- **Callers who are not signed in.** Whether an app may have them at all.
+1. **Decide how an app's own code runs**, before building it. Write down the choice between Rust linked
+   into a build of Atom, a sandboxed module and declared steps. Compare build effort, isolation,
+   latency, time locks are held and debugging, on both databases. One rule is fixed: no transaction
+   stays open across a network call. On SQLite it would stop every other writer.
+2. **Retry keys**, first on the writes that exist. A key belongs to a caller, tenant, operation and
+   input. The result is committed with the change. Changed input is refused, and access is checked
+   again before a result is repeated. Keys expire. Certificate issuance has a ledger to learn from.
+3. **Relative changes.** Add to or subtract from a number inside the write, held by the record's
+   conditions, so that contended quantities need no read first.
+4. **Named operations.** An operation is an action in the app's policy. Its code gets the caller, the
+   tenant and authorized plans, never an open database connection. A direct write cannot skip a
+   transition that an operation protects.
+5. **Required delivery.** An operation that must hand work on refuses to run without a durable
+   destination. Consumers recognize repeats by the event ID, which exists today.
 
-### Left until something needs it
+**Exit test.** Each row passes in two schemas that share no models, on both databases.
 
-- A second guard in PostgreSQL: row-level security that keeps each request in its
-  tenant, should the generated SQL ever not. Decided against on 24 December 2026.
-  On a million records most requests took under 0.5 ms longer, but a search for a
-  rare word went from 2 ms to over 800 ms, as it could not use its index. The SQL
-  is proved to be the rule instead.
-- Update rules that compare the old value with the new one. `@once` covers the case
-  at hand.
-- Cedar's validation time grows with models × rules: 3.1 s for 400 models. Return to
-  it when a project has more than 200.
-- Comparing access for a change in CI, against a git revision.
-- [What a hosted product cannot use yet](#what-a-hosted-product-cannot-use-yet).
-
-### How to keep this file
-
-Status, leftovers and decisions are written here and nowhere else. A milestone large
-enough for steps of its own gets one plan file in this directory, linked from its
-row, with a log at the end. When it is done, copy what is left to the lists above
-and move the file to `archive/`.
-
-## What already exists
-
-Atom uses Proton's schema and policies for app records and control-plane
-decisions. Typed tables, tenant selection, field masking, record grants,
-scoped tokens, authorized lists and single-record mutations are in place.
-The same service operations back REST, GraphQL and MCP. Agent identities,
-AMQP event delivery and Studio's project, SQL, test and proof tools already
-exist. Keep tests for these while extending them. The old generic resource
-store, permission blocks and AppSpec proposal are retired.
-
-## M72 · Conditional writes and invariants
-
-**Done.** `@revision` with `expected_revision`, conditions on a row (`@check`),
-fields set once (`@once`) and times that do not overlap (`@no_overlap`), on both
-databases. See [writes](../../docs/content/docs/guide/writes.mdx) and
-[models](../../docs/content/docs/guide/models.mdx#revisions).
-
-**Exit test.** Two editors submit changes to the same revision. Exactly one
-commits. The other gets a conflict and creates no success event. Repeat with
-an unauthorized caller, a deleted row and a revoked token. Verify constraints
-on fresh and upgraded databases, including direct invalid inserts.
-
-## M73 · Transactional application operations
-
-`/app/write` makes up to 100 writes in one transaction, each checked by the
-rules after those before it, with their events. What is below remains.
-
-Start with named operations implemented in a small Rust example outside the
-generic runtime. Prototype passing one transaction through existing Proton
-plans before choosing how app authors distribute custom code.
-
-- Bind the authenticated actor, tenant and token scopes once per attempt.
-  Authorize the named action and its effects. Specify which facts must
-  remain true at commit and protect them with constraints, locks or
-  conditional writes. A direct CRUD call must not bypass those requirements.
-- Commit changes, the retry result and required outbox entries together.
-  Bind a retry key to actor, tenant, operation and input. Reject changed
-  input and recheck access before replaying sensitive results.
-  If delivery is required, refuse to run without a durable destination.
-- Deliver external work after commit. Give consumers a stable event ID
-  for deduplication. Document recovery if a downstream service fails.
-
-**Exit tests.** Run the same execution interface against several apps.
-
-| App example | Required outcome |
+| Property | Outcome |
 | --- | --- |
-| Webshop | Two buyers race for the last item. One order wins, priced from stored data, with all lines and one payment request. |
-| Clara | A reviewer can approve only the submitted revision. A concurrent edit invalidates approval. |
-| Atomic | Publishing moves the active version and records deployment work together. A retry cannot queue a second deployment. |
-| Booking | Two concurrent overlapping reservations cannot both succeed, even when they insert different rows. |
-| Device fleet | A failed group assignment leaves no partially provisioned device. Atom retains ownership of credentials and identity lifecycle. |
+| Last unit | Many callers race for a quantity of one. One succeeds, with everything that belongs to it |
+| Bound approval | Approval names a revision. An edit made meanwhile invalidates it |
+| Hand-off | A state change and the work it causes commit together. A retry adds nothing |
+| Intervals | Two overlapping reservations cannot both succeed |
+| Several records | A failure at any step leaves nothing behind |
 
-Inject failures after each write and during outbox insertion. Test revocation
-between attempts and recovery after losing the response to a successful commit.
+Inject a failure after each write and during the event insert. Retry after a lost response, with
+changed input and after access was revoked. Ordinary writes get no slower than the M78 baseline.
 
-## M74 · Complete the application data API
+## M74 · One query model
 
-- `/app/get` reads one record by its id, as a filtered list would have it.
-  Support field selection and bounded related projections.
-- Add grouping and aggregates over authorized rows. Prevent a hidden field
-  from leaking through filtering, grouping, sorting or counts.
-- Define limits, error reporting and atomicity for bulk create, update and
-  delete. Reuse M72 and M73. Keep the simplest single-record call cheap.
+1. **One description of a read** in Proton's compiler, which lists, counts, checks and what follows
+   extend. Change the present builder only as far as this needs. If the baseline shows that compiling
+   costs, reuse plans by this description. Its key holds which conditions on roles and request
+   attributes are met, never the attributes' values, which have no limit. Values stay bound, and a
+   decision is never cached.
+2. **Field selection.** What is not asked for costs nothing, its access lookups included.
+3. **Several sort fields**, with index advice.
+4. **Related records** in both directions, with a limit per parent, in one statement.
+5. **Grouping and aggregates** over records the caller may read. A hidden field cannot be learned by
+   filtering, grouping, sorting or counting.
+6. **Bulk changes** by set, with limits and errors per item, on top of M73.
 
-**Exit test.** Compare records, masks, ordering, cursors, totals and write
-effects across REST, GraphQL and MCP. Include empty results, sparse access,
-overlapping grants, denied batch members and conflicting revisions.
+**Exit test.** Compare rows, masks, order, cursors, totals and denials across REST, GraphQL and MCP,
+for every shape on both databases, and against the evaluator. The number of statements does not grow
+with the rows returned. The simplest list and single read stay within the M78 baseline.
 
-## M75 · Typed APIs and clients
+## M75 · Typed contract and clients
 
-Extend [Proton's existing OpenAPI generation](../../proton/crates/proton-engine/src/ui/contract.rs)
-so it works independently of screen definitions. Generate model-specific
-GraphQL types and a first typed SDK from the compiled app contract.
-Start with TypeScript. Represent optional, hidden and
-runtime-managed fields accurately. Generate tool inputs for agents from the
-same contract. Reuse the shared operation services.
+- Derive one contract from the compiled app. Today it picks its models by the rules for screens and
+  lives with the UI tools.
+- Generate from it the OpenAPI file, GraphQL types per model, tool inputs for agents and a TypeScript
+  client. Show optional, hidden and runtime-managed fields as they are.
+- Measure what types per model cost at startup and in memory, with 200 models.
 
-**Exit test.** A small client can discover, query, edit and handle a conflict
-without hand-written wire types. Invalid fields fail during development.
-CI detects drift after a schema or operation change.
+**Exit test.** A small client discovers, queries, edits and handles a conflict without hand-written
+wire types. A wrong field fails while developing. CI finds a client that is out of date.
 
-## M76 · Deployment and recovery
+## M79 · Release gate
 
-Give the CLI and Studio the same release checks. Show schema, migration,
-access and client contract diffs. Validate bootstrap requirements and
-intentional omissions. Rehearse upgrades on populated databases, including
-SQLite rebuilds. Provide one documented deployment command per supported
-target and a recovery procedure covering database, files and key material.
+The parts exist. `proton prove` and `proton test` check a project, and `proton diff` compares two folders
+but always reports success. `proton deploy` refuses missing requirements. It compares access only with a
+state accepted on the same machine, and without one it says so and goes on. It runs no tests or proofs.
 
-**Exit test.** Start with a clean install, upgrade a populated app, interrupt
-an upgrade and restore a consistent copy. Verify records, files, permissions
-and pending work. Record recovery time and any data loss.
+- One command that compares with a git revision: access, schema, indexes, migrations and the client
+  contract.
+- A strict mode fails without a baseline, on a failed or unknown proof, on failed or unexecuted tests
+  and on wider access that nobody accepted. Skipped, unknown and not run are listed apart.
+- One report, made in `proton-engine`, for the CLI, CI, Studio and MCP.
+- Keep a counterexample as a test, and replay it against a running Atom.
+
+**Exit test.** On a clean CI worker, a change that passes every test but widens access is stopped, with
+an example of who gained what. Once accepted in the repository, it passes.
+
+## M76 · Upgrade and recovery
+
+- Rehearse upgrades on populated databases, SQLite rebuilds included. Report how long each migration
+  blocks reads and writes.
+- Document one way to deploy per supported target, and a restore of database, files and keys together.
+
+**Exit test.** Install, fill, upgrade, interrupt an upgrade and restore. Records, files, permissions,
+keys and waiting events agree. Record recovery time and any data loss at 1M records.
 
 ## M77 · Delegated agents
 
-Build on [independent agent identities and MCP tests](../../crates/atom/tests/it/m60_app_grants.rs).
-Add time-limited delegation, approvals bound to specific inputs and revisions,
-and an activity history naming both the acting agent and the delegator.
-Show the effective scope in Studio. Keep authoring credentials separate from
-runtime credentials.
+Build on [independent agent identities](../../crates/atom/tests/it/m60_app_grants.rs). A person lets an
+agent do a bounded task. Approval binds tenant, operation, input, revision and expiry. History names the
+agent and the person. Studio shows the effective scope. Credentials for writing an app stay apart from
+those for running it.
 
-**Exit test.** Two agents act on the same data with different rights. Test
-denied writes, restricted lists, changed inputs, expired approval, credential
-rotation, revocation and cross-tenant attempts through MCP using each agent's
-own credentials. Verify attribution and recheck authority at execution.
+**Exit test.** An agent approved for one revision cannot act on the next, after expiry, in another tenant
+or after revocation. Rotating its credentials ends the old ones. Another agent cannot use the approval.
+Run it through MCP with each agent's own credentials.
 
 ## Work that continues throughout
 
-- **Correctness.** Run affected operations on PostgreSQL and SQLite through
-  REST, GraphQL and MCP. Compare decisions with the evaluator where applicable.
-  Include gRPC for existing integrations. Track unsupported cases and tests
-  that did not run.
-- **Performance.** Establish a reproducible baseline before changing hot paths.
-  Keep small cases in CI and run 100k, 1M and 3M record fixtures separately.
-  Include sparse and tenant-wide access, unrelated tenant growth, overlapping
-  grants, joins, search, pagination, totals, denials and concurrent writes.
-  Record query counts, plans, index size and maintenance cost, throughput and
-  p50/p95 latency for SQL and end-to-end requests. Compare equivalent results
-  on the same hardware and publish regressions.
-- **Simplicity.** Keep a small app working from editable project files with
-  no custom code. Check every proposed abstraction against several apps.
-  Keep product rules in the app and measure any cost paid by ordinary CRUD.
-  Defer a workflow language until repeated examples justify it.
+- **Correctness.** Run affected operations on both databases through REST, GraphQL and MCP, and gRPC
+  where it applies. Compare with the evaluator. Name cases that are unsupported or did not run.
+- **Performance.** A change to a hot path is compared with the M78 baseline on the same hardware.
+  Results are compared first, then times. Keep `ATOM_APP_LISTS=plain` as the reference. Capture
+  PostgreSQL's custom and generic plans with buffers, and SQLite's plans.
+- **Simplicity.** A small app works from project files alone. Product rules stay in the app. Ordinary
+  reads and writes do not pay for features they do not use.
 
-### Query and scale checks
+## Small leftovers
 
-Keep a reproducible comparison with `ATOM_APP_LISTS=plain`. Compare the
-same caller, clock, filters and database contents. Capture PostgreSQL
-custom and generic plans with buffers, plus SQLite plans and VM steps.
-Exercise late and early matches, zero matches, overlapping groups, token
-restrictions, cursor walks and the SQLite compound-query limit.
+- `checks.mdx` and `exercise.mdx` print 227 checks for the example. It has 256.
+- The script that takes the guide's pictures stops at `design-problem`: it waits for a Source button
+  that does not come.
+- `m28_amqp_mtls_local_principal` runs only by hand: it needs a broker with certificates.
+- One app template end to end on v2, built through `proton agent run`.
 
-Hold one shop at 100 listed items and grow an unrelated shop to 3M.
-Require identical results and no extra full-catalog scan on the indexed
-fixture. Repeat with sparse grants in a fleet, project memberships and
-shared posts. Track exact totals separately. The [original performance
-targets](archive/atom-on-proton.md#order-of-work) came from one workload
-and a debug baseline. Re-establish release measurements before adopting
-numerical budgets. Keep workload-specific indexes in app schemas.
+## Waiting for a decision
 
-## Candidates after the core milestones
+- **How an app's own code runs.** The first step of M73.
+- **Limits on sharing.** Whether someone who may share a record can be limited in which grants they
+  give out. Proposed: an optional `grant_access` action that sees the template. Open: must an app
+  declare it, at least where owners share their own records?
+- **Callers who are not signed in.** Whether an app may have them at all.
 
-These are decisions to revisit, in order. Promote a candidate only after
-demonstrating a need in multiple apps and naming the simplest alternative.
+## Candidates
 
-1. **Delivery without a broker.** After M73, try a signed webhook destination
-   with retry, replay and duplicate suppression. Check subscriber visibility
-   at delivery. Then evaluate a resumable change feed against polling and
-   authorized refetch. Test revocation, deletion and reconnect.
-2. **Recurring work and authentication.** Try scheduled work through a
-   scoped worker before introducing a scheduler. Evaluate MFA, recovery
-   and passkeys with a browser client. Keep enterprise federation separate.
-3. **Storage and search.** Measure resumable file transfer, full-text and
-   vector retrieval under field and row restrictions. Compare optional
-   adapters and database features against a portable implementation.
-4. **Packaging and operations.** Evaluate optional builds for PKI, files,
-   broker auth and callouts, deployment profiles and a verified transfer
-   between databases. Measure the size and maintenance trade-off.
+In order. Each needs two unrelated apps that want it, and the simplest alternative named.
 
-Commerce, CMS, industrial automation and cloud provisioning remain example
-apps. Keep their models and processes outside the runtime. Revisit a hosted
-function language, live schema swaps or materialized access only when a
-concrete workload demonstrates the need.
+1. **A first app without an agent.** A small SQLite project with two people who see different things,
+   sample data and passing tests, changed and understood within five minutes.
+2. **Delivery without a broker.** Signed webhooks with retry, replay and duplicate suppression. Check at
+   delivery what the receiver may see.
+3. **Live updates.** A notice that prompts an authorized read, compared with polling. Test revocation,
+   deletion and reconnect.
+4. **Sign-in.** MFA, passkeys and recovery. Enterprise federation is separate.
+5. **Recurring work** through a scoped worker, before any scheduler of Atom's own.
+6. **Files and search.** Resumable transfer, full text and vectors under field and row rules.
+7. **Packaging.** Optional builds without PKI, files, broker auth or callouts. Deployment profiles. A
+   verified move between databases. Linux on ARM64. Other systems stay paused.
+
+## Left until something needs it
+
+- A second guard in PostgreSQL by row-level security. Decided against on 24 December 2026: a search for
+  a rare word went from 2 ms to over 800 ms. The SQL is proved to be the rule instead.
+- Update rules that compare the old value with the new one. `@once` covers the case at hand.
+- Cedar's validation time grows with models × rules: 3.1 s for 400 models. Return to it above 200.
+- A workflow language, more database engines, live schema swaps and stored access.
+- [What a hosted product cannot use yet](#what-a-hosted-product-cannot-use-yet).
 
 ## What a hosted product cannot use yet
 
@@ -261,10 +242,15 @@ of its own. Found on 22 December 2026, and left until one needs it:
   search and Annotate bar are React in `proton/apps/studio`.
 - **People.** `proton-server` knows one token and one project.
 
+## How to keep this file
+
+Status, leftovers and decisions are written here and nowhere else. A milestone large enough for steps of
+its own gets one plan file in this directory, linked from its row, with a log at the end. When it is
+done, copy what is left to the lists above and move the file to `archive/`.
+
 ## Planning history
 
-The [Atom on Proton plan](archive/atom-on-proton.md) preserves the original
-integration decisions, benchmark methodology and tenant scenarios.
-The [earlier universal backend plan](archive/universal-backend.md) preserves
-the broader feature inventory and links to its research. Their schedules,
-feature commitments and implementation assumptions are historical.
+The [Atom on Proton plan](archive/atom-on-proton.md) and the
+[earlier universal backend plan](archive/universal-backend.md) keep the original decisions, benchmark
+methods and feature inventory. The [Supabase comparison](research/atom-vs-supabase-v2.md) says where
+developers need more flexibility. Their schedules and targets are historical.
