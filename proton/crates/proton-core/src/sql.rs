@@ -1045,6 +1045,34 @@ pub(crate) fn read_paths(
     l.paths(&allow, m).filter(|p| p.sources.len() <= SOURCES)
 }
 
+/// The column that holds the caller in every record of `m` the read rule lets
+/// through, with `roles` folded: `owner`, where only owners read.
+pub(crate) fn held_in(m: &Model, roles: Option<&BTreeSet<String>>) -> Option<String> {
+    let allow = m.access.action(Action::Read)?.allow.as_ref()?;
+    let allow = match roles {
+        Some(rs) => crate::policy::fold(allow, rs),
+        None => allow.clone(),
+    };
+    let all = match &allow {
+        Pred::And { args } => args.as_slice(),
+        one => std::slice::from_ref(one),
+    };
+    all.iter().find_map(|p| match p {
+        Pred::Cmp {
+            lhs,
+            cmp: crate::policy::Op::Eq,
+            rhs,
+        } => match (lhs, rhs) {
+            (Term::Field { path }, Term::Caller) | (Term::Caller, Term::Field { path }) => {
+                let own = own_column(m, &Term::Field { path: path.clone() });
+                own.then(|| path.0[0].clone())
+            }
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 /// The most sources a rule's records are gathered from.
 const SOURCES: usize = 200;
 

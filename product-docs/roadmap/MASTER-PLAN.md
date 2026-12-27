@@ -38,7 +38,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | --- | --- | --- | --- |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. The steps with an app's own code are parked |
-| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id. The rest is not started |
+| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields are left |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | `proton deploy` writes Compose files |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
@@ -119,16 +119,15 @@ and revoked access separately. Compare ordinary writes with the M78 baseline.
 
 ## M74 · One query model
 
-1. **Shared query semantics.** Extend Proton's existing list and count builder. Share filtering and
-   visibility rules wherever they apply. Consider plan reuse only if measurements show that compilation
-   is costly. Keep values bound, account for every condition that changes the plan and never cache
-   a decision.
-2. **Field selection.** Skip unused projections and their visibility checks. Retain fields needed
-   for authorization, filtering, ordering and relationships.
+1. **Shared query semantics** (done for summaries). They use the list builder: the same filters,
+   search, visibility and paths to the records. `proton fuzz` compares the groups of each list with
+   its records. Plans are not cached: compiling one takes at most 0.16 ms.
+2. **Field selection** (done). `fields` in a list and in `/app/get`. What is not asked for is not read,
+   and its rule not checked.
 3. **Several sort fields**, with index advice.
 4. **Related records** in both directions, with a limit per parent. Read the whole result from one
    snapshot. Choose between one statement and a bounded set of queries using measured plans.
-5. **Grouping and aggregates** over records the caller may read. A hidden field cannot be learned by
+5. **Grouping and aggregates** (done, `/app/summary`: count, sum, average, least and most) over records the caller may read. A hidden field cannot be learned by
    filtering, grouping, sorting or counting.
 6. **Bulk changes.** Start with bounded, atomic changes on top of M73. Report input errors per item
    only where doing so reveals nothing about inaccessible records.

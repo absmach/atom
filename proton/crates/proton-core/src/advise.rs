@@ -244,6 +244,23 @@ pub fn orders(m: &Model, field: &str) -> bool {
     })
 }
 
+/// Whether an index holds the records with one value of `held`, of a tenant,
+/// in the order of `field`: `owner, made`, with the tenant before or between.
+/// In any order, without a field.
+pub(crate) fn orders_held(m: &Model, held: &str, field: Option<&str>) -> bool {
+    let tenant = tenant_field(m);
+    existing(m).iter().any(|ix| {
+        let mut rest = ix.iter().filter(|f| Some(*f) != tenant.as_ref());
+        let first = rest.next().is_some_and(|f| f == held);
+        let Some(field) = field else {
+            return first;
+        };
+        let sorted = ix.iter().position(|f| f == field);
+        let after = ix.iter().position(|f| Some(f) == tenant.as_ref());
+        first && rest.next().is_some_and(|f| f == field) && after.is_none_or(|t| Some(t) < sorted)
+    })
+}
+
 /// Every index the read rules would use and the schema lacks.
 pub fn advise(schema: &Schema) -> Vec<Advice> {
     let mut out: Vec<Advice> = Vec::new();

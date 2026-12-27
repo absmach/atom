@@ -995,6 +995,13 @@ fn build(
         wh.extend(found.conds);
     }
 
+    // Where every record a caller reads is its own, an index can hold them in
+    // the order of the sort: a page is read from it, however many there are.
+    // A summary reads them all, in any order.
+    let sorted = q.sort.as_ref().map(|s| s.field.as_str());
+    let in_order = (sorted.is_some() || summary.is_some())
+        && sql::held_in(m, roles).is_some_and(|own| crate::advise::orders_held(m, &own, sorted));
+
     // What a sort by an optional field that an index holds is read in: the
     // records with a value, then those without (see [`Part`]).
     let mut parts = None;
@@ -1028,7 +1035,7 @@ fn build(
                 true => format!("{expr}{dir}, t.id{dir}"),
                 false => format!("({expr}) IS NULL, {expr}{dir}, t.id{dir}"),
             };
-            if !masked && field.optional && crate::advise::orders(m, &s.field) {
+            if !masked && field.optional && (in_order || crate::advise::orders(m, &s.field)) {
                 let after = |on: String, cursor: Option<String>| match cursor {
                     Some(c) => vec![on, c],
                     None => vec![on],
@@ -1073,7 +1080,7 @@ fn build(
     // Records named by their ids are there to check: looking for what the
     // caller holds would only add to it.
     let named = |f: &Filter| f.field == "id" && matches!(f.op, Op::Eq | Op::In);
-    let strategy = match q.filters.iter().any(named) {
+    let strategy = match in_order || q.filters.iter().any(named) {
         true => Strategy::Plain,
         false => strategy,
     };
@@ -1704,6 +1711,42 @@ mod tests {
             ),
         ] {
             assert!(of(json).unwrap_err().contains(why), "{json}");
+        }
+    }
+
+    #[test]
+    fn a_callers_own_records_come_in_the_order_of_an_index() {
+        let sources = |index: &str, rule: &str| {
+            let models = format!(
+                "@tenant entity Shop {{ name: String, member: Role }};\n\
+                 entity User {{ nick: String }};\n@indexes(\"{index}\")\n\
+                 entity Note in [Shop] {{ shop: Shop, owner: User, made: Long, open: Bool }};"
+            );
+            let rules = format!(
+                "permit (principal, action == Action::\"read\", resource is Note) when {{ {rule} }};"
+            );
+            let of = |name: &str, text: String| crate::Source {
+                name: name.into(),
+                text,
+            };
+            let files = [of("a.cedarschema", models), of("a.cedar", rules)];
+            let compiled = crate::schema::compile(&files);
+            let s = (compiled.schema).unwrap_or_else(|| panic!("{:?}", compiled.diagnostics));
+            let q = q(r#"{"model": "Note", "sort": {"field": "made", "desc": true}}"#);
+            let l = list(&s, &q, Some(&BTreeSet::new()), Dialect::Sqlite).unwrap();
+            l.sql.contains("UNION ALL")
+        };
+        let own = "resource.owner == principal";
+        for index in ["shop, owner, made", "owner, shop, made", "owner, made"] {
+            assert!(!sources(index, own), "{index} has them in order");
+        }
+        assert!(!sources(
+            "owner, made",
+            "resource.open && resource.owner == principal"
+        ));
+        // With any other index they are gathered.
+        for index in ["owner", "shop, made", "made, owner", "owner, made, shop"] {
+            assert!(sources(index, own), "{index} does not");
         }
     }
 }

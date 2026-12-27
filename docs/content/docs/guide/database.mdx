@@ -190,8 +190,9 @@ database how it would run each list.
 A list that is sorted wants an index too, on the tenant and the field it is
 sorted by: `@indexes("marketplace, startsAt")`. With it, any page of a million
 records takes less than a millisecond. Without it, the database sorts them all
-for every page. `proton advise` cannot name these: it knows your rules, not your
-screens.
+for every page. Where people read only what is their own, put its owner between
+the two: `@indexes("marketplace, customer, startsAt")`. `proton advise` cannot
+name these: it knows your rules, not your screens.
 
 A search looks through the names of people, devices and other callers without
 being told to, but such a name has an index only where the model declares it:

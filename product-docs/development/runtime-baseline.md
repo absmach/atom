@@ -27,7 +27,7 @@ another, 16 do so at once.
 
 | Case | Statements | Plan ms | p50 ms, 1 | p95 ms, 1 | a second, 1 | p50 ms, 16 | p95 ms, 16 | a second, 16 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| owned: a page | 3 | 0.05 | 4.8 | 5.2 | 206 | 20.4 | 27.1 | 737 |
+| owned: a page | 3 | 0.03 | 0.5 | 0.5 | 2118 | 2.0 | 2.4 | 7707 |
 | owned: a search | 3 | 0.05 | 2.9 | 3.2 | 343 | 11.8 | 15.6 | 1285 |
 | shared: a page | 3 | 0.10 | 1.4 | 1.6 | 709 | 5.6 | 6.3 | 2830 |
 | shared: a page and total | 4 | 0.10 | 2.0 | 2.2 | 495 | 8.4 | 9.5 | 1893 |
@@ -35,6 +35,8 @@ another, 16 do so at once.
 | broad: a page | 3 | 0.02 | 0.5 | 0.6 | 1938 | 2.1 | 2.4 | 7537 |
 | broad: a page and total | 4 | 0.02 | 4.3 | 4.6 | 232 | 16.9 | 20.3 | 917 |
 | uneven: a small tenant | 4 | 0.02 | 0.5 | 0.6 | 1999 | 1.9 | 2.1 | 8497 |
+| owned: a summary | 3 |  | 0.5 | 0.6 | 2004 | 1.9 | 2.1 | 8323 |
+| broad: a summary | 3 |  | 11.3 | 11.7 | 88 | 43.8 | 57.4 | 342 |
 | one record | 3 | 0.04 | 0.5 | 0.6 | 1947 | 1.9 | 2.2 | 8357 |
 | decision: allowed | 3 |  | 0.5 | 0.6 | 2007 | 1.8 | 2.0 | 8911 |
 | decision: denied | 3 |  | 0.5 | 0.6 | 2028 | 1.8 | 2.0 | 8885 |
@@ -47,7 +49,7 @@ another, 16 do so at once.
 
 | Case | Statements | Plan ms | p50 ms, 1 | p95 ms, 1 | a second, 1 | p50 ms, 16 | p95 ms, 16 | a second, 16 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| owned: a page | 3 | 0.04 | 3.6 | 4.0 | 277 | 11.0 | 16.0 | 1297 |
+| owned: a page | 3 | 0.03 | 1.1 | 1.4 | 913 | 4.0 | 5.1 | 3670 |
 | owned: a search | 3 | 0.05 | 3.3 | 3.6 | 299 | 8.9 | 11.7 | 1735 |
 | shared: a page | 3 | 0.10 | 3.4 | 5.6 | 266 | 9.4 | 13.0 | 1626 |
 | shared: a page and total | 4 | 0.10 | 6.6 | 7.2 | 151 | 18.5 | 22.5 | 844 |
@@ -55,6 +57,8 @@ another, 16 do so at once.
 | broad: a page | 3 | 0.02 | 1.2 | 1.5 | 791 | 3.8 | 4.7 | 4115 |
 | broad: a page and total | 4 | 0.03 | 7.3 | 7.8 | 136 | 19.3 | 23.3 | 813 |
 | uneven: a small tenant | 4 | 0.02 | 1.4 | 1.6 | 690 | 4.4 | 5.3 | 3570 |
+| owned: a summary | 3 |  | 1.3 | 1.6 | 786 | 3.7 | 4.9 | 3962 |
+| broad: a summary | 3 |  | 15.7 | 16.2 | 64 | 44.0 | 50.5 | 360 |
 | one record | 3 | 0.04 | 1.3 | 1.8 | 721 | 4.0 | 4.9 | 4010 |
 | decision: allowed | 3 |  | 1.3 | 1.7 | 746 | 4.0 | 4.9 | 3992 |
 | decision: denied | 3 |  | 1.3 | 1.5 | 742 | 4.0 | 5.0 | 3916 |
@@ -72,6 +76,7 @@ another, 16 do so at once.
 | PostgreSQL kept one plan for every word searched | Searches and totals are not kept prepared | 97 searches a second with 16 clients, p95 294 ms | 1735, 12 ms |
 | Reading one record by its id first counted all the caller holds | A list that names ids only checks them | 306 a second on PostgreSQL, 454 on SQLite | 721, 1947 |
 | An update was committed, then its audit row was | One commit, the audit row in a savepoint | 121 a second on PostgreSQL | 236 |
+| A page of what a caller owns gathered and sorted all it owns | Where owners alone read, it is read from an index on the owner and the sort field | 206 pages a second on SQLite, 277 on PostgreSQL | 2118, 913 |
 | Of 16 who changed one record at once, some were undone until they gave up (503) | Those undone try again one at a time | Failed | 236 a second, none refused |
 
 ## What the figures say
@@ -82,5 +87,7 @@ another, 16 do so at once.
 - **Planning is not worth a cache.** The longest rule takes 0.16 ms to compile.
 - **Totals are the dearest part of a page** over many records: they count them all. Ask for one
   only where it is shown.
-- **An own list is as dear as what its owner holds**: 1,000 notes are gathered and sorted for a page
-  of 20. An index on the owner and the sort field is the way out for who holds many more.
+- **An own list costs the same however much its owner holds**, with an index on the tenant, the
+  owner and the sort field. Without one, or where others read some records too, what the caller
+  holds is gathered and sorted for each page.
+- **A summary reads every record it counts.** 100,000 tickets in two groups take 11 to 16 ms.
