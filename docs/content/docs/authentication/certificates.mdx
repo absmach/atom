@@ -324,8 +324,8 @@ certificate's profile threshold, never from a global renewal constant.
 By default the old and new credentials overlap and remain independently
 resolvable. Set `revokeOld: true` for immediate, atomic revocation of the old
 credential. The replacement, history link, optional revocation, and outbox
-event commit together; the compliance audit row follows the repository's
-existing post-commit, best-effort policy.
+event commit together. The audit row is written with them, but failing to
+write it does not undo them.
 
 The service boundary also accepts renewal authorization from the exact
 certificate being replaced so the enrollment transport in PR-014 can attach

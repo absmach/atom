@@ -179,17 +179,14 @@ async fn write_event(pool: &Database, events_enabled: bool, event: &AuditEvent<'
     }
 }
 
-/// Atomically commits a mutation and its outbox event, then writes the
-/// compliance audit row.
+/// Commits a mutation with its outbox event and its audit row, in one
+/// durable write.
 ///
-/// The two storage channels have deliberately different failure semantics:
-/// `event_outbox` is enqueued **inside** the caller's transaction, so a broker
-/// event can never describe a mutation that rolled back; `audit_logs` is
-/// written **after** the commit through [`write`], so audit storage stays
-/// fire-and-forget and can never fail an already-valid domain operation. The
-/// cost of that choice is that a crash between the commit and the audit insert
-/// loses the audit row — accepted, and unchanged from this codebase's original
-/// contract that audit writes never propagate failures to the caller.
+/// The two storage channels have deliberately different failure semantics. An
+/// event that cannot be enqueued undoes the mutation, so the broker never
+/// misses one. An audit row never fails an already-valid operation: it is
+/// written in a savepoint, and where that fails, once more on its own after
+/// the commit, as fire-and-forget as [`write`].
 pub async fn commit_with_audit(
     pool: &Database,
     mut tx: DbTransaction<'_>,
@@ -197,11 +194,28 @@ pub async fn commit_with_audit(
     event: &AuditEvent<'_>,
 ) -> Result<(), crate::error::AppError> {
     enqueue(&mut tx, events_enabled, event).await?;
+    let recorded = record_in(&mut tx, &[event]).await.is_ok();
     tx.commit()
         .await
         .map_err(crate::error::AppError::Database)?;
-    write_event(pool, false, event).await;
+    match recorded {
+        true => log_audit_event(event),
+        false => write_event(pool, false, event).await,
+    }
     Ok(())
+}
+
+/// Writes the audit rows of `events` in `tx`: all of them, or none and `tx`
+/// as it was.
+async fn record_in(
+    tx: &mut DbTransaction<'_>,
+    events: &[&AuditEvent<'_>],
+) -> Result<(), crate::error::AppError> {
+    let mut savepoint = tx.begin().await?;
+    for event in events {
+        insert_audit_log(&mut savepoint, event).await?;
+    }
+    Ok(savepoint.commit().await?)
 }
 
 /// Enqueues a domain event outbox row inside an existing DB transaction for
@@ -234,7 +248,7 @@ pub async fn commit_with_observation(
 }
 
 /// Commits several mutations made in one transaction with the event of each,
-/// then audits those whose `bool` says so and logs the others.
+/// and the audit rows of those whose `bool` says so, as [`commit_with_audit`].
 pub async fn commit_all(
     pool: &Database,
     mut tx: DbTransaction<'_>,
@@ -244,11 +258,13 @@ pub async fn commit_all(
     for (event, _) in events {
         enqueue(&mut tx, events_enabled, event).await?;
     }
+    let audited: Vec<_> = events.iter().filter(|e| e.1).map(|e| &e.0).collect();
+    let recorded = audited.is_empty() || record_in(&mut tx, &audited).await.is_ok();
     tx.commit()
         .await
         .map_err(crate::error::AppError::Database)?;
     for (event, audited) in events {
-        match audited {
+        match *audited && !recorded {
             true => write_event(pool, false, event).await,
             false => log_audit_event(event),
         }

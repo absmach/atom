@@ -47,8 +47,8 @@ data, changed at runtime.
    Membership, roles and scopes are known by then and folded into it. Grants are
    not: the SQL looks them up in their table as it runs.
 5. **Run.** Atom binds the values and runs the plan. A write's event is in the
-   same transaction. Its audit row follows the commit, so a crash between the two
-   can lose that row, never the event.
+   same transaction, and so is its audit row. An audit row that cannot be
+   written does not undo the write: Atom tries once more after the commit.
 
 A request carries at most one tenant. With a tenant it reaches that tenant's
 records; with none, only the records outside every tenant.
