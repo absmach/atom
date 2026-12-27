@@ -22,7 +22,7 @@ use crate::list::{self, Value};
 use crate::policy::{Action, FieldAction, Target};
 use crate::schema::{Field, FieldType, Lit, Model, Runtime, Schema, Scope, Stamp};
 use crate::sql::{self, ident, kind_column, Dialect};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Field values to write, by field name; `None` writes NULL.
 pub type Values = BTreeMap<String, Option<Value>>;
@@ -218,6 +218,36 @@ fn refuse_beyond(schema: &Schema, m: &Model, values: &Values) -> Result<(), Stri
         }
     }
     Ok(())
+}
+
+/// What to add to each column, where `added` names its field: a number that
+/// is always there, and that no rule or lock works with as it was sent.
+fn amounts(
+    schema: &Schema,
+    m: &Model,
+    values: &Values,
+    added: &BTreeSet<String>,
+) -> Result<BTreeMap<String, i64>, String> {
+    let taken = m.no_overlap.as_ref().map(|o| [&o.start, &o.end]);
+    let amount = |name: &String| {
+        let f = m.fields.get(name);
+        let number =
+            |f: &&Field| matches!(f.ty, FieldType::Scalar { scalar } if scalar.is_numeric());
+        match (f.filter(number), values.get(name)) {
+            (Some(f), Some(Some(Value::Int(n))))
+                if !f.optional
+                    && !taken.is_some_and(|t| t.contains(&name))
+                    && !schema.limits.contains_key(&(m.name.clone(), name.clone())) =>
+            {
+                Ok((f.column.clone(), *n))
+            }
+            _ => Err(format!(
+                "{}.{name} takes a value, not an amount to add",
+                m.name
+            )),
+        }
+    };
+    added.iter().map(amount).collect()
 }
 
 /// Refused when `values` put the record in a tenant other than the request's.
@@ -548,19 +578,45 @@ pub fn update_plan(
     ctx: &AccessContext,
     d: Dialect,
 ) -> Result<Plan, String> {
+    let added = BTreeSet::new();
+    update_plan_adding(schema, model_name, id, values, &added, expected, ctx, d)
+}
+
+/// [`update_plan`], where the values of the fields `added` are amounts to add
+/// to what the record holds when it is written, not to what the caller read.
+#[allow(clippy::too_many_arguments)]
+pub fn update_plan_adding(
+    schema: &Schema,
+    model_name: &str,
+    id: &Value,
+    values: &Values,
+    added: &BTreeSet<String>,
+    expected: Option<i64>,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
     let m = model(schema, model_name)?;
     refuse_kept(schema, m, values)?;
     refuse_unmatched(m, values)?;
     refuse_beyond(schema, m, values)?;
     refuse_move(schema, m, values, ctx)?;
+    let amounts = amounts(schema, m, values, added)?;
     refuse_unknown_zone(schema, m, values)?;
     let values = &stamped(m, values, ctx, false)?;
     let mut params = BTreeMap::from([record(id)]);
     let cols = assignments(schema, m, values, &mut params)?;
     let mut rules = vec![may_change(schema, m, &Changing::Fields(values), ctx, d)];
     let mut set: Vec<String> = (cols.iter())
-        .map(|(c, v)| format!("{} = {v}", ident(c)))
+        .map(|(c, v)| match amounts.contains_key(c) {
+            true => format!("{0} = t.{0} + {v}", ident(c)),
+            false => format!("{} = {v}", ident(c)),
+        })
         .collect();
+    // The sum is a whole number of 64 bits: SQLite would keep another.
+    rules.extend(amounts.iter().map(|(c, n)| match n {
+        0.. => format!("t.{} <= {}", ident(c), i64::MAX - n),
+        _ => format!("t.{} >= {}", ident(c), -i64::MAX - n),
+    }));
     if let Some((same, count)) = unmoved(m, expected, &mut params)? {
         rules.push(same);
         set.push(count);
@@ -885,7 +941,7 @@ mod tests {
                 @tenant
                 entity Tenant { name: String, admin: Role };
                 entity Device { serial?: String };
-                entity Rule in [Tenant] { tenant: Tenant, status: String };
+                entity Rule in [Tenant] { tenant: Tenant, status: String, uses: Long, last?: Long };
                 entity Folder in [Tenant] { tenant: Tenant, owner: Human };
                 entity Page in [Folder] { tenant: Tenant, owner: Human, folder?: Folder };
                 "#,
@@ -936,6 +992,32 @@ mod tests {
             &admin(),
             Dialect::Sqlite,
         )
+    }
+
+    #[test]
+    fn an_amount_is_added_to_a_number_that_is_there() {
+        let add = |field: &str, n: i64| {
+            let values = Values::from([(field.to_string(), Some(Value::Int(n)))]);
+            let (id, added) = (Value::Text("r".into()), BTreeSet::from([field.to_string()]));
+            let (s, ctx) = (atom(), admin());
+            update_plan_adding(
+                &s,
+                "Rule",
+                &id,
+                &values,
+                &added,
+                None,
+                &ctx,
+                Dialect::Postgres,
+            )
+        };
+        let sql = add("uses", -2).unwrap().sql;
+        assert!(sql.contains(r#"SET "uses" = t."uses" + $1"#), "{sql}");
+        assert!(sql.contains(r#"t."uses" >= -9223372036854775805"#), "{sql}");
+        for field in ["last", "status", "none"] {
+            let e = add(field, 1).unwrap_err();
+            assert!(e.contains(field), "{e}");
+        }
     }
 
     #[test]
