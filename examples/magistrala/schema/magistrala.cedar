@@ -123,6 +123,27 @@ when { context.platform_roles.contains("atom-admin") };
 permit (principal, action in [Action::"manage_members", Action::"check_access", Action::"provision_pki", Action::"call_endpoints"], resource is Workspace)
 when { principal in resource.admin || context.platform_roles.contains("atom-admin") };
 
+// A workspace's admins delete its callers, and Atom's platform administrators
+// anyone. For devices, that adds to what operators do above.
+
+permit (principal, action == Action::"delete", resource is Human)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action in [Action::"read", Action::"delete"], resource is Device)
+when { context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"delete", resource is ServiceAccount)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"delete", resource is Workload)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"delete", resource is Application)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
+permit (principal, action == Action::"delete", resource is Agent)
+when { (resource has tenant && principal in resource.tenant.admin) || context.platform_roles.contains("atom-admin") };
+
 // A caller manages its own credentials; a workspace's admins manage those of
 // its callers, and Atom's platform administrators anyone's.
 

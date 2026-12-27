@@ -74,12 +74,8 @@
     ],
     "deleteSourceAnyOf": [
       {
-        "action": "manage",
+        "action": "delete",
         "scope": "target_object"
-      },
-      {
-        "action": "manage",
-        "scope": "source_tenant_or_platform"
       }
     ],
     "tenantMoveDestinationAnyOf": [

@@ -17,7 +17,10 @@ use uuid::Uuid;
 
 use crate::{
     audit,
-    auth::{encode_jwt, require_any_capability, scope_for_tenant, AuthContext, Scope as AuthScope},
+    auth::{
+        encode_jwt, require_any_capability, require_capability, scope_for_tenant, AuthContext,
+        Scope as AuthScope,
+    },
     config::{Config, OidcProviderConfig, SigningKeyConfig},
     crypto,
     db::DbTransaction,
@@ -3401,9 +3404,9 @@ pub async fn delete_entity(
     delete_entity_with_expected_tenant(pool, cache, events_enabled, id, deleted_by, None).await
 }
 
-/// Ceiling-aware, authorized entity deletion. Like updates, deleting oneself
-/// carries no implicit authority: the caller must hold the normal object or
-/// tenant manage grant.
+/// Ceiling-aware, authorized entity deletion: the app's `delete` rule for the
+/// entity decides. Updating it or its tenant is not enough, and deleting
+/// oneself carries no implicit authority.
 pub async fn delete_entity_authorized(
     state: &AppState,
     auth: &AuthContext,
@@ -3412,15 +3415,7 @@ pub async fn delete_entity_authorized(
     let (pool, cache) = (state.pool(), state.cache.as_deref());
     let events_enabled = state.config.events.enabled();
     let existing = super::repo::get_entity(pool, id).await?;
-    require_any_capability(
-        pool,
-        auth,
-        &[
-            ("manage", AuthScope::Object(id)),
-            ("manage", scope_for_tenant(existing.tenant_id)),
-        ],
-    )
-    .await?;
+    require_capability(pool, auth, "delete", AuthScope::Object(id)).await?;
     delete_entity_with_expected_tenant(
         pool,
         cache,

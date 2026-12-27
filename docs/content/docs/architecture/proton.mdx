@@ -642,7 +642,8 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   `revision` are not written through `/app/*` (400): Atom's own API changes a
   status, with the sessions and caches that go with it. Nor are they deleted
   through `/app/delete` (400): `deleteEntity` and `deleteTenant` end their
-  sessions and revoke their credentials. A caller or tenant the bootstrap
+  sessions and revoke their credentials. `deleteEntity` asks the caller model's
+  `delete` rule, and `deleteTenant` asks `manage_platform`. A caller or tenant the bootstrap
   configuration manages is not written there at all (403).
 - **Both databases.** On SQLite too the app's migrations come first and
   `entities` is a writable view over the callers' tables; a write through it

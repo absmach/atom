@@ -14,9 +14,12 @@ use atom::{
     config::Config,
     error::AppError,
     graphql::build_schema,
-    identity,
+    identity::{self, service::create_access_token},
     keys::{ActiveKeys, LoadedKey},
-    models::entity::UpdateEntity,
+    models::{
+        entity::UpdateEntity,
+        token::{AccessTokenScope, CreateAccessToken},
+    },
     state::AppState,
 };
 use serde_json::Value;
@@ -208,6 +211,86 @@ async fn self_update_and_delete_require_real_grants() {
             .expect("entity lifecycle");
     assert_eq!(status, "active");
     assert!(deleted_at.is_none());
+}
+
+/// The app's `delete` rule says who deletes a caller. Atom's own app grants an
+/// operator `read` and `update` on a device, and its admins `delete`.
+#[tokio::test]
+#[ignore]
+async fn updating_a_caller_does_not_allow_deleting_it() {
+    let pool = common::pool().await;
+    let home = tenant(&pool).await;
+    let [operator, admin] = [
+        entity(&pool, None, "human").await,
+        entity(&pool, None, "human").await,
+    ];
+    let mut devices = Vec::new();
+    for _ in 0..3 {
+        devices.push(entity(&pool, Some(home), "device").await);
+    }
+    add_tenant_member(&pool, home, operator).await;
+    add_tenant_member(&pool, home, admin).await;
+    allow_tenant_action(&pool, admin, home, "manage").await;
+    crate::common::db::query(
+        r#"INSERT INTO grants (tenant_id, "grant", principal_kind, principal_id, resource_type, resource_id)
+           VALUES ($1, 'device_operator', 'human', $2, 'Device', $3)"#,
+    )
+    .bind(home)
+    .bind(operator)
+    .bind(devices[0])
+    .execute(&pool)
+    .await
+    .expect("grant");
+
+    let state = state(pool.clone());
+    let schema = build_schema(state.clone());
+    let update = |id: Uuid| {
+        format!(r#"mutation {{ updateEntity(id: "{id}", input: {{ name: "n-{id}" }}) {{ id }} }}"#)
+    };
+    let delete = |id: Uuid| format!(r#"mutation {{ deleteEntity(id: "{id}") }}"#);
+    let ask =
+        |auth: &AuthContext, query: String| schema.execute(Request::new(query).data(auth.clone()));
+
+    let by = |entity_id: Uuid| AuthContext {
+        entity_id,
+        ..Default::default()
+    };
+    let updated = ask(&by(operator), update(devices[0])).await;
+    assert!(updated.errors.is_empty(), "{:?}", updated.errors);
+    let deleted = ask(&by(operator), delete(devices[0])).await;
+    assert_forbidden(&deleted, "an operator deletes a device");
+    let deleted = ask(&by(admin), delete(devices[0])).await;
+    assert!(deleted.errors.is_empty(), "{:?}", deleted.errors);
+
+    // An admin's token does what its scope names, and not the other.
+    for (action, device) in [("update", devices[1]), ("delete", devices[2])] {
+        let token = CreateAccessToken {
+            name: action.into(),
+            description: None,
+            expires_at: None,
+            scopes: vec![AccessTokenScope {
+                model: "Device".into(),
+                action: action.into(),
+                tenant_id: Some(home),
+                record_id: None,
+            }],
+        };
+        let keys = &state.config.signing_keys;
+        let token = create_access_token(&pool, keys, admin, token, true).await;
+        let scoped = AuthContext {
+            credential_id: Some(token.expect("token").credential_id),
+            scoped: true,
+            ..by(admin)
+        };
+        let updated = ask(&scoped, update(device)).await;
+        let deleted = ask(&scoped, delete(device)).await;
+        let (allowed, refused) = match action {
+            "update" => (updated, deleted),
+            _ => (deleted, updated),
+        };
+        assert!(allowed.errors.is_empty(), "{action}: {:?}", allowed.errors);
+        assert_forbidden(&refused, action);
+    }
 }
 
 #[tokio::test]

@@ -140,6 +140,24 @@ why = "Mia manages the printer by a grant"
 [[case]]
 caller = "human:3"
 tenant = 1
+model = "Device"
+id = 102
+action = "delete"
+expect = false
+why = "and does not delete it"
+
+[[case]]
+caller = "human:1"
+tenant = 1
+model = "ServiceAccount"
+id = 10
+action = "delete"
+expect = true
+why = "an admin deletes a caller of the workspace"
+
+[[case]]
+caller = "human:3"
+tenant = 1
 model = "Channel"
 id = 200
 action = "read"

@@ -1490,8 +1490,7 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
                 {"action": "write", "scope": "source_tenant_or_platform"}
             ],
             "deleteSourceAnyOf": [
-                {"action": "manage", "scope": "target_object"},
-                {"action": "manage", "scope": "source_tenant_or_platform"}
+                {"action": "delete", "scope": "target_object"}
             ],
             "tenantMoveDestinationAnyOf": [
                 {"action": "manage", "scope": "destination_tenant"},
@@ -1561,12 +1560,9 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
 
     let delete_service =
         top_level_async_function_section(identity_service, "delete_entity_authorized");
-    for gate in [
-        "(\"manage\", AuthScope::Object(id))",
-        "(\"manage\", scope_for_tenant(existing.tenant_id))",
-    ] {
-        assert!(delete_service.contains(gate), "missing delete gate {gate}");
-    }
+    assert!(delete_service
+        .contains("require_capability(pool, auth, \"delete\", AuthScope::Object(id))"));
+    assert!(!delete_service.contains("scope_for_tenant"));
     assert!(delete_service.contains("Some(existing.tenant_id)"));
     assert!(!delete_service.contains("auth.entity_id == id"));
     assert!(!delete_service.contains("auth.entity_id != id"));

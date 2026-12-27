@@ -232,7 +232,7 @@ Run it through MCP with each agent's own credentials.
 - **Callers who are not signed in.** Whether an app may have them at all.
 - **Who may create a caller.** Parked on 27 December 2026, to be weighed with the rest. Making a person,
   device or service in a tenant asks for `update` on the tenant. Whoever adds devices can then also
-  delete any caller in it. The record, its app fields, membership and first key are separate requests,
+  change or disable any caller in it. The record, its app fields, membership and first key are separate requests,
   so a failure between them leaves a caller half made. Proton accepts a `create` rule on these models
   and `proton diff` reports it, but Atom never asks it. Proposed: Atom asks that rule about the values
   given, and one request makes the record, its fields, links, membership and key, or nothing. Open:

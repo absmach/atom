@@ -126,6 +126,9 @@ curl -fsS "$base/entities" -H "Authorization: Bearer $token" \
 `kind` is `human`, `device`, `service`, `workload`, `application` or `agent`. A
 new entity has no access until it gets a role or a grant.
 
+Whoever may `update` an entity, or its tenant, can stop it from signing in.
+Deleting it takes a `delete` rule for its kind, such as `resource is Device`.
+
 ## Tenants and members
 
 | To | Call |
