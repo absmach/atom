@@ -77,9 +77,13 @@ when { principal in resource.project.workspace.admin && resource.user != princip
 forbid (principal, action == Action::"update.members", resource is Project);
 ```
 
-> **Important** `no_self_grant` does not check who may create such a record, or
-> who may put a caller in a group that grants are given to. Write
-> `resource.user != principal` there yourself.
+Leave `resource.user != principal` out, and the proof is refuted for the link:
+unless what the set decides is the maker's already, as in a circle that is open to
+all.
+
+> **Important** `no_self_grant` does not check who may put a caller in a group
+> that grants are given to, nor who may change whom a link names. Forbid
+> `update.user`, and write `resource.user != principal` there yourself.
 
 It asks the same of moving a record. Access often comes from what a record is in:
 a grant on a group covers its channels, a project's owner changes its tasks. So

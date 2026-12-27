@@ -676,6 +676,71 @@ fn naming_callers_cannot_grant_what_is_decided_by_them_elsewhere() {
     assert_eq!(named(members, skip), [""; 0]);
 }
 
+/// What `no_self_grant` refutes of an app, by examples that replay.
+fn gains(models: &str, rules: &str) -> Vec<String> {
+    let s = schema(
+        &format!("@tenant entity Shop {{ name: String, clerk: Role, member: Role }};\n{models}"),
+        rules,
+    );
+    let z3 = Z3::default();
+    let mut fs = Verifier::new(&s, &z3).builtins();
+    fs.retain(|f| f.property == "no_self_grant");
+    for f in &fs {
+        assert_ne!(f.status, Status::Unknown, "{}", f.id);
+        if let Some(cx) = &f.counterexample {
+            assert!(
+                cx.replay_agrees && cx.cedar_agrees && !cx.steps.is_empty(),
+                "{}: {:#?}",
+                f.id,
+                cx.steps
+            );
+        }
+    }
+    let id = |id: String| id["builtin.no_self_grant.".len()..].to_string();
+    refuted(&fs).into_iter().map(id).collect()
+}
+
+/// A record that says who is in a circle: whoever may make one could name
+/// themselves, and read the circle's letters.
+#[test]
+fn making_a_link_cannot_grant_what_the_set_decides() {
+    let models = r#"
+        entity User;
+        entity Circle in [Shop] { shop: Shop, open: Bool, keeper: User, @through("CircleMember") members: Set<User> };
+        entity CircleMember in [Shop] { shop: Shop, circle: Circle, user: User };
+        entity Letter in [Shop] { shop: Shop, circle: Circle, author: User };"#;
+    let of = |rules: &str| gains(models, rules);
+    let read = r#"permit (principal, action == Action::"read", resource is Letter)
+        when { resource.circle.open || resource.circle.keeper == principal || resource.circle.members.contains(principal) };"#;
+    let link = |when: &str| {
+        format!(
+            r#"{read} permit (principal, action == Action::"create", resource is CircleMember) when {{ {when} }};"#
+        )
+    };
+    let clerk = "principal in resource.shop.clerk";
+    let gain = ["CircleMember.user.Letter.read"];
+    assert_eq!(of(&link(clerk)), gain);
+    let others = format!("{clerk} && resource.user != principal");
+    assert_eq!(of(&link(&others)), [""; 0]);
+    // Joining gives nothing where one reads the letters without it.
+    assert_eq!(
+        of(&link("resource.user == principal && resource.circle.open")),
+        [""; 0]
+    );
+    assert_eq!(of(&link("resource.circle.keeper == principal")), [""; 0]);
+    // A new link adds the one it names, and nobody else.
+    let by_author = |when: &str| {
+        of(&format!(
+            r#"permit (principal, action == Action::"read", resource is Letter)
+            when {{ resource.circle.members.contains(resource.author) }};
+            permit (principal, action == Action::"create", resource is CircleMember) when {{ {when} }};
+            forbid (principal, action == Action::"read", resource is Letter) when {{ resource.author == principal }};"#
+        ))
+    };
+    assert_eq!(by_author(clerk), gain);
+    assert_eq!(by_author("resource.user == principal"), [""; 0]);
+}
+
 #[test]
 fn a_property_skipped_on_an_attribute_is_skipped_for_that_field_only() {
     let s = schema(

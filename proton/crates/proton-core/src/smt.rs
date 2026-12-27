@@ -172,6 +172,8 @@ pub struct Encoder {
     direct: bool,
     /// Whether a rule read the calendar: a counterexample shows it then.
     clock_read: bool,
+    /// The record that the write makes (see [`Encoder::made`]).
+    made: Option<usize>,
 }
 
 fn q(s: &str) -> String {
@@ -249,6 +251,7 @@ impl Encoder {
             grants: Vec::new(),
             direct,
             clock_read: false,
+            made: None,
         };
         e.kind_names = schema
             .principal_kinds()
@@ -485,6 +488,37 @@ impl Encoder {
             model: model.to_string(),
             name: name.to_string(),
             over: Vec::new(),
+        }
+    }
+
+    /// A record of `model` that the write makes: none of the others, and in an
+    /// example only there once it is made.
+    pub fn made(&mut self, model: &str) -> Root {
+        let r = self.root(model, "new");
+        self.made = Some(r.node);
+        r
+    }
+
+    /// That the replaced sets have `who` more than before, and nothing else
+    /// new. To call once they are in the formula.
+    pub fn adds_only(&mut self, who: usize) {
+        let sets: Vec<_> = (self.nodes.iter().enumerate())
+            .filter_map(|(i, n)| match &n.info {
+                Info::In {
+                    model,
+                    field,
+                    owner,
+                    elem,
+                    over: true,
+                } => Some((i, model.clone(), field.clone(), *owner, *elem)),
+                _ => None,
+            })
+            .collect();
+        for (after, model, field, owner, elem) in sets {
+            let before = self.holds(&model, owner, &field, elem);
+            let (after, elem, who) = (self.sym(after), self.sym(elem), self.sym(who));
+            self.axioms
+                .push(format!("(= {after} (or {before} (= {elem} {who})))"));
         }
     }
 
@@ -1139,7 +1173,15 @@ impl Encoder {
             };
             s.push_str(&format!("(declare-const {} {sort})\n", self.sym_of(n)));
         }
-        for a in self.axioms.iter().chain(self.congruence().iter()) {
+        let made = self.made.iter().flat_map(|&made| {
+            let of = self.model_of(made);
+            let others = (0..self.nodes.len()).filter(move |&n| n != made);
+            others
+                .filter(move |&n| self.model_of(n) == of)
+                .map(move |n| not(format!("(= {} {})", self.sym(n), self.sym(made))))
+        });
+        let made: Vec<String> = made.collect();
+        for a in self.axioms.iter().chain(&self.congruence()).chain(&made) {
             s.push_str(&format!("(assert {a})\n"));
         }
         s.push_str(&format!("(assert {goal})\n"));
@@ -1214,7 +1256,9 @@ impl Encoder {
                     .or_default()
                     .entry(e.id)
                     .or_default();
-                root_ent.get_or_insert(e);
+                if self.made != Some(i) {
+                    root_ent.get_or_insert(e);
+                }
             }
         }
         let ent_of = |n: usize| -> Option<Ent> {
@@ -1348,8 +1392,16 @@ impl Encoder {
                     .insert(field, v);
             }
         }
-        let after = (!overrides.is_empty()).then(|| {
+        let made = self.made.and_then(|n| {
+            let e = ent_of(n)?;
+            let rec = world.records.get_mut(&e.model)?.remove(&e.id)?;
+            Some((e, rec))
+        });
+        let after = (!overrides.is_empty() || made.is_some()).then(|| {
             let mut w = world.clone();
+            if let Some((e, rec)) = &made {
+                w.add(e, rec);
+            }
             for (e, f, v) in &overrides {
                 let rec: &mut Record = w
                     .records
@@ -1523,6 +1575,7 @@ impl Encoder {
             req,
             req2,
             record: root_ent,
+            made,
         }
     }
 }
@@ -1537,6 +1590,9 @@ pub struct Decoded {
     /// The request with the subset of roles, for the self-grant property.
     pub req2: Request,
     pub record: Option<Ent>,
+    /// The record that the write makes: in `after`, and not in `world`.
+    #[serde(skip)]
+    pub made: Option<(Ent, Record)>,
 }
 
 /// Fields a caller could point at themselves: references to principals and

@@ -76,6 +76,17 @@ pub struct Replay {
     pub subset: bool,
     #[serde(skip)]
     pub schema_old: bool,
+    /// About the record that the write makes, among the records before it.
+    #[serde(skip)]
+    pub made: bool,
+}
+
+/// A record of the app's own that says who is in a set: the fields that name
+/// the one and the other.
+struct Link<'a> {
+    by: &'a Model,
+    who: &'a str,
+    of: &'a str,
 }
 
 /// A decision the solver claims holds in its model; checked by replay.
@@ -89,6 +100,8 @@ struct Claim {
     schema_old: bool,
     /// The references that lead from the record to the one it is about.
     on: Vec<String>,
+    /// About the record that the write makes.
+    made: bool,
 }
 
 struct Query {
@@ -157,9 +170,17 @@ impl<'a> Verifier<'a> {
 
     fn replay(&self, decoded: Decoded, claims: &[Claim], old: Option<&Schema>) -> Counterexample {
         let mut steps = Vec::new();
-        let rec = decoded.record.clone();
+        let with_made = decoded.made.as_ref().map(|(e, record)| {
+            let mut w = decoded.world.clone();
+            w.add(e, record);
+            w
+        });
         for c in claims {
-            let world: &World = if c.after {
+            let made = decoded.made.as_ref().filter(|_| c.made);
+            let rec = made.map(|(e, _)| e).or(decoded.record.as_ref()).cloned();
+            let world: &World = if let (Some(w), true) = (&with_made, c.made) {
+                w
+            } else if c.after {
                 decoded.after.as_ref().unwrap_or(&decoded.world)
             } else {
                 &decoded.world
@@ -205,6 +226,7 @@ impl<'a> Verifier<'a> {
                 after: c.after,
                 subset: c.subset,
                 schema_old: c.schema_old,
+                made: c.made,
             });
         }
         let replay_agrees = steps.iter().all(|s| s.decision.allowed == s.expected);
@@ -286,6 +308,9 @@ impl<'a> Verifier<'a> {
                 push(q, &mut out);
             }
             for q in self.no_gain_elsewhere(m) {
+                push(q, &mut out);
+            }
+            for q in self.no_gain_by_linking(m) {
                 push(q, &mut out);
             }
             for q in self.no_dead_rules(m) {
@@ -443,9 +468,9 @@ impl<'a> Verifier<'a> {
                         a.as_str()
                     ),
                     claims: vec![
-                        Claim { label: format!("update .{f} (held roles)"), after: false, subset: false, target: upd.clone(), expect: true, schema_old: false, on: Vec::new() },
-                        Claim { label: format!("{} before the write (remaining roles)", a.as_str()), after: false, subset: true, target: Target::Action(a), expect: false, schema_old: false, on: Vec::new() },
-                        Claim { label: format!("{} after the write (remaining roles)", a.as_str()), after: true, subset: true, target: Target::Action(a), expect: true, schema_old: false, on: Vec::new() },
+                        Claim { label: format!("update .{f} (held roles)"), after: false, subset: false, target: upd.clone(), expect: true, schema_old: false, on: Vec::new(), made: false },
+                        Claim { label: format!("{} before the write (remaining roles)", a.as_str()), after: false, subset: true, target: Target::Action(a), expect: false, schema_old: false, on: Vec::new(), made: false },
+                        Claim { label: format!("{} after the write (remaining roles)", a.as_str()), after: true, subset: true, target: Target::Action(a), expect: true, schema_old: false, on: Vec::new(), made: false },
                     ],
                     script: enc.script(&goal),
                     enc,
@@ -473,6 +498,11 @@ impl<'a> Verifier<'a> {
         }
         for (of, path, t, people) in self.leaning_on(m) {
             let (f, up) = path.split_last().expect("a way ends with the moved field");
+            // What callers named in the record itself may do on it is asked
+            // by `no_self_grant`.
+            if people && up.is_empty() {
+                continue;
+            }
             let label = target_label(&t);
             let mut enc = Encoder::new(self.schema);
             enc.enable_subset_roles(self.schema);
@@ -584,11 +614,111 @@ impl<'a> Verifier<'a> {
         out
     }
 
+    /// The field of `by` that is kept in `column`.
+    fn kept_in(by: &'a Model, column: &str) -> &'a str {
+        let f = by.fields.values().find(|f| f.column == column);
+        f.map_or("id", |f| f.name.as_str())
+    }
+
+    /// The records that keep the set `f` of callers.
+    fn link(&self, f: &FieldType) -> Option<Link<'a>> {
+        let FieldType::Many {
+            through,
+            self_column,
+            target_column,
+            ..
+        } = f
+        else {
+            return None;
+        };
+        let by = &self.schema.models[through];
+        Some(Link {
+            by,
+            who: Self::kept_in(by, target_column),
+            of: Self::kept_in(by, self_column),
+        })
+    }
+
+    /// The fields that name callers, by the model that has them.
+    fn people(&self) -> impl Iterator<Item = (&'a Model, &'a str, &'a FieldType)> + 'a {
+        let models = &self.schema.models;
+        let all = models
+            .values()
+            .flat_map(|m| m.fields.values().map(move |f| (m, f)));
+        all.filter_map(|(m, f)| match &f.ty {
+            FieldType::Many { target, .. } if models[target].principal.is_some() => {
+                Some((m, f.name.as_str(), &f.ty))
+            }
+            _ => None,
+        })
+    }
+
+    /// Making a record that puts somebody in a set, as in the members of a
+    /// project, must not give its maker access to what the set decides.
+    fn no_gain_by_linking(&self, m: &Model) -> Vec<Query> {
+        let mut out = Vec::new();
+        if m.access.action(Action::Create).is_none() {
+            return out;
+        }
+        for (owner, set, ty) in self.people() {
+            let Some(link) = self.link(ty).filter(|l| l.by.name == m.name) else {
+                continue;
+            };
+            for (of, path, t, _) in self.leaning_on(owner) {
+                let Some((_, up)) = path.split_last().filter(|(f, _)| *f == set) else {
+                    continue;
+                };
+                let label = target_label(&t);
+                let mut enc = Encoder::new(self.schema);
+                enc.enable_subset_roles(self.schema);
+                let r = enc.root(&of.name, "r");
+                let (at, is_in) = enc.along(self.schema, &r, up);
+                let new = enc.made(&m.name);
+                let (to, _) = enc.along(self.schema, &new, &[link.of.to_string()]);
+                let who = enc.cell(self.schema, &m.name, new.node(), link.who).node;
+                let make = Target::Action(Action::Create);
+                let makes = enc.allowed(self.schema, &new, &make, Roles::Held);
+                let r2 = enc.overridden_at(&r, path.clone());
+                let before = enc.allowed(self.schema, &r, &t, Roles::Subset);
+                let after = enc.allowed(self.schema, &r2, &t, Roles::Subset);
+                enc.adds_only(who);
+                let there = format!("(= {} {})", enc.sym(at.node()), enc.sym(to.node()));
+                let goal = format!("(and {is_in} {there} {makes} (not {before}) {after})");
+                let whose = format!("{label} on its {}", of.name);
+                out.push(Query {
+                    id: format!(
+                        "builtin.no_self_grant.{}.{}.{}.{label}",
+                        m.name, link.who, of.name
+                    ),
+                    group: "builtin",
+                    property: "no_self_grant".into(),
+                    model: m.name.clone(),
+                    title: format!("making a {} cannot grant {whose} to the maker", m.name),
+                    holds_if_unsat: true,
+                    pass_msg: format!("no new {} gives its maker {whose} they would not otherwise have", m.name),
+                    fail_msg: format!(
+                        "a caller can put themselves in `{}.{set}` and keep {whose} after losing roles: \
+                         have the rule for `create` ask that `resource.{} != principal`",
+                        owner.name, link.who
+                    ),
+                    claims: vec![
+                        Claim { made: true, ..claim("create it (held roles)", make, true) },
+                        Claim { subset: true, ..claim(&format!("{label} before the write (remaining roles)"), t.clone(), false) },
+                        Claim { subset: true, after: true, ..claim(&format!("{label} after the write (remaining roles)"), t, true) },
+                    ],
+                    script: enc.script(&goal),
+                    enc,
+                    ns: Roles::Subset,
+                });
+            }
+        }
+        out
+    }
+
     /// What is decided by where a record of `m` is, or by the callers named in
     /// it: the model and the target, the path from its record to the field of
     /// the `m` record, and whether that names callers. By the rule reading
-    /// through that field, or by a grant on what it holds. Not what callers
-    /// named in the record itself may do: [`Self::no_self_grant`] asks that.
+    /// through that field, or by a grant on what it holds.
     fn leaning_on(&self, m: &Model) -> Vec<(&'a Model, Vec<String>, Target, bool)> {
         let schema = self.schema;
         let mut out = Vec::new();
@@ -621,7 +751,7 @@ impl<'a> Verifier<'a> {
                         let written = at.name == m.name
                             && !at.fields[f].implicit
                             && schema.tenant_field(at) != Some(f.as_str());
-                        if written && !(people && i == 0) {
+                        if written {
                             found.insert((path[..=i].to_vec(), people));
                         }
                         match (to, &at.fields[f].ty) {
@@ -676,8 +806,8 @@ impl<'a> Verifier<'a> {
                     "a caller who may not read `{f}` can read the record for some values of it and not others, so listing reveals it"
                 ),
                 claims: vec![
-                    Claim { label: format!("read .{f} (hidden)"), after: false, subset: false, target: field.clone(), expect: false, schema_old: false, on: Vec::new() },
-                    Claim { label: format!("read .{f} after the change (still hidden)"), after: true, subset: false, target: field, expect: false, schema_old: false, on: Vec::new() },
+                    Claim { label: format!("read .{f} (hidden)"), after: false, subset: false, target: field.clone(), expect: false, schema_old: false, on: Vec::new(), made: false },
+                    Claim { label: format!("read .{f} after the change (still hidden)"), after: true, subset: false, target: field, expect: false, schema_old: false, on: Vec::new(), made: false },
                 ],
                 script: enc.script(&goal),
                 enc,
@@ -966,6 +1096,7 @@ impl<'a> Verifier<'a> {
             expect,
             schema_old,
             on: Vec::new(),
+            made: false,
         };
         Query {
             id: format!("diff.{}.{label}.{word}", m.name),
@@ -1010,6 +1141,7 @@ impl<'a> Verifier<'a> {
                 expect: true,
                 schema_old: false,
                 on: Vec::new(),
+                made: false,
             }],
             script: enc.script(&goal),
             enc,
@@ -1027,6 +1159,7 @@ fn claim(label: &str, target: Target, expect: bool) -> Claim {
         expect,
         schema_old: false,
         on: Vec::new(),
+        made: false,
     }
 }
 

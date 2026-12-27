@@ -55,6 +55,12 @@ pub struct Grant {
 }
 
 impl World {
+    /// With the record `e` in it.
+    pub fn add(&mut self, e: &Ent, record: &Record) {
+        let of = self.records.entry(e.model.clone()).or_default();
+        of.insert(e.id, record.clone());
+    }
+
     /// Make every set say what its join table holds. Two sets may share one
     /// (`Person.teams` and `Team.members`), and the join model may have records
     /// of its own: each link, wherever it is written, is in both sets.

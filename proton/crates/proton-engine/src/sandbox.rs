@@ -467,14 +467,15 @@ pub fn loose_ddl(schema: &Schema, d: Dialect) -> String {
 /// Replay every example the solver gave through the generated SQL: each
 /// step asked of the evaluator and Cedar is asked of SQLite too, on the
 /// example's records loaded as they are. A step against an older schema
-/// (`diff`) is left out.
+/// (`diff`) is left out, and one about a record before it is made, which no
+/// table has.
 pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
     for f in findings {
         let Some(cx) = &mut f.counterexample else {
             continue;
         };
-        let mut agrees = true;
-        for s in cx.steps.iter_mut().filter(|s| !s.schema_old) {
+        let mut agrees = None;
+        for s in cx.steps.iter_mut().filter(|s| !s.schema_old && !s.made) {
             let world = match (&cx.decoded.after, s.after) {
                 (Some(after), true) => after,
                 _ => &cx.decoded.world,
@@ -496,9 +497,9 @@ pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
             )?;
             let allowed = sb.allows(schema, req, &s.record, &s.target)?;
             s.sql = Some(allowed);
-            agrees &= allowed == s.expected;
+            agrees = Some(agrees.unwrap_or(true) && allowed == s.expected);
         }
-        cx.sql_agrees = Some(agrees);
+        cx.sql_agrees = agrees;
     }
     Ok(())
 }

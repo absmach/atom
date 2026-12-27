@@ -191,9 +191,9 @@ rules. The usual fixes:
   through it (`read on its Task`: tasks that the project's members read). A
   rule on a set does not see who is added: to let admins add others only,
   declare the link (`@through("ProjectMember")`), permit its `create` when
-  `resource.user != principal`, and forbid `update.members`. No proof asks who
-  may create a link, or put a caller in a group with grants: check that by
-  hand. If role holders must reassign it, that is
+  `resource.user != principal`, and forbid `update.members` and
+  changing whom a link names. No proof asks who may put a caller in a group
+  with grants: check that by hand. If role holders must reassign it, that is
   a deliberate exception: ask, then `@skip_no_self_grant("reason")`.
 - **no_self_grant refuted** on a reference (`moving a Channel by group`): access
   comes with the place, so whoever may set the field takes the record to where
