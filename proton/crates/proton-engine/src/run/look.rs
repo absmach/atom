@@ -1,6 +1,7 @@
-//! What seeded people see through the app's own API. Seeds go straight into
-//! the tables, past the API and its rules; so once a database is filled, one
-//! person of each role signs in and lists every model that has records.
+//! What people see through the app's own API. Seeds go straight into the
+//! tables, past the API and its rules; so each time the app starts, one person
+//! of each role signs in and lists every model that has records. After a rule
+//! changed, that shows what it did.
 
 use super::database::{Person, PASSWORD};
 use super::http;
@@ -24,19 +25,21 @@ pub struct Seen {
     pub unseen: Vec<String>,
 }
 
-/// The app's own models that have records.
-pub fn filled(schema: &Schema, c: &mut Conn) -> Result<Vec<String>> {
+/// The app's own models that have records. A model whose table is still to be
+/// made has none.
+pub fn filled(schema: &Schema, c: &mut Conn) -> Vec<String> {
     let mut out = Vec::new();
     for m in schema.models.values() {
-        if m.origin != Origin::Project || m.join || m.external || m.access.is_empty() {
+        let own = m.origin == Origin::Project && m.name != proton_core::atom::PLATFORM_MODEL;
+        if !own || m.join || m.external || m.access.is_empty() {
             continue;
         }
         let some = format!("SELECT 1 FROM {} LIMIT 1", ident(&m.table));
-        if !c.query(&some)?.1.is_empty() {
+        if c.query(&some).is_ok_and(|rows| !rows.1.is_empty()) {
             out.push(m.name.clone());
         }
     }
-    Ok(out)
+    out
 }
 
 /// Look at `models` through Atom at `port` as `people`: one for each set of

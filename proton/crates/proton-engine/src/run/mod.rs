@@ -48,7 +48,7 @@ pub enum Event {
     OldSeeds,
     /// Who can sign in, the first of them.
     People(Vec<Person>),
-    /// What seeded people see in a new database, through the app's API.
+    /// What the people see through the app's API, as the rules are now.
     Seen(look::Seen),
     /// The console is ready at this address.
     Console(String),
@@ -374,10 +374,10 @@ impl Run {
     fn launch(&mut self, fresh: bool) {
         self.tell(Event::Starting);
         match self.try_launch(fresh) {
-            Ok(new) => {
+            Ok((people, models)) => {
                 self.tell(Event::Console(format!("{}/console", self.address())));
                 self.tell(Event::Running(self.address()));
-                if let Some((people, models)) = new {
+                if !models.is_empty() {
                     let seen = look::look(self.ports[0].get(), &people, &models);
                     self.tell(Event::Seen(seen));
                 }
@@ -389,8 +389,8 @@ impl Run {
         }
     }
 
-    /// Start Atom. The people and the models with records, of a new database.
-    fn try_launch(&mut self, fresh: bool) -> Result<Option<(Vec<Person>, Vec<String>)>> {
+    /// Start Atom. The people, and the models with records.
+    fn try_launch(&mut self, fresh: bool) -> Result<(Vec<Person>, Vec<String>)> {
         let (d, runs) = check(&self.dir)?;
         self.runs = None;
         let (own, log) = (&self.compose, self.log());
@@ -403,11 +403,6 @@ impl Run {
             true => reset::reset(&self.dir, d).map(|(c, filled)| (c, Some(filled)))?,
             false => reset::open(&self.dir, d)?,
         };
-        // Before Atom starts, the records are those of the seeds alone.
-        let models = match project::load(&self.dir)?.schema {
-            Some(schema) if filled.is_some() => Some(look::filled(&schema, &mut c)?),
-            _ => None,
-        };
         if let Some(filled) = filled {
             self.tell(Event::Log(format!("New database: {}", filled.summary())));
         } else if database::seeds_changed(&mut c, &self.dir)? {
@@ -418,6 +413,10 @@ impl Run {
             c.follow(&step)?;
             self.tell(Event::Log(format!("The database follows {}", step.name)));
         }
+        // Before Atom starts, the records are those of the seeds and the app.
+        let models = (project::load(&self.dir)?.schema)
+            .map(|schema| look::filled(&schema, &mut c))
+            .unwrap_or_default();
         let ran = c.applied()?;
         self.ran = Some((d, ran));
         if !database::give_passwords(&mut c)? {
@@ -431,7 +430,7 @@ impl Run {
         self.server = Some(self.serve(d)?);
         self.runs = Some(runs);
         self.ran = Some((d, db::checksums(&files)));
-        Ok(models.filter(|m| !m.is_empty()).map(|m| (people, m)))
+        Ok((people, models))
     }
 
     fn address(&self) -> String {

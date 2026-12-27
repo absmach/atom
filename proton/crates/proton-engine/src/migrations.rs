@@ -319,7 +319,10 @@ pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, S
             ddl + &sql::external_ddl(schema, d),
             format!("tables from {} ({} files)", m.dir, m.files.len()),
         ),
-        None => (sql::ddl(schema, d), "generated tables".into()),
+        None => (
+            sql::ddl(schema, d) + &sql::external_ddl(schema, d),
+            "generated tables".into(),
+        ),
     })
 }
 
@@ -336,6 +339,22 @@ mod tests {
         )
         .unwrap();
         proton_core::project::load(dir).unwrap().schema.unwrap()
+    }
+
+    #[test]
+    fn a_sandbox_has_the_tables_of_atom_with_or_without_migrations() {
+        let dir = std::env::temp_dir().join(format!("proton-sandbox-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let files = "@external @table(\"file_objects\")\nentity File in [Shop] { tenant?: Shop, public: Bool };\n";
+        let s = project(&dir, files);
+        let made = || tables_sql(&dir, &s, Dialect::Sqlite).unwrap();
+        let (ddl, from) = made();
+        assert_eq!(from, "generated tables");
+        assert!(ddl.contains("CREATE TABLE \"file_objects\""), "{ddl}");
+        let folder = load(&dir, &s, Dialect::Sqlite).unwrap();
+        folder.write(&dir, &s, "").unwrap();
+        assert!(made().0.contains("CREATE TABLE \"file_objects\""));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

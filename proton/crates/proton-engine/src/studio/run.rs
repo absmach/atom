@@ -46,7 +46,7 @@ pub struct Heard {
     pub services: Vec<Container>,
     pub no_services: Option<String>,
     pub people: Vec<Person>,
-    /// What some of them see of the seeds, once a database was filled.
+    /// What some of them see, as the rules were when the app last started.
     pub seen: Option<Seen>,
     /// What it runs on, in a few words.
     pub database: String,
