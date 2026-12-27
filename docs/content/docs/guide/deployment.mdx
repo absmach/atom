@@ -23,6 +23,12 @@ still a draft, and while someone may do more than you last accepted in
 [Studio](/guide/studio-access#changes): `--accept-wider` accepts it. Where nobody
 accepted anything, as in CI, it says so and goes on.
 
+The services of your own [`compose.yaml`](/guide/studio-run#other-services)
+are part of it, taken from that file as it is on the server, and so is what it
+adds to `atom`. What it adds to `web` is not: that is for development. Say
+`restart: unless-stopped` there for what has to come back, and put the
+variables it names in `deploy/.env`.
+
 <details>
 <summary>Behind HTTPS</summary>
 

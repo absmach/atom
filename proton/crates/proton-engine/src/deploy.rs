@@ -2,17 +2,20 @@
 //! Compose. PostgreSQL, Atom on the project's folder, which applies the
 //! migrations as it starts, and the app's UI, built with the commands of
 //! `ui/ui.toml` and served by Caddy, which forwards `/atom/` to Atom as
-//! `proton run` does. Nothing is started: the files are written for a person
+//! `proton run` does, with the services of the project's own `compose.yaml`,
+//! which stays where they are written. Nothing is started: the files are written for a person
 //! to read, keep and run.
 
 use crate::docker_pg::IMAGE as PG_IMAGE;
 use crate::migrations;
+use crate::run::compose as beside;
 use crate::stack::NODE;
 use crate::ui::settings::Settings;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 use proton_core::atom;
 use proton_core::sql::Dialect;
+use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 
 /// The Atom image to run, when `ATOM_IMAGE` names none.
@@ -73,6 +76,7 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         bail!("the UI's build is to be a folder inside ui/, not `{ui_out}`");
     }
     let from = relative(out, dir)?;
+    let own = own(&beside::read(dir)?.all, dir, &from)?;
     let name = dir
         .canonicalize()?
         .file_name()
@@ -91,7 +95,7 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         Ok(())
     };
     let at = relative(dir, out)?;
-    put("compose.yml", compose(&name, &from, &at, ui, without))?;
+    put("compose.yml", compose(&name, &from, &at, ui, without, &own))?;
     put(".gitignore", ".env\n".into())?;
     if ui {
         put("Caddyfile", CADDYFILE.into())?;
@@ -203,9 +207,77 @@ fn relative(from: &Path, to: &Path) -> Result<String> {
     })
 }
 
+/// What the project's own `compose.yaml` adds, as text of the deployment's.
+#[derive(Default)]
+struct Own {
+    /// Under `atom`, what to take from there.
+    atom: String,
+    services: String,
+    volumes: String,
+    /// The networks and the like they name.
+    others: String,
+}
+
+/// `all` is the file as Docker Compose reads it, in `dir`, which is `project`
+/// as seen from the deployment.
+fn own(all: &Value, dir: &Path, project: &str) -> Result<Own> {
+    let of = |section: &str| all[section].as_object().into_iter().flatten();
+    let take = |service: &str| {
+        let file = format!("{project}/{}", beside::FILE);
+        format!("    extends:\n      file: {file}\n      service: {service}\n")
+    };
+    let mut own = Own::default();
+    for (name, _) in of("services") {
+        match name.as_str() {
+            "atom" => own.atom = take(name),
+            // For the UI's development server, which is not deployed.
+            "web" => {}
+            _ => own.services += &format!("  {name}:\n{}\n", take(name)),
+        }
+    }
+    let here = format!("{}/", dir.canonicalize()?.display());
+    // Without the name it has beside `proton run`, and with its files where
+    // the deployment finds them.
+    let plain = |said: &Value| {
+        let mut said = said.as_object().cloned().unwrap_or_else(Map::new);
+        let named = |n: &Value| n.as_str().is_some_and(|n| n.starts_with("proton-"));
+        said.retain(|key, v| !(key == "name" && named(v)));
+        if let Some(Value::String(file)) = said.get_mut("file") {
+            if let Some(inside) = file.strip_prefix(&here) {
+                *file = format!("{project}/{inside}");
+            }
+        }
+        Value::Object(said)
+    };
+    for section in ["volumes", "networks", "secrets", "configs"] {
+        let mut text = String::new();
+        for (name, said) in of(section).filter(|(name, _)| *name != "default") {
+            let taken = section == "volumes" && ["postgres", "files"].contains(&name.as_str());
+            if taken {
+                let file = beside::FILE;
+                bail!("{file}: the deployment has a volume `{name}`: give yours another name");
+            }
+            text += &format!("  {name}: {}\n", plain(said));
+        }
+        match section {
+            "volumes" => own.volumes = text,
+            _ if text.is_empty() => {}
+            _ => own.others += &format!("\n{section}:\n{text}"),
+        }
+    }
+    Ok(own)
+}
+
 /// `project` is the project seen from the deployment's folder, `deploy` that
 /// folder seen from the project, where the UI's build starts.
-fn compose(name: &str, project: &str, deploy: &str, ui: bool, without: &[String]) -> String {
+fn compose(
+    name: &str,
+    project: &str,
+    deploy: &str,
+    ui: bool,
+    without: &[String],
+    own: &Own,
+) -> String {
     let atom_port = if ui {
         // The console and the API, on this machine only: the UI forwards
         // what it needs.
@@ -246,6 +318,7 @@ fn compose(name: &str, project: &str, deploy: &str, ui: bool, without: &[String]
          \x20   restart: unless-stopped\n\
          \n\
          \x20 atom:\n\
+         {extends}\
          \x20   image: ${{ATOM_IMAGE:-{ATOM_IMAGE}}}\n\
          \x20   depends_on:\n\
          \x20     postgres:\n\
@@ -271,9 +344,15 @@ fn compose(name: &str, project: &str, deploy: &str, ui: bool, without: &[String]
          \x20   restart: unless-stopped\n\
          \n\
          {web}\
+         {services}\
          volumes:\n\
          \x20 postgres:\n\
-         \x20 files:\n",
+         \x20 files:\n\
+         {volumes}{others}",
+        extends = own.atom,
+        services = own.services,
+        volumes = own.volumes,
+        others = own.others,
         about = if ui {
             "\n# The UI is behind Caddy, which forwards /atom/ to Atom."
         } else {
@@ -410,6 +489,36 @@ mod tests {
         assert!(!compose.contains("web:"), "{compose}");
         assert_eq!(read(&dir, ".gitignore"), ".env\n");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_projects_own_services_come_from_its_file() {
+        let dir = std::env::temp_dir();
+        let here = dir.canonicalize().unwrap();
+        let all = serde_json::json!({
+            "services": { "atom": {}, "redis": { "image": "redis" }, "web": {} },
+            "networks": { "default": { "name": "proton-shop_1_default" } },
+            "secrets": { "key": { "name": "proton-shop_1_key", "file": here.join("conf/key") } },
+            "volumes": {
+                "data": { "name": "proton-shop_1_data" },
+                "shared": { "name": "shared", "external": true },
+            },
+        });
+        let own = own(&all, &dir, "..").unwrap();
+        let text = compose("shop", "..", "deploy", false, &[], &own);
+        let has = |part: &str| assert!(text.contains(part), "{part}\n{text}");
+        let extends = "    extends:\n      file: ../compose.yaml\n      service: ";
+        has(&format!("  atom:\n{extends}atom\n    image: "));
+        has(&format!("  redis:\n{extends}redis\n"));
+        has("  files:\n  data: {}\n  shared: {\"name\":\"shared\",\"external\":true}\n");
+        has("\nsecrets:\n  key: {\"file\":\"../conf/key\"}\n");
+        assert!(
+            !text.contains("web:") && !text.contains("networks:"),
+            "{text}"
+        );
+
+        let taken = serde_json::json!({ "volumes": { "files": {} } });
+        assert!(super::own(&taken, &dir, "..").is_err());
     }
 
     #[test]

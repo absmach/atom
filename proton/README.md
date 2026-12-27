@@ -907,6 +907,9 @@ from it: **Run them** in the Run tab, or `proton run --accept-services`. The
 checksum of that is kept in `~/.config/proton/run-services/`, outside the
 project. Until they agree to a change, what runs stays as it was.
 
+`proton deploy` takes the same services into `deploy/compose.yml` with
+`extends`, so `compose.yaml` stays the one place that says what they are.
+
 ## Deploy the app
 
 `proton deploy [dir]` writes what runs the app in production with Docker
