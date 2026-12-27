@@ -2281,8 +2281,8 @@ fn parse_oidc_providers() -> Result<Vec<OidcProviderConfig>> {
 }
 
 fn smtp_from_env() -> Option<SmtpConfig> {
-    let host = std::env::var("ATOM_SMTP_HOST").ok()?;
-    let from = std::env::var("ATOM_SMTP_FROM").ok()?;
+    let host = nonempty_env("ATOM_SMTP_HOST")?;
+    let from = nonempty_env("ATOM_SMTP_FROM")?;
     let tls = match std::env::var("ATOM_SMTP_TLS")
         .unwrap_or_else(|_| "starttls".into())
         .to_ascii_lowercase()
@@ -2303,8 +2303,8 @@ fn smtp_from_env() -> Option<SmtpConfig> {
                 SmtpTls::StartTls => 587,
                 SmtpTls::Tls => 465,
             }),
-        username: std::env::var("ATOM_SMTP_USERNAME").ok(),
-        password: std::env::var("ATOM_SMTP_PASSWORD").ok(),
+        username: nonempty_env("ATOM_SMTP_USERNAME"),
+        password: nonempty_env("ATOM_SMTP_PASSWORD"),
         from,
         tls,
     })
@@ -2726,6 +2726,31 @@ mod tests {
         assert!(err.to_string().contains("ATOM_CACHE_REDIS_URL"));
 
         clear_hardening_env();
+    }
+
+    /// Compose files pass a variable on that nobody set as an empty one.
+    #[test]
+    fn empty_mail_settings_are_not_set() {
+        let _guard = ENV_LOCK.lock().expect("env lock");
+        let names = ["HOST", "FROM", "USERNAME", "PASSWORD"].map(|n| format!("ATOM_SMTP_{n}"));
+        for n in &names {
+            std::env::set_var(n, "");
+        }
+        assert!(super::smtp_from_env().is_none(), "no server");
+
+        std::env::set_var(&names[0], "mail.example.com");
+        std::env::set_var(&names[1], "atom@example.com");
+        let smtp = super::smtp_from_env().expect("a server");
+        assert_eq!((smtp.username, smtp.password), (None, None));
+
+        std::env::set_var(&names[2], "atom");
+        std::env::set_var(&names[3], "secret");
+        let smtp = super::smtp_from_env().expect("a server");
+        assert_eq!(smtp.username.as_deref(), Some("atom"));
+        assert_eq!(smtp.password.as_deref(), Some("secret"));
+        for n in &names {
+            std::env::remove_var(n);
+        }
     }
 
     #[test]
