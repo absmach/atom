@@ -462,7 +462,7 @@ With `--json` each event is a line: `started`, `conversation`, `text`, `tool`,
 `repair` and `end`, by its `event` field. The exit code says how it ended: 0
 done, 1 checks still fail, 2 it could not begin, 3 the agent failed, 4 out of
 time, 5 waits for a person, 130 stopped. `proton serve` offers the same turns
-over HTTP, which is what Studio uses.
+over HTTP, which is what Studio uses, with no time limit: a person can stop them.
 
 ## Agents (MCP)
 

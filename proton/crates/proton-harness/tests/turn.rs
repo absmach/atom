@@ -152,7 +152,7 @@ fn turns() {
 
     let c = Case::new("end");
     let slow = Request {
-        within: Duration::from_millis(700),
+        within: Some(Duration::from_millis(700)),
         ..Request::new("pi", "echo bad > rule; sleep 4712")
     };
     assert_eq!(c.run(slow, &go).unwrap().0, Outcome::OutOfTime);
@@ -189,7 +189,7 @@ fn turns() {
 /// A turn that widens access waits for a person however it ended.
 fn approval_whatever_the_end(go: &AtomicBool) {
     let slow = |prompt| Request {
-        within: Duration::from_millis(700),
+        within: Some(Duration::from_millis(700)),
         ..Request::new("pi", prompt)
     };
     let ends: [(&str, Request, Outcome); 3] = [

@@ -38,8 +38,9 @@ pub struct Request<'a> {
     pub after: Option<u64>,
     /// How often what fails goes back.
     pub repairs: u32,
-    /// For all of it, the checks too.
-    pub within: Duration,
+    /// For all of it, the checks too. None where a person sees it work, and
+    /// can stop it.
+    pub within: Option<Duration>,
 }
 
 impl<'a> Request<'a> {
@@ -51,7 +52,7 @@ impl<'a> Request<'a> {
             asked: None,
             after: None,
             repairs: 3,
-            within: Duration::from_secs(30 * 60),
+            within: None,
         }
     }
 }
@@ -117,7 +118,7 @@ pub fn run(
         tools,
         request,
         stop,
-        deadline: Instant::now() + request.within,
+        deadline: request.within.map(|t| Instant::now() + t),
         turn,
         checked: None,
         hashes,
@@ -170,7 +171,7 @@ struct Running<'a> {
     tools: &'a Tools,
     request: &'a Request<'a>,
     stop: &'a AtomicBool,
-    deadline: Instant,
+    deadline: Option<Instant>,
     turn: Turn,
     /// The files as the checks last saw them.
     checked: Option<Snapshot>,
@@ -199,7 +200,8 @@ impl Running<'_> {
         if self.stop.load(Ordering::Relaxed) {
             return Some(Outcome::Stopped);
         }
-        (Instant::now() >= self.deadline).then_some(Outcome::OutOfTime)
+        let late = self.deadline.is_some_and(|d| Instant::now() >= d);
+        late.then_some(Outcome::OutOfTime)
     }
 
     /// Check the files as they are: what fails that did not before.

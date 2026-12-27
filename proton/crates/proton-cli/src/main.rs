@@ -569,7 +569,7 @@ fn agent(cmd: AgentCmd) -> Result<bool> {
                 model: model.as_deref(),
                 after,
                 repairs,
-                within: std::time::Duration::from_secs(minutes * 60),
+                within: Some(std::time::Duration::from_secs(minutes * 60)),
                 ..Request::new(&agent, &prompt)
             };
             let mut outcome = Outcome::Failed;
