@@ -37,4 +37,5 @@ pub mod sql_read;
 pub mod stack;
 pub mod studio;
 pub mod ui;
+pub mod waiting;
 pub mod writes;

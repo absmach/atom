@@ -279,6 +279,61 @@ pub fn release(r: &crate::release::Report) {
     }
 }
 
+/// The migrations a running database lacks, and what each blocks.
+pub fn waiting(r: &crate::waiting::Report) {
+    use crate::waiting::Blocks;
+    let sqlite = r.dialect == proton_core::sql::Dialect::Sqlite;
+    if r.files.is_empty() {
+        println!("{} has every migration", r.database);
+        return;
+    }
+    println!("{} lacks {} of the migrations:", r.database, r.files.len());
+    for f in &r.files {
+        println!("\n{}  {}", f.name, about(f.seconds));
+        for b in &f.blocked {
+            let who = match b.blocks {
+                Blocks::ReadsAndWrites => "nobody reads or writes",
+                _ => "nobody writes to",
+            };
+            println!(
+                "  {who} {} ({} rows): {}",
+                b.table,
+                b.rows,
+                about(b.seconds)
+            );
+        }
+        for sql in &f.indexes {
+            println!("  \x1b[33mthis index can be built while others write\x1b[0m: {sql}");
+        }
+        for sql in &f.unknown {
+            println!("  \x1b[33mnot known what this takes\x1b[0m: {sql}");
+        }
+    }
+    println!();
+    if r.files.iter().any(|f| !f.indexes.is_empty()) {
+        println!(
+            "`proton migrate --concurrent-indexes` writes such indexes to a file of their own."
+        );
+    }
+    let all: f64 = r.files.iter().map(|f| f.seconds).sum();
+    let who = match sqlite {
+        true => "The app is away",
+        false => "The new Atom does not answer",
+    };
+    println!(
+        "{who} until all are done: {}. That is for a fast disk: try it on a restored copy to know.",
+        about(all)
+    );
+}
+
+fn about(seconds: f64) -> String {
+    match seconds {
+        s if s < 1.0 => "less than a second".into(),
+        s if s < 90.0 => format!("about {s:.0} s"),
+        s => format!("about {:.0} minutes", s / 60.0),
+    }
+}
+
 pub fn matrix(m: &Matrix) {
     let mut current = String::new();
     let longest = |of: &dyn Fn(&proton_core::verify::Cell) -> usize| {

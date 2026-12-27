@@ -121,6 +121,29 @@ PostgreSQL in Docker on your machine.
 Proton connects without TLS. Reach a remote database through a tunnel, such as
 `ssh -L` or `kubectl port-forward`.
 
+## Before you deploy
+
+```bash
+proton migrate --database "$DATABASE_URL"
+```
+
+This says which migrations that database lacks, which tables each keeps others
+from reading or writing, and for about how long. It only reads the database:
+
+```text
+0002_upgrade.sql  about 1 s
+  nobody reads or writes note (1000000 rows): about 1 s
+  this index can be built while others write: CREATE INDEX "note_team_id_title_ix" ON "note" ("team_id", "title");
+```
+
+Atom runs each file in one transaction, and what a statement locks stays locked
+until the file is done. A new column takes no time, but in front of an index it
+keeps readers out until the index is built. Put the two in files of their own.
+
+The times are estimates for a fast disk, from the sizes of the tables. Start
+Atom on a [restored copy](/guide/deployment#back-up-and-restore) to know. On SQLite the
+app is away until all files are done.
+
 ## Large tables
 
 ```bash

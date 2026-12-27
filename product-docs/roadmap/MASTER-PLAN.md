@@ -40,7 +40,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. The steps with an app's own code are parked |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
-| 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Rehearsed at 1M records, restore is documented. Saying beforehand how long a migration blocks is left |
+| 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `proton migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
 | Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `proton release` does. Keeping a counterexample as a test is left |
 | Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `examples/first-app` and its guide. Trying it with someone new is left |
@@ -181,8 +181,9 @@ difference. Try it with someone unfamiliar with the project.
 ## M76 · Upgrade and recovery
 
 - Rehearse upgrades on populated databases, SQLite rebuilds included (done by hand at 1M records, see
-  the [baseline](../development/runtime-baseline.md)). Left: tell before a migration runs how long
-  it will block reads and writes.
+  the [baseline](../development/runtime-baseline.md)).
+- Say before a migration runs what it will block and for about how long (done,
+  `proton migrate --database`).
 - Document one way to deploy per supported target, and a restore of database, files and keys together
   (done, in the deployment guide).
 

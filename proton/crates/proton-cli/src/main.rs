@@ -1,6 +1,7 @@
 use proton_core::sql::Dialect;
 use proton_engine::{
     draft, drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, seeds, ui,
+    waiting,
 };
 
 use anyhow::{bail, Context, Result};
@@ -113,6 +114,11 @@ enum Cmd {
         /// edits.
         #[arg(long)]
         force: bool,
+        /// Write nothing: say which migrations a running database lacks, what
+        /// each blocks and for about how long. The database's address, as in
+        /// Atom's DATABASE_URL. Only reads it.
+        #[arg(long, value_name = "URL", conflicts_with_all = ["squash", "check", "draft", "finish", "discard", "concurrent_indexes"])]
+        database: Option<String>,
         #[arg(long)]
         json: bool,
     },
@@ -1554,8 +1560,17 @@ fn run(cli: Cli) -> Result<bool> {
             discard,
             concurrent_indexes,
             force,
+            database,
             json,
         } => {
+            if let Some(url) = database {
+                let r = waiting::report(&dir, &url)?;
+                match json {
+                    true => println!("{}", serde_json::to_string_pretty(&r)?),
+                    false => report::waiting(&r),
+                }
+                return Ok(true);
+            }
             let p = load(&dir)?;
             let schema = models_of(&p)?;
             let Some(d) = Dialect::parse(&dialect) else {

@@ -128,7 +128,7 @@ fn tools() -> Value {
               "field": { "type": "string", "description": "For a field decision: read or update this field" } },
             "required": ["caller", "model", "id"] } },
         { "name": "test", "description": "Run access.tests.toml through Cedar and the evaluator: its cases, and its [[list]] cases (what a caller finds listing a model, with search words). Returns failed cases and counts.", "inputSchema": only_dir },
-        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. With write and draft: write them as a draft, a last migration that each later write, Studio and the running app bring up to date with the model, so one change to the model does not become many files; `draft` in the answer shows the open one. finish makes it a migration like the others, once the person is happy with it; discard removes it. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself). With concurrent_indexes (PostgreSQL): indexes on tables that exist already go in a migration of their own that builds them while the tables are written to.",
+        { "name": "migrate", "description": "SQL migrations in migrations/<dialect>/. Without write: the files (with `edited` for files changed by hand) and the table changes not yet in a migration. With write: write those changes as the next migration file. With write and draft: write them as a draft, a last migration that each later write, Studio and the running app bring up to date with the model, so one change to the model does not become many files; `draft` in the answer shows the open one. finish makes it a migration like the others, once the person is happy with it; discard removes it. Destructive changes are written as `-- review:` comments for a person. With squash: replace every file with one 0001_init.sql that creates the tables as they stand (refused when a file was edited by hand, unless force; then carry the hand edits over yourself). With concurrent_indexes (PostgreSQL): indexes on tables that exist already go in a migration of their own that builds them while the tables are written to. With database (a running database's address, only read): the migrations it lacks, what each blocks and for about how long; run it before a deploy, and tell the person.",
           "inputSchema": { "type": "object", "properties": {
               "dir": dir,
               "dialect": { "type": "string", "enum": ["postgres", "sqlite"] },
@@ -138,6 +138,7 @@ fn tools() -> Value {
               "finish": { "type": "boolean" },
               "discard": { "type": "boolean" },
               "squash": { "type": "boolean" },
+              "database": { "type": "string", "description": "As in DATABASE_URL: postgres://… or sqlite://…" },
               "concurrent_indexes": { "type": "boolean", "description": "With write: build indexes on existing tables without blocking writes (PostgreSQL only)" },
               "force": { "type": "boolean", "description": "With squash or discard: files edited by hand too, losing their edits" } } } },
         { "name": "seeds", "description": "Sample data, in seeds/NNNN_name.toml: [fixtures] and [[grant]] as access.tests.toml has them, for any database, and [[generate]] blocks (model, count, each, fields) for many records at once. Lists the seed files, counts their records by model, checks each file against the schema: unknown fields, references to records no seed holds, required fields left out. `untried` lists what the seeds leave out of a good test: too few people or records, roles nobody holds in a tenant, and access decisions with no record allowed, or none denied. The person loads them with Reset and reseed in Studio.", "inputSchema": only_dir },
@@ -308,6 +309,9 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let d =
                 proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
                     .context("dialect is postgres or sqlite")?;
+            if let Some(url) = args["database"].as_str() {
+                return Ok(serde_json::to_value(crate::waiting::report(&p.root, url)?)?);
+            }
             let is = |k: &str| args[k].as_bool().unwrap_or(false);
             let force = is("force");
             if is("finish") {

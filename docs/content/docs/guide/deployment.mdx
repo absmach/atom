@@ -113,7 +113,6 @@ Atom applies new migrations as it starts, and answers when they are done. Each
 runs in one transaction with its entry in the list of applied ones. If Atom is
 killed in between, the database is as it was, and the next start tries again.
 
-Try it on a restored copy first: it shows how long the start takes. Adding a
-column takes no time. Changing a column on SQLite copies the whole table, about
-5 seconds for a million short records. On PostgreSQL,
-[build a large index](/guide/migrations) while the table is in use.
+`proton migrate --database "$DATABASE_URL"` says beforehand
+[what it will block](/guide/migrations#before-you-deploy) and for about how long.
+Before a large upgrade, try it on a restored copy.
