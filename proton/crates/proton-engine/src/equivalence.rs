@@ -526,6 +526,140 @@ mod tests {
         }
     }
 
+    /// Docs that grants alone let through, and notes that are open or granted.
+    fn shared() -> Schema {
+        let c = proton_core::schema::compile(&[
+            proton_core::Source {
+                name: "schema/app.cedarschema".into(),
+                text: "@tenant entity Shop { name: String, member: Role };
+                    entity User;
+                    entity Doc in [Shop] { shop: Shop };
+                    entity Note in [Shop] { shop: Shop, open: Bool };"
+                    .into(),
+            },
+            proton_core::Source {
+                name: "schema/access.cedar".into(),
+                text: "@grant(\"doc_viewer\")
+                    permit (principal in ?principal, action == Action::\"read\", resource is Doc in ?resource);
+                    @grant(\"note_viewer\")
+                    permit (principal in ?principal, action == Action::\"read\", resource is Note in ?resource);
+                    permit (principal, action == Action::\"read\", resource is Note) when { resource.open };"
+                    .into(),
+            },
+        ]);
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    /// 12,000 docs and notes in shop 1, a note in four open, and some in
+    /// another. User 10 is granted 10,001 of each, user 11 three, 12 none.
+    const SHARED: &str = "
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12100)
+        INSERT INTO doc (id, shop_id) SELECT i, CASE WHEN i > 12000 THEN 2 ELSE 1 END FROM n;
+        INSERT INTO note (id, shop_id, open) SELECT id, shop_id, id % 4 = 0 FROM doc;
+        INSERT INTO grants (id, tenant_id, \"grant\", principal_kind, principal_id, resource_type, resource_id)
+        SELECT id, 1, 'doc_viewer', 'user', 10, 'Doc', id FROM doc WHERE id <= 10001
+        UNION ALL SELECT 20000 + id, 1, 'note_viewer', 'user', 10, 'Note', id FROM doc WHERE id <= 10001
+        UNION ALL SELECT 40000 + id, 1, 'doc_viewer', 'user', 11, 'Doc', id FROM doc WHERE id IN (7, 8, 9)
+        UNION ALL SELECT 60000 + id, 1, 'note_viewer', 'user', 11, 'Note', id FROM doc WHERE id IN (7, 8, 9);
+        CREATE INDEX doc_shop ON doc (shop_id);
+        CREATE INDEX note_shop ON note (shop_id);
+        CREATE INDEX grants_principal ON grants (principal_id);
+        ANALYZE;";
+
+    fn shared_with(caller: i64) -> Vec<(String, V)> {
+        vec![
+            ("caller".to_string(), V::Int(caller)),
+            ("caller_kind".to_string(), V::Text("user".into())),
+            ("tenant".to_string(), V::Int(1)),
+            ("now".to_string(), V::Int(0)),
+        ]
+    }
+
+    /// Granted few records or most of them, both ways list and count the same.
+    fn both_ways_agree_on_grants(db: &mut dyn Db, schema: &Schema) {
+        let roles = std::collections::BTreeSet::from(["member".to_string()]);
+        for (caller, model, total) in [
+            (10, "Doc", 10_001),
+            (11, "Doc", 3),
+            (12, "Doc", 0),
+            // Every fourth is open: 2,500 of those granted, 500 past them.
+            (10, "Note", 10_501),
+            (11, "Note", 3_002),
+            (12, "Note", 3_000),
+        ] {
+            let q = ListQuery {
+                model: model.into(),
+                limit: Some(list::MAX_LIMIT),
+                ..Default::default()
+            };
+            let mut by = |s| walk(db, schema, &q, &roles, true, &shared_with(caller), s).unwrap();
+            let (plain, cand) = (by(Strategy::Plain), by(Strategy::Candidates));
+            // PostgreSQL's values come back as text.
+            let counted = match &cand.1[0][0] {
+                V::Text(n) => n.parse().unwrap(),
+                V::Int(n) => *n,
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(counted, total, "{caller} {model}: total");
+            assert_eq!(plain, cand, "{caller} {model}");
+        }
+    }
+
+    #[test]
+    fn both_ways_agree_on_many_grants_on_sqlite() {
+        let schema = shared();
+        let mut sb = Sandbox::with_tables(&loose_ddl(&schema, Dialect::Sqlite)).unwrap();
+        sb.conn.execute_batch(SHARED).unwrap();
+        both_ways_agree_on_grants(&mut sb, &schema);
+    }
+
+    /// And PostgreSQL hashes the granted ids where it reads the whole tenant,
+    /// however many there are, but finds a few records by them: its plan of
+    /// the total says so, however busy the machine.
+    #[test]
+    #[ignore = "needs Docker, or PROTON_TEST_PG with a Postgres address"]
+    fn both_ways_agree_on_many_grants_on_postgres() {
+        let schema = shared();
+        let url = crate::pg::local_url().unwrap();
+        let mut sb =
+            crate::pg::PgSandbox::new(Some(&url), &loose_ddl(&schema, Dialect::Postgres)).unwrap();
+        sb.batch(SHARED).unwrap();
+        both_ways_agree_on_grants(&mut sb, &schema);
+
+        let roles = std::collections::BTreeSet::from(["member".to_string()]);
+        let mut plan = |caller: i64, model: &str| {
+            let q = ListQuery {
+                model: model.into(),
+                ..Default::default()
+            };
+            let l = list::list(&schema, &q, Some(&roles), Dialect::Postgres).unwrap();
+            let rows = sb
+                .rows(
+                    &format!("EXPLAIN (ANALYZE, TIMING OFF) {}", l.count_sql),
+                    &shared_with(caller),
+                )
+                .unwrap();
+            let lines = rows.iter().map(|r| format!("{:?}", r[0]));
+            lines.collect::<Vec<_>>()
+        };
+        for model in ["Doc", "Note"] {
+            let plan = plan(10, model);
+            let hashed = plan.iter().any(|l| l.contains("(id = (hashed SubPlan"));
+            assert!(hashed, "{}", plan.join("\n"));
+        }
+        // Three of 12,000: the shop's docs are not gone through.
+        let few = plan(11, "Doc");
+        let read = few.iter().filter_map(|line| {
+            let actual = line.split("(actual rows=").nth(1)?;
+            actual.split(['.', ' ']).next()?.parse::<i64>().ok()
+        });
+        assert!(
+            read.max().is_some_and(|most| most < 100),
+            "{}",
+            few.join("\n")
+        );
+    }
+
     /// A rule of more alternatives than SQLite takes terms in one compound
     /// `SELECT` (500) is read in order: it lists, and lists the same.
     #[test]

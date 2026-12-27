@@ -364,7 +364,7 @@ pub fn ids_plan(
             }) {
                 Some(g) => g.of.push(i),
                 None => groups.push(Group {
-                    filter: list::readable(schema, m, Some(&roles), d),
+                    filter: list::readable(schema, m, Some(&roles), d, false),
                     roles,
                     reach,
                     in_tenant,

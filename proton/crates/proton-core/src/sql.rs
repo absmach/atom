@@ -951,9 +951,11 @@ pub fn filter_on(
     d: Dialect,
     alias: &str,
 ) -> String {
-    row_filter(schema, model, target, roles, d, alias).sql
+    row_filter(schema, model, target, roles, d, alias, false).sql
 }
 
+/// [`filter_on`]; `every` where it is checked on every record of the tenant
+/// (see [`Lower::every`]).
 pub(crate) fn row_filter(
     schema: &Schema,
     model: &str,
@@ -961,8 +963,10 @@ pub(crate) fn row_filter(
     roles: Option<&BTreeSet<String>>,
     d: Dialect,
     alias: &str,
+    every: bool,
 ) -> RowFilter {
     let mut l = Lower::new(schema, roles, d);
+    l.every = every;
     RowFilter {
         sql: l.row(&schema.models[model], target, alias),
         reads_grants: l.reads_grants,
@@ -1158,6 +1162,11 @@ struct GrantWay {
 
 struct Lower<'a> {
     reads_grants: bool,
+    /// Whether the filter is checked on every record of the tenant, one after
+    /// another. Then Postgres is given the granted ids as `IN (...)`, which it
+    /// hashes: `= ANY(ARRAY(...))` lets an index find the records, but goes
+    /// through all the ids for each record that is read without one.
+    every: bool,
     /// The templates of each grant lookup, when a parameter stands for it
     /// (see [`filter_apart`]).
     apart: Option<Vec<Vec<String>>>,
@@ -1182,6 +1191,7 @@ impl<'s> Lower<'s> {
             d,
             n: 0,
             reads_grants: false,
+            every: false,
             apart: None,
         }
     }
@@ -1281,23 +1291,19 @@ impl<'s> Lower<'s> {
                 parts.join(" AND ")
             }
             Pred::Or { args } => {
-                // Templates that allow the same thing share one grant lookup.
-                let grants: Vec<&str> = args
-                    .iter()
-                    .filter_map(|a| match a {
-                        Pred::Granted { grant } => Some(grant.as_str()),
-                        _ => None,
-                    })
-                    .collect();
+                let mut grants: Vec<&str> = Vec::new();
                 let mut parts: Vec<String> = Vec::new();
-                if grants.len() > 1 {
-                    parts.push(format!("({})", self.granted(&grants, m, t)));
-                }
                 for a in args {
-                    if grants.len() > 1 && matches!(a, Pred::Granted { .. }) {
-                        continue;
+                    match a {
+                        Pred::Granted { grant } => grants.push(grant),
+                        a => parts.push(format!("({})", self.pred(a, m, t))),
                     }
-                    parts.push(format!("({})", self.pred(a, m, t)));
+                }
+                // Templates that allow the same thing share one grant lookup.
+                // It comes last: a record that another part lets through is
+                // not looked for among all that the caller was granted.
+                if !grants.is_empty() {
+                    parts.push(format!("({})", self.granted(&grants, m, t)));
                 }
                 parts.join(" OR ")
             }
@@ -1644,6 +1650,15 @@ impl<'s> Lower<'s> {
         }
     }
 
+    /// What a record's own column is tested with, for `ids` looked up apart
+    /// from it (see [`Lower::every`]).
+    fn among(&self, ids: &str) -> String {
+        match self.every {
+            true => format!("IN ({ids})"),
+            false => self.any(ids),
+        }
+    }
+
     fn eq(&self, a: &Sv, b: &Sv) -> String {
         let mut s = format!("{} = {}", a.v, b.v);
         if let (Some(ka), Some(kb)) = (&a.kind, &b.kind) {
@@ -1897,7 +1912,7 @@ impl<'s> Lower<'s> {
         for (way, granted) in found {
             let test = self.any(&granted);
             let (sql, ids) = match &way {
-                Way::Id { expr, .. } => (format!("{expr} {test}"), granted),
+                Way::Id { expr, .. } => (format!("{expr} {}", self.among(&granted)), granted),
                 Way::Set {
                     join,
                     own,
@@ -1908,11 +1923,7 @@ impl<'s> Lower<'s> {
                     let a = self.alias();
                     let inner =
                         format!("SELECT {a}.{own} FROM {join} {a} WHERE {a}.{other} {test}");
-                    let sql = match self.d {
-                        Dialect::Postgres => format!("{owner} = ANY(ARRAY({inner}))"),
-                        Dialect::Sqlite => format!("{owner} IN ({inner})"),
-                    };
-                    (sql, inner)
+                    (format!("{owner} {}", self.among(&inner)), inner)
                 }
             };
             ways.push(GrantWay {

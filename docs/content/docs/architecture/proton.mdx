@@ -450,13 +450,19 @@ what the caller holds instead:
    database starts from the caller's side, through the indexes the rule
    already needs.
 2. A part that holds for the whole tenant (a grant on the tenant itself)
-   becomes a condition on the request alone. Where it holds, the list reads
-   the tenant in order, as before; one statement chooses at run time.
+   becomes a condition on the request alone. Where it holds, or the caller
+   holds more than 10,000 records, the list reads the tenant in order, as
+   before; one statement chooses at run time.
 3. The rule is checked again, unchanged, on the records the `SELECT`s find,
    with the filters, sort and cursor of the request. A record is never
    listed that the rule would not list.
 4. Where some part of the rule names no such start, the list checks the rule
    on the records in order, as before.
+
+Where a list or total reads the tenant in order, PostgreSQL hashes the ids the
+caller was granted: while they fit in its `work_mem`, a record costs the same
+however many there are. A record is looked for among them last: one that a role
+or a field already lets through costs no lookup.
 
 Both ways list the same records, page by page, with the same fields and
 totals: `proton fuzz` runs both on random worlds of an app, on SQLite and

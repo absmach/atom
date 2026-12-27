@@ -551,12 +551,14 @@ pub fn list(
 
 /// The records of `m` the caller may read, as a condition on alias `t`. A
 /// materialized model keeps who may read each record in its access table: one
-/// indexed lookup instead of the rule's paths.
+/// indexed lookup instead of the rule's paths. `every` where the tenant's
+/// records are all read to check it (see [`sql::row_filter`]).
 pub(crate) fn readable(
     schema: &Schema,
     m: &Model,
     roles: Option<&BTreeSet<String>>,
     d: Dialect,
+    every: bool,
 ) -> sql::RowFilter {
     match (&m.materialize, &m.scope) {
         (true, crate::schema::Scope::Tenant { field }) => sql::RowFilter { reads_grants: false, sql: format!(
@@ -564,7 +566,7 @@ pub(crate) fn readable(
             ident(&m.fields[field].column),
             ident(&crate::materialize::access_table(m))
         ) },
-        _ => sql::row_filter(schema, &m.name, &Target::Action(Action::Read), roles, d, "t"),
+        _ => sql::row_filter(schema, &m.name, &Target::Action(Action::Read), roles, d, "t", every),
     }
 }
 
@@ -621,10 +623,8 @@ pub fn list_using(
         columns(schema, n, roles, d, &a, &format!("{j}."), &mut cols);
     }
 
-    let mut wh = vec![readable(schema, m, roles, d).sql];
-    if outsider(m) {
-        wh.insert(0, "1 = 0".into());
-    }
+    // Beside the read rule, which goes in where the records are found.
+    let mut wh = Vec::new();
     for (i, f) in q.filters.iter().enumerate() {
         // A path (`customer.region`) follows references: each to a record the
         // caller may read, by a field they may read.
@@ -861,12 +861,21 @@ pub fn list_using(
         }
         (w, _) => w,
     };
-    let mut places: Vec<(Option<String>, Option<String>)> = Vec::new();
+    let rule = |every| {
+        let mut wh = vec![readable(schema, m, roles, d, every).sql];
+        if outsider(m) {
+            wh.insert(0, "1 = 0".into());
+        }
+        wh
+    };
+    let mut places: Vec<(Option<String>, Vec<String>)> = Vec::new();
     if paths.is_none() || whole.is_some() {
-        places.push((whole.clone(), None));
+        let every = strategy == Strategy::Candidates;
+        places.push((whole.clone(), rule(every)));
     }
     if let Some(p) = &paths {
-        places.push((whole.map(|w| format!("NOT {w}")), Some(held(p, d))));
+        let when = whole.map(|w| format!("NOT {w}"));
+        places.push((when, [vec![held(p, d)], rule(false)].concat()));
     }
     // What to look for: a search has two forms.
     let forms = match few {
@@ -878,14 +887,14 @@ pub fn list_using(
     };
     // Each place with each form: just one applies, the last when no other.
     let mut ways: Vec<(String, Vec<String>)> = Vec::new();
-    for (here, held) in &places {
+    for (here, found) in &places {
         for (so, wh) in &forms {
             let when: Vec<&str> = [here, so]
                 .into_iter()
                 .flatten()
                 .map(|s| s.as_str())
                 .collect();
-            let wh = held.iter().chain(wh).cloned().collect();
+            let wh = found.iter().chain(wh).cloned().collect();
             ways.push((when.join(" AND "), wh));
         }
     }
@@ -1313,6 +1322,53 @@ mod tests {
             l.sql
         );
         assert_eq!(sources, guarded, "{}", l.sql);
+    }
+
+    /// Where the tenant is read whole, granted ids are hashed; where they say
+    /// which records to read, an index finds those. And a record is looked
+    /// for among them last.
+    #[test]
+    fn granted_ids_are_hashed_where_the_tenant_is_read_whole() {
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let c = crate::schema::compile(&[
+            source(
+                "a.cedarschema",
+                "@tenant entity Shop { admin: Role }; entity User; entity Doc in [Shop] { shop: Shop }; entity Note in [Shop] { shop: Shop, open: Bool };",
+            ),
+            source(
+                "a.cedar",
+                r#"@grant("doc") permit (principal in ?principal, action == Action::"read", resource is Doc in ?resource);
+                   @grant("note") permit (principal in ?principal, action == Action::"read", resource is Note in ?resource);
+                   permit (principal, action == Action::"read", resource is Note) when { resource.open };"#,
+            ),
+        ]);
+        let s = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let of = |model: &str, d, strategy| {
+            let q = q(&format!(r#"{{"model":"{model}"}}"#));
+            list_using(&s, &q, Some(&BTreeSet::new()), None, d, strategy).unwrap()
+        };
+        let (hashed, listed) = ("(t.id IN (SELECT ", "(t.id = ANY(ARRAY(SELECT ");
+        let l = of("Doc", Dialect::Postgres, Strategy::Candidates);
+        for sql in [&l.sql, &l.count_sql] {
+            let (all, held) = match sql == &l.sql {
+                true => sql.split_once("UNION ALL\nSELECT * FROM").unwrap(),
+                false => sql.split_once("\nELSE (").unwrap(),
+            };
+            assert!(all.contains(hashed), "{sql}");
+            assert!(held.contains(listed) && !held.contains(hashed), "{sql}");
+        }
+        // Read in order whoever asks: an open note is anyone's.
+        let l = of("Note", Dialect::Postgres, Strategy::Candidates);
+        let open = l.count_sql.find(r#"t."open""#).unwrap();
+        assert!(open < l.count_sql.find(hashed).unwrap(), "{}", l.count_sql);
+        assert!(!l.count_sql.contains(listed), "{}", l.count_sql);
+        let l = of("Note", Dialect::Postgres, Strategy::Plain);
+        assert!(!l.count_sql.contains(hashed), "{}", l.count_sql);
+        let l = of("Doc", Dialect::Sqlite, Strategy::Candidates);
+        assert!(!l.count_sql.contains("ANY("), "{}", l.count_sql);
     }
 
     #[test]
