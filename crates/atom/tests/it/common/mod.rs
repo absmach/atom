@@ -49,31 +49,13 @@ pub async fn pool_with(model: &str, models: &str, rules: &str) -> Database {
         let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let atoms = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../atom-app/project");
-        copy(&atoms, &dir);
-        std::fs::write(dir.join("schema/own.cedarschema"), models).expect("models");
-        std::fs::write(dir.join("schema/own.cedar"), rules).expect("rules");
+        atom_app::testing::project_with(&dir, models, rules).unwrap_or_else(|e| panic!("{e}"));
         std::env::set_var(atom_app::APP_DIR, &dir);
         let app = atom_app::atom_project().unwrap_or_else(|e| panic!("{e}"));
         assert!(
             app.schema().models.contains_key(model),
             "run this module on its own: another app is loaded"
         );
-        for folder in ["postgres", "sqlite"] {
-            let dir = dir.join("migrations").join(folder);
-            let at = dir.join("schema.json");
-            let text = std::fs::read_to_string(&at).expect("snapshot");
-            let mut snapshot: proton_core::migrate::Snapshot =
-                serde_json::from_str(&text).expect("snapshot");
-            let made: Vec<String> = (snapshot.behind(app.schema()).into_iter())
-                .map(|change| change.sql)
-                .collect();
-            std::fs::write(dir.join("0100_own.sql"), made.join("\n")).expect("migration");
-            snapshot.tables = proton_core::sql::tables(app.schema(), snapshot.dialect);
-            snapshot.principal_view =
-                proton_core::sql::principal_view(app.schema(), snapshot.dialect);
-            std::fs::write(at, serde_json::to_string(&snapshot).unwrap()).expect("snapshot");
-        }
     });
     pool().await
 }

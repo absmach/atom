@@ -276,6 +276,51 @@ pub mod testing {
         db
     }
 
+    /// Write Atom's own project to `dir` with `models` and `rules` added, and
+    /// the migrations for them, as `proton migrate` would.
+    pub fn project_with(dir: &std::path::Path, models: &str, rules: &str) -> std::io::Result<()> {
+        use std::fs;
+        let at = |name: &str| dir.join(name);
+        fs::create_dir_all(at("schema"))?;
+        for (name, text) in crate::ATOM_PROJECT {
+            fs::write(at(name), text)?;
+        }
+        fs::write(at("schema/own.cedarschema"), models)?;
+        fs::write(at("schema/own.cedar"), rules)?;
+        let app = crate::App::load(dir).map_err(std::io::Error::other)?;
+        for (folder, migrations, snapshot) in [
+            (
+                "postgres",
+                &crate::ATOM_MIGRATIONS_POSTGRES,
+                crate::ATOM_SNAPSHOT_POSTGRES,
+            ),
+            (
+                "sqlite",
+                &crate::ATOM_MIGRATIONS_SQLITE,
+                crate::ATOM_SNAPSHOT_SQLITE,
+            ),
+        ] {
+            let folder = at("migrations").join(folder);
+            fs::create_dir_all(&folder)?;
+            for (name, sql) in migrations {
+                fs::write(folder.join(name), sql)?;
+            }
+            let mut snapshot: proton_core::migrate::Snapshot = serde_json::from_str(snapshot)?;
+            let made: Vec<String> = (snapshot.behind(app.schema()).into_iter())
+                .map(|change| change.sql)
+                .collect();
+            fs::write(folder.join("0100_own.sql"), made.join("\n"))?;
+            snapshot.tables = proton_core::sql::tables(app.schema(), snapshot.dialect);
+            snapshot.principal_view =
+                proton_core::sql::principal_view(app.schema(), snapshot.dialect);
+            fs::write(
+                folder.join("schema.json"),
+                serde_json::to_string(&snapshot)?,
+            )?;
+        }
+        Ok(())
+    }
+
     /// [`database`] capped at one connection.
     pub async fn single_connection_database() -> Database {
         database()

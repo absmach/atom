@@ -36,7 +36,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
-| 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Not started |
+| 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). The rest is not started |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id. The rest is not started |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |

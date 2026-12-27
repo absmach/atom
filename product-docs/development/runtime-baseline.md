@@ -1,0 +1,86 @@
+# How fast Atom answers
+
+Measured on 27 December 2026 with the load tool of this repository. Use the figures to see what a
+change costs, on one machine. They are not a promise for another one.
+
+```sh
+cargo run --release -p atom --example load                       # SQLite
+DATABASE_URL=postgres://… cargo run --release -p atom --example load   # an empty database
+```
+
+The options are at the top of `crates/atom/examples/load/main.rs`. `--json` writes the figures to compare
+with later. `m78_statement_counts` checks in CI, on small tables, that each case takes the
+statements below however long the page is, and that no list reads a whole table.
+
+**Machine.** AMD Ryzen 7 PRO 5850U, 16 threads, 15 GB, NVMe disk. The clients, Atom and PostgreSQL
+18.4 (in Docker, default settings) share it. Release build without link-time optimization.
+
+**Data.** 100,000 each of notes, documents, pages and tickets in one tenant, and 10 tickets in
+another. The caller owns 1,000 notes, holds 40 documents directly and through three teams, and
+reads folders eight deep. Rows take 42 MB and their indexes 87 MB on PostgreSQL, 31 and 55 MB on SQLite.
+The ids are random UUIDs, which is most of the index.
+
+Every request is a whole one: TCP, session, roles, rule, rows. One client asks one request after
+another, 16 do so at once.
+
+## SQLite
+
+| Case | Statements | Plan ms | p50 ms, 1 | p95 ms, 1 | a second, 1 | p50 ms, 16 | p95 ms, 16 | a second, 16 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| owned: a page | 3 | 0.05 | 4.8 | 5.2 | 206 | 20.4 | 27.1 | 737 |
+| owned: a search | 3 | 0.05 | 2.9 | 3.2 | 343 | 11.8 | 15.6 | 1285 |
+| shared: a page | 3 | 0.10 | 1.4 | 1.6 | 709 | 5.6 | 6.3 | 2830 |
+| shared: a page and total | 4 | 0.10 | 2.0 | 2.2 | 495 | 8.4 | 9.5 | 1893 |
+| nested: a page | 3 | 0.16 | 2.3 | 2.6 | 427 | 9.1 | 10.5 | 1740 |
+| broad: a page | 3 | 0.02 | 0.5 | 0.6 | 1938 | 2.1 | 2.4 | 7537 |
+| broad: a page and total | 4 | 0.02 | 4.3 | 4.6 | 232 | 16.9 | 20.3 | 917 |
+| uneven: a small tenant | 4 | 0.02 | 0.5 | 0.6 | 1999 | 1.9 | 2.1 | 8497 |
+| one record | 3 | 0.04 | 0.5 | 0.6 | 1947 | 1.9 | 2.2 | 8357 |
+| decision: allowed | 3 |  | 0.5 | 0.6 | 2007 | 1.8 | 2.0 | 8911 |
+| decision: denied | 3 |  | 0.5 | 0.6 | 2028 | 1.8 | 2.0 | 8885 |
+| create | 3 |  | 0.5 | 0.6 | 1902 | 3.8 | 7.4 | 2900 |
+| update: apart | 5 |  | 0.6 | 0.8 | 1497 | 5.5 | 8.0 | 2068 |
+| update: broad | 5 |  | 0.6 | 0.9 | 1470 | 5.3 | 6.6 | 2191 |
+| contended: one record | 5 |  | 0.7 | 0.8 | 1471 | 5.3 | 8.3 | 2198 |
+
+## PostgreSQL
+
+| Case | Statements | Plan ms | p50 ms, 1 | p95 ms, 1 | a second, 1 | p50 ms, 16 | p95 ms, 16 | a second, 16 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| owned: a page | 3 | 0.04 | 3.6 | 4.0 | 277 | 11.0 | 16.0 | 1297 |
+| owned: a search | 3 | 0.05 | 3.3 | 3.6 | 299 | 8.9 | 11.7 | 1735 |
+| shared: a page | 3 | 0.10 | 3.4 | 5.6 | 266 | 9.4 | 13.0 | 1626 |
+| shared: a page and total | 4 | 0.10 | 6.6 | 7.2 | 151 | 18.5 | 22.5 | 844 |
+| nested: a page | 3 | 0.15 | 3.9 | 8.4 | 202 | 10.4 | 15.1 | 1447 |
+| broad: a page | 3 | 0.02 | 1.2 | 1.5 | 791 | 3.8 | 4.7 | 4115 |
+| broad: a page and total | 4 | 0.03 | 7.3 | 7.8 | 136 | 19.3 | 23.3 | 813 |
+| uneven: a small tenant | 4 | 0.02 | 1.4 | 1.6 | 690 | 4.4 | 5.3 | 3570 |
+| one record | 3 | 0.04 | 1.3 | 1.8 | 721 | 4.0 | 4.9 | 4010 |
+| decision: allowed | 3 |  | 1.3 | 1.7 | 746 | 4.0 | 4.9 | 3992 |
+| decision: denied | 3 |  | 1.3 | 1.5 | 742 | 4.0 | 5.0 | 3916 |
+| create | 3 |  | 4.8 | 5.5 | 205 | 5.4 | 8.1 | 2758 |
+| update: apart | 5 |  | 4.4 | 5.5 | 236 | 8.3 | 9.1 | 2014 |
+| update: broad | 5 |  | 5.1 | 5.7 | 198 | 8.3 | 9.1 | 2019 |
+| contended: one record | 5 |  | 4.9 | 5.5 | 202 | 67.0 | 71.0 | 236 |
+
+## What the first measurement found
+
+| Cause | Change | Before | After |
+| --- | --- | --- | --- |
+| All SQLite connections shared the lock of one page cache, so reads ran nearly one at a time | Two compile options of the bundled SQLite | 1153 decisions a second with 16 clients | 3,850 |
+| SQLite planned a statement anew for each bound value | It is built without `STAT4` | 3,850 | 8911 |
+| PostgreSQL kept one plan for every word searched | Searches and totals are not kept prepared | 97 searches a second with 16 clients, p95 294 ms | 1735, 12 ms |
+| Reading one record by its id first counted all the caller holds | A list that names ids only checks them | 306 a second on PostgreSQL, 454 on SQLite | 721, 1947 |
+| An update was committed, then its audit row was | One commit, the audit row in a savepoint | 121 a second on PostgreSQL | 236 |
+| Of 16 who changed one record at once, some were undone until they gave up (503) | Those undone try again one at a time | Failed | 236 a second, none refused |
+
+## What the figures say
+
+- **Requests run at once.** With 16 clients both databases answer 4 to 5 times as many reads as with
+  one. Clients, server and database share 8 cores, and SQLite has 5 connections.
+- **Writes to SQLite take turns**, as its one writer does. PostgreSQL commits several at once.
+- **Planning is not worth a cache.** The longest rule takes 0.16 ms to compile.
+- **Totals are the dearest part of a page** over many records: they count them all. Ask for one
+  only where it is shown.
+- **An own list is as dear as what its owner holds**: 1,000 notes are gathered and sorted for a page
+  of 20. An index on the owner and the sort field is the way out for who holds many more.

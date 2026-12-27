@@ -1,0 +1,53 @@
+// One model for each shape of access in the roadmap, and no product: what the
+// load tool measures, and what the statement counts of the tests are taken on.
+
+// Owned: a caller sees the few records it made.
+@indexes("tenant, owner, made; tenant, made")
+entity Note in [Tenant] {
+  tenant: Tenant,
+  owner: Human,
+  @search title: String,
+  made: Long,
+};
+
+// Shared: sparse grants, to a person or to a team.
+entity Team in [Tenant] { tenant: Tenant, name: String };
+entity Human in [Team] { teams: Set<Team> };
+@indexes("tenant, made")
+entity Document in [Tenant] {
+  tenant: Tenant,
+  title: String,
+  made: Long,
+};
+
+// Nested: a grant on any folder reaches everything under it.
+entity Folder in [Tenant, Folder] {
+  tenant: Tenant,
+  name: String,
+  parent?: Folder,
+};
+@indexes("tenant, made; folder")
+entity Page in [Folder] {
+  tenant: Tenant,
+  folder: Folder,
+  title: String,
+  made: Long,
+};
+
+// Broad: a role sees the whole tenant.
+@indexes("tenant, made; tenant, state, made")
+entity Ticket in [Tenant] {
+  tenant: Tenant,
+  title: String,
+  @default("open") state: TicketState,
+  made: Long,
+};
+entity TicketState enum ["open", "closed"];
+
+// Contended: many change one record.
+@check("left >= 0")
+entity Stock in [Tenant] {
+  tenant: Tenant,
+  name: String,
+  left: Long,
+};
