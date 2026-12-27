@@ -3,6 +3,7 @@ import { cn } from "@atom/ui/cn";
 import { Input } from "@atom/ui/input";
 import { Minus, Plus } from "lucide-react";
 import * as React from "react";
+import { finds } from "../ui/find";
 import { type Design, found, type Layout, type Node } from "./model";
 import {
   center,
@@ -91,6 +92,17 @@ export function Graph({
     const by = Math.min(Math.max(1 - e.deltaY * 0.0015, 0.5), 2);
     setMoved(zoomAt(view, by, e.clientX - box.left, e.clientY - box.top));
   });
+  const search = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (!finds(e)) return;
+      e.preventDefault();
+      search.current?.focus();
+      search.current?.select();
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
   const surface = React.useRef<SVGSVGElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: an effect event is never one
   React.useEffect(() => {
@@ -229,7 +241,9 @@ export function Graph({
       </svg>
       <div className="absolute top-2 left-2 flex max-w-[calc(100%-9rem)] flex-wrap items-center gap-1 rounded-lg border bg-popover p-1">
         <Input
+          ref={search}
           type="search"
+          title="Ctrl+F or /"
           aria-label="Find a model or field"
           placeholder="Find a model or field"
           className="h-8 w-48"

@@ -18,6 +18,18 @@ export function fits(title: string, typed: string): number {
   return t.startsWith(q) ? 1 : 0.5;
 }
 
+/** Whether a key asks to find something: Ctrl+F, or / where nobody types. */
+export function finds(e: KeyboardEvent): boolean {
+  if (e.defaultPrevented) return false;
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey)
+    return e.key.toLowerCase() === "f";
+  const at = e.composedPath()[0];
+  const typing =
+    at instanceof HTMLElement &&
+    !!at.closest("input, textarea, select, [contenteditable]");
+  return e.key === "/" && !typing;
+}
+
 /** Go to a screen of the board by its name. */
 export function Find({
   screens,
@@ -35,15 +47,7 @@ export function Find({
   React.useEffect(() => {
     if (none) return;
     const down = (e: KeyboardEvent) => {
-      const at = e.composedPath()[0];
-      const typing =
-        at instanceof HTMLElement &&
-        !!at.closest("input, textarea, select, [contenteditable]");
-      const find =
-        (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey
-          ? e.key.toLowerCase() === "f"
-          : e.key === "/" && !typing;
-      if (!find || e.defaultPrevented) return;
+      if (!finds(e)) return;
       e.preventDefault();
       setOpen(true);
     };
