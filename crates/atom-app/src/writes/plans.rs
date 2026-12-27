@@ -4,7 +4,7 @@
 //! caller to commit with what must go with it (its event). Dropped, it is
 //! undone.
 
-use std::collections::{hash_map::Entry, BTreeMap, HashMap};
+use std::collections::{hash_map::Entry, BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 
 use atom_core::{db::DbTransaction, error::is_write_conflict};
@@ -48,8 +48,7 @@ where
 
 /// The record a write is for, as the caller names it.
 #[derive(Clone, Copy)]
-pub struct Record<'a> {
-    pub tenant: Option<Uuid>,
+pub(super) struct Record<'a> {
     pub model: &'a str,
     pub id: Uuid,
     /// The revision the caller read, for a model that keeps one.
@@ -262,20 +261,6 @@ impl App {
     }
 
     /// Create a record of `model`; its id when the caller's rules allow it.
-    pub async fn create(
-        &self,
-        db: &atom_core::db::Database,
-        caller: impl Into<crate::Who>,
-        tenant: Option<Uuid>,
-        model: &str,
-        values: &Values,
-    ) -> Result<Option<(Uuid, DbTransaction<'static>)>, ListError> {
-        let mut tx = db.write_snapshot().await?;
-        let ctx = crate::context(&mut tx, self.schema(), caller.into(), tenant).await?;
-        let id = self.create_in(&mut tx, &ctx, model, values).await?;
-        Ok(id.map(|id| (id, tx)))
-    }
-
     pub(super) async fn create_in(
         &self,
         tx: &mut DbTransaction<'_>,
@@ -298,37 +283,20 @@ impl App {
     /// Proton's row-level security has it (`USING … WITH CHECK`). So does the
     /// rule of each field that moves it into another record. A change the
     /// rules would not allow on the result is undone.
-    pub async fn update(
-        &self,
-        db: &atom_core::db::Database,
-        caller: impl Into<crate::Who>,
-        of: Record<'_>,
-        values: &Values,
-    ) -> Result<Option<DbTransaction<'static>>, ListError> {
-        let caller = caller.into();
-        retried(|| async move {
-            let mut tx = db.write_snapshot().await?;
-            let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
-            // Dropped, the transaction is undone.
-            let made = self.update_in(&mut tx, &ctx, of, values).await?;
-            Ok(made.then_some(tx))
-        })
-        .await
-    }
-
     pub(super) async fn update_in(
         &self,
         tx: &mut DbTransaction<'_>,
         ctx: &AccessContext,
         of: Record<'_>,
         values: &Values,
+        added: &BTreeSet<String>,
     ) -> Result<bool, ListError> {
-        use proton_core::write::{update_plan, update_result_plan};
+        use proton_core::write::{update_plan_adding, update_result_plan};
         let refused = |e| self.refused_value(of.model, values, e);
         let id = Value::Text(of.id.to_string());
         let (s, d) = (self.schema(), crate::dialect(tx.kind()));
-        let plan =
-            update_plan(s, of.model, &id, values, of.expected, ctx, d).map_err(ListError::Plan)?;
+        let plan = update_plan_adding(s, of.model, &id, values, added, of.expected, ctx, d);
+        let plan = plan.map_err(ListError::Plan)?;
         self.queue(tx, of.model, Some(&id), values, ctx).await?;
         let made = Self::written("update_sql", tx, Ok(plan)).await;
         if !made.map_err(refused)? {
@@ -342,21 +310,6 @@ impl App {
     /// Delete a record, where allowed, with the grants on it
     /// and, when it is a group of callers, those made to it; and so for the
     /// records the database deletes with it.
-    pub async fn delete(
-        &self,
-        db: &atom_core::db::Database,
-        caller: impl Into<crate::Who>,
-        of: Record<'_>,
-    ) -> Result<Option<DbTransaction<'static>>, ListError> {
-        let caller = caller.into();
-        retried(|| async move {
-            let mut tx = db.write_snapshot().await?;
-            let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
-            Ok(self.delete_in(&mut tx, &ctx, of).await?.then_some(tx))
-        })
-        .await
-    }
-
     pub(super) async fn delete_in(
         &self,
         tx: &mut DbTransaction<'_>,
@@ -404,25 +357,6 @@ impl App {
 
     /// Add `member` to set field `field` of a record, or remove it.
     /// Adding one it has is [`ListError::Member`], to whoever may add it.
-    pub async fn member(
-        &self,
-        db: &atom_core::db::Database,
-        caller: impl Into<crate::Who>,
-        of: Record<'_>,
-        field: &str,
-        member: Uuid,
-        add: bool,
-    ) -> Result<Option<DbTransaction<'static>>, ListError> {
-        let caller = caller.into();
-        retried(|| async move {
-            let mut tx = db.write_snapshot().await?;
-            let ctx = crate::context(&mut tx, self.schema(), caller, of.tenant).await?;
-            let made = self.member_in(&mut tx, &ctx, of, field, member, add);
-            Ok(made.await?.then_some(tx))
-        })
-        .await
-    }
-
     pub(super) async fn member_in(
         &self,
         tx: &mut DbTransaction<'_>,

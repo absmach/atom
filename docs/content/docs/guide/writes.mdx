@@ -51,6 +51,20 @@ curl -fsS "$base/app/update" -H "Authorization: Bearer $token" \
 The rule has to hold on the record before the change and after it. Try an end
 before the start: the example refuses it, and the record stays as it was.
 
+### Add and subtract
+
+For stock, seats or a balance, say what to add in place of the new number:
+
+```json
+{"tenant_id": "…", "model": "Stock", "id": "…", "values": {"left": {"add": -2}}}
+```
+
+It is added to what the record holds when Atom writes it, so two people who take
+some at once both count, and neither reads it first. With
+`@check("left >= 0")` on the model, nobody takes what is not there: that write
+is refused with 400. An amount goes to a required number, and not to one that a
+rule adds up or that `@no_overlap` compares.
+
 ### Two people, one record
 
 A model with a [`@revision`](/guide/models#revisions) counts its writes. Send
@@ -137,6 +151,22 @@ The input is the same JSON.
 
 </details>
 
+## Send it again
+
+When the connection breaks, you do not know if a write was made. Give each
+write a `retry_key`, a name of your own such as a new UUID, and send the same
+request again:
+
+```json
+{"tenant_id": "…", "model": "Order", "retry_key": "5a0f…", "values": {"customer": "…"}}
+```
+
+It is made once, with one set of events, and each time you get the same answer.
+All the calls above take the key. It is yours alone, and Atom knows it for a
+day. A write that was refused was not made, so its key is free. If you are no
+longer in the tenant, or your token no longer allows such a write, you get 403
+and not the old answer.
+
 ## When it is refused
 
 | Answer | Because |
@@ -148,6 +178,7 @@ The input is the same JSON.
 | "`cancelledAt` is set once, and it is set already" | Someone was first. It keeps its value |
 | "this time is taken" | `@no_overlap`: another record holds it. Offer another time |
 | "the record changed since you read it" | Read it again, then send its new revision |
+| "`retry_key` was used for another request" | Use a new key for a new request |
 
 `POST /app/explain` says which rule failed.
 

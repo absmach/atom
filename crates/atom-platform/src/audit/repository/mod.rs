@@ -22,3 +22,10 @@ pub(super) async fn purge_batch(
 ) -> Result<u64, AppError> {
     on_pool!(pool, purge_batch(cutoff, batch_size))
 }
+
+pub(super) async fn forget_write_keys(
+    pool: &Database,
+    before: DateTime<Utc>,
+) -> Result<u64, AppError> {
+    on_pool!(pool, forget_write_keys(before))
+}

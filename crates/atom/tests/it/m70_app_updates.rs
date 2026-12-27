@@ -164,22 +164,22 @@ async fn a_write_that_waited_for_another_runs_on_what_it_left() {
     )
     .await;
     let app = atom_app::atom_project().expect("app");
-    let record = |model, id| atom_app::Record {
-        tenant: Some(market),
-        model,
-        id,
-        expected: None,
+    // Made, and not committed yet.
+    let write = async |write: Value| {
+        let group = atom_app::Group {
+            tenant: Some(market),
+            retry_key: None,
+            writes: &[serde_json::from_value(write).unwrap()],
+        };
+        let written = app.write(&db, mia, group).await.expect("a write");
+        written.expect("allowed").tx.expect("made")
     };
-    let change = |values: Value| atom_app::write_values(values.as_object().unwrap()).unwrap();
     let body = |model: &str, id: Uuid, values: Value| json!({ "tenant_id": market, "model": model, "id": id, "values": values });
 
     // Each changes its own field; neither is lost.
-    let name = change(json!({ "name": "First" }));
-    let first = app
-        .update(&db, mia, record("Business", studio), &name)
-        .await
-        .expect("first update")
-        .expect("allowed");
+    let name =
+        json!({ "op": "update", "model": "Business", "id": studio, "values": { "name": "First" } });
+    let first = write(name).await;
     let category = body("Business", studio, json!({ "category": "barber" }));
     let ((status, answer), ()) = tokio::join!(post(&w, &mia_t, "/app/update", category), async {
         a_write_waits(&db).await;
@@ -192,11 +192,7 @@ async fn a_write_that_waited_for_another_runs_on_what_it_left() {
     assert_eq!(page["items"][0]["category"], "barber", "{page}");
 
     // The first leaves nothing the second may update: refused, not an error.
-    let gone = app
-        .delete(&db, mia, record("TimeOff", off))
-        .await
-        .expect("delete")
-        .expect("allowed");
+    let gone = write(json!({ "op": "delete", "model": "TimeOff", "id": off })).await;
     let later = body("TimeOff", off, json!({ "endsAt": 300 }));
     let ((status, answer), ()) = tokio::join!(post(&w, &mia_t, "/app/update", later), async {
         a_write_waits(&db).await;

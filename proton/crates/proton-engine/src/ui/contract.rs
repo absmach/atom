@@ -245,7 +245,18 @@ fn add_model(m: &Model, out: &mut Map<String, Value>, rules: &Rules) {
         out.insert(format!("{}Create", m.name), object(all(), needed));
     }
     if writes("update") {
-        out.insert(format!("{}Update", m.name), object(all(), Vec::new()));
+        let mut changes = all();
+        for f in written.iter().filter(|f| !f.optional) {
+            let number = matches!(f.ty, FieldType::Scalar { scalar } if scalar.is_numeric());
+            if let (true, Some(to)) = (number, changes.get(&f.name)) {
+                let amount = object(
+                    Map::from_iter([("add".into(), json!({ "type": "integer" }))]),
+                    vec!["add".into()],
+                );
+                changes.insert(f.name.clone(), json!({ "anyOf": [to, amount], "description": "A new number, or an amount to add to the one the record holds" }));
+            }
+        }
+        out.insert(format!("{}Update", m.name), object(changes, Vec::new()));
     }
 }
 
@@ -265,6 +276,8 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
     let read = json!({ "type": "integer", "description": format!(
         "The revision that was read, so that nobody's change is lost: 409 when the record moved on. For {}",
         counted.join(", ")) });
+    let retry_key = json!({ "type": "string", "minLength": 1, "maxLength": 200,
+        "description": "The app's own name for the request, a new UUID: sent again under it when no answer came, it is made once" });
     // One shape per model: `model` says which.
     let per_model = |suffix: &str, with_id: bool| {
         let of = names
@@ -275,6 +288,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
                 let mut p = Map::new();
                 p.insert("model".into(), json!({ "const": n }));
                 p.insert("tenant_id".into(), tenant.clone());
+                p.insert("retry_key".into(), retry_key.clone());
                 let mut needed = vec!["model".to_string(), "values".into()];
                 if with_id {
                     p.insert("id".into(), uuid.clone());
@@ -355,6 +369,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
         gone["expected_revision"] = read.clone();
     }
     let made = object(made, vec!["id".into()]);
+    gone["retry_key"] = retry_key.clone();
     let mut gone = record(gone);
     // Only some models take it.
     gone["required"] = json!(["model", "id"]);
@@ -367,6 +382,7 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
         "properties": { "created": { "type": "integer", "minimum": 0 } } }] });
     let group = json!({ "type": "object", "additionalProperties": false, "required": ["writes"], "properties": {
         "tenant_id": tenant,
+        "retry_key": retry_key,
         "writes": { "type": "array", "minItems": 1, "maxItems": 100, "items": {
             "type": "object", "additionalProperties": false, "required": ["op", "model"], "properties": {
                 "op": { "type": "string", "enum": ["create", "update", "delete", "members"], "description": "Takes what the call of that name takes" },

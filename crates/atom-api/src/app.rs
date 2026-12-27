@@ -109,7 +109,7 @@ fn app() -> Result<&'static atom_app::App, AppError> {
 fn list_error(e: ListError) -> AppError {
     match e {
         ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
-        ListError::Member | ListError::Set(_) | ListError::Taken => {
+        ListError::Member | ListError::Set(_) | ListError::Taken | ListError::KeyUsed => {
             AppError::Conflict(e.to_string())
         }
         ListError::Moved(revision) => AppError::Moved {
@@ -443,6 +443,9 @@ pub struct CreateRequest {
     tenant_id: Option<Uuid>,
     model: String,
     values: serde_json::Map<String, Value>,
+    /// See [`WriteRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -456,6 +459,9 @@ pub struct UpdateRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_revision: Option<i64>,
     values: serde_json::Map<String, Value>,
+    /// See [`WriteRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -468,6 +474,9 @@ pub struct DeleteRequest {
     /// one: when someone else wrote it since, nothing is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     expected_revision: Option<i64>,
+    /// See [`WriteRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_key: Option<String>,
 }
 
 /// `POST /app/create`: create a record where the caller's rules allow it.
@@ -477,78 +486,11 @@ pub async fn create(
     req: CreateRequest,
 ) -> Result<Value, AppError> {
     callout(state, auth, "appCreate", || json!({"input": &req})).await?;
-    let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
-    let values = atom_app::write_values(&req.values).map_err(list_error)?;
-    let (id, tx) = app()?
-        .create(state.pool(), who(auth)?, tenant, &req.model, &values)
-        .await
-        .map_err(list_error)?
-        .unzip();
-    let event = "app.record.create";
-    wrote(
-        state,
-        auth,
-        tenant,
-        event,
-        id,
-        fields(&req.model, &req.values),
-        tx,
-    )
-    .await?;
-    let counted = app()?.schema().models.get(&req.model);
-    Ok(match counted.and_then(|m| m.revision()) {
-        Some(_) => json!({ "id": id, "revision": 1 }),
-        None => json!({ "id": id }),
-    })
-}
-
-/// A write of an app record, made or refused. Updates, deletes and changes
-/// to a set are audited, creates only observed, as Atom's own objects are;
-/// each goes out as an event when events are on. A write is committed here,
-/// with its event: both last, or neither. One that was refused has no
-/// transaction, and is forbidden.
-async fn wrote(
-    state: &AppState,
-    auth: &AuthContext,
-    tenant: Option<Uuid>,
-    event: &str,
-    target_id: Option<Uuid>,
-    details: Value,
-    tx: Option<DbTransaction<'static>>,
-) -> Result<(), AppError> {
-    let (db, enabled) = (state.pool(), state.config.events.enabled());
-    let (actor_entity_id, target_kind) = (Some(auth.entity_id), "app_record");
-    let mut audited = audit::AuditEvent {
-        actor_entity_id,
-        tenant_id: tenant,
-        target_kind: Some(target_kind),
-        target_id,
-        event,
-        outcome: AuditOutcome::Allow,
-        details,
+    let write = Write::Create {
+        model: req.model,
+        values: req.values,
     };
-    match tx {
-        Some(tx) if event == "app.record.create" => {
-            let meta = audit::AuditMeta {
-                actor_entity_id,
-                tenant_id: tenant,
-                target_kind,
-                target_id,
-                event,
-            };
-            audit::commit_with_observation(tx, enabled, &meta, &audited.details).await
-        }
-        Some(tx) => audit::commit_with_audit(db, tx, enabled, &audited).await,
-        None => {
-            audited.outcome = AuditOutcome::Deny;
-            audit::write(db, enabled, audited).await;
-            Err(AppError::Forbidden)
-        }
-    }
-}
-
-fn fields(model: &str, values: &serde_json::Map<String, Value>) -> Value {
-    json!({ "model": model, "fields": values.keys().collect::<Vec<_>>() })
+    one(state, auth, req.tenant_id, req.retry_key, write).await
 }
 
 /// `POST /app/update`: update a record where the caller's rules allow it.
@@ -558,31 +500,47 @@ pub async fn update(
     req: UpdateRequest,
 ) -> Result<Value, AppError> {
     callout(state, auth, "appUpdate", || json!({"input": &req})).await?;
-    let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
-    let id = req.id;
-    let values = atom_app::write_values(&req.values).map_err(list_error)?;
-    let of = atom_app::Record {
-        tenant,
-        model: &req.model,
-        id,
-        expected: req.expected_revision,
+    let write = Write::Update {
+        model: req.model,
+        id: Named::Id(req.id),
+        expected_revision: req.expected_revision,
+        values: req.values,
     };
-    let written = app()?
-        .update(state.pool(), who(auth)?, of, &values)
-        .await
-        .map_err(list_error)?;
-    let event = "app.record.update";
-    wrote(
-        state,
-        auth,
-        tenant,
-        event,
-        Some(id),
-        fields(&req.model, &req.values),
-        written,
-    )
-    .await?;
-    Ok(changed(id, req.expected_revision))
+    one(state, auth, req.tenant_id, req.retry_key, write).await
+}
+
+/// `POST /app/delete`: delete a record where the caller's rules allow it.
+/// Atom's callers and tenants are deleted by `deleteEntity` and `deleteTenant`.
+pub async fn delete(
+    state: &AppState,
+    auth: &AuthContext,
+    req: DeleteRequest,
+) -> Result<(), AppError> {
+    callout(state, auth, "appDelete", || json!({"input": &req})).await?;
+    let write = Write::Delete {
+        model: req.model,
+        id: Named::Id(req.id),
+        expected_revision: req.expected_revision,
+    };
+    let done = one(state, auth, req.tenant_id, req.retry_key, write).await;
+    done.map(drop)
+}
+
+/// Make `write` alone, a group of one.
+async fn one(
+    state: &AppState,
+    auth: &AuthContext,
+    tenant: Option<Uuid>,
+    retry_key: Option<String>,
+    write: Write,
+) -> Result<Value, AppError> {
+    let group = atom_app::Group {
+        tenant: tenant_of(auth, tenant, Some(write.model()))?,
+        retry_key: retry_key.as_deref(),
+        writes: &[write],
+    };
+    let made = make(state, auth, group).await;
+    made.map_err(|(_, e)| e).map(|mut items| items.remove(0))
 }
 
 /// The answer to a change of record `id`, which was `read` at a revision if
@@ -594,38 +552,8 @@ fn changed(id: Uuid, read: Option<i64>) -> Value {
     }
 }
 
-/// `POST /app/delete`: delete a record where the caller's rules allow it.
-/// Atom's callers and tenants are deleted by `deleteEntity` and `deleteTenant`.
-pub async fn delete(
-    state: &AppState,
-    auth: &AuthContext,
-    req: DeleteRequest,
-) -> Result<(), AppError> {
-    callout(state, auth, "appDelete", || json!({"input": &req})).await?;
-    let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
-    let id = req.id;
-    let of = atom_app::Record {
-        tenant,
-        model: &req.model,
-        id,
-        expected: req.expected_revision,
-    };
-    let written = app()?
-        .delete(state.pool(), who(auth)?, of)
-        .await
-        .map_err(delete_error)?;
-    let details = json!({ "model": req.model });
-    wrote(
-        state,
-        auth,
-        tenant,
-        "app.record.delete",
-        Some(id),
-        details,
-        written,
-    )
-    .await?;
-    Ok(())
+fn fields(model: &str, values: &serde_json::Map<String, Value>) -> Value {
+    json!({ "model": model, "fields": values.keys().collect::<Vec<_>>() })
 }
 
 fn delete_error(e: ListError) -> AppError {
@@ -645,6 +573,10 @@ pub struct WriteRequest {
     /// Made in order. A record that an earlier one created is named as
     /// `{"created": 0}`, by the place of that write.
     writes: Vec<Write>,
+    /// The caller's own name for the request. Sent again under it when the
+    /// answer was lost, it is answered as before and nothing is made again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_key: Option<String>,
 }
 
 /// What a write of a group is on its own: its operation, event and details.
@@ -699,6 +631,29 @@ pub async fn write(
         })
         .await?;
     }
+    let group = atom_app::Group {
+        tenant,
+        retry_key: req.retry_key.as_deref(),
+        writes,
+    };
+    match make(state, auth, group).await {
+        Ok(items) => Ok(json!({ "items": items })),
+        Err((Some(at), e)) => Err(at_write(at, e)),
+        Err((None, e)) => Err(e),
+    }
+}
+
+/// Make the writes of `group`, and answer each. An error that is of one of
+/// them comes with its place. Updates, deletes and changes to a set are
+/// audited, creates only observed, as Atom's own objects are; each goes out as
+/// an event when events are on. The writes are committed here with their
+/// events: all last, or none.
+async fn make(
+    state: &AppState,
+    auth: &AuthContext,
+    group: atom_app::Group<'_>,
+) -> Result<Vec<Value>, (Option<usize>, AppError)> {
+    let (tenant, writes) = (group.tenant, group.writes);
     let of = |write: &Write, target_id| {
         let (_, event, details) = alone(write);
         audit::AuditEvent {
@@ -711,13 +666,12 @@ pub async fn write(
             details,
         }
     };
-    let (app, db) = (app()?, state.pool());
+    let whole = |e| (None, e);
+    let (app, db) = (app().map_err(whole)?, state.pool());
     let enabled = state.config.events.enabled();
-    let (ids, tx) = match app
-        .write(db, who(auth)?, tenant, writes)
-        .await
-        .map_err(list_error)?
-    {
+    let who = who(auth).map_err(whole)?;
+    let made = app.write(db, who, group).await;
+    let atom_app::Written { ids, tx } = match made.map_err(|e| whole(list_error(e)))? {
         Ok(made) => made,
         Err(Unmade { at, why: None }) => {
             let id = match &writes[at] {
@@ -732,21 +686,26 @@ pub async fn write(
             let mut event = of(&writes[at], id);
             event.outcome = AuditOutcome::Deny;
             audit::write(db, enabled, event).await;
-            return Err(AppError::Forbidden);
+            return Err(whole(AppError::Forbidden));
         }
         Err(Unmade { at, why: Some(e) }) => {
-            return Err(match (&writes[at], e) {
-                (Write::Delete { .. }, e) => at_write(at, delete_error(e)),
-                (_, e) => at_write(at, list_error(e)),
-            })
+            let of = match &writes[at] {
+                Write::Delete { .. } => delete_error,
+                _ => list_error,
+            };
+            return Err((Some(at), of(e)));
         }
     };
-    let events: Vec<_> = writes
-        .iter()
-        .zip(&ids)
-        .map(|(write, id)| (of(write, Some(*id)), !write.is_create()))
-        .collect();
-    audit::commit_all(db, tx, enabled, &events).await?;
+    // Made before under its key: with its events, then.
+    if let Some(tx) = tx {
+        let events: Vec<_> = writes
+            .iter()
+            .zip(&ids)
+            .map(|(write, id)| (of(write, Some(*id)), !write.is_create()))
+            .collect();
+        let done = audit::commit_all(db, tx, enabled, &events).await;
+        done.map_err(whole)?;
+    }
     let counted = |model: &str| app.schema().models.get(model)?.revision();
     let items: Vec<Value> = writes
         .iter()
@@ -762,7 +721,7 @@ pub async fn write(
             Write::Delete { .. } => changed(id, None),
         })
         .collect();
-    Ok(json!({ "items": items }))
+    Ok(items)
 }
 
 /// `e`, saying which write of the group it is of.
@@ -796,6 +755,9 @@ pub struct MemberRequest {
     /// Remove the member, in place of adding it.
     #[serde(default)]
     remove: bool,
+    /// See [`WriteRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -844,36 +806,15 @@ pub async fn members(
     req: MemberRequest,
 ) -> Result<Value, AppError> {
     callout(state, auth, "appMembers", || json!({"input": &req})).await?;
-    let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
-    let of = atom_app::Record {
-        tenant,
-        model: &req.model,
-        id: req.id,
-        expected: req.expected_revision,
+    let write = Write::Members {
+        model: req.model,
+        id: Named::Id(req.id),
+        expected_revision: req.expected_revision,
+        field: req.field,
+        member: Named::Id(req.member),
+        remove: req.remove,
     };
-    let written = app()?
-        .member(
-            state.pool(),
-            who(auth)?,
-            of,
-            &req.field,
-            req.member,
-            !req.remove,
-        )
-        .await
-        .map_err(list_error)?;
-    let details = json!({ "model": req.model, "field": req.field, "member": req.member, "removed": req.remove });
-    wrote(
-        state,
-        auth,
-        tenant,
-        "app.record.members",
-        Some(req.id),
-        details,
-        written,
-    )
-    .await?;
-    Ok(changed(req.id, req.expected_revision))
+    one(state, auth, req.tenant_id, req.retry_key, write).await
 }
 
 /// `POST /app/explain`: why the caller may or may not do an action on a

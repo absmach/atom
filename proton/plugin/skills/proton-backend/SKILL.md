@@ -127,6 +127,12 @@ and write that down.
 - Delete in Atom first when access must end at once, and make both deletes
   repeatable.
 - Several writes to Atom that belong together go in one `POST /app/write`.
+- Send each write with a `retry_key` of your own (the id of your job or note),
+  and send the same again when no answer came. Atom makes it once and answers
+  as before, for a day. A server that calls Atom then needs no search for
+  what it may have written twice.
+- Take from a number with `{"left": {"add": -1}}` in an update, and let
+  `@check("left >= 0")` hold it. Do not read it, subtract and write it back.
 - `@unique`, `@once`, `@check` and `@no_overlap` hold for two servers at the
   same moment. A check in the server followed by a write does not.
 - Back up both databases for the same moment, and restore them together.

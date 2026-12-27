@@ -3,6 +3,8 @@
 //! as a broker asks), and create, update, delete and set-member changes that
 //! happen only where the caller's rules allow them, in one statement.
 
+use std::collections::BTreeSet;
+
 use proton_core::list::Value;
 use proton_core::policy::{Action, FieldAction, Target};
 use proton_core::schema::{Field, FieldType};
@@ -11,18 +13,29 @@ use proton_core::write::Values;
 use crate::{App, ListError};
 
 mod group;
+mod keys;
 mod plans;
-pub use group::{Named, Unmade, Write, MAX_WRITES};
-pub use plans::{Question, Record};
+pub use group::{Group, Named, Unmade, Write, Written, MAX_WRITES};
+pub use plans::Question;
 
 /// A write the rules refused, or that found nothing to write.
 pub const REFUSED: &str = "not allowed, or no such record";
 
 /// JSON values of a write as Proton's values: ids and text are text,
-/// numbers integers, `null` NULL.
-pub fn values(json: &serde_json::Map<String, serde_json::Value>) -> Result<Values, ListError> {
-    json.iter()
+/// numbers integers, `null` NULL. With them the fields whose value is an
+/// amount to add, sent as `{"add": -1}`.
+fn values(
+    json: &serde_json::Map<String, serde_json::Value>,
+) -> Result<(Values, BTreeSet<String>), ListError> {
+    let mut added = BTreeSet::new();
+    let values: Result<Values, _> = json
+        .iter()
         .map(|(k, v)| {
+            let amount = (v.as_object()).and_then(|o| o.get("add").filter(|_| o.len() == 1));
+            if amount.is_some() {
+                added.insert(k.clone());
+            }
+            let v = amount.unwrap_or(v);
             let v = match v {
                 serde_json::Value::Null => None,
                 serde_json::Value::Bool(b) => Some(Value::Bool(*b)),
@@ -36,7 +49,8 @@ pub fn values(json: &serde_json::Map<String, serde_json::Value>) -> Result<Value
             };
             Ok((k.clone(), v))
         })
-        .collect()
+        .collect();
+    Ok((values?, added))
 }
 
 /// What `f` takes, in words for who wrote it.

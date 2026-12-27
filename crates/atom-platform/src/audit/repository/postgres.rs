@@ -37,3 +37,15 @@ pub(super) async fn purge_batch(
     .map(|result| result.rows_affected())
     .map_err(db_err)
 }
+
+pub(super) async fn forget_write_keys(
+    pool: &Database,
+    before: DateTime<Utc>,
+) -> Result<u64, AppError> {
+    sqlx::query("DELETE FROM write_keys WHERE created_at < $1")
+        .bind(before)
+        .execute(pool)
+        .await
+        .map(|done| done.rows_affected())
+        .map_err(db_err)
+}

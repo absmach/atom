@@ -289,16 +289,20 @@ async fn app_snapshots_need_only_one_connection() {
         .await
         .unwrap();
     let app = atom_app::atom_project().unwrap();
-    let values =
-        atom_app::write_values(business("single-pool", owner).as_object().unwrap()).unwrap();
+    let create = atom_app::Write::Create {
+        model: "Business".into(),
+        values: business("single-pool", owner).as_object().unwrap().clone(),
+    };
     let query = serde_json::from_value(json!({"model": "Business"})).unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        let (id, tx) = app
-            .create(&db, owner, Some(tenant), "Business", &values)
-            .await
-            .unwrap()
-            .unwrap();
-        tx.commit().await.unwrap();
+        let group = atom_app::Group {
+            tenant: Some(tenant),
+            retry_key: Some("once"),
+            writes: &[create],
+        };
+        let written = app.write(&db, owner, group).await.unwrap().unwrap();
+        let id = written.ids[0];
+        written.tx.unwrap().commit().await.unwrap();
         let (rows, total) = app
             .page(&db, owner.into(), Some(tenant), &query, true)
             .await

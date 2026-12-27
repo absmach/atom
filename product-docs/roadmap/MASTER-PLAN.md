@@ -37,7 +37,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
-| 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). The rest is not started |
+| 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. The steps with an app's own code are parked |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id. The rest is not started |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | `proton deploy` writes Compose files |
@@ -80,19 +80,20 @@ publishers, verify that a late result from the first cannot overwrite the second
 `/app/write` already makes up to 100 authorized writes in one transaction.
 
 Steps 1 and 4 bring an app's own code into Atom. They are parked on 27 December 2026 until that is
-planned with more care. The steps between them need no such code.
+planned with more care. Steps 2 and 3 need no such code and are done. Step 5 is of named operations,
+and waits with them.
 
 1. **Prototype the transaction** (parked). Start with a small Rust function using existing authorized plans
    on both databases. Read stored values, compute a result and commit several changes and their
    events together. Keep external calls outside the transaction. Use the prototype to decide how
    apps supply code. Compare linked Rust, sandboxed modules and declared steps on isolation, build
    effort, debugging, latency and lock duration.
-2. **Retry keys**, first on existing writes. Identify a request by caller, tenant, operation and key.
-   Commit the result and a fingerprint of the input with the change. Refuse different input under
-   the same key. Recheck access before replaying a result. Define when keys expire. Certificate
-   issuance has a ledger to learn from.
-3. **Relative changes.** Add to or subtract from a number inside the write, held by the record's
-   conditions, so that contended quantities need no read first.
+2. **Retry keys** (done). Every write of the app API takes a `retry_key`, on REST, GraphQL and MCP. The
+   key is the caller's own. The tenant and the operation are part of the fingerprint, so another
+   request under the same key is refused. A caller who left the tenant, or whose token no longer
+   allows such a write, does not get the old answer. Keys last a day.
+3. **Relative changes** (done). `{"add": -1}` in an update adds to the number the record holds, held by
+   the record's `@check`.
 4. **Named operations** (parked). Model each operation as a policy action. In the prototype, check both who
    may invoke it and which effects the app's policy authorizes during that operation. Pass the
    caller, tenant and authorized plans to app code. Keep the database connection in Atom. Direct

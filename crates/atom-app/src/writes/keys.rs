@@ -1,0 +1,96 @@
+//! Retry keys: a caller names a group of writes, and may send it again under
+//! that name when the answer was lost. It is made once.
+
+use atom_core::db::{on_tx, DbTransaction};
+use proton_core::contract::{AccessContext, Reach};
+use proton_core::policy::{Action, Target};
+use uuid::Uuid;
+
+use super::group::Write;
+use crate::{App, ListError};
+
+/// The longest key taken.
+const LONGEST: usize = 200;
+
+/// Name the group `request` of `caller` by `key`, in the transaction that
+/// makes it: `None` to go on and make it, or the ids of the records of the
+/// same group, made before. Another one under way with this key is waited for.
+pub(super) async fn begin(
+    tx: &mut DbTransaction<'_>,
+    caller: Uuid,
+    key: &str,
+    request: &str,
+) -> Result<Option<Vec<Uuid>>, ListError> {
+    if key.is_empty() || key.len() > LONGEST {
+        let says = format!("`retry_key` has 1 to {LONGEST} characters");
+        return Err(ListError::Plan(says));
+    }
+    let new = on_tx!(&mut *tx, |conn| sqlx::query(
+        "INSERT INTO write_keys (caller_id, key, request) VALUES ($1, $2, $3)
+         ON CONFLICT DO NOTHING"
+    )
+    .bind(caller)
+    .bind(key)
+    .bind(request)
+    .execute(conn)
+    .await
+    .map(|done| done.rows_affected() == 1))?;
+    if new {
+        return Ok(None);
+    }
+    let (made, records): (String, String) = on_tx!(tx, |conn| sqlx::query_as(
+        "SELECT request, records FROM write_keys WHERE caller_id = $1 AND key = $2"
+    )
+    .bind(caller)
+    .bind(key)
+    .fetch_one(conn)
+    .await)?;
+    match made == request {
+        true => Ok(Some(serde_json::from_str(&records).unwrap_or_default())),
+        false => Err(ListError::KeyUsed),
+    }
+}
+
+/// Keep the ids of the records the group wrote, for who asks again.
+pub(super) async fn keep(
+    tx: &mut DbTransaction<'_>,
+    caller: Uuid,
+    key: &str,
+    records: &[Uuid],
+) -> Result<(), ListError> {
+    let records = serde_json::to_string(records).expect("ids serialize");
+    on_tx!(tx, |conn| sqlx::query(
+        "UPDATE write_keys SET records = $3 WHERE caller_id = $1 AND key = $2"
+    )
+    .bind(caller)
+    .bind(key)
+    .bind(records)
+    .execute(conn)
+    .await
+    .map(drop))?;
+    Ok(())
+}
+
+/// The digest of what is asked, however its fields are ordered.
+pub(super) fn request(tenant: Option<Uuid>, writes: &[Write]) -> String {
+    let mut asked = serde_json::json!([tenant, writes]);
+    asked.sort_all_objects();
+    let digest = ring::digest::digest(&ring::digest::SHA256, asked.to_string().as_bytes());
+    digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+impl App {
+    /// Whether the tenant still admits the caller, and its token still allows
+    /// what `writes` do: else they are not told what they once wrote.
+    pub(super) fn may_ask_again(&self, ctx: &AccessContext, writes: &[Write]) -> bool {
+        writes.iter().all(|write| {
+            let action = Target::Action(match write {
+                Write::Create { .. } => Action::Create,
+                Write::Update { .. } | Write::Members { .. } => Action::Update,
+                Write::Delete { .. } => Action::Delete,
+            });
+            self.admit(ctx, write.model()).is_ok()
+                && ctx.reach(write.model(), &action) != Reach::Nothing
+        })
+    }
+}

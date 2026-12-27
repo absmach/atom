@@ -1,11 +1,15 @@
 //! Several writes in one transaction: all of them last, or none. Each is
 //! checked as if it came alone, after those before it.
 
+use std::collections::BTreeSet;
+
 use atom_core::db::{Database, DbTransaction};
+use proton_core::write::Values;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use uuid::Uuid;
 
+use super::keys;
 use super::plans::{retried, Record};
 use crate::{App, ListError};
 
@@ -21,7 +25,8 @@ pub enum Named {
     Created { created: usize },
 }
 
-/// One write of a group. A value of `values` may be `{"created": 0}` too.
+/// One write of a group. A value of `values` may be `{"created": 0}` too, and
+/// in an update `{"add": -1}`: to add to the number the record holds.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Write {
@@ -77,6 +82,22 @@ pub struct Unmade {
     pub why: Option<ListError>,
 }
 
+/// Writes to make in one transaction.
+pub struct Group<'a> {
+    pub tenant: Option<Uuid>,
+    /// The caller's own name for them. Sent again under it, they are not made
+    /// again.
+    pub retry_key: Option<&'a str>,
+    pub writes: &'a [Write],
+}
+
+/// A group that was made: the id of the record of each write, and the
+/// transaction it is in. `None` when it was made before, under its key.
+pub struct Written {
+    pub ids: Vec<Uuid>,
+    pub tx: Option<DbTransaction<'static>>,
+}
+
 /// The records written so far: `Some` for one that was created.
 struct Made(Vec<(Uuid, bool)>);
 
@@ -93,7 +114,7 @@ impl Made {
         }
     }
 
-    fn values(&self, values: &Map<String, Json>) -> Result<proton_core::write::Values, ListError> {
+    fn values(&self, values: &Map<String, Json>) -> Result<(Values, BTreeSet<String>), ListError> {
         let mut known = values.clone();
         for value in known.values_mut().filter(|v| v.is_object()) {
             if let Ok(named) = Named::deserialize(&*value) {
@@ -105,31 +126,40 @@ impl Made {
 }
 
 impl App {
-    /// Make `writes` in order, in one transaction; the id of the record of
-    /// each. When others changed the same records first, all are tried again.
+    /// Make the writes of `group` in order, in one transaction. When others
+    /// changed the same records first, all are tried again.
     pub async fn write(
         &self,
         db: &Database,
         caller: impl Into<crate::Who>,
-        tenant: Option<Uuid>,
-        writes: &[Write],
-    ) -> Result<Result<(Vec<Uuid>, DbTransaction<'static>), Unmade>, ListError> {
-        let caller = caller.into();
+        group: Group<'_>,
+    ) -> Result<Result<Written, Unmade>, ListError> {
+        let (caller, tenant, writes) = (caller.into(), group.tenant, group.writes);
+        let named = (group.retry_key).map(|key| (key, keys::request(tenant, writes)));
         let at = std::sync::atomic::AtomicUsize::new(0);
         let last = std::sync::atomic::Ordering::Relaxed;
         let done = retried(|| async {
             let mut tx = db.write_snapshot().await?;
             let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
+            if let Some((key, request)) = &named {
+                if let Some(ids) = keys::begin(&mut tx, caller.caller, key, request).await? {
+                    let written = Written { ids, tx: None };
+                    return Ok(self.may_ask_again(&ctx, writes).then_some(written));
+                }
+            }
             let mut made = Made(Vec::with_capacity(writes.len()));
             for (n, write) in writes.iter().enumerate() {
                 at.store(n, last);
-                match self.one(&mut tx, &ctx, tenant, &made, write).await? {
+                match self.one(&mut tx, &ctx, &made, write).await? {
                     Some(id) => made.0.push((id, write.is_create())),
                     None => return Ok(None),
                 }
             }
-            let ids = made.0.into_iter().map(|(id, _)| id).collect();
-            Ok(Some((ids, tx)))
+            let ids: Vec<Uuid> = made.0.into_iter().map(|(id, _)| id).collect();
+            if let Some((key, _)) = &named {
+                keys::keep(&mut tx, caller.caller, key, &ids).await?;
+            }
+            Ok(Some(Written { ids, tx: Some(tx) }))
         })
         .await;
         let at = at.load(last);
@@ -137,9 +167,12 @@ impl App {
             Ok(Some(done)) => Ok(Ok(done)),
             Ok(None) => Ok(Err(Unmade { at, why: None })),
             // Of the caller, not of a write.
-            Err(e @ (ListError::UnknownCaller | ListError::Inactive | ListError::Outsider)) => {
-                Err(e)
-            }
+            Err(
+                e @ (ListError::UnknownCaller
+                | ListError::Inactive
+                | ListError::Outsider
+                | ListError::KeyUsed),
+            ) => Err(e),
             Err(e) => Ok(Err(Unmade { at, why: Some(e) })),
         }
     }
@@ -149,13 +182,11 @@ impl App {
         &self,
         tx: &mut DbTransaction<'_>,
         ctx: &proton_core::contract::AccessContext,
-        tenant: Option<Uuid>,
         made: &Made,
         write: &Write,
     ) -> Result<Option<Uuid>, ListError> {
         let record = |model, id, expected: &Option<i64>| -> Result<Record<'_>, ListError> {
             Ok(Record {
-                tenant,
                 model,
                 id: made.id(id)?,
                 expected: *expected,
@@ -163,7 +194,11 @@ impl App {
         };
         let (id, done) = match write {
             Write::Create { model, values } => {
-                let values = made.values(values)?;
+                let (values, added) = made.values(values)?;
+                if let Some(field) = added.first() {
+                    let says = format!("`{field}`: a new record has nothing to add to");
+                    return Err(ListError::Plan(says));
+                }
                 return self.create_in(tx, ctx, model, &values).await;
             }
             Write::Update {
@@ -173,8 +208,9 @@ impl App {
                 values,
             } => {
                 let of = record(model, *id, expected_revision)?;
-                let values = made.values(values)?;
-                (of.id, self.update_in(tx, ctx, of, &values).await?)
+                let (values, added) = made.values(values)?;
+                let done = self.update_in(tx, ctx, of, &values, &added);
+                (of.id, done.await?)
             }
             Write::Delete {
                 model,

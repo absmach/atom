@@ -398,6 +398,11 @@ async fn write_and_enqueue(
     tx.commit().await.map_err(crate::error::AppError::Database)
 }
 
+/// Deletes the retry keys of writes (`write_keys`) made more than a day ago.
+pub async fn forget_write_keys(pool: &Database) -> Result<u64, crate::error::AppError> {
+    repository::forget_write_keys(pool, Utc::now() - Duration::days(1)).await
+}
+
 /// Starts a tracked worker. An active pass finishes before observing shutdown.
 pub fn spawn_retention_cleanup_with_shutdown(
     state: AppState,
@@ -426,6 +431,9 @@ pub fn spawn_retention_cleanup_with_shutdown(
             .await
             {
                 tracing::warn!("event outbox retention cleanup failed: {err}");
+            }
+            if let Err(err) = forget_write_keys(state.pool()).await {
+                tracing::warn!("retry key cleanup failed: {err}");
             }
 
             if cfg.enabled {

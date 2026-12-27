@@ -486,6 +486,7 @@ paths:
                 tenant_id: { type: string, format: uuid }
                 model: { type: string }
                 values: { type: object, additionalProperties: true, description: "Field values, without the id, which Atom makes; a principal reference is \"kind:id\"" }
+                retry_key: { type: string, minLength: 1, maxLength: 200, description: "The caller's own name for the request. Sent again under it within a day, it is answered as before and made once; another request under it is a 409" }
       responses:
         "201":
           description: Created
@@ -519,7 +520,8 @@ paths:
                 model: { type: string }
                 id: { type: string, format: uuid }
                 expected_revision: { type: integer, format: int64, description: "The revision the caller read. Required for a model with a `@revision` field, refused for another" }
-                values: { type: object, additionalProperties: true, description: "Field values; a principal reference is \"kind:id\"" }
+                retry_key: { type: string, minLength: 1, maxLength: 200, description: "The caller's own name for the request. Sent again under it within a day, it is answered as before and made once; another request under it is a 409" }
+                values: { type: object, additionalProperties: true, description: "Field values; a principal reference is \"kind:id\". `{\"add\": -1}` adds to the number the record holds" }
       responses:
         "200":
           description: Updated
@@ -554,6 +556,7 @@ paths:
                 model: { type: string }
                 id: { type: string, format: uuid }
                 expected_revision: { type: integer, format: int64, description: "The revision the caller read. Required for a model with a `@revision` field, refused for another" }
+                retry_key: { type: string, minLength: 1, maxLength: 200, description: "The caller's own name for the request. Sent again under it within a day, it is answered as before and made once; another request under it is a 409" }
       responses:
         "204": { description: Deleted }
         "400": { description: "An unknown model, or one of Atom's callers or tenants: deleteEntity and deleteTenant delete those" }
@@ -589,6 +592,7 @@ paths:
               required: [writes]
               properties:
                 tenant_id: { type: string, format: uuid }
+                retry_key: { type: string, minLength: 1, maxLength: 200, description: "The caller's own name for the request. Sent again under it within a day, it is answered as before and made once; another request under it is a 409" }
                 writes:
                   type: array
                   minItems: 1
@@ -679,6 +683,7 @@ paths:
                 model: { type: string }
                 id: { type: string, format: uuid }
                 expected_revision: { type: integer, format: int64, description: "The revision the caller read. Required for a model with a `@revision` field, refused for another" }
+                retry_key: { type: string, minLength: 1, maxLength: 200, description: "The caller's own name for the request. Sent again under it within a day, it is answered as before and made once; another request under it is a 409" }
                 field: { type: string }
                 member: { type: string, format: uuid }
                 remove: { type: boolean }

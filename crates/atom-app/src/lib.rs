@@ -20,9 +20,7 @@ mod sqlite;
 mod writes;
 
 pub use proton_core::access;
-pub use writes::{
-    values as write_values, Named, Question, Record, Unmade, Write, MAX_WRITES, REFUSED,
-};
+pub use writes::{Group, Named, Question, Unmade, Write, Written, MAX_WRITES, REFUSED};
 
 pub use grants::{GrantError, NewGrant, RecordRef, MANAGE_ACCESS};
 pub use models::{FieldInfo, ModelInfo};
@@ -215,6 +213,9 @@ pub enum ListError {
     /// Another record holds the time: which is not said.
     #[error("this time is taken")]
     Taken,
+    /// The caller made another group of writes under this key.
+    #[error("`retry_key` was used for another request")]
+    KeyUsed,
     #[error("`{0}` is not an id")]
     NotAnId(String),
     #[error("run the list: {0}")]

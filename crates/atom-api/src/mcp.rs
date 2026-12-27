@@ -536,7 +536,8 @@ const TOOLS: &[Tool] = &[
             app_schema(
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
-                "values": {"type":"object","description":"Fields and their new values."}
+                "values": {"type":"object","description":"Fields and their new values."},
+                "retry_key": retry_key()
                 }),
                 &["model", "values"],
             )
@@ -556,7 +557,8 @@ const TOOLS: &[Tool] = &[
                 "model": {"type":"string","description":"Model name from app_models."},
                 "id": uuid("Record id."),
                 "expected_revision": {"type":"integer","description":"The record's revision as you read it. Required when app_models marks a field of the model as its revision."},
-                "values": {"type":"object","description":"Fields and their new values."}
+                "values": {"type":"object","description":"Fields and their new values. {\"add\": -1} adds to the number the record holds, with no need to read it first."},
+                "retry_key": retry_key()
                 }),
                 &["model", "id", "values"],
             )
@@ -575,7 +577,8 @@ const TOOLS: &[Tool] = &[
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
                 "id": uuid("Record id."),
-                "expected_revision": {"type":"integer","description":"The record's revision as you read it. Required when app_models marks a field of the model as its revision."}
+                "expected_revision": {"type":"integer","description":"The record's revision as you read it. Required when app_models marks a field of the model as its revision."},
+                "retry_key": retry_key()
                 }),
                 &["model", "id"],
             )
@@ -602,7 +605,8 @@ const TOOLS: &[Tool] = &[
                     "field": {"type":"string"},
                     "member": named,
                     "remove": {"type":"boolean"}
-                    }), &["op", "model"])}
+                    }), &["op", "model"])},
+                "retry_key": retry_key()
                 }),
                 &["writes"],
             )
@@ -645,7 +649,8 @@ const TOOLS: &[Tool] = &[
                 "expected_revision": {"type":"integer","description":"The record's revision as you read it. Required when app_models marks a field of the model as its revision."},
                 "field": {"type":"string"},
                 "member": uuid("Member id."),
-                "remove": {"type":"boolean"}
+                "remove": {"type":"boolean"},
+                "retry_key": retry_key()
                 }),
                 &["model", "id", "field", "member"],
             )
@@ -877,6 +882,10 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
 
 fn uuid(description: &str) -> Value {
     json!({ "type": "string", "format": "uuid", "description": description })
+}
+
+fn retry_key() -> Value {
+    json!({ "type": "string", "minLength": 1, "maxLength": 200, "description": "A name of your own for this request, such as a new UUID. Send the same again under it when you got no answer: it is made once." })
 }
 
 fn limit() -> Value {
