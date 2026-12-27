@@ -56,6 +56,24 @@ expect = true
 why = "admins see devices"
 
 [[case]]
+caller = "human:1"
+tenant = 1
+model = "Device"
+id = 30
+action = "delete"
+expect = true
+why = "and delete them"
+
+[[case]]
+caller = "device:10"
+tenant = 1
+model = "Device"
+id = 30
+action = "delete"
+expect = false
+why = "whoever only sees a device does not"
+
+[[case]]
 caller = "device:10"
 tenant = 1
 model = "Channel"

@@ -108,7 +108,7 @@ fn tools() -> Value {
     let dir = json!({ "type": "string", "description": "Project folder, relative to the server's project; default: the project itself" });
     let only_dir = json!({ "type": "object", "properties": { "dir": dir } });
     let mut all = json!([
-        { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
+        { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules, with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
         { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" } } } },
@@ -215,6 +215,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 Some(s) if p.diagnostics.is_empty() => Ok(json!({
                     "drift": drift,
                     "ok": true,
+                    "warnings": proton_core::atom::warnings(s),
                     "tenant": s.tenant,
                     "roles": s.roles,
                     "models": s.models.values().map(|m| json!({

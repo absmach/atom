@@ -945,7 +945,11 @@ only by name; `proton run` lets them be left out. `proton check` and Studio's
 Problems list what the app leaves out, and `proton deploy` writes nothing
 while Atom would refuse it: declare them, as a new app does in
 `schema/core.cedar`, or leave out what is optional on purpose with
-`proton deploy --without files,pki`, which writes `ATOM_APP_WITHOUT`. The UI's build is served as
+`proton deploy --without files,pki`, which writes `ATOM_APP_WITHOUT`.
+`proton check` also warns, and Atom starts all the same, when no rule permits
+`delete` on a kind of caller, so nobody can delete one, and when a rule for
+`create` is on a caller or the tenant model, where Atom asks for something
+else. The UI's build is served as
 files, so a UI with a server of its own (Next.js, SvelteKit with a server,
 htmx) is not deployed this way yet.
 

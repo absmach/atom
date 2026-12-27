@@ -1814,7 +1814,7 @@ mod tests {
     fn write_plans_write_what_the_evaluator_allows() {
         use proton_core::contract::{AccessContext, Caller};
         use proton_core::list::Value;
-        use proton_core::write::{create_plan, delete_plan, update_plan, Values};
+        use proton_core::write::{atoms_own, create_plan, delete_plan, update_plan, Values};
         let mut checked = 0;
         for example in ["projects", "grants", "device-fleets"] {
             let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1829,6 +1829,8 @@ mod tests {
                 if c.custom.is_some()
                     || (c.field.is_some() && c.action != Action::Update)
                     || c.action == Action::Read
+                    // Atom's own API makes and deletes these.
+                    || (c.action != Action::Update && atoms_own(&schema, &schema.models[&c.model]))
                 {
                     continue;
                 }

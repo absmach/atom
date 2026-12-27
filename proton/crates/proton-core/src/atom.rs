@@ -10,7 +10,8 @@
 use std::collections::BTreeSet;
 
 use crate::policy::Action;
-use crate::schema::{FieldType, Model, Schema, GRANT};
+use crate::schema::{FieldType, Model, Runtime, Schema, GRANT};
+use crate::write::atoms_own;
 
 /// The model of the platform Atom runs: one record, what is done above any
 /// tenant is done to it (`create_tenant`, `rotate_keys`, ...).
@@ -193,9 +194,42 @@ pub fn missing(schema: &Schema) -> Vec<Requirement> {
 /// [`missing`]; nothing for an app on Proton's own runtime.
 pub fn for_production(schema: &Schema) -> Vec<Requirement> {
     match schema.runtime {
-        crate::schema::Runtime::Atom => missing(schema),
-        crate::schema::Runtime::Proton => Vec::new(),
+        Runtime::Atom => missing(schema),
+        Runtime::Proton => Vec::new(),
     }
+}
+
+/// Where Atom does not do what the rules of an app on it may lead one to
+/// expect. None of it keeps the app from starting.
+pub fn warnings(schema: &Schema) -> Vec<String> {
+    let mut out = Vec::new();
+    if schema.runtime != Runtime::Atom {
+        return out;
+    }
+    let permits = |m: &Model, a| m.access.action(a).is_some_and(|r| r.allow.is_some());
+    let kept: Vec<&str> = (schema.principal_models())
+        .filter(|m| !permits(m, Action::Delete))
+        .map(|m| m.name.as_str())
+        .collect();
+    if !kept.is_empty() {
+        out.push(format!(
+            "no rule permits `delete` on {}: nobody can delete these callers",
+            kept.join(", ")
+        ));
+    }
+    for m in schema.models.values().filter(|m| atoms_own(schema, m)) {
+        if m.access.action(Action::Create).is_some() {
+            let asked = match m.principal {
+                Some(_) => "`update` on the tenant it is made in",
+                None => "`create_tenant` on Platform",
+            };
+            out.push(format!(
+                "the rules for `create` on {} do nothing: Atom asks for {asked}",
+                m.name
+            ));
+        }
+    }
+    out
 }
 
 /// What of [`missing`] Atom in production still refuses when the features
@@ -223,4 +257,78 @@ pub fn covers(kind: &str, action: &str) -> Option<bool> {
         _ => return None,
     };
     Some(actions.iter().any(|(a, _)| *a == action))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn warned(runtime: Runtime, rules: &str) -> Vec<String> {
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let shop = match runtime {
+            Runtime::Atom => "@tenant entity Shop { name: String, admin: Role };",
+            Runtime::Proton => {
+                "@global @principal entity Human { name: String };
+                 @tenant entity Shop { name: String, admin: Role };"
+            }
+        };
+        let sources = [
+            source("schema/app.cedarschema", shop),
+            source("schema/app.cedar", rules),
+        ];
+        let c = crate::schema::compile_for(&sources, runtime);
+        warnings(&c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics)))
+    }
+
+    const ADMIN: &str = "when { resource has tenant && principal in resource.tenant.admin };";
+
+    #[test]
+    fn warns_of_callers_nobody_can_delete() {
+        let delete = |kinds: &[&str]| -> String {
+            let rule = |k| {
+                format!(
+                    "permit (principal, action == Action::\"delete\", resource is {k}) {ADMIN}\n"
+                )
+            };
+            kinds.iter().map(rule).collect()
+        };
+        let all = [
+            "Human",
+            "Device",
+            "ServiceAccount",
+            "Workload",
+            "Application",
+            "Agent",
+        ];
+        assert_eq!(warned(Runtime::Atom, &delete(&all)), [""; 0]);
+        // A rule that only forbids lets nobody do it.
+        let forbid = "forbid (principal, action == Action::\"delete\", resource is Agent);";
+        assert_eq!(
+            warned(Runtime::Atom, &format!("{}{forbid}", delete(&all[..4]))),
+            ["no rule permits `delete` on Application, Agent: nobody can delete these callers"]
+        );
+        assert_eq!(warned(Runtime::Proton, ""), [""; 0]);
+    }
+
+    #[test]
+    fn warns_of_create_rules_atom_does_not_ask() {
+        let create = format!(
+            "permit (principal, action == Action::\"create\", resource is Device) {ADMIN}
+             permit (principal, action == Action::\"create\", resource is Shop);"
+        );
+        let found = warned(Runtime::Atom, &create);
+        let of = |m: &str| {
+            found
+                .iter()
+                .find(|w| w.contains(&format!("`create` on {m} ")))
+        };
+        assert!(of("Device")
+            .unwrap()
+            .ends_with("`update` on the tenant it is made in"));
+        assert!(of("Shop").unwrap().ends_with("`create_tenant` on Platform"));
+        assert!(of("Human").is_none());
+    }
 }

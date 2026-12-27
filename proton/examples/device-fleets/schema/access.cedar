@@ -9,6 +9,25 @@ when { resource has tenant && principal in resource.tenant.admin };
 permit (principal, action == Action::"update.fleet", resource is Device)
 when { resource has tenant && principal in resource.tenant.admin && resource != principal };
 
+// Admins delete the tenant's callers: devices, people and services.
+permit (principal, action == Action::"delete", resource is Device)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is Human)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is ServiceAccount)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is Workload)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is Application)
+when { resource has tenant && principal in resource.tenant.admin };
+
+permit (principal, action == Action::"delete", resource is Agent)
+when { resource has tenant && principal in resource.tenant.admin };
+
 permit (principal, action in [Action::"read", Action::"update"], resource is Fleet)
 when { principal in resource.tenant.admin };
 

@@ -327,6 +327,11 @@ no Proton tool at runtime.
   stop startup and the error lists the affected actions and operations.
   Passing this check says the actions exist. The app's policies still decide
   whether a caller may perform them.
+- **`proton check` warns of two more.** Neither keeps Atom from starting. When
+  no rule permits `delete` on a kind of caller, nobody can delete one. A rule
+  for `create` on a caller or on the tenant model does nothing: Atom asks for
+  `update` on the tenant a caller is made in, and for `create_tenant` on
+  `Platform` to make a tenant.
 - **Optional features.** List intentional omissions in `ATOM_APP_WITHOUT`
   (`files`, `pki`, `endpoints`, `check`, comma-separated). Unknown names
   stop startup in either mode. This setting only changes validation. It

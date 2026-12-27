@@ -981,6 +981,7 @@ fn run(cli: Cli) -> Result<bool> {
                                 .map(ToString::to_string)
                                 .collect::<Vec<_>>()
                         }),
+                        "warnings": p.schema.as_ref().map(proton_core::atom::warnings),
                     }))?
                 );
                 return Ok(p.diagnostics.is_empty() && !drifted);
@@ -1002,6 +1003,9 @@ fn run(cli: Cli) -> Result<bool> {
                 println!("\x1b[33m! {s}\x1b[0m");
             }
             print_production(schema);
+            for w in proton_core::atom::warnings(schema) {
+                println!("\x1b[33m! {w}\x1b[0m");
+            }
             Ok(!drifted)
         }
         Cmd::Db {

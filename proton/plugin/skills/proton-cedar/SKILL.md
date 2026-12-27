@@ -23,7 +23,8 @@ access.tests.toml     fixtures and expected decisions (optional)
 
 1. Write or change the schema and policies.
 2. `check` (MCP tool, or `proton check .`). Fix every problem; each has a
-   code, a file and line, and usually a hint.
+   code, a file and line, and usually a hint. On Atom, read its warnings too:
+   a kind of caller nobody can delete, or a `create` rule Atom never asks.
 3. `prove` (or `proton prove .`). A refuted check comes with a
    counterexample: the caller, their roles, the records, and for self-grants
    the write. Read it, change the **policy**, prove again.
