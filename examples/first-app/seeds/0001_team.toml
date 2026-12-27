@@ -1,0 +1,17 @@
+# Two people in one team. Ana is its admin.
+[fixtures]
+Team = [{ id = 1, name = "Kitchen" }]
+Human = [
+  { id = 10, name = "Ana" },
+  { id = 11, name = "Ben" },
+]
+Membership = [
+  { id = 1, team = 1, principal = "human:10", roles = ["admin"] },
+  { id = 2, team = 1, principal = "human:11", roles = ["member"] },
+]
+Note = [
+  { id = 100, team = 1, author = 10, title = "Opening hours", text = "We open at nine.", shared = true },
+  { id = 101, team = 1, author = 10, title = "Ideas for the menu", shared = false },
+  { id = 102, team = 1, author = 11, title = "Order more flour", shared = true },
+  { id = 103, team = 1, author = 11, title = "Ask for a day off", shared = false },
+]

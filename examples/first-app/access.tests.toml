@@ -1,0 +1,65 @@
+# Each case is one question. The people and notes are those of seeds/.
+seeds = true
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Note"
+id = 100
+action = "read"
+expect = true
+why = "Ben reads what Ana shared"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Note"
+id = 101
+action = "read"
+expect = false
+why = "and not her draft"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Note"
+id = 103
+action = "read"
+expect = false
+why = "a draft is hidden from an admin too"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Note"
+id = 102
+action = "update"
+expect = true
+why = "Ben changes his own note"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Note"
+id = 100
+action = "update"
+expect = false
+why = "and not Ana's"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Note"
+id = 102
+action = "delete"
+expect = true
+why = "an admin removes a shared note"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Note"
+id = 100
+action = "delete"
+expect = false
+why = "a member does not remove another's"

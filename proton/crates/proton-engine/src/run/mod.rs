@@ -446,6 +446,7 @@ impl Run {
         let [http, grpc] = self.ports.each_ref().map(Port::get);
         let local = self.dir.join(".proton");
         std::fs::create_dir_all(local.join("files"))?;
+        keep_out_of_git(&local)?;
         let image = process::image();
         stack::pull(&image, |say| self.tell(Event::Log(say)))?;
         let service = json!({
@@ -531,6 +532,20 @@ impl Run {
             Err(e) => Err(e.context(older())),
         }
     }
+}
+
+/// `.proton` holds the development database and what tools leave behind. Git
+/// takes only what people of a project share of it.
+fn keep_out_of_git(local: &Path) -> Result<()> {
+    let file = local.join(".gitignore");
+    if !file.exists() {
+        std::fs::write(
+            file,
+            "# Written once by `proton run`: what stays on this machine.\n\
+             /*\n!/studio.json\n!/new-app.md\n!/spec/\n!/accepted/\n",
+        )?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

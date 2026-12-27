@@ -1,0 +1,19 @@
+// A team's notes. One model of the app's own, `Note`; people, their passwords
+// and who is in which team are Atom's.
+
+@tenant
+entity Team {
+  @length("1,120") name: String,
+  @includes("member") admin: Role,
+  member: Role,
+};
+
+@indexes("team, author")
+entity Note in [Team] {
+  team: Team,
+  author: Human,
+  @length("1,200") title: String,
+  @length("0,5000") text?: String,
+  // Until it is shared, a note is its author's draft.
+  @default("false") shared: Bool,
+};

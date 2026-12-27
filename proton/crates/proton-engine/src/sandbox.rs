@@ -1308,6 +1308,7 @@ mod tests {
                 "crates/atom-app/project",
                 "examples/magistrala",
                 "examples/proton-app",
+                "examples/first-app",
                 "proton/examples/device-fleets",
                 "proton/examples/fleet",
                 "proton/examples/grants",

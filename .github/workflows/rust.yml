@@ -294,7 +294,7 @@ jobs:
       - name: Prove the shipped apps, and fuzz them on SQLite and PostgreSQL
         run: |
           cargo build --locked -p proton-cli
-          for app in ../crates/atom-app/project ../examples/magistrala ../examples/proton-app \
+          for app in ../crates/atom-app/project ../examples/magistrala ../examples/proton-app ../examples/first-app \
             examples/device-fleets examples/fleet examples/grants examples/projects examples/projects-fixed; do
             echo "== $app"
             target/debug/proton fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"

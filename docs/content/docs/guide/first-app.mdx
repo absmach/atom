@@ -1,0 +1,156 @@
+---
+title: Change a rule, see what it does
+description: Run a small app with two people in it, then let one of them see more. It takes five minutes and no agent.
+---
+
+A team keeps notes. A note is a draft until its author shares it. Ana is the
+team's admin and Ben is a member.
+
+You need the `proton` command and Docker. See [Install](/quickstart). The
+requests below also use `jq`.
+
+## 1. Run it
+
+```bash
+git clone --branch v2 https://github.com/absmach/atom
+cp -R atom/examples/first-app notes
+cd notes
+proton run
+```
+
+The first run downloads Atom. Then it says who can sign in, and what each of
+them sees:
+
+```text
+sign in with the password `atom-development` as
+  admin
+  Ana  Kitchen: admin
+  Ben  Kitchen: member
+running at http://127.0.0.1:37003
+through the app's API
+  Ana (Kitchen: admin) sees 3 Note, 1 Team
+  Ben (Kitchen: member) sees 3 Note, 1 Team
+```
+
+There are four notes. Each of them misses one: the other's draft. Leave it
+running, and open a second terminal in the same folder.
+
+## 2. Ask as each of them
+
+Use the address that your run shows:
+
+```bash
+base=http://127.0.0.1:37003
+team=00000000-0000-4000-8000-000000000001
+
+as() {
+  curl -sS "$base/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"identifier\":\"$1\",\"secret\":\"atom-development\"}" | jq -er .token
+}
+notes() {
+  curl -sS "$base/app/list" -H "Authorization: Bearer $(as "$1")" \
+    -H 'Content-Type: application/json' \
+    -d "{\"tenant_id\":\"$team\",\"model\":\"Note\"}" | jq -c '.items[] | {title, shared}'
+}
+
+notes Ana
+notes Ben
+```
+
+```json
+{"title":"Opening hours","shared":true}
+{"title":"Order more flour","shared":true}
+{"title":"Ask for a day off","shared":false}
+```
+
+These are Ben's. The request names no person and no filter. The rule is part
+of the query that Atom runs.
+
+## 3. Change a note
+
+Only its author may. Ben tries his own note, then Ana's:
+
+```bash
+rename() {
+  curl -sS "$base/app/update" -H "Authorization: Bearer $(as "$1")" \
+    -H 'Content-Type: application/json' \
+    -d "{\"tenant_id\":\"$team\",\"model\":\"Note\",\"id\":\"$2\",\"values\":{\"title\":\"$3\"}}"
+}
+
+rename Ben 00000000-0000-4000-8000-000000000066 "Order rye flour"
+rename Ben 00000000-0000-4000-8000-000000000064 "Closed today"
+```
+
+```json
+{"id":"00000000-0000-4000-8000-000000000066"}
+{"error":"forbidden","code":"FORBIDDEN"}
+```
+
+## 4. Change the rule
+
+Let admins read drafts too. In `schema/access.cedar`, the first rule ends with
+who may read a note. Add the last line:
+
+```cedar
+permit (principal, action == Action::"read", resource is Note)
+when {
+  principal in resource.team.member &&
+  (resource.shared || resource.author == principal ||
+   principal in resource.team.admin)
+};
+```
+
+Save it. The first terminal starts the app again, on the same records:
+
+```text
+through the app's API
+  Ana (Kitchen: admin) sees 4 Note, 1 Team
+  Ben (Kitchen: member) sees 3 Note, 1 Team
+```
+
+Ana sees Ben's draft now. Nothing changed for Ben.
+
+## 5. See what else it changed
+
+Two people and four notes show little. `proton diff` compares the two versions
+for every caller and every note there could be:
+
+```bash
+proton diff ../atom/examples/first-app .
+```
+
+```text
+~ Note gained: some requests gained `read` access
+    for example: caller Agent#0 · member: true · roles: {"admin"}
+      Note#0 { author: 0, shared: false, team: 0 }
+```
+
+It found an admin and somebody else's draft without looking at your records.
+Only `read` is named, so nobody may write or delete more than before.
+
+```bash
+proton test
+```
+
+One case fails: *a draft is hidden from an admin too*. The app promised that,
+and you changed your mind. If you mean it, set `expect = true` for that case in
+`access.tests.toml`. If not, take the line out again.
+
+## What is in the folder
+
+| File | Holds |
+|---|---|
+| `schema/app.cedarschema` | The models: a team and its notes |
+| `schema/access.cedar` | Who may do what with a note |
+| `schema/core.cedar`, `core.cedarschema` | Who may do what in Atom itself, such as adding members |
+| `access.tests.toml` | Questions with the answer you expect |
+| `access.props.cedar` | What must hold for everyone, which `proton prove` tries to break |
+| `seeds/` | Ana, Ben and their notes |
+| `migrations/` | The SQL that makes the tables |
+
+## Next
+
+- [Follow a booking](/guide/walkthrough), an app with fields that only some may see
+- [Start an app of your own](/guide/studio-new-app)
+- [Write rules](/guide/policies), and [recipes](/guide/recipes) for common ones
+- [Before a release](/guide/verification), have wider access approved
