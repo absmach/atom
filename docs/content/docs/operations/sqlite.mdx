@@ -89,14 +89,15 @@ All four belong together. Never copy `atom.db` alone while Atom is running.
 
 ## Backup and restore
 
-Take a consistent backup with SQLite's own tooling; both commands are safe while
-Atom is running:
+Take a consistent backup with SQLite's own tooling, which is safe while Atom is
+running:
 
 ```bash
-sqlite3 /var/lib/atom/atom.db "VACUUM INTO '/backups/atom-$(date +%F).db'"
-# or
 sqlite3 /var/lib/atom/atom.db ".backup '/backups/atom-$(date +%F).db'"
 ```
+
+`VACUUM INTO` makes a smaller copy, but only in a tool that has a `REGEXP`
+function, as the `sqlite3` shell does. Many language libraries do not.
 
 A plain file copy is only safe once Atom is stopped and the WAL has been folded
 in; if you copy files rather than use the commands above, copy `atom.db` and
@@ -107,8 +108,7 @@ To restore, stop Atom, replace `atom.db` with the backup, delete any stale
 idempotently on start. The `atom.db.atom-lock` file carries no data and can be
 left in place.
 
-> Tables, indexes and views use only SQLite built-ins, so any SQLite tool can
-> open, read and copy the database. A few invariant triggers call Atom's own
+> Any SQLite tool can open and read the database. A few invariant triggers call Atom's own
 > SQL functions (`atom_*`), which Atom registers on every connection; a write
 > made from another client to those tables would fail. Treat direct writes as
 > unsupported and use Atom's API.

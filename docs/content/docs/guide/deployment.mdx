@@ -81,13 +81,39 @@ Changing `DATABASE_URL` does not move any records.
 | Everyone gets 403 | The tenant and the memberships. Then `POST /app/explain` |
 | Nobody can sign in after a restore | Is it the same `ATOM_KEY_ENCRYPTION_KEY`? |
 
-<details>
-<summary>Restore a backup</summary>
+## Back up and restore
 
-1. Bring back the database, the files and the keys, all from the same time.
-2. Start Atom on them, away from users.
-3. Sign in, open a file, and check that one tenant does not see another.
-4. Look at events that were waiting: they will be sent again.
-5. Then let traffic in.
+Three things belong together: the database, the folder or bucket with the files,
+and the keys. Without `ATOM_KEY_ENCRYPTION_KEY` nobody can sign in to the copy.
 
-</details>
+Take the database first and the files after it, while Atom runs. A file that was
+added in between is then spare, and none is missing:
+
+```bash
+pg_dump -Fc -f atom.dump "$DATABASE_URL"                 # PostgreSQL
+sqlite3 /var/lib/atom/atom.db ".backup 'atom.db'"        # SQLite
+cp -R "$ATOM_STORAGE_LOCAL_PATH" files                   # with local storage
+```
+
+A file deleted in between is listed in the copy and cannot be downloaded there.
+
+To restore:
+
+1. Create an empty database and fill it with `pg_restore -j 4 -d "$NEW_URL" atom.dump`,
+   or put `atom.db` in place while Atom is stopped, without the old `-wal` and `-shm` files.
+2. Put the files back, and set the same keys.
+3. Start Atom on them, away from users. It applies migrations that the copy lacks.
+4. Sign in, open a file, and check that one tenant does not see another.
+5. Let traffic in. Events that were waiting are sent within a minute, and one
+   that was already sent may come again.
+
+## Upgrade
+
+Atom applies new migrations as it starts, and answers when they are done. Each
+runs in one transaction with its entry in the list of applied ones. If Atom is
+killed in between, the database is as it was, and the next start tries again.
+
+Try it on a restored copy first: it shows how long the start takes. Adding a
+column takes no time. Changing a column on SQLite copies the whole table, about
+5 seconds for a million short records. On PostgreSQL,
+[build a large index](/guide/migrations) while the table is in use.

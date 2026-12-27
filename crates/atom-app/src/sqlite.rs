@@ -51,6 +51,14 @@ pub(crate) async fn migrate(
             .lines()
             .any(|l| l.trim() == "PRAGMA foreign_keys = OFF;");
         let mut conn = pool.acquire().await?;
+        // Copying a large table writes its random ids all over their index:
+        // with 64 MB at hand, a million rows take half the time.
+        let cache: i64 = sqlx::query_scalar("PRAGMA cache_size")
+            .fetch_one(&mut *conn)
+            .await?;
+        sqlx::raw_sql("PRAGMA cache_size = -64000")
+            .execute(&mut *conn)
+            .await?;
         if rebuild {
             sqlx::query("PRAGMA foreign_keys = OFF")
                 .execute(&mut *conn)
@@ -87,6 +95,9 @@ pub(crate) async fn migrate(
                 return Err(e);
             }
         }
+        sqlx::raw_sql(&format!("PRAGMA cache_size = {cache}"))
+            .execute(&mut *conn)
+            .await?;
         result?;
         applied.push(name.clone());
     }

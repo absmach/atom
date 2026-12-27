@@ -38,9 +38,9 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | --- | --- | --- | --- |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. The steps with an app's own code are parked |
-| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields are left |
+| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
-| 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | `proton deploy` writes Compose files |
+| 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Rehearsed at 1M records, restore is documented. Saying beforehand how long a migration blocks is left |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
 | Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `proton release` does. Keeping a counterexample as a test is left |
 | Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `examples/first-app` and its guide. Trying it with someone new is left |
@@ -124,9 +124,11 @@ and revoked access separately. Compare ordinary writes with the M78 baseline.
    its records. Plans are not cached: compiling one takes at most 0.16 ms.
 2. **Field selection** (done). `fields` in a list and in `/app/get`. What is not asked for is not read,
    and its rule not checked.
-3. **Several sort fields**, with index advice.
-4. **Related records** in both directions, with a limit per parent. Read the whole result from one
-   snapshot. Choose between one statement and a bounded set of queries using measured plans.
+3. **Several sort fields**, with index advice. Waits for an app that needs it.
+4. **Related records**, a few per parent, read from one snapshot. `joins` follows a reference. The other
+   way takes a second list with an `in` filter today, without a limit per parent. No shipped app
+   needs more. To decide first: whether it takes a declared `@reverse` or any reference, and where
+   the records go in the answer.
 5. **Grouping and aggregates** (done, `/app/summary`: count, sum, average, least and most) over records the caller may read. A hidden field cannot be learned by
    filtering, grouping, sorting or counting.
 6. **Bulk changes.** Start with bounded, atomic changes on top of M73. Report input errors per item
@@ -178,9 +180,11 @@ difference. Try it with someone unfamiliar with the project.
 
 ## M76 · Upgrade and recovery
 
-- Rehearse upgrades on populated databases, SQLite rebuilds included. Report how long each migration
-  blocks reads and writes.
-- Document one way to deploy per supported target, and a restore of database, files and keys together.
+- Rehearse upgrades on populated databases, SQLite rebuilds included (done by hand at 1M records, see
+  the [baseline](../development/runtime-baseline.md)). Left: tell before a migration runs how long
+  it will block reads and writes.
+- Document one way to deploy per supported target, and a restore of database, files and keys together
+  (done, in the deployment guide).
 
 **Exit test.** Install, fill, upgrade, interrupt an upgrade and restore. Records, files, permissions,
 keys and waiting events agree. Record recovery time and any data loss at 1M records.

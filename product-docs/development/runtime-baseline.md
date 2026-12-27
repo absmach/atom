@@ -80,6 +80,23 @@ another, 16 do so at once.
 | What a caller holds through grants was looked up three times for a page | Once, in a materialized CTE | 687 shared pages a second on SQLite, 259 on PostgreSQL | 923, 369 |
 | Of 16 who changed one record at once, some were undone until they gave up (503) | Those undone try again one at a time | Failed | 236 a second, none refused |
 
+## Upgrade and restore, at 1,000,000 records
+
+A small app was installed, filled, upgraded by a migration that adds a column, changes a length
+check and builds an index, killed with `kill -9` during it, started again, backed up while it ran, and
+restored elsewhere. The records, a stored file, sign-in, membership and 4 waiting events agreed
+after each step. No data was lost: a killed migration leaves nothing behind.
+
+| Step | SQLite | PostgreSQL |
+| --- | ---: | ---: |
+| Start with the upgrade, after the kill | 5.6 s | 1.6 s |
+| Backup of the running database | 0.4 s | 2.3 s |
+| Restore | A copied file | 5.3 s |
+| Start on the restored database | 0.1 s | 0.2 s |
+
+SQLite copies the table to change a check. That took 19.0 s before migrations had a 64 MB page
+cache: the random ids are written all over their index.
+
 ## What the figures say
 
 - **Requests run at once.** With 16 clients both databases answer 4 to 5 times as many reads as with
