@@ -11,6 +11,7 @@ case "$*" in
   say '{"app":"A library where members borrow books and librarians look after the shelves.","records":["Book: title, author, shelf, how many copies","Loan: book, member, due date, returned","Reservation: book, member, when it was asked for"],"access":["Librarian: adds and changes books, sees every loan","Member: sees every book, their own loans and reservations"],"never":["A member never sees what another member borrowed","Nobody changes a loan after the book is returned"],"parts":[]}'
   ;;
 *"how bookings work"*)
+  echo '{"type":"system","subtype":"init","session_id":"s1"}'
   echo 'A client books a free slot, and may cancel it up to 30 minutes before it starts.' >bookings.md
   say 'I wrote `bookings.md`: who books, who may cancel, and until when. The access rules are as they were.'
   ;;

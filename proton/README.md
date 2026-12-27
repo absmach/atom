@@ -591,7 +591,8 @@ project folder, with your own settings, skills and plugins, plus Proton's
 MCP tools and skills. Each request is a turn, as
 [on the command line](#agent-turns): the pane shows what the agent
 does, what the checks found and which files changed, with **Undo**, and
-**Accept** for what waits for you. The next request goes on with the
+**Accept** for what waits for you. What is asked while the agent works waits in
+the pane and goes to it once it is done. The next request goes on with the
 conversation, unless **New conversation** is pressed. With **My own terminal**
 chosen in place of an agent, what is asked anywhere in Studio is left in
 `.proton/tasks.json` for an agent that you run yourself, which takes it with the

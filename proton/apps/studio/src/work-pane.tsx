@@ -1,4 +1,5 @@
 import { Button } from "@atom/ui/button";
+import { cn } from "@atom/ui/cn";
 import {
   Select,
   SelectContent,
@@ -7,9 +8,9 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { Textarea } from "@atom/ui/textarea";
-import { ArrowUp, MessageSquarePlus, Square } from "lucide-react";
+import { ArrowUp, MessageSquarePlus, Square, X } from "lucide-react";
 import * as React from "react";
-import { useAgents, useOutside } from "./agent-context";
+import { goesOn, useAgents, useOutside } from "./agent-context";
 import { ask } from "./server";
 import { LeftTasks, Outside } from "./tasks";
 import { OneTurn } from "./turns";
@@ -63,8 +64,10 @@ export function Work() {
 
 /** Who is asked, and whether it goes on with what was said before. */
 export function Asked() {
-  const { own, setOwn, chosen, installed, choose, afresh, setAfresh } =
+  const { turns, own, setOwn, chosen, installed, choose, afresh, setAfresh } =
     useAgents();
+  // Nothing was said that it could forget.
+  const fresh = !chosen || goesOn(turns, chosen.kind) === null;
   return (
     <div className="flex shrink-0 items-center gap-1">
       <Select
@@ -86,9 +89,9 @@ export function Asked() {
           <SelectItem value={OWN}>My own terminal</SelectItem>
         </SelectContent>
       </Select>
-      {own ? null : (
+      {own || fresh ? null : (
         <Button
-          size="sm"
+          size="icon-sm"
           variant="ghost"
           aria-label="New conversation"
           aria-pressed={afresh}
@@ -97,31 +100,42 @@ export function Asked() {
           onClick={() => setAfresh(!afresh)}
         >
           <MessageSquarePlus />
-          <span className="@max-md:hidden">New conversation</span>
         </Button>
       )}
     </div>
   );
 }
 
-/** Where the agent is asked. What is typed stays until it is sent. */
+/** Where the agent is asked. What is typed stays until it is sent; what is
+ * sent while the agent works waits here until it is done. */
 function Composer() {
-  const { turns, own, request } = useAgents();
+  const { turns, own, afresh, queued, setQueued, sendQueued, sending } =
+    useAgents();
   const [text, setText] = React.useState("");
-  const [asking, setAsking] = React.useState(false);
-  const stop = useWork(
-    () => ask("/turns", { method: "DELETE" }),
-    () => "Stopping",
-  );
-  const { working, waiting } = turns ?? {};
-  // What is left for later waits for nothing.
-  const can = !!text.trim() && !asking && (own || (!working && !waiting));
+  const stop = useWork(() => ask("/turns", { method: "DELETE" }));
+  // What is left for the person's own agent waits for nothing.
+  const working = !own && (sending || turns?.working);
+  const waiting = !own && turns?.waiting;
+  const typed = !!text.trim();
+  const can = !waiting && (typed || (!working && !!queued.length));
   const send = async () => {
     if (!can) return;
-    setAsking(true);
-    if (await request({ task: "said", text })) setText("");
-    setAsking(false);
+    setText("");
+    if (working) setQueued((all) => [...all, text.trim()]);
+    else if (!(await sendQueued(text))) back(text);
   };
+  /** Into the box again, before what is typed there since. */
+  const back = (said: string) =>
+    setText((t) => (t.trim() ? `${said}\n\n${t}` : said));
+  const says = waiting
+    ? "Accept or undo its work first"
+    : working
+      ? "Ask for more, for when it is done…"
+      : queued.length
+        ? "Send what waits, or add to it…"
+        : afresh && !own
+          ? "Ask for a change, in a new conversation…"
+          : "Ask for a change…";
   return (
     <form
       className="relative shrink-0 border-t p-3"
@@ -130,14 +144,40 @@ function Composer() {
         send();
       }}
     >
+      {queued.length ? (
+        <ol
+          aria-label="Waits to be sent"
+          className="mb-2 grid max-h-40 gap-1 overflow-y-auto text-sm text-muted-foreground"
+        >
+          {queued.map((q, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: they have no name
+            <li key={i} className="flex items-start gap-1">
+              <p className="grow rounded-lg bg-muted px-2.5 py-1 whitespace-pre-wrap">
+                {q}
+              </p>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`Take back: ${q}`}
+                title="Take it back into the box"
+                onClick={() => {
+                  setQueued((all) => all.filter((_, at) => at !== i));
+                  back(q);
+                }}
+              >
+                <X />
+              </Button>
+            </li>
+          ))}
+        </ol>
+      ) : null}
       <Textarea
         aria-label="Ask the agent"
-        className="max-h-60 resize-none pr-12"
-        placeholder={
-          waiting && !own
-            ? "Accept or undo its work first"
-            : "Ask for a change…"
-        }
+        className={cn(
+          "max-h-60 resize-none pr-12",
+          working && typed && "pr-21",
+        )}
+        placeholder={says}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
@@ -147,28 +187,33 @@ function Composer() {
           send();
         }}
       />
-      {working && !own ? (
-        <Button
-          size="icon"
-          className="absolute right-5 bottom-5 rounded-full"
-          aria-label="Stop the agent"
-          title="Stop the agent"
-          disabled={stop.isPending}
-          onClick={() => stop.mutate(undefined)}
-        >
-          <Square className="size-3 fill-current" />
-        </Button>
-      ) : (
-        <Button
-          type="submit"
-          size="icon"
-          className="absolute right-5 bottom-5 rounded-full"
-          aria-label="Send"
-          disabled={!can}
-        >
-          <ArrowUp />
-        </Button>
-      )}
+      <div className="absolute right-5 bottom-5 flex gap-1">
+        {working && !typed ? null : (
+          <Button
+            type="submit"
+            size="icon"
+            variant={working ? "outline" : "default"}
+            className="rounded-full"
+            aria-label={working ? "Send when it is done" : "Send"}
+            title={working ? "Send when it is done" : "Send"}
+            disabled={!can}
+          >
+            <ArrowUp />
+          </Button>
+        )}
+        {working ? (
+          <Button
+            size="icon"
+            className="rounded-full"
+            aria-label="Stop the agent"
+            title="Stop the agent"
+            disabled={stop.isPending}
+            onClick={() => stop.mutate(undefined)}
+          >
+            <Square className="size-3 fill-current" />
+          </Button>
+        ) : null}
+      </div>
     </form>
   );
 }
