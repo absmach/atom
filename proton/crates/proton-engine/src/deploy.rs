@@ -6,7 +6,7 @@
 //! which stays where they are written. Nothing is started: the files are written for a person
 //! to read, keep and run.
 
-use crate::docker_pg::IMAGE as PG_IMAGE;
+use crate::docker_pg::{IMAGE as PG_IMAGE, SHARED_MEMORY};
 use crate::migrations;
 use crate::run::compose as beside;
 use crate::stack::NODE;
@@ -304,6 +304,8 @@ fn compose(
          services:\n\
          \x20 postgres:\n\
          \x20   image: {PG_IMAGE}\n\
+         \x20   # For queries that several processes share; Docker gives 64 MB.\n\
+         \x20   shm_size: {SHARED_MEMORY}\n\
          \x20   environment:\n\
          \x20     POSTGRES_USER: atom\n\
          \x20     POSTGRES_PASSWORD: ${{POSTGRES_PASSWORD:?set it in .env}}\n\
@@ -487,6 +489,7 @@ mod tests {
         assert!(compose.contains("- ..:/app/project:ro"), "{compose}");
         assert!(compose.contains("\"${ATOM_PORT:-8080}:8080\""), "{compose}");
         assert!(!compose.contains("web:"), "{compose}");
+        assert!(compose.contains("    shm_size: 1gb\n"), "{compose}");
         assert_eq!(read(&dir, ".gitignore"), ".env\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }

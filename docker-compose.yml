@@ -1,6 +1,8 @@
 services:
   postgres:
     image: postgres:18.4-alpine
+    # For queries that several processes share; Docker gives 64 MB.
+    shm_size: 1gb
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}

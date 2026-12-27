@@ -77,6 +77,7 @@ Changing `DATABASE_URL` does not move any records.
 | It starts, but is not ready | `GET /health/ready` names the part that fails |
 | A change has no effect | Is the new project in the image, and was Atom started again? |
 | A list ends with 408 | It took too long. `proton advise` names the indexes that are missing |
+| PostgreSQL says "No space left on device" about shared memory | Give its container `shm_size: 1gb`. Run `proton deploy` again if it wrote the file before it did so itself |
 | Everyone gets 403 | The tenant and the memberships. Then `POST /app/explain` |
 | Nobody can sign in after a restore | Is it the same `ATOM_KEY_ENCRYPTION_KEY`? |
 

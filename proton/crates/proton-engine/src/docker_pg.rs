@@ -10,6 +10,10 @@ use std::time::{Duration, Instant};
 
 /// The image Proton runs Postgres from, unless `PROTON_PG_IMAGE` names another.
 pub const IMAGE: &str = "postgres:18.4-alpine";
+/// The most shared memory its processes may use for the queries they work on
+/// together. Docker's own 64 MB run out when many ask at once, and those
+/// queries fail; what is not used is not taken.
+pub const SHARED_MEMORY: &str = "1gb";
 const PASSWORD: &str = "proton";
 
 pub fn image() -> String {
@@ -101,6 +105,7 @@ fn serve(dir: &Path) -> Result<u16> {
         json!({
             "image": image(),
             "environment": { "POSTGRES_PASSWORD": PASSWORD },
+            "shm_size": SHARED_MEMORY,
             // From 18 the image keeps its data under a folder named after the
             // version, below this one; earlier ones in `data`.
             "volumes": [format!("{volume}:/var/lib/postgresql")],
