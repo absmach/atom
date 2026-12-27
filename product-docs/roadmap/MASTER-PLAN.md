@@ -79,7 +79,10 @@ publishers, verify that a late result from the first cannot overwrite the second
 
 `/app/write` already makes up to 100 authorized writes in one transaction.
 
-1. **Prototype the transaction.** Start with a small Rust function using existing authorized plans
+Steps 1 and 4 bring an app's own code into Atom. They are parked on 27 December 2026 until that is
+planned with more care. The steps between them need no such code.
+
+1. **Prototype the transaction** (parked). Start with a small Rust function using existing authorized plans
    on both databases. Read stored values, compute a result and commit several changes and their
    events together. Keep external calls outside the transaction. Use the prototype to decide how
    apps supply code. Compare linked Rust, sandboxed modules and declared steps on isolation, build
@@ -90,7 +93,7 @@ publishers, verify that a late result from the first cannot overwrite the second
    issuance has a ledger to learn from.
 3. **Relative changes.** Add to or subtract from a number inside the write, held by the record's
    conditions, so that contended quantities need no read first.
-4. **Named operations.** Model each operation as a policy action. In the prototype, check both who
+4. **Named operations** (parked). Model each operation as a policy action. In the prototype, check both who
    may invoke it and which effects the app's policy authorizes during that operation. Pass the
    caller, tenant and authorized plans to app code. Keep the database connection in Atom. Direct
    and grouped writes cannot bypass a protected transition.
