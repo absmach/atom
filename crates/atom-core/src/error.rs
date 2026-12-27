@@ -326,7 +326,8 @@ pub enum DatabaseErrorKind {
     ForeignKey,
     Check,
     /// SQLite could not take its write lock within the busy timeout, or
-    /// PostgreSQL undid the transaction for another's ([`is_write_conflict`]).
+    /// PostgreSQL undid the transaction for another's ([`is_write_conflict`])
+    /// or stopped a statement that took too long.
     /// Nothing was written: the caller may ask again.
     Busy,
     Internal,
@@ -404,8 +405,13 @@ fn database_code(e: &sqlx::Error) -> Option<std::borrow::Cow<'_, str>> {
 }
 
 fn is_busy(e: &sqlx::Error) -> bool {
-    database_code(e).is_some_and(|code| is_write_conflict_code(&code) || is_sqlite_busy_code(&code))
+    database_code(e).is_some_and(|code| {
+        is_write_conflict_code(&code) || is_sqlite_busy_code(&code) || code == TOOK_TOO_LONG
+    })
 }
+
+/// PostgreSQL's `query_canceled`, as after its `statement_timeout`.
+const TOOK_TOO_LONG: &str = "57014";
 
 /// SQLite `SQLITE_BUSY` / `SQLITE_LOCKED` (primary codes 5 and 6, and their
 /// extended variants). A SQLSTATE has five characters, SQLite's codes fewer.

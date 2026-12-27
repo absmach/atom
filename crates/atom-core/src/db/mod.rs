@@ -79,11 +79,21 @@ pub fn pool_options(cfg: &DbPoolConfig) -> PgPoolOptions {
         .max_lifetime(Duration::from_secs(cfg.max_lifetime_secs))
 }
 
-/// How to open each of Atom's PostgreSQL connections: `url`, with JIT off
-/// unless `cfg` leaves it to the server (see [`DbPoolConfig::jit`]). The
-/// setting rides in the connection's startup message: no extra round trip.
+/// Begins a read, and stops each statement in it after `atom.read_timeout`,
+/// which [`connect_options`] sets, unless the server has a limit of its own.
+/// Migrations and background work begin elsewhere, and have none.
+const READ: &str = "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; \
+     SELECT set_config('statement_timeout', current_setting('atom.read_timeout', true), true) \
+     WHERE current_setting('statement_timeout') = '0'";
+
+/// How to open each of Atom's PostgreSQL connections: `url`, with the limit
+/// of its reads, and with JIT off unless `cfg` leaves it to the server (see
+/// [`DbPoolConfig::jit`]). The settings ride in the connection's startup
+/// message: no extra round trip.
 pub fn connect_options(url: &str, cfg: &DbPoolConfig) -> anyhow::Result<PgConnectOptions> {
-    let options: PgConnectOptions = url.parse()?;
+    // The longest PostgreSQL takes: 24 days, in milliseconds.
+    let limit = format!("{}s", cfg.read_timeout_secs.min(i32::MAX as u64 / 1000));
+    let options = (url.parse::<PgConnectOptions>()?).options([("atom.read_timeout", limit)]);
     Ok(match cfg.jit {
         true => options,
         false => options.options([("jit", "off")]),
@@ -275,11 +285,7 @@ impl Database {
     pub async fn read_snapshot(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
         let timer = crate::metrics::AppTimer::start(self.kind(), "read_snapshot");
         timer.finish(match self {
-            Database::Postgres(pool) => {
-                begin_on(pool, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                    .await
-                    .map(DbTransaction::Postgres)
-            }
+            Database::Postgres(pool) => begin_on(pool, READ).await.map(DbTransaction::Postgres),
             Database::Sqlite(db) => (begin_on(&db.pool, "BEGIN").await).map(DbTransaction::Sqlite),
         })
     }
@@ -436,12 +442,18 @@ mod tests {
     fn jit_is_off_unless_left_to_the_server() {
         let url = "postgres://atom:atom@localhost/atom_test";
         let off = connect_options(url, &DbPoolConfig::default()).unwrap();
-        assert_eq!(off.get_options(), Some("-c jit=off"));
+        assert_eq!(
+            off.get_options(),
+            Some("-c atom.read_timeout=30s -c jit=off")
+        );
         let server = DbPoolConfig {
             jit: true,
             ..DbPoolConfig::default()
         };
-        assert_eq!(connect_options(url, &server).unwrap().get_options(), None);
+        assert_eq!(
+            connect_options(url, &server).unwrap().get_options(),
+            Some("-c atom.read_timeout=30s")
+        );
     }
 
     #[tokio::test]
@@ -454,6 +466,7 @@ mod tests {
             idle_timeout_secs: 5,
             max_lifetime_secs: 6,
             jit: false,
+            read_timeout_secs: 7,
         };
 
         let pool = pool_options(&cfg)

@@ -48,6 +48,7 @@ variables it names in `deploy/.env`.
 | `ADMIN_SECRET` | The first password of `admin`. Changing it later does nothing |
 | `ATOM_APP_WITHOUT` | Parts of Atom the app leaves out: `files`, `pki`, `endpoints`, `check` |
 | `ATOM_APP_STRICT=false` | Starts in spite of missing parts. For development only |
+| `ATOM_HTTP_REQUEST_TIMEOUT_SECS` | The longest a request may take, 30 by default. PostgreSQL stops a read after as long |
 
 Make a new key with `openssl rand -base64 32`.
 
@@ -75,6 +76,7 @@ Changing `DATABASE_URL` does not move any records.
 | "A migration changed after it ran" | Put the file back, and write another |
 | It starts, but is not ready | `GET /health/ready` names the part that fails |
 | A change has no effect | Is the new project in the image, and was Atom started again? |
+| A list ends with 408 | It took too long. `proton advise` names the indexes that are missing |
 | Everyone gets 403 | The tenant and the memberships. Then `POST /app/explain` |
 | Nobody can sign in after a restore | Is it the same `ATOM_KEY_ENCRYPTION_KEY`? |
 

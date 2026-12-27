@@ -266,6 +266,11 @@ pub struct DbPoolConfig {
     /// large table makes every such list pay for compiling it. `true` leaves
     /// JIT to the server's own settings.
     pub jit: bool,
+    /// How long PostgreSQL works on one read of a request before it stops:
+    /// as long as a request may take (`ATOM_HTTP_REQUEST_TIMEOUT_SECS`). The
+    /// database does not see that nobody waits any more, and a read that goes
+    /// on keeps its connection from everyone else.
+    pub read_timeout_secs: u64,
 }
 
 impl Default for DbPoolConfig {
@@ -278,6 +283,7 @@ impl Default for DbPoolConfig {
             idle_timeout_secs: 600,
             max_lifetime_secs: 1800,
             jit: false,
+            read_timeout_secs: HttpServerConfig::default().request_timeout_secs,
         }
     }
 }
@@ -1144,13 +1150,14 @@ impl Config {
             refresh_tokens_from_env(jwt_expiry_secs, signing_keys.key_encryption_key.is_some())?;
         let jwt_issuer = std::env::var("ATOM_JWT_ISSUER")
             .unwrap_or_else(|_| public_base_url.trim_end_matches('/').to_string());
+        let http_server = http_server_from_env()?;
         Ok(Config {
             database_url: std::env::var("DATABASE_URL").context("DATABASE_URL must be set")?,
-            db_pool: db_pool_from_env()?,
+            db_pool: db_pool_from_env(http_server.request_timeout_secs)?,
             logging: LoggingConfig::from_env()?,
             listen_addr: std::env::var("LISTEN_ADDR")
                 .unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
-            http_server: http_server_from_env()?,
+            http_server,
             grpc_addr: std::env::var("GRPC_ADDR").unwrap_or_else(|_| "0.0.0.0:8081".to_string()),
             grpc_tls,
             enrollment: enrollment_from_env()?,
@@ -1435,7 +1442,7 @@ fn env_positive_lifetime_secs(name: &str, default: u64) -> Result<u64> {
     Ok(value)
 }
 
-fn db_pool_from_env() -> Result<DbPoolConfig> {
+fn db_pool_from_env(read_timeout_secs: u64) -> Result<DbPoolConfig> {
     let default = DbPoolConfig::default();
     let cfg = DbPoolConfig {
         max_connections: env_parse("ATOM_DB_MAX_CONNECTIONS", default.max_connections)?,
@@ -1451,6 +1458,7 @@ fn db_pool_from_env() -> Result<DbPoolConfig> {
         idle_timeout_secs: env_parse("ATOM_DB_IDLE_TIMEOUT_SECS", default.idle_timeout_secs)?,
         max_lifetime_secs: env_parse("ATOM_DB_MAX_LIFETIME_SECS", default.max_lifetime_secs)?,
         jit: env_bool_default("ATOM_DB_JIT", default.jit)?,
+        read_timeout_secs,
     };
     if cfg.max_connections == 0 {
         anyhow::bail!("ATOM_DB_MAX_CONNECTIONS must be greater than zero");

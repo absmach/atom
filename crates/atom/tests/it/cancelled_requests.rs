@@ -46,6 +46,68 @@ async fn a_transaction_nobody_waits_for_is_not_left_open() {
     tx.rollback().await.unwrap();
 }
 
+/// PostgreSQL does not see that nobody waits for a read any more. It stops the
+/// read in time, and gives its connection to the next one.
+#[tokio::test]
+#[ignore]
+async fn a_read_nobody_waits_for_is_stopped() {
+    if atom::db::testing::is_sqlite() {
+        return;
+    }
+    let cfg = atom::config::DbPoolConfig {
+        max_connections: 1,
+        read_timeout_secs: 1,
+        ..Config::for_tests().db_pool
+    };
+    let url = atom::db::testing::database_url();
+    let db = atom::db::Database::connect(&url, &cfg).await.unwrap();
+    let slow = async {
+        let mut tx = db.read_snapshot().await.unwrap();
+        run(&mut tx, "SELECT pg_sleep(60)").await
+    };
+    assert!(timeout(Duration::from_millis(200), slow).await.is_err());
+
+    // One who does wait is told to come back.
+    let next = async {
+        let mut tx = db.read_snapshot().await.unwrap();
+        run(&mut tx, "SELECT pg_sleep(60)").await.unwrap_err()
+    };
+    let e = (timeout(Duration::from_secs(20), next).await).expect("the connection is free again");
+    let said = atom::error::classify_database_error(&e);
+    assert_eq!(said, atom::error::DatabaseErrorKind::Busy, "{e}");
+
+    // Only reads have the limit, and a shorter one of the server's stays.
+    let limit = "SELECT 1 / (current_setting('statement_timeout') = '0')::int";
+    let mut tx = db.begin().await.unwrap();
+    run(&mut tx, limit).await.unwrap();
+    tx.rollback().await.unwrap();
+    let mut conn = db.acquire().await.unwrap();
+    if let atom::db::DbConn::Postgres(c) = &mut conn {
+        let own = "SET statement_timeout = '300ms'";
+        sqlx::query(own).execute(&mut **c).await.unwrap();
+    }
+    drop(conn);
+    let mut tx = db.read_snapshot().await.unwrap();
+    let limit = "SELECT 1 / (current_setting('statement_timeout') = '300ms')::int";
+    run(&mut tx, limit).await.unwrap();
+
+    // A request that may take for ever leaves a limit PostgreSQL accepts.
+    let cfg = atom::config::DbPoolConfig {
+        read_timeout_secs: u64::MAX,
+        ..cfg
+    };
+    let db = atom::db::Database::connect(&url, &cfg).await.unwrap();
+    let mut tx = db.read_snapshot().await.unwrap();
+    run(&mut tx, "SELECT 1").await.unwrap();
+}
+
+async fn run(tx: &mut DbTransaction<'_>, sql: &str) -> Result<(), sqlx::Error> {
+    let DbTransaction::Postgres(tx) = tx else {
+        unreachable!("PostgreSQL only")
+    };
+    sqlx::query(sql).execute(&mut **tx).await.map(drop)
+}
+
 async fn in_transaction(conn: &mut atom::db::DbConn) -> bool {
     match conn {
         atom::db::DbConn::Postgres(c) => {
