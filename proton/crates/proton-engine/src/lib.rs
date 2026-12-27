@@ -24,6 +24,7 @@ pub mod mcp;
 pub mod migrations;
 pub mod more;
 pub mod pg;
+pub mod release;
 pub mod report;
 pub mod reset;
 pub mod review;

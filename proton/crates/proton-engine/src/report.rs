@@ -222,6 +222,63 @@ pub fn diff(fs: &[Finding]) {
     }
 }
 
+pub fn release(r: &crate::release::Report) {
+    if let Some(base) = &r.base {
+        println!("compared with {}", base.get(..12).unwrap_or(base));
+        diff(&r.access);
+    }
+    if !r.review.is_empty() {
+        let state = if r.approved {
+            "a person agreed"
+        } else {
+            "for a person to agree to"
+        };
+        println!("\n{state}:");
+        for h in &r.review {
+            println!("  {}", h.text);
+        }
+    }
+    for t in &r.tables {
+        println!(
+            "\n{:?}: new migrations: {}",
+            t.dialect,
+            match t.migrations.len() {
+                0 => "none".into(),
+                _ => t.migrations.join(", "),
+            }
+        );
+        for sql in &t.changes {
+            println!("  {}", sql.replace('\n', "\n  "));
+        }
+    }
+    if !r.contract.is_empty() {
+        println!("\nthe API:");
+        for c in &r.contract {
+            let mark = if c.breaks { "\x1b[33m!\x1b[0m" } else { "+" };
+            println!("  {mark} {}", c.text);
+        }
+    }
+    println!();
+    for c in &r.checks {
+        let mark = if c.passed {
+            "\x1b[32m✓\x1b[0m"
+        } else {
+            "\x1b[31m✗\x1b[0m"
+        };
+        println!("{mark} {}: {}", c.name, c.message);
+    }
+    for n in &r.not_run {
+        println!("\x1b[90m- not run: {n}\x1b[0m");
+    }
+    println!();
+    for b in &r.blocked {
+        println!("\x1b[31mblocked\x1b[0m {b}");
+    }
+    if r.ready {
+        println!("\x1b[32mready\x1b[0m");
+    }
+}
+
 pub fn matrix(m: &Matrix) {
     let mut current = String::new();
     let longest = |of: &dyn Fn(&proton_core::verify::Cell) -> usize| {

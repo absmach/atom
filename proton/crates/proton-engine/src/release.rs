@@ -1,0 +1,641 @@
+//! `proton release`: whether the project may go out, compared with what is
+//! out: a Git revision. One report for the command, a build pipeline, Studio
+//! and coding agents.
+//!
+//! What widens who may do what, or checks it less, waits for a person, who
+//! agrees to it in a file of the project. A test that fails or a property
+//! that is not proved is nobody's to agree to.
+
+use crate::agent::{self, Held};
+use crate::review::Files;
+use crate::ui::contract;
+use crate::{checks, drift, migrations, sandbox};
+use anyhow::{bail, Context as _, Result};
+use proton_core::migrate;
+use proton_core::project::{self, Project};
+use proton_core::sql::{self, Dialect};
+use proton_core::verify::{Finding, Status};
+use proton_core::Schema;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// What a person agreed to, beside the rules, so that it is reviewed with
+/// them.
+pub const APPROVED: &str = "access.approved.toml";
+
+#[derive(Debug, Default, Serialize)]
+pub struct Report {
+    /// The commit it was compared with.
+    pub base: Option<String>,
+    /// Nothing below is in the way.
+    pub ready: bool,
+    pub blocked: Vec<String>,
+    /// Who gained and who lost what.
+    pub access: Vec<Finding>,
+    /// What a person has to agree to, and whether one did, to exactly this.
+    pub review: Vec<Held>,
+    pub approved: bool,
+    /// Changes to tables and indexes since, as SQL, by dialect.
+    pub tables: Vec<Tables>,
+    /// Changes to the app's API that its clients see.
+    pub contract: Vec<contract::Change>,
+    pub checks: Vec<Check>,
+    /// What this command leaves to others.
+    pub not_run: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Tables {
+    pub dialect: Dialect,
+    /// The migrations that are new.
+    pub migrations: Vec<String>,
+    pub changes: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Check {
+    pub name: String,
+    pub passed: bool,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finding: Option<Finding>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Approval {
+    /// The files that say and check who may do what, before and after.
+    change: String,
+    /// The same in words, for whoever reads it.
+    agreed: Vec<String>,
+}
+
+/// The project as it is in a Git revision, in a folder of its own that goes
+/// with this.
+struct Base {
+    commit: String,
+    dir: PathBuf,
+}
+
+impl Drop for Base {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn git(dir: &Path, index: Option<&Path>, args: &[&OsStr], input: &[u8]) -> Result<Vec<u8>> {
+    let mut run = Command::new("git");
+    run.arg("-C").arg(dir).args(args);
+    if let Some(index) = index {
+        run.env("GIT_INDEX_FILE", index);
+    }
+    let mut run = run
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("starting git")?;
+    // Git reads all of it before it answers, or ends and says why below.
+    let _ = run.stdin.take().context("no input")?.write_all(input);
+    let out = run.wait_with_output()?;
+    if !out.status.success() {
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
+    }
+    Ok(out.stdout)
+}
+
+impl Base {
+    /// The project of `dir` as `revision` has it. An empty folder when it has
+    /// none there.
+    fn of(dir: &Path, revision: &str) -> Result<Self> {
+        let line = |args: &[&str]| -> Result<String> {
+            let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+            Ok(String::from_utf8(git(dir, None, &args, &[])?)?
+                .trim()
+                .into())
+        };
+        let named = format!("{revision}^{{commit}}");
+        let commit =
+            line(&["rev-parse", "--verify", "--end-of-options", &named]).with_context(|| {
+                format!("`{revision}` is no revision here. A shallow clone lacks it")
+            })?;
+        let (top, inside) = (
+            line(&["rev-parse", "--show-toplevel"])?,
+            line(&["rev-parse", "--show-prefix"])?,
+        );
+        let mut random = [0u8; 8];
+        getrandom::fill(&mut random).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let name = format!("proton-base-{:x}", u64::from_le_bytes(random));
+        let base = Self {
+            commit,
+            dir: std::env::temp_dir().join(name),
+        };
+        fs::create_dir(&base.dir)?;
+        let index = base.dir.join(".index");
+        let tree = format!("{}:{}", base.commit, inside.trim_end_matches('/'));
+        let there = line(&[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            "--end-of-options",
+            &tree,
+        ]);
+        if there.is_err() {
+            return Ok(base);
+        }
+        let git = |args: &[&OsStr], input: &[u8]| git(Path::new(&top), Some(&index), args, input);
+        git(&[OsStr::new("read-tree"), OsStr::new(&tree)], &[])?;
+        // What a project is made of, and not its UI.
+        let mut names = Vec::new();
+        for name in git(&[OsStr::new("ls-files"), OsStr::new("-z")], &[])?.split(|b| *b == 0) {
+            let path = String::from_utf8_lossy(name);
+            let kinds = [".cedar", ".cedarschema", ".toml", ".sql", ".json"];
+            if !path.starts_with("ui/") && kinds.iter().any(|k| path.ends_with(k)) {
+                names.extend(name);
+                names.push(0);
+            }
+        }
+        let mut to = std::ffi::OsString::from("--prefix=");
+        to.push(&base.dir);
+        to.push("/");
+        let write = ["checkout-index", "-z", "--stdin"].map(OsStr::new);
+        git(&[&write[..], &[&to]].concat(), &names)?;
+        Ok(base)
+    }
+}
+
+/// Compare the project in `dir` with `base`, a Git revision, and check it. A
+/// person who agrees to what it finds asks with `approve`.
+pub fn report(dir: &Path, base: Option<&str>, approve: bool) -> Result<Report> {
+    let mut out = Report::default();
+    let base = match base.map(|revision| Base::of(dir, revision)) {
+        Some(Ok(base)) => {
+            out.base = Some(base.commit.clone());
+            Some(base)
+        }
+        Some(Err(why)) => {
+            out.blocked
+                .push(format!("nothing to compare with: {why:#}"));
+            None
+        }
+        None => {
+            let why = "nothing to compare with: name the revision that is out with --base";
+            out.blocked.push(why.into());
+            None
+        }
+    };
+    let now = project::load(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let schema = match &now.schema {
+        Some(schema) if now.diagnostics.is_empty() => schema,
+        _ => {
+            let problems = now.diagnostics.iter();
+            (out.blocked).extend(problems.map(|d| format!("it does not compile: {}", d.message)));
+            return Ok(out);
+        }
+    };
+    let compared = std::thread::scope(|side| {
+        let checked = side.spawn(|| checked(dir, &now, schema));
+        let compared = base
+            .as_ref()
+            .map(|b| compare(dir, b, &now, schema, approve));
+        let checked = checked.join().expect("the checks do not panic");
+        checked.map(|c| (out.checks, out.not_run) = c)?;
+        compared.transpose()
+    })?;
+    if let Some(c) = compared {
+        (out.access, out.review, out.approved) = (c.access, c.review, c.approved);
+        (out.tables, out.contract) = (c.tables, c.contract);
+        out.blocked.extend(c.blocked);
+        if !out.review.is_empty() && !out.approved {
+            let n = out.review.len();
+            out.blocked.push(format!(
+                "{n} change{} to who may do what, or to what checks it, wait{} for a person to agree",
+                if n == 1 { "" } else { "s" },
+                if n == 1 { "s" } else { "" },
+            ));
+        }
+    }
+    let failed = out.checks.iter().filter(|c| !c.passed);
+    out.blocked
+        .extend(failed.map(|c| format!("{}: {}", c.name, c.message)));
+    out.ready = out.blocked.is_empty();
+    Ok(out)
+}
+
+#[derive(Default)]
+struct Compared {
+    access: Vec<Finding>,
+    review: Vec<Held>,
+    approved: bool,
+    tables: Vec<Tables>,
+    contract: Vec<contract::Change>,
+    blocked: Vec<String>,
+}
+
+fn compare(
+    dir: &Path,
+    base: &Base,
+    now: &Project,
+    schema: &Schema,
+    approve: bool,
+) -> Result<Compared> {
+    let mut out = Compared::default();
+    let is_new = fs::read_dir(&base.dir)?
+        .flatten()
+        .all(|f| f.file_name() == ".index");
+    let before = (!is_new).then(|| project::load(&base.dir)).transpose()?;
+    match &before {
+        None => {
+            let why =
+                "the app is not in the revision it is compared with: all of its access is new";
+            out.review.push(Held::said(why));
+        }
+        Some(before) => {
+            out.access = agent::access(before, now);
+            out.review = agent::held_for(before, now, &out.access);
+        }
+    }
+    let change = {
+        let before = match before {
+            Some(_) => Files::of(&base.dir)?.id(),
+            None => String::new(),
+        };
+        let both = Sha256::digest(format!("{before} {}", Files::of(dir)?.id()));
+        format!("{both:x}")
+    };
+    if !out.review.is_empty() {
+        if approve {
+            let agreed = out.review.iter().map(|h| h.text.clone()).collect();
+            let said = toml::to_string_pretty(&Approval {
+                change: change.clone(),
+                agreed,
+            })?;
+            let text = format!(
+                "# Written by `proton release --approve`. A person agreed to these changes, and\n\
+                 # to no other: when the rules, tests, properties or seeds change again, they\n\
+                 # are to be looked at again.\n{said}"
+            );
+            crate::kept::replace(&dir.join(APPROVED), text.as_bytes())?;
+        }
+        out.approved = fs::read_to_string(dir.join(APPROVED))
+            .ok()
+            .and_then(|text| toml::from_str::<Approval>(&text).ok())
+            .is_some_and(|a| a.change == change);
+    }
+    let old = before.as_ref().and_then(|b| b.schema.as_ref());
+    for d in [Dialect::Postgres, Dialect::Sqlite] {
+        let new = migrations::load(dir, schema, d)?;
+        let was = crate::db::sql_files(&base.dir.join(migrations::folder(d)));
+        // Atom ran them, and does not start when one is not as it was.
+        for (name, text) in &was {
+            let kept = new.files.iter().find(|f| f.name == *name);
+            if kept.is_none_or(|f| f.text != *text) {
+                let how = kept.map_or("is gone", |_| "changed");
+                let what = format!("{}/{name} {how}, and it is out already", new.dir);
+                out.blocked
+                    .push(format!("{what}: put it back, and write another"));
+            }
+        }
+        let added = new.files.iter().map(|f| f.name.clone());
+        let added: Vec<String> = added.filter(|n| !was.iter().any(|(w, _)| w == n)).collect();
+        if new.files.is_empty() && was.is_empty() {
+            continue;
+        }
+        let Some(old) = old else { continue };
+        let changes = migrate::diff(&sql::tables(old, d), &sql::tables(schema, d), d);
+        if !changes.is_empty() || !added.is_empty() {
+            out.tables.push(Tables {
+                dialect: d,
+                migrations: added,
+                changes: changes.into_iter().map(|c| c.sql).collect(),
+            });
+        }
+    }
+    if let Some(old) = old {
+        out.contract = contract::changes(old, schema);
+    }
+    Ok(out)
+}
+
+/// Everything that has to hold whatever changed, and what was not looked at.
+fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<String>)> {
+    let mut all = Vec::new();
+    let mut not_run = Vec::new();
+    let mut say = |name: &str, wrong: Option<String>, fine: String| {
+        all.push(Check {
+            name: name.into(),
+            passed: wrong.is_none(),
+            message: wrong.unwrap_or(fine),
+            finding: None,
+        });
+    };
+    match &p.suite {
+        None => not_run.push("access tests: there is no access.tests.toml".into()),
+        Some(suite) => {
+            let run = checks::cases(dir, schema, suite.clone());
+            let n = run.results.len() + run.listed.len();
+            let wrong = run.wrong();
+            say("access tests", wrong, format!("{n} passed, on SQLite too"));
+        }
+    }
+    let mut any = false;
+    for d in [Dialect::Postgres, Dialect::Sqlite] {
+        let m = migrations::load(dir, schema, d)?;
+        if m.files.is_empty() {
+            continue;
+        }
+        any = true;
+        let wrong = m.left_to_review().or_else(|| {
+            if !m.up_to_date() {
+                return Some("the model has changes they lack: `proton migrate`".into());
+            }
+            let draft = m.draft.as_ref()?;
+            Some(format!(
+                "{} is a draft: `proton migrate --finish`",
+                draft.file
+            ))
+        });
+        let wrong = match (wrong, d) {
+            (None, Dialect::Sqlite) => match drift::check(dir, schema, d) {
+                Ok(r) => (r.iter().flat_map(|r| &r.findings))
+                    .find(|f| f.error)
+                    .map(|f| f.message.clone()),
+                Err(why) => Some(format!("{why:#}")),
+            },
+            (wrong, _) => wrong,
+        };
+        say(
+            &m.dir,
+            wrong,
+            format!("{} files, up to date", m.files.len()),
+        );
+        if d == Dialect::Postgres {
+            not_run.push("the tests and the migrations on PostgreSQL: `proton test --pg`".into());
+        }
+    }
+    if !any {
+        say(
+            "migrations",
+            Some("there are none: `proton migrate`".into()),
+            String::new(),
+        );
+    }
+
+    let (_, mut found) = checks::prove(schema, &p.props);
+    sandbox::replay(schema, &mut found)?;
+    let of = |s: Status| found.iter().filter(|f| f.status == s).count();
+    let proved = (of(Status::Proved), of(Status::Skipped));
+    for f in found {
+        let differs = f.counterexample.as_ref().and_then(|c| c.sql_agrees) == Some(false);
+        let wrong = match f.status {
+            Status::Skipped => {
+                not_run.push(format!("{}: {}", f.title, f.message));
+                differs
+            }
+            Status::Proved => differs,
+            Status::Refuted | Status::Unknown => true,
+        };
+        if wrong {
+            all.push(Check {
+                name: f.title.clone(),
+                passed: false,
+                message: format!("{}. {}", checks::status(f.status), f.message),
+                finding: Some(Finding {
+                    smt: String::new(),
+                    ..f
+                }),
+            });
+        }
+    }
+    if proved.0 > 0 {
+        all.push(Check {
+            name: "proofs".into(),
+            passed: true,
+            message: format!("{} proved, {} skipped", proved.0, proved.1),
+            finding: None,
+        });
+    }
+    not_run.push("random data against the rules: `proton fuzz`".into());
+    if dir.join("ui").is_dir() {
+        not_run.push("the app's own pages in a browser: `proton ui test`".into());
+    }
+    Ok((all, not_run))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RULE: &str = "permit (principal, action == Action::\"read\", resource is Item)";
+
+    /// A project in a folder of a repository, released with one rule.
+    struct Shop(PathBuf);
+
+    impl Drop for Shop {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Shop {
+        fn new(tag: &str) -> Self {
+            let name = format!("proton-release-{tag}-{}", std::process::id());
+            let shop = Self(std::env::temp_dir().join(name));
+            let _ = fs::remove_dir_all(&shop.0);
+            fs::create_dir_all(shop.dir().join("schema")).unwrap();
+            shop.git(&["init", "-q"]);
+            shop.write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+            shop.model("title: String, listed: Bool, shared: Bool");
+            shop.rule("resource.listed");
+            shop.migrate();
+            shop.write(
+                "access.props.cedar",
+                "@never(\"nobody reads what is neither listed nor shared\")\n\
+                 permit (principal, action == Action::\"read\", resource is Item)\n\
+                 when { !resource.listed && !resource.shared };\n",
+            );
+            shop.write("access.tests.toml", &tests(true));
+            shop.commit();
+            shop
+        }
+
+        fn dir(&self) -> PathBuf {
+            self.0.join("app")
+        }
+
+        fn git(&self, args: &[&str]) {
+            let who = ["-c", "user.name=t", "-c", "user.email=t@example.test"];
+            let args: Vec<&OsStr> = who.iter().chain(args).map(OsStr::new).collect();
+            super::git(&self.0, None, &args, &[]).unwrap();
+        }
+
+        fn commit(&self) {
+            self.git(&["add", "-A"]);
+            self.git(&["commit", "-qm", "released"]);
+        }
+
+        fn write(&self, name: &str, text: &str) {
+            fs::write(self.dir().join(name), text).unwrap();
+        }
+
+        fn model(&self, fields: &str) {
+            let text =
+                format!("entity Shop {{}};\nentity Item in [Shop] {{ shop: Shop, {fields} }};\n");
+            self.write("schema/app.cedarschema", &text);
+        }
+
+        fn rule(&self, when: &str) {
+            self.write(
+                "schema/access.cedar",
+                &format!("{RULE} when {{ {when} }};\n"),
+            );
+        }
+
+        fn migrate(&self) {
+            let schema = project::load(&self.dir()).unwrap().schema.unwrap();
+            let m = migrations::load(&self.dir(), &schema, Dialect::Sqlite).unwrap();
+            m.write(&self.dir(), &schema, "").unwrap();
+        }
+
+        fn ask(&self, approve: bool) -> Report {
+            report(&self.dir(), Some("HEAD"), approve).unwrap()
+        }
+    }
+
+    fn tests(expect: bool) -> String {
+        format!(
+            "[fixtures]\nShop = [{{ id = 1 }}]\n\
+             Human = [{{ id = 10 }}]\n\
+             Item = [{{ id = 5, shop = 1, title = \"Cup\", listed = true, shared = false }}]\n\n\
+             [[case]]\ncaller = \"human:10\"\ntenant = 1\nmodel = \"Item\"\nid = 5\n\
+             action = \"read\"\nexpect = {expect}\n"
+        )
+    }
+
+    #[test]
+    fn wider_access_goes_out_once_a_person_agreed_to_exactly_it() {
+        let shop = Shop::new("wider");
+        let same = shop.ask(false);
+        assert!(same.ready && same.review.is_empty(), "{:?}", same.blocked);
+
+        shop.rule("resource.listed || (resource.shared && principal is Human)");
+        let wider = shop.ask(false);
+        assert!(!wider.ready && !wider.approved);
+        assert_eq!(wider.blocked.len(), 1, "{:?}", wider.blocked);
+        assert!(wider.access[0].counterexample.is_some(), "who gained what");
+        assert!(shop.ask(true).ready);
+        assert!(shop.ask(false).ready, "it is kept");
+
+        // Wider still, which reads the same in words.
+        shop.rule("resource.listed || resource.shared");
+        let further = shop.ask(false);
+        assert!(!further.ready && !further.approved, "{:?}", further.review);
+
+        // The same change to another release is another change.
+        shop.commit();
+        shop.rule("resource.listed || (resource.shared && principal is Human)");
+        assert!(shop.ask(false).ready, "less than what is out");
+    }
+
+    #[test]
+    fn nobody_agrees_to_what_does_not_hold() {
+        let shop = Shop::new("holds");
+        shop.rule("true");
+        let refuted = shop.ask(true);
+        assert!(refuted.approved && !refuted.ready);
+        let failed = refuted.checks.iter().find(|c| c.finding.is_some()).unwrap();
+        assert!(failed.name.contains("nobody reads what"), "{failed:?}");
+
+        // Without the property nothing is refuted, and that waits.
+        shop.write("access.props.cedar", "");
+        let dropped = shop.ask(false);
+        assert!(!dropped.ready && !dropped.approved);
+        assert!((dropped.review.iter()).any(|h| h.text.contains("is gone or changed")));
+
+        shop.rule("resource.listed");
+        shop.write("access.tests.toml", &tests(false));
+        let failing = shop.ask(true);
+        assert!(failing.approved && !failing.ready);
+        assert!(
+            failing.blocked[0].contains("1 test fails"),
+            "{:?}",
+            failing.blocked
+        );
+    }
+
+    #[test]
+    fn a_check_switched_off_waits_for_a_person() {
+        let shop = Shop::new("skip");
+        shop.write(
+            "schema/app.cedarschema",
+            "entity Shop {};\n@skip_no_self_grant(\"too slow\")\n\
+             entity Item in [Shop] { shop: Shop, title: String, listed: Bool, shared: Bool };\n",
+        );
+        let skipped = shop.ask(false);
+        assert!(!skipped.ready);
+        assert!(
+            skipped.review[0].text.contains("no_self_grant"),
+            "{:?}",
+            skipped.review
+        );
+    }
+
+    #[test]
+    fn it_needs_a_release_to_compare_with() {
+        let shop = Shop::new("base");
+        for base in [None, Some("nothing"), Some("--help")] {
+            let r = report(&shop.dir(), base, false).unwrap();
+            assert!(
+                r.blocked[0].contains("nothing to compare with"),
+                "{:?}",
+                r.blocked
+            );
+            assert!(!r.checks.is_empty(), "the rest is still checked");
+        }
+        // An app that the release does not have is new, and all its access.
+        fs::rename(shop.dir(), shop.0.join("other")).unwrap();
+        let new = report(&shop.0.join("other"), Some("HEAD"), false).unwrap();
+        assert!(!new.ready && new.review.len() == 1, "{:?}", new.review);
+    }
+
+    #[test]
+    fn it_says_what_changes_for_the_database_and_for_clients() {
+        let shop = Shop::new("tables");
+        shop.model("label: String, listed: Bool, shared: Bool, left: Long");
+        shop.write(
+            "access.tests.toml",
+            &tests(true).replace(", title = \"Cup\"", ""),
+        );
+        let behind = shop.ask(false);
+        assert!(
+            behind.blocked.iter().any(|b| b.contains("they lack")),
+            "{:?}",
+            behind.blocked
+        );
+        let said = |text: &str| {
+            let change = behind.contract.iter().find(|c| c.text.contains(text));
+            change
+                .unwrap_or_else(|| panic!("{text}: {:?}", behind.contract))
+                .breaks
+        };
+        assert!(said("Item.title is gone"));
+        assert!(said("Item.left has to be given"));
+        assert!(!said("Item.label is new"));
+        assert!(!behind.tables[0].changes.is_empty());
+
+        // What Atom ran already stays as it was.
+        let first = shop.dir().join("migrations/sqlite/0001_init.sql");
+        let text = fs::read_to_string(&first).unwrap();
+        fs::write(&first, text + "\n-- later\n").unwrap();
+        let changed = shop.ask(false);
+        assert!(
+            changed.blocked.iter().any(|b| b.contains("out already")),
+            "{:?}",
+            changed.blocked
+        );
+    }
+}

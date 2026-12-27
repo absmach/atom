@@ -146,6 +146,23 @@ enum Cmd {
         #[arg(long, short)]
         verbose: bool,
     },
+    /// Whether the project may go out: what changed since a Git revision in
+    /// access, checks, tables and the API, and whether every test and proof
+    /// holds. Wider access, or weaker checks, wait until a person agrees with
+    /// --approve, which writes access.approved.toml to commit. Fails when
+    /// something is in the way.
+    Release {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// What is out now: a tag, branch or commit.
+        #[arg(long, value_name = "REVISION")]
+        base: Option<String>,
+        /// Agree to the changes it lists, and to no later ones.
+        #[arg(long, requires = "base")]
+        approve: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Write what runs the app in production with Docker Compose to deploy/:
     /// PostgreSQL, Atom on the project, and the UI behind Caddy. It checks
     /// that the PostgreSQL migrations follow the model, and makes the
@@ -1063,6 +1080,20 @@ fn run(cli: Cli) -> Result<bool> {
                 ui::test::print(&report);
             }
             Ok(report.ok())
+        }
+        Cmd::Release {
+            dir,
+            base,
+            approve,
+            json,
+        } => {
+            let r = proton_engine::release::report(&dir, base.as_deref(), approve)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&r)?);
+            } else {
+                report::release(&r);
+            }
+            Ok(r.ready)
         }
         Cmd::Deploy {
             dir,
