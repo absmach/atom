@@ -142,11 +142,12 @@ pub async fn stop(State(app): Shared) -> Answer {
 pub async fn accept(State(app): Shared, Path(id): Path<u64>) -> Answer {
     work(app, move |app| {
         let turn = Store::of(&app.dir).accept(id)?;
+        // The turn no longer waits, whatever becomes of the review.
+        app.tell("turns", Value::Null);
         let more = {
             let _one = app.accepting.lock().unwrap_or_else(|e| e.into_inner());
             review::accept_only(&app.dir, &turn.held)?
         };
-        app.tell("turns", Value::Null);
         app.tell("review", Value::Null);
         Ok(json!({ "more": more }))
     })

@@ -105,9 +105,14 @@ pub fn held(before: &Project, now: &Project) -> Vec<Held> {
         // as they are now: one that passed and fails now was weakened, by
         // its fixtures, or by rules it no longer finds out.
         if let Some(schema) = rules {
+            // Of a model that is gone there is nothing left to ask. Its tests
+            // are among those that are gone.
+            let mut old = old.clone();
+            old.cases.retain(|c| schema.models.contains_key(&c.model));
+            old.lists.retain(|c| schema.models.contains_key(&c.model));
             let failing = |s: &Schema| {
-                let cases = cases::run(s, old).into_iter().map(|r| r.passed);
-                let lists = cases::run_lists(s, old).into_iter().map(|r| r.passed);
+                let cases = cases::run(s, &old).into_iter().map(|r| r.passed);
+                let lists = cases::run_lists(s, &old).into_iter().map(|r| r.passed);
                 cases.chain(lists).collect::<Vec<_>>()
             };
             let was = before.schema.as_ref().map(failing);
@@ -368,6 +373,67 @@ mod tests {
         let now = checks.check();
         assert!(now.held.iter().any(|h| h.contains("Item widened")));
         assert!(now.held.iter().any(|h| h.contains("tests are gone")));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The tests of a model that is gone have nothing to ask, and those of
+    /// the others are still asked.
+    #[test]
+    fn a_model_with_tests_can_go() {
+        let dir = std::env::temp_dir().join(format!("proton-gone-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("schema")).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
+        let item = "entity Shop {};\nentity Item in [Shop] { shop: Shop, listed: Bool };\n";
+        let rule = "entity Rule in [Shop] { shop: Shop };\n";
+        write("schema/app.cedarschema", &format!("{item}{rule}"));
+        let read = "permit (principal, action == Action::\"read\", resource is";
+        write(
+            "schema/access.cedar",
+            &format!("{read} Item) when {{ resource.listed }};\n{read} Rule);\n"),
+        );
+        let fixtures = "[fixtures]\nShop = [{ id = 1 }]\nHuman = [{ id = 9 }]\nItem = [{ id = 5, shop = 1, listed = true }]\n";
+        let asked = |kind: &str, model: &str, what: &str| {
+            format!("[[{kind}]]\ncaller = \"human:9\"\ntenant = 1\nmodel = \"{model}\"\n{what}\n")
+        };
+        let one = |model: &str, id: i64| {
+            asked(
+                "case",
+                model,
+                &format!("id = {id}\naction = \"read\"\nexpect = true"),
+            )
+        };
+        write(
+            "access.tests.toml",
+            &format!(
+                "{fixtures}Rule = [{{ id = 6, shop = 1 }}]\n{}{}{}",
+                one("Rule", 6),
+                one("Item", 5),
+                asked("list", "Rule", "expect = [6]"),
+            ),
+        );
+        let checks = Checks::new(&dir);
+        let now = checks.check();
+        assert_eq!((now.problems, now.held), (vec![], vec![]));
+
+        write("schema/app.cedarschema", item);
+        write(
+            "schema/access.cedar",
+            &format!("{read} Item) when {{ false }};\n"),
+        );
+        write("access.tests.toml", fixtures);
+        let held = checks.check().held;
+        assert!(
+            held.iter()
+                .any(|h| h.starts_with("3 of the access tests are gone")),
+            "{held:?}"
+        );
+        assert!(
+            held.iter()
+                .any(|h| h.starts_with("1 of the access tests as they were")),
+            "{held:?}"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
