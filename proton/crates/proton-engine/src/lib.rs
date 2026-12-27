@@ -19,6 +19,7 @@ pub mod explore;
 pub mod fuzz;
 pub mod generate;
 pub mod indexes;
+pub mod keep;
 pub mod kept;
 pub mod mcp;
 pub mod migrations;

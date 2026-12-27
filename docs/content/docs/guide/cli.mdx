@@ -22,7 +22,7 @@ proton check examples/proton-app
 | `proton check --database <url>` | Also compares the tables of a running database with the model. Only reads it |
 | `proton test` | Runs `access.tests.toml` |
 | `proton test --sql`, `--pg` | Also on SQLite, or on PostgreSQL in Docker |
-| `proton prove` | Proves the built-in and your own properties |
+| `proton prove` | Proves the built-in and your own properties. `--keep <check>` keeps a counterexample as a test |
 | `proton fuzz --worlds 50 --seed 7` | Compares Cedar's own engine, the compiled rules and the SQL on random records, runs the statements that write on them, and every list in the first of the 50 worlds. `--lists 5` compares them in five |
 | `proton seeds` | Checks the seed files |
 | `proton release --base v1.4.0` | All of the above but `--pg` and `fuzz`, and what changed since a Git revision. [Says what is in the way of a release](/guide/verification#before-a-release) |
@@ -33,7 +33,7 @@ proton check examples/proton-app
 |---|---|
 | `proton matrix` | What each role may do with each model |
 | `proton explain` | Why one decision is as it is |
-| `proton diff old new` | Who gains and who loses access |
+| `proton diff old new` | Who gains and who loses access. `--keep <change>` keeps an example as a test |
 | `proton cedar` | The whole Cedar schema and policies, with what Proton adds, for [another Cedar engine](/guide/studio-design#cedar) |
 | `proton ir` | The compiled model, as JSON |
 

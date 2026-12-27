@@ -210,7 +210,10 @@ pub fn diff(fs: &[Finding]) {
         return;
     }
     for f in changed {
-        println!("\x1b[33m~\x1b[0m {} {}: {}", f.model, f.property, f.message);
+        println!(
+            "\x1b[33m~\x1b[0m {} {}: {}  \x1b[90m[{}]\x1b[0m",
+            f.model, f.property, f.message, f.id
+        );
         if let Some(cx) = &f.counterexample {
             let d = &cx.decoded;
             println!(

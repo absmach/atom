@@ -62,6 +62,11 @@ enum Cmd {
         /// Show proved checks too.
         #[arg(long, short)]
         verbose: bool,
+        /// Keep the counterexample of this check as a test: its records and
+        /// its request go to access.tests.toml. The test fails until the
+        /// rules are fixed.
+        #[arg(long, value_name = "CHECK")]
+        keep: Option<String>,
     },
     /// Who can do what, per role, computed by the solver.
     Matrix {
@@ -76,6 +81,10 @@ enum Cmd {
         new: PathBuf,
         #[arg(long)]
         json: bool,
+        /// Keep the example of this change as a test in access.tests.toml of
+        /// the new version. It expects the old answer.
+        #[arg(long, value_name = "CHANGE")]
+        keep: Option<String>,
     },
     /// Write the next SQL migration into migrations/<dialect>/: the table
     /// changes since the last one. Edit the files as you need; row filters
@@ -959,6 +968,32 @@ fn wrong_seeds(dir: &Path, p: &Project) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// The example of a check, kept as a test.
+fn kept(
+    p: &Project,
+    findings: &[proton_core::verify::Finding],
+    id: &str,
+    json: bool,
+) -> Result<bool> {
+    let k = proton_engine::keep::keep(p, findings, id)?;
+    let c = &k.case;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&k)?);
+    } else {
+        println!(
+            "kept in {}: {} may {}{} {}#{}: expect {}\nit fails until the rules say so: proton test",
+            k.file,
+            c.caller,
+            c.custom.as_deref().unwrap_or(c.action.as_str()),
+            c.field.as_ref().map(|f| format!(" .{f} of")).unwrap_or_default(),
+            c.model,
+            c.id,
+            c.expect
+        );
+    }
+    Ok(true)
+}
+
 /// Load and fail on diagnostics, printing them.
 fn schema_of(p: &Project) -> Result<&Schema> {
     if !p.diagnostics.is_empty() {
@@ -1469,6 +1504,7 @@ fn run(cli: Cli) -> Result<bool> {
             json,
             smt,
             verbose,
+            keep,
         } => {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
@@ -1476,6 +1512,9 @@ fn run(cli: Cli) -> Result<bool> {
             let mut findings = proton_engine::checks::proofs(&v, &p.props);
             // Every example the solver gave, through the generated SQL too.
             sandbox::replay(schema, &mut findings)?;
+            if let Some(check) = keep {
+                return kept(&p, &findings, &check, json);
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&findings)?);
             } else {
@@ -1502,7 +1541,12 @@ fn run(cli: Cli) -> Result<bool> {
             }
             Ok(true)
         }
-        Cmd::Diff { old, new, json } => {
+        Cmd::Diff {
+            old,
+            new,
+            json,
+            keep,
+        } => {
             // Reading a project takes most of the time.
             let (po, pn) = std::thread::scope(|side| {
                 let po = side.spawn(|| load(&old));
@@ -1513,6 +1557,9 @@ fn run(cli: Cli) -> Result<bool> {
             let so = schema_of(&po)?;
             let sn = schema_of(&pn)?;
             let findings = Verifier::new(sn, &z3).diff(so);
+            if let Some(change) = keep {
+                return kept(&pn, &findings, &change, json);
+            }
             if json {
                 println!("{}", serde_json::to_string_pretty(&findings)?);
             } else {

@@ -110,10 +110,10 @@ fn tools() -> Value {
     let mut all = json!([
         { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules, with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
-        { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample.",
-          "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" } } } },
+        { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample. With keep: write that counterexample to access.tests.toml as a test, which fails until the rules are fixed.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" }, "keep": { "type": "string", "description": "The id of a refuted check" } } } },
         { "name": "diff", "description": "Semantic diff: which requests gain or lose access between an older version of the project and this one. Each change comes with an example request.",
-          "inputSchema": { "type": "object", "properties": { "old": { "type": "string", "description": "Folder of the older version" }, "dir": dir }, "required": ["old"] } },
+          "inputSchema": { "type": "object", "properties": { "old": { "type": "string", "description": "Folder of the older version" }, "dir": dir, "keep": { "type": "string", "description": "The id of a change to keep as a test in access.tests.toml: it expects the old answer" } }, "required": ["old"] } },
         { "name": "release", "description": "Whether the project may go out, compared with the Git revision that is out: who gained and lost access, changes to tables and to the app's API, every test and proof, and what was not run. `blocked` says what is in the way, `review` what waits for a person: show it to them. Only they agree, with `proton release --base <revision> --approve`; never run that yourself.",
           "inputSchema": { "type": "object", "properties": { "base": { "type": "string", "description": "A tag, branch or commit" }, "dir": dir }, "required": ["base"] } },
         { "name": "matrix", "description": "Who can do what: for each model, action and field, whether each role is always, never or conditionally allowed.", "inputSchema": only_dir },
@@ -237,6 +237,9 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let v = Verifier::new(schema(&p)?, &z3);
             let mut findings = crate::checks::proofs(&v, &p.props);
             crate::sandbox::replay(schema(&p)?, &mut findings)?;
+            if let Some(id) = args["keep"].as_str() {
+                return Ok(serde_json::to_value(crate::keep::keep(&p, &findings, id)?)?);
+            }
             let count = |s: Status| findings.iter().filter(|f| f.status == s).count();
             let summary = json!({
                 "checks": findings.len(),
@@ -257,6 +260,11 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let old = load(root, args, "old")?;
             let new = load(root, args, "dir")?;
             let findings = Verifier::new(schema(&new)?, &z3).diff(schema(&old)?);
+            if let Some(id) = args["keep"].as_str() {
+                return Ok(serde_json::to_value(crate::keep::keep(
+                    &new, &findings, id,
+                )?)?);
+            }
             let changes: Vec<Value> = findings
                 .iter()
                 .filter(|f| f.status != Status::Proved)

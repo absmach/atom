@@ -266,7 +266,10 @@ why = "members read their projects"
 
 References are ids, sets are lists of ids. Every case runs through Cedar,
 Proton's evaluator and (with `--sql` / `--pg`) the generated SQL; all must
-agree with `expect`. Save a counterexample as a case once it is fixed.
+agree with `expect`. Before you fix a rule
+that a check refuted, call `prove` with `keep` and the check's id: it writes the
+counterexample as a case, which fails until the rule is right. Do the same with
+`diff` for access that should not have changed.
 
 Sample data is written the same way, in `seeds/NNNN_name.toml` (`[fixtures]`
 and `[[grant]]`), for any database. Call `seeds` (or `proton seeds`) after a

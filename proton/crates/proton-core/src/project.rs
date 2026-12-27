@@ -134,6 +134,18 @@ fn seed_files(root: &Path) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The tests that `text` says, for the project in `root`: with `seeds = true`
+/// the records of its seed files are fixtures too.
+pub fn suite(root: &Path, schema: &Schema, text: &str) -> Result<Suite, Vec<Diagnostic>> {
+    let (text, clash) = cases::with_seeds(text, &seed_files(root));
+    let suite = cases::parse(schema, "access.tests.toml", &text);
+    match suite {
+        Ok(s) if clash.is_empty() => Ok(s),
+        Ok(_) => Err(clash),
+        Err(d) => Err(clash.into_iter().chain(d).collect()),
+    }
+}
+
 /// The project of these files, for a given runtime.
 pub fn load_for(
     root: PathBuf,
@@ -177,10 +189,7 @@ pub fn load_for(
             }
         }
         if let Some(text) = tests {
-            // `seeds = true`: the seed files' records are fixtures too.
-            let (text, clash) = cases::with_seeds(&text, &seed_files(&p.root));
-            diagnostics.extend(clash);
-            match cases::parse(&schema, "access.tests.toml", &text) {
+            match suite(&p.root, &schema, &text) {
                 Ok(s) => p.suite = Some(s),
                 Err(d) => diagnostics.extend(d),
             }
