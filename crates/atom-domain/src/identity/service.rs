@@ -349,6 +349,18 @@ async fn record_login_attempt(
     }
 }
 
+/// Deletes up to `limit` sign-in attempts that are too old to lock anyone out,
+/// which is all they are kept for. How many it deleted.
+pub async fn delete_old_login_attempts(
+    pool: &Database,
+    failure_window_secs: i64,
+    limit: i64,
+) -> Result<u64, AppError> {
+    storage::delete_old_login_attempts(pool, failure_window_secs.to_string(), limit)
+        .await
+        .map_err(db_err)
+}
+
 pub async fn signup_human(
     pool: &Database,
     cfg: &Config,

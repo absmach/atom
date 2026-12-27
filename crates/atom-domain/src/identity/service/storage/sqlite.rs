@@ -21,6 +21,25 @@ pub(super) async fn recent_failed_logins(
     .await
 }
 
+pub(super) async fn delete_old_login_attempts(
+    pool: &sqlx::SqlitePool,
+    window_seconds: String,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM auth_login_attempts
+           WHERE id IN (
+               SELECT id FROM auth_login_attempts
+               WHERE created_at < atom_ts_add(now(), -(CAST($1 AS REAL) * 1))
+               ORDER BY created_at LIMIT $2)"#,
+    )
+    .bind(window_seconds)
+    .bind(limit)
+    .execute(pool)
+    .await
+    .map(|r| r.rows_affected())
+}
+
 pub(super) async fn insert_signup_entity(
     conn: &mut sqlx::SqliteConnection,
     entity_id: Uuid,

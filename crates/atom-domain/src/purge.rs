@@ -129,6 +129,47 @@ pub fn spawn_refresh_token_cleanup_with_shutdown(
     }))
 }
 
+/// Starts a tracked worker that deletes sign-in attempts once they are too old
+/// to lock anyone out. Every sign-in and broker connection adds one, so it goes
+/// on until none is left, a batch at a time.
+pub fn spawn_login_attempt_cleanup_with_shutdown(
+    state: AppState,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    let window = state.config.login_failure_window_secs;
+    let batch_size = state.config.purge.batch_size;
+
+    let tasks = state.background_tasks.clone();
+    tasks.spawn(async move {
+        let every = std::time::Duration::from_secs(window.max(60).unsigned_abs());
+        let mut interval = tokio::time::interval(every);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => break,
+                _ = interval.tick() => {}
+            }
+            while !shutdown.is_cancelled() {
+                let deleted = crate::identity::service::delete_old_login_attempts(
+                    state.pool(),
+                    window,
+                    batch_size,
+                );
+                match deleted.await {
+                    Ok(deleted) if deleted < batch_size.unsigned_abs() => break,
+                    Ok(_) => {}
+                    Err(err) => {
+                        tracing::warn!("sign-in attempt cleanup failed: {err}");
+                        break;
+                    }
+                }
+            }
+        }
+    })
+}
+
 /// Physically delete one bounded batch of tombstoned rows per table.
 ///
 /// A transaction-scoped advisory lock ensures only one application replica

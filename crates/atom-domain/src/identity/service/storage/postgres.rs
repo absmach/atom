@@ -21,6 +21,27 @@ pub(super) async fn recent_failed_logins(
     .await
 }
 
+/// Skips what another replica is deleting.
+pub(super) async fn delete_old_login_attempts(
+    pool: &sqlx::PgPool,
+    window_seconds: String,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM auth_login_attempts
+           WHERE id IN (
+               SELECT id FROM auth_login_attempts
+               WHERE created_at < now() - ($1::text || ' seconds')::interval
+               ORDER BY created_at LIMIT $2
+               FOR UPDATE SKIP LOCKED)"#,
+    )
+    .bind(window_seconds)
+    .bind(limit)
+    .execute(pool)
+    .await
+    .map(|r| r.rows_affected())
+}
+
 /// Spike (neutron-no-core): a caller is registered in `principals` and kept
 /// in its kind's table, which Atom's Proton project generates; `entities` is
 /// a view over those. Proton holds no free-form attributes, so they are not

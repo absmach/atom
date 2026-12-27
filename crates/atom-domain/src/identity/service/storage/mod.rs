@@ -158,6 +158,14 @@ pub(super) async fn recent_failed_logins(
     )
 }
 
+pub(super) async fn delete_old_login_attempts(
+    pool: &Database,
+    window_seconds: String,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    on_pool!(pool, delete_old_login_attempts(window_seconds, limit))
+}
+
 pub(super) async fn record_login_attempt(
     pool: &Database,
     identifier: &str,

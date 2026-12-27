@@ -157,6 +157,24 @@ async fn credential_authenticates_uuid_name_and_alias_without_session() {
     assert_eq!(sessions, 0, "credential auth must not create sessions");
 }
 
+/// Every sign-in attempt so far, as if made that much earlier.
+async fn attempts_earlier(pool: &Database, identifier: &str, secs: i64) {
+    crate::common::db::query(
+        "UPDATE auth_login_attempts
+         SET created_at = created_at - ($2::bigint * interval '1 second')
+         WHERE identifier = $1",
+    )
+    .on_sqlite(
+        "UPDATE auth_login_attempts SET created_at = atom_ts_add(created_at, -($2))
+         WHERE identifier = $1",
+    )
+    .bind(identifier.to_string())
+    .bind(secs)
+    .execute(pool)
+    .await
+    .expect("move attempts back");
+}
+
 /// A device that keeps trying with the right key gets in once its wrong ones are
 /// too old to count: what is refused while locked out does not lock it anew.
 #[tokio::test]
@@ -175,39 +193,19 @@ async fn retries_while_locked_out_do_not_extend_the_lockout() {
             Some(tenant_id),
         )
     };
-    // Every attempt so far, as if made that much earlier.
-    let earlier = |secs: i64| {
-        let (pool, name) = (&pool, name.clone());
-        async move {
-            crate::common::db::query(
-                "UPDATE auth_login_attempts
-                 SET created_at = created_at - ($2::bigint * interval '1 second')
-                 WHERE identifier = $1",
-            )
-            .on_sqlite(
-                "UPDATE auth_login_attempts SET created_at = atom_ts_add(created_at, -($2))
-                 WHERE identifier = $1",
-            )
-            .bind(name)
-            .bind(secs)
-            .execute(pool)
-            .await
-            .expect("move attempts back");
-        }
-    };
     let (limit, window) = (cfg.login_failure_limit, cfg.login_failure_window_secs);
 
     for _ in 0..limit {
         let wrong = sign_in("wrong").await.expect_err("a wrong key");
         assert!(matches!(wrong, AppError::Unauthorized(_)), "{wrong:?}");
     }
-    earlier(window / 2).await;
+    attempts_earlier(&pool, &name, window / 2).await;
     for secret in [DEVICE_SECRET, "wrong"].repeat(limit as usize) {
         let locked = sign_in(secret).await.expect_err("locked out");
         assert!(matches!(locked, AppError::RateLimited { .. }), "{locked:?}");
     }
 
-    earlier(window / 2 + 60).await;
+    attempts_earlier(&pool, &name, window / 2 + 60).await;
     let authenticated = sign_in(DEVICE_SECRET).await.expect("the lockout is over");
     assert_eq!(authenticated.entity_id, entity_id);
 
@@ -218,6 +216,77 @@ async fn retries_while_locked_out_do_not_extend_the_lockout() {
     }
     let locked = sign_in(DEVICE_SECRET).await.expect_err("locked out anew");
     assert!(matches!(locked, AppError::RateLimited { .. }), "{locked:?}");
+}
+
+/// Attempts too old to lock anyone out are deleted, however many batches they
+/// take, and those that still count stay.
+#[tokio::test]
+#[ignore]
+async fn old_sign_in_attempts_are_deleted() {
+    let pool = common::pool().await;
+    let mut cfg = Config::for_tests();
+    cfg.purge.batch_size = 2;
+    let keys = active_keys(&pool).await;
+    let state = AppState::new(pool.clone(), cfg.clone(), keys, None);
+    let (tenant_id, _) = make_tenant(&pool).await;
+    let (_, old, _, _) = make_device(&pool, tenant_id).await;
+    let (_, locked, _, _) = make_device(&pool, tenant_id).await;
+    let sign_in = |name: String, secret: &'static str| {
+        let (pool, cfg) = (&pool, &cfg);
+        async move {
+            identity_service::authenticate_password_credential_in_tenant(
+                pool,
+                cfg,
+                &name,
+                secret,
+                Some(tenant_id),
+            )
+            .await
+        }
+    };
+    let kept = |name: String| {
+        let pool = &pool;
+        async move {
+            crate::common::db::query_scalar::<i64>(
+                "SELECT COUNT(*) FROM auth_login_attempts WHERE identifier = $1",
+            )
+            .bind(name)
+            .fetch_one(pool)
+            .await
+            .expect("attempts")
+        }
+    };
+    let (limit, window) = (cfg.login_failure_limit, cfg.login_failure_window_secs);
+    for _ in 0..limit {
+        sign_in(old.clone(), DEVICE_SECRET)
+            .await
+            .expect("signed in");
+        sign_in(locked.clone(), "wrong")
+            .await
+            .expect_err("a wrong key");
+    }
+    attempts_earlier(&pool, &old, window + 60).await;
+    attempts_earlier(&pool, &locked, window - 60).await;
+
+    let stop = tokio_util::sync::CancellationToken::new();
+    let worker = atom::purge::spawn_login_attempt_cleanup_with_shutdown(state, stop.clone());
+    for _ in 0..100 {
+        if kept(old.clone()).await == 0 {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
+    stop.cancel();
+    worker.await.expect("the worker ends when told to");
+    assert_eq!(kept(old).await, 0);
+    assert_eq!(kept(locked.clone()).await, limit);
+    let refused = sign_in(locked, DEVICE_SECRET)
+        .await
+        .expect_err("locked out");
+    assert!(
+        matches!(refused, AppError::RateLimited { .. }),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]
