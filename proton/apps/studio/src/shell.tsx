@@ -1,35 +1,18 @@
 import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Button } from "@atom/ui/button";
 import { cn } from "@atom/ui/cn";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@atom/ui/dropdown-menu";
 import { Link, useNavigation } from "@atom/ui/navigation";
-import { useQuery } from "@tanstack/react-query";
-import {
-  BookOpen,
-  ChevronDown,
-  FolderOpen,
-  Moon,
-  SquareTerminal,
-  Sun,
-} from "lucide-react";
+import { BookOpen, Moon, SquareTerminal, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import * as React from "react";
-import { toast } from "sonner";
 import { useAgents } from "./agent-context";
 import { useKeepDrafts } from "./design/drafts";
 import { Embedded } from "./embedded";
 import { Mark } from "./mark";
 import { Dot, type Next, NextLine, PATHS, type Tab, useNext } from "./next";
 import { type Project, useNews, useProject } from "./project";
+import { ProjectMenu } from "./projects";
 import { RunButton } from "./run-button";
-import { ask } from "./server";
 
 /** A part of Studio that loads when first shown, or when `preload` asks.
  * Once loaded it renders at once. React.lazy suspends on its first render
@@ -251,52 +234,6 @@ function Tabs({
 function NotConnected() {
   return (
     <output className="px-2 text-xs text-destructive">Not connected</output>
-  );
-}
-
-function ProjectMenu({ project }: { project: Project }) {
-  const { data } = useQuery({
-    queryKey: ["projects"],
-    queryFn: () =>
-      ask<{ windows: boolean; recent: { dir: string; label: string }[] }>(
-        "/projects",
-      ),
-  });
-  const open = (dir?: string) =>
-    ask("/projects", { body: { dir } }).catch((e) => toast.error(e.message));
-
-  // A page in a browser has no other windows to open.
-  if (!data?.windows) {
-    return (
-      <span className="font-semibold" title={project.dir}>
-        {project.name}
-      </span>
-    );
-  }
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" title={project.dir} className="font-semibold">
-          {project.name} <ChevronDown />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-72">
-        {data.recent.length > 0 ? (
-          <>
-            <DropdownMenuLabel>Opened lately</DropdownMenuLabel>
-            {data.recent.map((r) => (
-              <DropdownMenuItem key={r.dir} onClick={() => open(r.dir)}>
-                {r.label}
-              </DropdownMenuItem>
-            ))}
-            <DropdownMenuSeparator />
-          </>
-        ) : null}
-        <DropdownMenuItem onClick={() => open()}>
-          <FolderOpen /> Open a folder…
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

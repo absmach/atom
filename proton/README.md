@@ -614,8 +614,9 @@ what must never happen. You correct it and choose **Build it**. It is kept in
 demo data from it, without a question per file. Studio then starts the app and
 asks how its UI should look. Studio has a dark theme and a light one, both in
 the logo's violet and coral. The project's name in the header is a menu:
-**Open a folder…**, and the projects opened lately. Each opens in a window of
-its own, so an agent or app running in this one goes on. Agents reach
+**Open a folder…**, and the projects opened lately. One takes the place of this
+project, whose app and agents stop, after a question when one is at work; with
+Ctrl or ⌘ held it opens in a window of its own, and this one goes on. Agents reach
 Proton's MCP server through the `proton` installed beside Studio.
 
 `make install` and `make studio` are described in
@@ -646,7 +647,8 @@ Studio's own window is driven through WebDriver, on Linux, where
 `tauri-driver` (`cargo install tauri-driver --locked`) and WebKitWebDriver
 (Ubuntu's `webkitgtk-webdriver`, `webkit2gtk-driver` before 26.04) are on PATH; Arch's WebKitGTK has
 no WebKitWebDriver. It opens on a copy of the project, shows each tab, pops a
-stand-in agent's terminal out and back, and checks that closing the window
+stand-in agent's terminal out and back, goes to another project and checks that
+the first one's agent ended, and that closing the window
 leaves nothing running; `--bench` also keeps what the window costs, its web
 views included, how long it works after opening, tab changes and the frames
 of the model diagram zoomed, within the budget's `desktop` part:

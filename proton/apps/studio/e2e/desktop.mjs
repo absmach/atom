@@ -1,7 +1,8 @@
 // Atom Studio's own window, driven through WebDriver: tauri-driver and
 // WebKitWebDriver, which exist on Linux only. It opens on a copy of a
 // project, each tab shows itself, an agent's terminal pops out into a window
-// of its own and comes back, and closing the window ends what it started.
+// of its own and comes back, another project takes the place of the first,
+// and closing the window ends what it started.
 // With --bench, also what the window costs and how quick it is, held to the
 // "desktop" part of e2e/bench-budget.json.
 //
@@ -57,9 +58,16 @@ for (const name of ["claude", "codex", "opencode", "pi"]) {
   writeFileSync(file, "#!/bin/sh\necho 'stand-in agent ready'\nexec cat\n");
   chmodSync(file, 0o755);
 }
+// Another project, opened before.
+const other = join(scratch, "other");
+cpSync(dir, other, { recursive: true });
+const home = join(scratch, "home");
+mkdirSync(join(home, ".config/proton"), { recursive: true });
+writeFileSync(join(home, ".config/proton/studio-recent"), `${other}\n`);
 const env = {
   ...process.env,
-  HOME: join(scratch, "home"),
+  HOME: home,
+  XDG_CONFIG_HOME: join(home, ".config"),
   PATH: `${agents}:${process.env.PATH}`,
   ATOM_STUDIO_DIR: resolve(here, "../dist"),
 };
@@ -406,6 +414,32 @@ try {
     await settle(pid);
     numbers.used = await atRest(pid);
   }
+
+  // Another project in this same window, and what the first one ran ends,
+  // once the person says so.
+  const agent = () =>
+    tree(pid).filter((p) => {
+      try {
+        return readFileSync(`/proc/${p}/cmdline`, "utf8").startsWith("cat\0");
+      } catch {
+        return false;
+      }
+    });
+  const before = agent().length;
+  await click("the project's menu", "button", /^project$/);
+  await click("the other project", '[role="menuitem"]', /^other · /);
+  // Its agent is at work.
+  await click("Leave", '[role="alertdialog"] button', /^Leave$/);
+  await element("the other project's menu", "button", /^other$/);
+  await element("Design's tab", "a", tab("Design"));
+  const handles = await wd("GET", "/session/:s/window/handles");
+  check("another project opens in the same window", handles.length === 1);
+  for (let i = 0; i < 50 && agent().length; i++) await sleep(100);
+  check(
+    "what the first project ran has ended",
+    before === 1 && agent().length === 0,
+    `${before}, then ${agent().length}`,
+  );
 
   // Closing the window ends the program and everything it started.
   const started = tree(pid);

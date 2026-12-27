@@ -42,13 +42,15 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tokio::sync::broadcast;
 
-/// The program that shows Studio in windows of its own. A page can ask it for
-/// another project, but never names a folder it was not told of.
+/// The window that shows a project, of a program with windows of its own. A
+/// page can ask it for another project, but never names a folder it was not
+/// told of. That takes the place of this one, whose server ends, or with
+/// `beside` goes in a window of its own.
 pub trait Windows: Send + Sync {
     /// Show one of the projects opened lately.
-    fn open(&self, dir: PathBuf);
+    fn open(&self, dir: PathBuf, beside: bool);
     /// Let the person choose a folder with the system's dialog.
-    fn choose(&self);
+    fn choose(&self, beside: bool);
 }
 
 /// The runtime a server runs on. One person's Studio asks little at a time,

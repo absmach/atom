@@ -32,7 +32,7 @@ async fn only_studio_itself_is_answered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_embedded_studio_shows_the_project_and_changes_only_rows() {
-    let s = serving("embedded", true).await;
+    let s = serving("embedded", true, None).await;
     assert_eq!(
         s.good("GET /api/project", Value::Null).await["embedded"],
         true

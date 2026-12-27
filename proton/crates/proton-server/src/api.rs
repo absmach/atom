@@ -243,16 +243,38 @@ async fn projects(State(app): Shared) -> Answer {
 struct Other {
     /// One of the projects opened lately; without it, the person chooses.
     dir: Option<std::path::PathBuf>,
+    /// In a window of its own, and this one stays.
+    #[serde(default)]
+    beside: bool,
+    /// The person was told what stops here.
+    #[serde(default)]
+    sure: bool,
 }
 
+/// Open another project, unless something works here that would stop with
+/// this one: then that is the answer, for the person to decide.
 async fn open_project(State(app): Shared, Json(other): Json<Other>) -> Answer {
-    let windows = app.windows.as_ref().context("there are no windows here")?;
-    match other.dir {
-        None => windows.choose(),
-        Some(dir) if recent::recent().contains(&dir) => windows.open(dir),
-        Some(_) => return Err(anyhow!("only a project opened lately").into()),
-    }
-    Ok(Json(Value::Null))
+    work(app, move |app| {
+        let windows = app.windows.as_ref().context("there are no windows here")?;
+        let unknown = |dir| !recent::recent().contains(dir);
+        ensure!(
+            !other.dir.as_ref().is_some_and(unknown),
+            "only a project opened lately"
+        );
+        let mut stops = Vec::new();
+        if !other.beside && !other.sure {
+            stops.extend(app.runner().is_some().then_some("app"));
+            stops.extend(app.agent_works().then_some("agent"));
+        }
+        if stops.is_empty() {
+            match other.dir {
+                None => windows.choose(other.beside),
+                Some(dir) => windows.open(dir, other.beside),
+            }
+        }
+        Ok(json!({ "stops": stops }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]

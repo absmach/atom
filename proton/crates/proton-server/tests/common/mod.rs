@@ -1,11 +1,12 @@
 //! A server on a small app of its own.
 #![allow(dead_code)]
 
-use proton_server::Server;
+use proton_server::{Server, Windows};
 use serde_json::Value;
 use std::io::{Read as _, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub struct Studio {
     pub addr: SocketAddr,
@@ -15,10 +16,10 @@ pub struct Studio {
 
 /// Serve a small app in a folder of its own.
 pub async fn studio(name: &str) -> Studio {
-    serving(name, false).await
+    serving(name, false, None).await
 }
 
-pub async fn serving(name: &str, embedded: bool) -> Studio {
+pub async fn serving(name: &str, embedded: bool, windows: Option<Arc<dyn Windows>>) -> Studio {
     let dir = std::env::temp_dir().join(format!("proton-server-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("schema")).unwrap();
@@ -34,7 +35,7 @@ pub async fn serving(name: &str, embedded: bool) -> Studio {
     );
     let server = match embedded {
         true => Server::embedded(dir.clone(), 0).await.unwrap(),
-        false => Server::bind(dir.clone(), 0).await.unwrap(),
+        false => Server::within(dir.clone(), 0, windows).await.unwrap(),
     };
     let studio = Studio {
         addr: server.addr(),

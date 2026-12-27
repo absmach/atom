@@ -1,8 +1,8 @@
 //! Atom Studio in windows of its own: `atom-studio [project]`.
 //!
-//! Each project has a window, and a server in this process that the window
-//! shows. The pages reach nothing but that server: they are given none of
-//! Tauri's commands.
+//! A window shows a project from a server in this process, and goes from one
+//! project to another by way of their servers. The pages reach nothing but
+//! that server: they are given none of Tauri's commands.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -13,6 +13,7 @@ use anyhow::{Context as _, Result};
 use proton_engine::studio::recent;
 use proton_server::{Server, Windows};
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::async_runtime::{block_on, spawn, JoinHandle};
@@ -21,16 +22,31 @@ use tauri::{AppHandle, Manager as _, RunEvent, WebviewUrl, WebviewWindowBuilder,
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 use tokio::sync::oneshot;
 
-/// The server of a window, by the window's label.
+/// A project's server.
 struct Shown {
     dir: PathBuf,
+    /// What the addresses of its pages begin with.
+    own: String,
+    /// Where the app's screens on its canvas come from.
+    canvas: Box<dyn Fn() -> Option<String> + Send>,
     stop: oneshot::Sender<()>,
     ended: JoinHandle<()>,
 }
 
+/// The servers of a window.
+#[derive(Default)]
+struct Servers {
+    /// The one it shows, and after it the one it was told to go to. Until
+    /// that has come, the person may still choose to stay.
+    all: Vec<Shown>,
+    /// What the pages of those it left began with.
+    left: Vec<String>,
+}
+
 #[derive(Default)]
 struct Projects {
-    shown: Mutex<HashMap<String, Shown>>,
+    /// By the window's label.
+    shown: Mutex<HashMap<String, Servers>>,
     /// The windows a project's window opened, such as a terminal of its own,
     /// by the label of that window: they close with it.
     popped: Mutex<HashMap<String, Vec<String>>>,
@@ -43,18 +59,28 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// What a page may ask of this program.
-struct Host(AppHandle);
+/// What the pages of a window may ask of this program.
+struct Host {
+    app: AppHandle,
+    window: String,
+}
+
+impl Host {
+    /// The window to show another project in.
+    fn window(&self, beside: bool) -> Option<String> {
+        (!beside).then(|| self.window.clone())
+    }
+}
 
 impl Windows for Host {
-    fn open(&self, dir: PathBuf) {
-        let app = self.0.clone();
+    fn open(&self, dir: PathBuf, beside: bool) {
+        let (app, window) = (self.app.clone(), self.window(beside));
         // Not on the thread of the page's own server.
-        std::thread::spawn(move || say(&app, open(&app, &dir)));
+        std::thread::spawn(move || say(&app, open(&app, &dir, window)));
     }
 
-    fn choose(&self) {
-        choose(&self.0);
+    fn choose(&self, beside: bool) {
+        choose(&self.app, self.window(beside));
     }
 }
 
@@ -68,9 +94,9 @@ fn say(app: &AppHandle, done: Result<()>) {
     }
 }
 
-/// Ask for a folder and open it. Without any window, there is nothing left
-/// to do when none is chosen.
-fn choose(app: &AppHandle) {
+/// Ask for a folder and open it, in `window` if one is given. Without any
+/// window, there is nothing left to do when none is chosen.
+fn choose(app: &AppHandle, window: Option<String>) {
     let of = app.clone();
     app.dialog()
         .file()
@@ -78,7 +104,7 @@ fn choose(app: &AppHandle) {
         .pick_folder(move |chosen| {
             std::thread::spawn(move || {
                 if let Some(dir) = chosen.and_then(|c| c.into_path().ok()) {
-                    say(&of, open(&of, &dir));
+                    say(&of, open(&of, &dir, window));
                 }
                 if of.webview_windows().is_empty() {
                     of.exit(0);
@@ -87,24 +113,37 @@ fn choose(app: &AppHandle) {
         });
 }
 
-/// Show the project in `dir`: the window it is open in, else a new one.
-fn open(app: &AppHandle, dir: &Path) -> Result<()> {
+/// Show the project in `dir`: the window it is open in, else `window`, else
+/// a new one.
+fn open(app: &AppHandle, dir: &Path, window: Option<String>) -> Result<()> {
     // A folder that is not there yet is where a new app goes.
     std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let dir = dir.canonicalize()?;
     let projects = app.state::<Projects>();
     let label = lock(&projects.shown)
         .iter()
-        .find(|(_, s)| s.dir == dir)
+        .find(|(_, s)| s.all.first().is_some_and(|s| s.dir == dir))
         .map(|(label, _)| label.clone());
     if let Some(window) = label.and_then(|l| app.get_webview_window(&l)) {
         window.unminimize()?;
         return Ok(window.set_focus()?);
     }
-    let host: Arc<dyn Windows> = Arc::new(Host(app.clone()));
+    let window = window.and_then(|l| app.get_webview_window(&l));
+    let label = match &window {
+        Some(window) => window.label().to_string(),
+        None => {
+            let next = &projects.opened;
+            let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            format!("project-{n}")
+        }
+    };
+    let host: Arc<dyn Windows> = Arc::new(Host {
+        app: app.clone(),
+        window: label.clone(),
+    });
     let server = block_on(Server::within(dir.clone(), 0, Some(host)))?;
     let (url, own) = (server.url(), format!("http://{}/", server.addr()));
-    let canvas = server.canvas();
+    let canvas = Box::new(server.canvas());
     let (stop, stopped) = oneshot::channel();
     let ended = spawn(async move {
         let stopped = async {
@@ -114,35 +153,47 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
             eprintln!("error: {e:#}");
         }
     });
-    let next = &projects.opened;
-    let label = format!(
-        "project-{}",
-        next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    );
     let shown = Shown {
         dir: dir.clone(),
+        own,
+        canvas,
         stop,
         ended,
     };
-    lock(&projects.shown).insert(label.clone(), shown);
-    let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
+    // One it was to go to before, and did not.
+    let given_up = {
+        let mut all = lock(&projects.shown);
+        let servers = all.entry(label.clone()).or_default();
+        let given_up = servers.all.split_off(servers.all.len().min(1));
+        servers.all.push(shown);
+        given_up
+    };
+    end(app, given_up);
+    match window {
+        Some(window) => window.navigate(url.parse()?)?,
+        None => new_window(app, &label, url.parse()?).inspect_err(|_| close(app, &label))?,
+    }
+    recent::remember(&dir);
+    Ok(())
+}
+
+/// A window for projects, which shows the one at `url` first.
+fn new_window(app: &AppHandle, label: &str, url: tauri::Url) -> Result<()> {
     let (width, height, maximized) = size();
-    let (of, parent, mine) = (app.clone(), label.clone(), own.clone());
-    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url.parse()?))
-        .title(format!("{name} · Atom Studio"))
+    let (of, here) = (app.clone(), label.to_string());
+    let (parent, goes) = (app.clone(), here.clone());
+    let window = WebviewWindowBuilder::new(app, label, WebviewUrl::External(url))
+        .title("Atom Studio")
         .inner_size(width, height)
         .min_inner_size(720., 480.)
         .maximized(maximized)
         // The window shows its own server, and the app's screens that are
         // framed on the canvas: the webview asks about frames too, and does
         // not say which it asks about. Any other address is for the person's
-        // browser.
+        // browser, but for a page of a project it left.
         .on_navigation(move |to| {
-            let ours = to.as_str().starts_with(&own)
-                || canvas()
-                    .and_then(|c| tauri::Url::parse(&c).ok())
-                    .is_some_and(|c| c.origin() == to.origin());
-            if !ours {
+            let ours = ours(&of, &here, to, true);
+            if !ours && !left(&of, &here, to) {
                 browse(to.as_str());
             }
             ours
@@ -150,28 +201,69 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
         // A page of its own server, such as a terminal popped out, in a
         // window of its own; any other address in the person's browser.
         .on_new_window(move |to, features| {
-            if !to.as_str().starts_with(&mine) {
+            if !ours(&parent, &goes, &to, false) {
                 browse(to.as_str());
                 return NewWindowResponse::Deny;
             }
-            match pop(&of, &parent, to, features, &mine) {
+            match pop(&parent, &goes, to, features) {
                 Ok(window) => NewWindowResponse::Create { window },
                 Err(e) => {
-                    say(&of, Err(e));
+                    say(&parent, Err(e));
                     NewWindowResponse::Deny
                 }
             }
         })
-        .build();
-    match built {
-        Ok(window) => own_pinch(&window)?,
-        Err(e) => {
-            close(app, &label);
-            return Err(e.into());
-        }
+        .on_page_load(|window, load| came(&window, load.url()))
+        .build()?;
+    Ok(own_pinch(&window)?)
+}
+
+/// Whether `to` is of a server of this window, or, with `framed`, of the
+/// app's screens on its canvas.
+fn ours(app: &AppHandle, label: &str, to: &tauri::Url, framed: bool) -> bool {
+    let projects = app.state::<Projects>();
+    let shown = lock(&projects.shown);
+    let mut all = shown.get(label).into_iter().flat_map(|s| &s.all);
+    all.any(|s| {
+        let canvas = || tauri::Url::parse(&(s.canvas)()?).ok();
+        to.as_str().starts_with(&s.own)
+            || framed && canvas().is_some_and(|c| c.origin() == to.origin())
+    })
+}
+
+/// Whether `to` is a page of a project this window no longer shows, which
+/// going back leads to: nothing answers there.
+fn left(app: &AppHandle, label: &str, to: &tauri::Url) -> bool {
+    let projects = app.state::<Projects>();
+    let shown = lock(&projects.shown);
+    let mut left = shown.get(label).into_iter().flat_map(|s| &s.left);
+    left.any(|own| to.as_str().starts_with(own))
+}
+
+/// A page has come in a window. When it is of the project the window was told
+/// to go to, the one it showed is left: its server ends, with what it ran.
+fn came(window: &tauri::WebviewWindow, at: &tauri::Url) {
+    let (app, label) = (window.app_handle(), window.label());
+    let (gone, dir) = {
+        let projects = app.state::<Projects>();
+        let mut shown = lock(&projects.shown);
+        let Some(servers) = shown.get_mut(label) else {
+            return;
+        };
+        let here = |s: &Shown| at.as_str().starts_with(&s.own);
+        let Some(i) = servers.all.iter().position(here) else {
+            return;
+        };
+        let gone: Vec<Shown> = servers.all.drain(..i).collect();
+        servers.left.extend(gone.iter().map(|s| s.own.clone()));
+        (gone, servers.all[0].dir.clone())
+    };
+    let name = dir.file_name().unwrap_or(dir.as_os_str()).to_string_lossy();
+    let _ = window.set_title(&format!("{name} · Atom Studio"));
+    if !gone.is_empty() {
+        close_popped(app, label);
+        end(app, gone);
     }
-    recent::remember(&dir);
-    Ok(())
 }
 
 /// A window a project's window opened on its own server, which closes with it.
@@ -180,20 +272,19 @@ fn pop(
     parent: &str,
     to: tauri::Url,
     features: tauri::webview::NewWindowFeatures,
-    own: &str,
 ) -> Result<tauri::WebviewWindow> {
     let projects = app.state::<Projects>();
     let n = projects
         .opened
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let label = format!("{parent}-pop-{n}");
-    let own = own.to_string();
+    let (of, opener) = (app.clone(), parent.to_string());
     let window = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(to))
         // Its size, and on Linux the web context it shares with its opener.
         .window_features(features)
         .title("Atom Studio")
         .on_navigation(move |to| {
-            let ours = to.as_str().starts_with(&own);
+            let ours = ours(&of, &opener, to, false);
             if !ours {
                 browse(to.as_str());
             }
@@ -226,18 +317,26 @@ fn browse(url: &str) {
     }
 }
 
-/// End the server of a window, and what it ran, and close the windows it
-/// opened.
+/// A project's window is closed: end its server, and what that ran, and close
+/// the windows it opened.
 fn close(app: &AppHandle, label: &str) {
-    let projects = app.state::<Projects>();
-    let popped = lock(&projects.popped).remove(label).unwrap_or_default();
-    for window in popped.iter().filter_map(|l| app.get_webview_window(l)) {
+    close_popped(app, label);
+    let servers = lock(&app.state::<Projects>().shown).remove(label);
+    end(app, servers.unwrap_or_default().all);
+}
+
+fn close_popped(app: &AppHandle, label: &str) {
+    let popped = lock(&app.state::<Projects>().popped).remove(label);
+    let labels = popped.unwrap_or_default();
+    for window in labels.iter().filter_map(|l| app.get_webview_window(l)) {
         let _ = window.close();
     }
-    let shown = lock(&projects.shown).remove(label);
-    if let Some(shown) = shown {
+}
+
+fn end(app: &AppHandle, servers: Vec<Shown>) {
+    for shown in servers {
         let _ = shown.stop.send(());
-        lock(&projects.ending).push(shown.ended);
+        lock(&app.state::<Projects>().ending).push(shown.ended);
     }
 }
 
@@ -281,7 +380,38 @@ async fn ended(app: AppHandle) {
     }
 }
 
+const USAGE: &str = "\
+Atom Studio, in a window of its own.
+
+Usage: atom-studio [project]
+
+  project        its folder, made when it is not there; the last one without it
+  -h, --help     this text
+  -V, --version  the version";
+
+/// The folder to open, or what to print, and whether that was asked for.
+fn asked(first: Option<OsString>) -> Result<Option<PathBuf>, (String, bool)> {
+    let Some(first) = first else { return Ok(None) };
+    match first.to_str() {
+        Some("-h" | "--help") => Err((USAGE.into(), true)),
+        Some("-V" | "--version") => Err((
+            concat!("atom-studio ", env!("CARGO_PKG_VERSION")).into(),
+            true,
+        )),
+        Some(o) if o.starts_with('-') => Err((format!("no option {o}\n\n{USAGE}"), false)),
+        _ => Ok(Some(first.into())),
+    }
+}
+
 fn main() {
+    let first = match asked(std::env::args_os().nth(1)) {
+        Ok(first) => first,
+        Err((text, true)) => return println!("{text}"),
+        Err((text, false)) => {
+            eprintln!("{text}");
+            std::process::exit(2);
+        }
+    };
     // The servers of the windows run on this, not on a worker per core.
     let runtime = match proton_server::runtime() {
         Ok(r) => r,
@@ -291,7 +421,6 @@ fn main() {
         }
     };
     tauri::async_runtime::set(runtime.handle().clone());
-    let first = std::env::args_os().nth(1).map(PathBuf::from);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Projects::default())
@@ -307,8 +436,8 @@ fn main() {
             #[cfg(unix)]
             spawn(ended(app.handle().clone()));
             match first.or_else(recent::last) {
-                Some(dir) => open(app.handle(), &dir)?,
-                None => choose(app.handle()),
+                Some(dir) => open(app.handle(), &dir, None)?,
+                None => choose(app.handle(), None),
             }
             Ok(())
         })
@@ -337,4 +466,20 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::asked;
+    use std::path::PathBuf;
+
+    #[test]
+    fn an_option_is_not_a_folder() {
+        let asked = |a: &str| asked(Some(a.into()));
+        for (option, known) in [("--help", true), ("-V", true), ("--fresh", false)] {
+            assert_eq!(asked(option).unwrap_err().1, known, "{option}");
+        }
+        assert_eq!(asked("./--help"), Ok(Some(PathBuf::from("./--help"))));
+        assert_eq!(super::asked(None), Ok(None));
+    }
 }
