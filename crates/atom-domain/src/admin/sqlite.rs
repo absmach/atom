@@ -21,7 +21,7 @@ pub(super) async fn audit_logs(
              AND ($7 IS NULL OR tenant_id IN (SELECT unhex(value) FROM json_each($7)))
              AND ($8 IS NULL OR target_kind = $8)
              AND ($9 IS NULL OR target_id = $9)
-           ORDER BY created_at DESC
+           ORDER BY created_at DESC, id
            LIMIT $10 OFFSET $11"#,
     )
     .bind(params.actor_entity_id)
@@ -95,7 +95,7 @@ pub(super) async fn expiring_credentials(
              AND c.expires_at <= atom_ts_add(now(), (CAST($1 AS REAL) * 86400))
              AND ($2 IS NULL OR c.entity_id = $2)
              AND ($3 IS NULL OR c.kind = $3)
-           ORDER BY c.expires_at ASC
+           ORDER BY c.expires_at ASC, c.id
            LIMIT $4 OFFSET $5"#,
     )
     .bind(days.to_string())

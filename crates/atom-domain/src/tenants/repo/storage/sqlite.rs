@@ -83,7 +83,7 @@ pub(super) async fn assignable_entities(
                    AND tm.principal_id = e.id
                    AND tm.status = 'active'
              )
-           ORDER BY e.created_at DESC
+           ORDER BY e.created_at DESC, e.id
            LIMIT $3 OFFSET $4"#,
     )
     .bind(tenant_id)
@@ -144,7 +144,7 @@ pub(super) async fn members(
              AND ($2 IS NULL OR e.name LIKE $2 OR atom_text(e.attributes) LIKE $2)
              AND ($5 IS NULL OR atom_text(e.id) LIKE $5)
              AND ($6 IS NULL OR atom_text(e.status) = $6)
-           ORDER BY e.created_at DESC
+           ORDER BY e.created_at DESC, e.id
            LIMIT $3 OFFSET $4"#,
     )
     .bind(tenant_id)
@@ -208,7 +208,7 @@ pub(super) async fn user_invitations(
                OR ($4 = 'rejected' AND ti.rejected_at IS NOT NULL)
                OR ($4 = 'revoked' AND ti.revoked_at IS NOT NULL)
              )
-           ORDER BY ti.created_at DESC
+           ORDER BY ti.created_at DESC, ti.id
            LIMIT $2 OFFSET $3"#).bind(invitee_user_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
 }
 
@@ -249,7 +249,7 @@ pub(super) async fn tenant_invitations(
                OR ($4 = 'rejected' AND ti.rejected_at IS NOT NULL)
                OR ($4 = 'revoked' AND ti.revoked_at IS NOT NULL)
              )
-           ORDER BY ti.created_at DESC
+           ORDER BY ti.created_at DESC, ti.id
            LIMIT $2 OFFSET $3"#).bind(tenant_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
 }
 

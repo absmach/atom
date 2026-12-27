@@ -73,7 +73,7 @@ pub(super) async fn list_access_tokens(
            WHERE entity_id = $1
              AND kind = $2
              AND ($3::text IS NULL OR status = $3::text)
-           ORDER BY created_at DESC
+           ORDER BY created_at DESC, id
            LIMIT $4 OFFSET $5"#,
     )
     .bind(entity_id)

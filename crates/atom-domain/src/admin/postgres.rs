@@ -21,7 +21,7 @@ pub(super) async fn audit_logs(
              AND ($7::uuid[] IS NULL OR tenant_id = ANY($7))
              AND ($8::text IS NULL OR target_kind = $8)
              AND ($9::uuid IS NULL OR target_id = $9)
-           ORDER BY created_at DESC
+           ORDER BY created_at DESC, id
            LIMIT $10 OFFSET $11"#,
     )
     .bind(params.actor_entity_id)
@@ -83,7 +83,7 @@ pub(super) async fn expiring_credentials(
              AND c.expires_at <= now() + ($1::text || ' days')::interval
              AND ($2::uuid IS NULL OR c.entity_id = $2)
              AND ($3::text IS NULL OR c.kind = $3)
-           ORDER BY c.expires_at ASC
+           ORDER BY c.expires_at ASC, c.id
            LIMIT $4 OFFSET $5"#,
     )
     .bind(days.to_string())

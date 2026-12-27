@@ -295,7 +295,7 @@ pub async fn list_api_endpoint_executions(
         let items = sqlx::query_as::<_, ApiEndpointExecution>(&format!(
             r#"SELECT {API_ENDPOINT_EXECUTION_COLS} FROM api_endpoint_executions
            WHERE endpoint_id = $1
-           ORDER BY created_at DESC
+           ORDER BY created_at DESC, id
            LIMIT $2 OFFSET $3"#,
         ))
         .bind(params.endpoint_id)
