@@ -220,6 +220,17 @@ pub struct Plan {
     pub columns: Vec<PlanColumn>,
 }
 
+impl Plan {
+    /// Whether the best way to run it depends on its values: on a word that
+    /// many records hold or few, or on how many there are to count.
+    pub fn depends_on_values(&self) -> bool {
+        let count = matches!(&self.columns[..], [c] if c.name == "count" && c.field == "count");
+        count
+            || (self.binds.iter())
+                .any(|b| matches!(&b.source, Source::Query { name } if name == "s0"))
+    }
+}
+
 /// One value to bind, where it came from, and what it is: an `Id` binds as
 /// the runtime stores ids (a UUID on Atom), whatever form the value came in.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -1342,6 +1353,22 @@ mod tests {
 
     fn q(json: &str) -> ListQuery {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn a_search_and_a_total_depend_on_their_values() {
+        let (s, d) = (schema(), Dialect::Postgres);
+        let list = q(r#"{"model":"Project","filters":[{"field":"id","op":"eq","value":"a"}]}"#);
+        let search = q(r#"{"model":"Project","search":"roof"}"#);
+        let plan = |q| list_plan(&s, q, &ctx(true), d).unwrap();
+        assert!(!plan(&list).depends_on_values());
+        assert!(plan(&search).depends_on_values());
+        assert!(count_plan(&s, &list, &ctx(true), d)
+            .unwrap()
+            .depends_on_values());
+        let id = Value::Text("a".into());
+        let check = check_plan(&s, "Project", &id, Action::Read, &ctx(true), d);
+        assert!(!check.unwrap().depends_on_values());
     }
 
     #[test]

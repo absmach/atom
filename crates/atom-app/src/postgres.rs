@@ -472,7 +472,9 @@ pub(crate) async fn run(
     use serde_json::Value as J;
     use sqlx::Row;
 
-    let query = bound(plan)?;
+    // PostgreSQL keeps one way for all values of a prepared statement. Planning
+    // again takes less than running it the wrong way.
+    let query = bound(plan)?.persistent(!plan.depends_on_values());
     let rows = query.fetch_all(on).await?;
     let mut out = Vec::with_capacity(rows.len());
     for row in rows {
