@@ -81,9 +81,18 @@ Leave `resource.user != principal` out, and the proof is refuted for the link:
 unless what the set decides is the maker's already, as in a circle that is open to
 all.
 
-> **Important** `no_self_grant` does not check who may put a caller in a group
-> that grants are given to, nor who may change whom a link names. Forbid
-> `update.user`, and write `resource.user != principal` there yourself.
+What is granted to a group of callers reaches whoever is in it. So nobody may put
+themselves in one, with a role or without: not by a new link, not by the set on
+either side.
+
+```text
+✗ refuted making a TeamMember cannot put the writer in a Team
+    a caller can put themselves in a Team, and keep what that gives after losing
+    roles: have the rule for `create` ask that `resource.user != principal`
+```
+
+> **Important** `no_self_grant` does not ask who may put one group of callers in
+> another. What is granted to the outer one reaches everyone in the inner.
 
 It asks the same of moving a record. Access often comes from what a record is in:
 a grant on a group covers its channels, a project's owner changes its tasks. So

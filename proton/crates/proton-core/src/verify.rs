@@ -5,7 +5,7 @@
 use crate::cedar::{CedarDecision, Engine};
 use crate::diag::Diagnostic;
 use crate::eval::{Decision, Ent, Evaluator, Request, Val, World};
-use crate::policy::{self, fold, Action, FieldAction, Pred, Target};
+use crate::policy::{self, fold, Action, FieldAction, Op, Path, Pred, Target, Term};
 use crate::schema::{FieldType, Model, Schema};
 use crate::smt::{
     identity_fields, target_label, Decoded, Encoder, Roles, SatResult, SmtVal, Solver,
@@ -81,12 +81,24 @@ pub struct Replay {
     pub made: bool,
 }
 
-/// A record of the app's own that says who is in a set: the fields that name
-/// the one and the other.
+/// A record of the app's own that says who is in a set or in a group: the
+/// fields that name the one and the other.
 struct Link<'a> {
     by: &'a Model,
     who: &'a str,
     of: &'a str,
+}
+
+/// A write that may put the caller in a group: its record as it was and as it
+/// is left have to pass `was` and `left`, and it is no gain where `had` holds.
+struct Joining {
+    field: String,
+    target: Target,
+    was: Option<Pred>,
+    left: Option<Pred>,
+    had: Vec<Pred>,
+    group: String,
+    fix: String,
 }
 
 /// A decision the solver claims holds in its model; checked by replay.
@@ -311,6 +323,9 @@ impl<'a> Verifier<'a> {
                 push(q, &mut out);
             }
             for q in self.no_gain_by_linking(m) {
+                push(q, &mut out);
+            }
+            for q in self.no_joining(m) {
                 push(q, &mut out);
             }
             for q in self.no_dead_rules(m) {
@@ -620,8 +635,9 @@ impl<'a> Verifier<'a> {
         f.map_or("id", |f| f.name.as_str())
     }
 
-    /// The records that keep the set `f` of callers.
-    fn link(&self, f: &FieldType) -> Option<Link<'a>> {
+    /// The records that keep the set `f`: of callers, or of the groups that a
+    /// caller is in (`groups`).
+    fn link(&self, f: &FieldType, groups: bool) -> Option<Link<'a>> {
         let FieldType::Many {
             through,
             self_column,
@@ -632,10 +648,14 @@ impl<'a> Verifier<'a> {
             return None;
         };
         let by = &self.schema.models[through];
+        let (who, of) = match groups {
+            true => (self_column, target_column),
+            false => (target_column, self_column),
+        };
         Some(Link {
             by,
-            who: Self::kept_in(by, target_column),
-            of: Self::kept_in(by, self_column),
+            who: Self::kept_in(by, who),
+            of: Self::kept_in(by, of),
         })
     }
 
@@ -653,6 +673,26 @@ impl<'a> Verifier<'a> {
         })
     }
 
+    /// The groups callers are in that a grant may be given to: the callers'
+    /// model, its field and the group.
+    fn groups(&self) -> Vec<(&'a Model, &'a str, &'a Model)> {
+        let schema = self.schema;
+        if !schema.models.contains_key(crate::schema::GRANT) {
+            return Vec::new();
+        }
+        let callers = schema.models.values().filter(|m| m.principal.is_some());
+        let up = callers.flat_map(|c| c.parents.iter().map(move |f| (c, f.as_str())));
+        up.filter_map(|(c, f)| match &c.fields[f].ty {
+            FieldType::Ref { target } | FieldType::Many { target, .. }
+                if schema.tenant.as_ref() != Some(target) =>
+            {
+                Some((c, f, &schema.models[target]))
+            }
+            _ => None,
+        })
+        .collect()
+    }
+
     /// Making a record that puts somebody in a set, as in the members of a
     /// project, must not give its maker access to what the set decides.
     fn no_gain_by_linking(&self, m: &Model) -> Vec<Query> {
@@ -661,7 +701,7 @@ impl<'a> Verifier<'a> {
             return out;
         }
         for (owner, set, ty) in self.people() {
-            let Some(link) = self.link(ty).filter(|l| l.by.name == m.name) else {
+            let Some(link) = self.link(ty, false).filter(|l| l.by.name == m.name) else {
                 continue;
             };
             for (of, path, t, _) in self.leaning_on(owner) {
@@ -711,6 +751,197 @@ impl<'a> Verifier<'a> {
                     ns: Roles::Subset,
                 });
             }
+        }
+        out
+    }
+
+    /// The writes to a record of `m` that may put the caller in a group with
+    /// grants, or by a change to a link in a set that a rule reads. What is
+    /// granted to a group is not for the rules to know: being in one is access.
+    fn joinings(&self, m: &Model) -> Vec<Joining> {
+        let field = |path: &[&str]| Term::Field {
+            path: Path(path.iter().map(|s| s.to_string()).collect()),
+        };
+        let me = |t: Term| Pred::Cmp {
+            lhs: t,
+            cmp: Op::Eq,
+            rhs: Term::Caller,
+        };
+        let is_in = |elem: Term, coll: &[&str]| Pred::In {
+            elem,
+            coll: Path(coll.iter().map(|s| s.to_string()).collect()),
+        };
+        let update = |f: &str| Target::Field(f.to_string(), FieldAction::Update);
+        let mut out = Vec::new();
+        let mut links: Vec<(Link, String, Vec<Pred>, bool)> = Vec::new();
+        for (c, f, g) in self.groups() {
+            let ty = &c.fields[f].ty;
+            let of_link = self.link(ty, true);
+            if c.name == m.name {
+                out.push(Joining {
+                    field: f.into(),
+                    target: update(f),
+                    was: Some(me(Term::Record)),
+                    // Out of every group is no gain.
+                    left: matches!(ty, FieldType::Ref { .. }).then(|| Pred::IsSet {
+                        path: Path(vec![f.into()]),
+                    }),
+                    had: Vec::new(),
+                    group: g.name.clone(),
+                    fix: format!("have `update.{f}` ask that `resource != principal`"),
+                });
+            }
+            let Some(link) = of_link else { continue };
+            let mut had = vec![is_in(field(&[link.of]), &[link.who, f])];
+            for (_, set, ty) in self.people().filter(|(o, ..)| o.name == g.name) {
+                if self
+                    .link(ty, false)
+                    .is_none_or(|l| l.by.name != link.by.name)
+                {
+                    continue;
+                }
+                had.push(is_in(Term::Caller, &[link.of, set]));
+                if g.name == m.name {
+                    out.push(Joining {
+                        field: set.into(),
+                        target: update(set),
+                        was: None,
+                        left: None,
+                        had: vec![is_in(Term::Caller, &[set])],
+                        group: g.name.clone(),
+                        fix: format!(
+                            "a rule on a set does not see who is added: forbid `update.{set}`, \
+                             and make each link a record (`@through`)"
+                        ),
+                    });
+                }
+            }
+            links.push((link, g.name.clone(), had, true));
+        }
+        for (o, set, ty) in self.people() {
+            let read = || {
+                self.leaning_on(o)
+                    .iter()
+                    .any(|w| w.1.last().map(String::as_str) == Some(set))
+            };
+            if let Some(link) = self
+                .link(ty, false)
+                .filter(|l| l.by.name == m.name && read())
+            {
+                let had = vec![is_in(Term::Caller, &[link.of, set])];
+                links.push((link, o.name.clone(), had, false));
+            }
+        }
+        for (link, group, had, grants) in links {
+            if link.by.name != m.name || out.iter().any(|j| j.field == link.who && j.group == group)
+            {
+                continue;
+            }
+            let (who, of) = (link.who, link.of);
+            let mut add = |field: &str, target, was, left, fix| {
+                out.push(Joining {
+                    field: field.into(),
+                    target,
+                    was,
+                    left,
+                    had: had.clone(),
+                    group: group.clone(),
+                    fix,
+                })
+            };
+            let mine = Some(me(field(&[who])));
+            // What a new link gives where only rules read the set is asked by
+            // `no_gain_by_linking`.
+            if grants {
+                let fix =
+                    format!("have the rule for `create` ask that `resource.{who} != principal`");
+                add(who, Target::Action(Action::Create), mine.clone(), None, fix);
+            }
+            add(
+                who,
+                update(who),
+                None,
+                mine.clone(),
+                format!("forbid `update.{who}`"),
+            );
+            add(of, update(of), mine, None, format!("forbid `update.{of}`"));
+        }
+        out
+    }
+
+    /// Nobody puts themselves in a group: whatever is granted to it reaches
+    /// them, and stays when their roles are gone.
+    fn no_joining(&self, m: &Model) -> Vec<Query> {
+        let mut out = Vec::new();
+        for j in self.joinings(m) {
+            let create = j.target == Target::Action(Action::Create);
+            let action = match create {
+                true => Action::Create,
+                false => Action::Update,
+            };
+            if m.access.action(action).is_none() {
+                continue;
+            }
+            let mut enc = Encoder::new(self.schema);
+            let r = match create {
+                true => enc.made(&m.name),
+                false => enc.root(&m.name, "r"),
+            };
+            // Not a change to a set: that is checked on the record as it was.
+            let twice = !create && !matches!(m.fields[&j.field].ty, FieldType::Many { .. });
+            let left = match twice {
+                true => enc.overridden(&r, &j.field),
+                false => r.clone(),
+            };
+            let mut goal = vec![enc.allowed(self.schema, &r, &j.target, Roles::Held)];
+            if twice {
+                goal.push(enc.allowed(self.schema, &left, &j.target, Roles::Held));
+            }
+            for (at, p) in [(&r, &j.was), (&left, &j.left)] {
+                goal.extend(p.iter().map(|p| enc.pred(self.schema, at, p, Roles::Held)));
+            }
+            for p in &j.had {
+                goal.push(format!(
+                    "(not {})",
+                    enc.pred(self.schema, &left, p, Roles::Held)
+                ));
+            }
+            let what = match create {
+                true => format!("making a {}", m.name),
+                false => format!("writing {}.{}", m.name, j.field),
+            };
+            let label = target_label(&j.target);
+            let mut claims = match create {
+                true => vec![Claim {
+                    made: true,
+                    ..claim("create it", j.target.clone(), true)
+                }],
+                false => vec![claim(&label, j.target.clone(), true)],
+            };
+            if twice {
+                claims.push(Claim {
+                    after: true,
+                    ..claim(&format!("{label} as it is left"), j.target.clone(), true)
+                });
+            }
+            let how = if create { "new" } else { "update" };
+            out.push(Query {
+                id: format!("builtin.no_self_grant.{}.{}.{how} in {}", m.name, j.field, j.group),
+                group: "builtin",
+                property: "no_self_grant".into(),
+                model: m.name.clone(),
+                title: format!("{what} cannot put the writer in a {}", j.group),
+                holds_if_unsat: true,
+                pass_msg: format!("nobody puts themselves in a {} this way", j.group),
+                fail_msg: format!(
+                    "a caller can put themselves in a {}, and keep what that gives after losing roles: {}",
+                    j.group, j.fix
+                ),
+                claims,
+                script: enc.script(&format!("(and {})", goal.join(" "))),
+                enc,
+                ns: Roles::Held,
+            });
         }
         out
     }

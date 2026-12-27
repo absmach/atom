@@ -739,6 +739,95 @@ fn making_a_link_cannot_grant_what_the_set_decides() {
     };
     assert_eq!(by_author(clerk), gain);
     assert_eq!(by_author("resource.user == principal"), [""; 0]);
+    // Nor does changing a link put its writer in a circle.
+    let change = |more: &str| {
+        of(&format!(
+            r#"{read} permit (principal, action in [Action::"read", Action::"update"], resource is CircleMember) when {{ {clerk} }}; {more}"#
+        ))
+    };
+    assert_eq!(
+        change(""),
+        [
+            "CircleMember.circle.update in Circle",
+            "CircleMember.user.update in Circle"
+        ]
+    );
+    let locked = r#"forbid (principal, action in [Action::"update.user", Action::"update.circle"], resource is CircleMember);"#;
+    assert_eq!(change(locked), [""; 0]);
+}
+
+/// What is granted to a team reaches whoever is in it, so nobody puts
+/// themselves in one, by whichever record says who is.
+#[test]
+fn nobody_puts_themselves_in_a_group_with_grants() {
+    let models = r#"
+        entity Team in [Shop] { shop: Shop, @through("TeamMember") members: Set<User> };
+        entity User in [Team] { @through("TeamMember") teams: Set<Team> };
+        entity TeamMember in [Shop] { shop: Shop, team: Team, user: User };
+        entity Letter in [Shop] { shop: Shop };"#;
+    let grant = r#"@grant("reader") permit (principal in ?principal, action == Action::"read", resource is Letter in ?resource);"#;
+    let of = |rules: &str| gains(models, &format!("{grant} {rules}"));
+    assert_eq!(of(""), [""; 0]);
+    // From the team's side, where a rule does not see who is added: only
+    // whoever is in it already gains nothing.
+    let team = |when: &str| {
+        of(&format!(
+            r#"permit (principal, action in [Action::"read", Action::"update"], resource is Team) when {{ {when} }};"#
+        ))
+    };
+    assert_eq!(
+        team("principal in resource.shop.clerk"),
+        ["Team.members.update in Team"]
+    );
+    assert_eq!(team("resource.members.contains(principal)"), [""; 0]);
+    // From the caller's.
+    let own = r#"permit (principal, action in [Action::"read", Action::"update"], resource is User) when { principal == resource };"#;
+    assert_eq!(of(own), ["User.teams.update in Team"]);
+    let locked = r#"forbid (principal, action == Action::"update.teams", resource is User);"#;
+    assert_eq!(of(&format!("{own} {locked}")), [""; 0]);
+    // By a link.
+    let link = |when: &str| {
+        of(&format!(
+            r#"permit (principal, action == Action::"create", resource is TeamMember) when {{ {when} }};"#
+        ))
+    };
+    let clerk = "principal in resource.shop.clerk";
+    assert_eq!(link(clerk), ["TeamMember.user.new in Team"]);
+    assert_eq!(
+        link(&format!("{clerk} && resource.user != principal")),
+        [""; 0]
+    );
+    assert_eq!(link("resource.team.members.contains(principal)"), [""; 0]);
+    // Without grants a team gives nothing that no rule says.
+    let rules = r#"permit (principal, action == Action::"create", resource is TeamMember);"#;
+    assert_eq!(gains(models, rules), [""; 0]);
+}
+
+/// A caller in one group, by a reference: a device in a fleet.
+#[test]
+fn a_caller_does_not_choose_its_own_group() {
+    let models = r#"
+        entity Fleet in [Shop] { shop: Shop };
+        entity Device in [Fleet] { fleet?: Fleet };
+        entity Letter in [Shop] { shop: Shop };"#;
+    let of = |when: &str| {
+        gains(
+            models,
+            &format!(
+                r#"@grant("reader") permit (principal in ?principal, action == Action::"read", resource is Letter in ?resource);
+                permit (principal, action in [Action::"read", Action::"update"], resource is Device) when {{ {when} }};"#
+            ),
+        )
+    };
+    assert_eq!(
+        of("principal == resource"),
+        ["Device.fleet.update in Fleet"]
+    );
+    assert_eq!(
+        of("principal == resource && !(resource has fleet)"),
+        [""; 0]
+    );
+    assert_eq!(of("principal != resource && resource has fleet"), [""; 0]);
 }
 
 #[test]

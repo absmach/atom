@@ -1019,7 +1019,7 @@ or the clock cannot be stored and are refused.
 |---|---|
 | `writes_imply_reads` | whoever can update or delete a record can read it, and its `@revision`, which the write must send |
 | `open_to_members` | a member with no role and no grant is refused some record, for update, delete and each action of the app's own |
-| `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles, to the record or to what other models decide through it (a project's members and its tasks), nor may a record that links people to one, and moving a record (its group, its project) gives nothing that comes with the new place, unless a role that `update.<field>` asks for says so |
+| `no_self_grant` | writing a field that holds people (owner, members, assignee) cannot give the writer access they would lose with their roles, to the record or to what other models decide through it (a project's members and its tasks), nor may a record that links people to one; nobody puts themselves in a group of callers that grants can go to; and moving a record (its group, its project) gives nothing that comes with the new place, unless a role that `update.<field>` asks for says so |
 | `no_dead_rules` | every allow rule can grant something, and every deny rule takes something away |
 | `no_hidden_read` | a field the caller may not read never decides whether they can read its record, so listing reveals nothing about it |
 | `sql_is_the_rule` | the generated SQL, for PostgreSQL and SQLite, is true exactly where the rule allows: a check of Proton, not of the app |

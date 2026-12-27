@@ -8,13 +8,14 @@ when { principal in resource.workspace.group_operator };
 
 // Who has access to what follows from the groups. So only group operators say
 // what is in which: whoever may edit a device or a channel, and nothing more,
-// cannot move it to a group where they have other rights.
+// cannot move it to a group where they have other rights. Nor does a device move
+// itself: what is granted to a group reaches the devices in it.
 
 permit (principal, action == Action::"update.parent", resource is Group)
 when { principal in resource.workspace.group_operator };
 
 permit (principal, action == Action::"update.group", resource is Device)
-when { resource has tenant && principal in resource.tenant.group_operator };
+when { resource has tenant && principal in resource.tenant.group_operator && resource != principal };
 
 permit (principal, action == Action::"update.group", resource is Channel)
 when { principal in resource.workspace.group_operator };
