@@ -34,6 +34,7 @@ WORKDIR /app
 # generated gRPC bindings (atom-proto and its protos, which rarely change), so
 # this layer stays cached until one of them does.
 COPY Cargo.toml Cargo.lock ./
+COPY .cargo .cargo
 COPY proto proto
 COPY crates/atom-proto crates/atom-proto
 COPY crates/atom-core/Cargo.toml crates/atom-core/

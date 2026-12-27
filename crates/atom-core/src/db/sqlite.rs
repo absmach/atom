@@ -212,6 +212,21 @@ mod tests {
         );
     }
 
+    /// `.cargo/config.toml` says why.
+    #[tokio::test]
+    async fn sqlite_is_built_without_what_slows_it_down() {
+        let db = connect("sqlite::memory:", &DbPoolConfig::default())
+            .await
+            .unwrap();
+        for option in ["ENABLE_MEMORY_MANAGEMENT", "ENABLE_STAT4"] {
+            let used = sqlx::query_scalar::<_, bool>("SELECT sqlite_compileoption_used(?1)");
+            assert!(
+                !used.bind(option).fetch_one(&db.pool).await.unwrap(),
+                "{option}"
+            );
+        }
+    }
+
     #[test]
     fn rejects_empty_paths_and_query_parameters() {
         assert!(parse_location("sqlite://").is_err());

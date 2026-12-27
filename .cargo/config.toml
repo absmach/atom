@@ -11,3 +11,11 @@ rustflags = ["-C", "link-arg=-fuse-ld=mold"]
 # binaries runs a 16-core, 14 GB machine out of memory. Override with -j.
 [build]
 jobs = 4
+
+# The bundled SQLite, for one process that reads on several connections:
+# - without ENABLE_MEMORY_MANAGEMENT and memory statistics, whose locks every
+#   connection takes for each page it reads (3 times the reads at once);
+# - without STAT4, which plans a statement anew for each value bound (half the
+#   time of a small request). Proton's lists look at the values themselves.
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_ENABLE_STAT4"
