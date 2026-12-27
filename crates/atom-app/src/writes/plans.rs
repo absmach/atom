@@ -17,22 +17,33 @@ use uuid::Uuid;
 use crate::{App, ListError};
 
 /// How often a write is tried when others change the same record first.
-const ATTEMPTS: usize = 3;
+const ATTEMPTS: usize = 10;
+
+/// Whose turn it is to try again.
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Run `write`, again when PostgreSQL undid it for another write of the same
 /// rows. Each run takes a new snapshot, so the caller's roles and the rules
-/// are read again on what the other write left.
+/// are read again on what the other write left. When one of many who wait for
+/// a row goes on, PostgreSQL undoes all the others: they try again one at a
+/// time, or most would be undone until they give up.
 pub(super) async fn retried<T, F>(write: impl Fn() -> F) -> Result<T, ListError>
 where
     F: Future<Output = Result<T, ListError>>,
 {
-    for _ in 1..ATTEMPTS {
-        match write().await {
-            Err(ListError::Database(e)) if is_write_conflict(&e) => {}
-            done => return done,
+    let undone =
+        |done: &Result<T, _>| matches!(done, Err(ListError::Database(e)) if is_write_conflict(e));
+    let mut done = write().await;
+    if undone(&done) {
+        let _turn = TURN.lock().await;
+        for _ in 1..ATTEMPTS {
+            done = write().await;
+            if !undone(&done) {
+                break;
+            }
         }
     }
-    write().await
+    done
 }
 
 /// The record a write is for, as the caller names it.
