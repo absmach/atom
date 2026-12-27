@@ -19,6 +19,7 @@ mod repository;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::db::{Database, DbTransaction};
@@ -94,16 +95,21 @@ where
     Ok(())
 }
 
-/// The longest wait before one refused event is tried again.
+/// The longest wait between passes while the broker fails, and before one
+/// refused event is tried again.
 const MAX_BACKOFF_SECS: u64 = 60;
 /// How much longer than a publish may take a claim lasts: time to record the
 /// result. After it, another publisher may take the events over.
 const CLAIM_MARGIN_SECS: u64 = 30;
+/// How long a publish under way may still take once Atom is stopping.
+const STOP_GRACE: Duration = Duration::from_secs(2);
 
-/// Starts a tracked worker. An active pass finishes before observing shutdown.
+/// Starts a tracked worker. It goes from batch to batch without a pause while
+/// events are delivered, polls when there are none, and waits longer after each
+/// batch the broker did not take. Shutdown ends it after the active batch.
 pub fn spawn_event_publisher_with_shutdown(
     state: AppState,
-    shutdown: tokio_util::sync::CancellationToken,
+    shutdown: CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let cfg = state.config.events.clone();
     if !cfg.enabled() {
@@ -117,26 +123,48 @@ pub fn spawn_event_publisher_with_shutdown(
 
     let tasks = state.background_tasks.clone();
     Some(tasks.spawn(async move {
-        let mut interval = tokio::time::interval(std::time::Duration::from_secs(
-            cfg.outbox_poll_interval_secs,
-        ));
-        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-        loop {
+        let mut failures = 0;
+        while !shutdown.is_cancelled() {
+            let pass = deliver_batch(state.pool(), publisher.as_ref(), &cfg, &shutdown).await;
+            let wait = match pass {
+                Ok(Pass { claimed: 0, .. }) => {
+                    failures = 0;
+                    Duration::from_secs(cfg.outbox_poll_interval_secs)
+                }
+                Ok(Pass { delivered, .. }) if delivered > 0 => {
+                    failures = 0;
+                    tracing::debug!(events.delivered = delivered, "event outbox batch delivered");
+                    continue;
+                }
+                Ok(_) => {
+                    failures += 1;
+                    backoff(failures)
+                }
+                Err(err) => {
+                    tracing::warn!("event outbox delivery failed: {err}");
+                    failures += 1;
+                    backoff(failures)
+                }
+            };
             tokio::select! {
                 biased;
-                _ = shutdown.cancelled() => break,
-                _ = interval.tick() => {}
-            }
-            match deliver_outbox_batch(state.pool(), publisher.as_ref(), &cfg).await {
-                Ok(delivered) if delivered > 0 => {
-                    tracing::debug!(events.delivered = delivered, "event outbox batch delivered");
-                }
-                Ok(_) => {}
-                Err(err) => tracing::warn!("event outbox delivery failed: {err}"),
+                _ = shutdown.cancelled() => {}
+                _ = tokio::time::sleep(wait) => {}
             }
         }
     }))
+}
+
+/// 1, 2, 4 seconds and so on, up to [`MAX_BACKOFF_SECS`].
+fn backoff(failures: u32) -> Duration {
+    let secs = 1_u64 << failures.saturating_sub(1).min(16);
+    Duration::from_secs(secs.min(MAX_BACKOFF_SECS))
+}
+
+/// What became of one batch.
+struct Pass {
+    claimed: usize,
+    delivered: usize,
 }
 
 /// Delivers (at most) one batch of undelivered `event_outbox` rows and
@@ -148,7 +176,8 @@ pub async fn deliver_outbox_batch(
     publisher: &dyn EventPublisher,
     cfg: &crate::config::EventsConfig,
 ) -> Result<usize, AppError> {
-    deliver_batch(pool, publisher, cfg).await
+    let pass = deliver_batch(pool, publisher, cfg, &CancellationToken::new()).await?;
+    Ok(pass.delivered)
 }
 
 /// One batch: claim it for a limited time, publish it, record the results.
@@ -164,7 +193,8 @@ async fn deliver_batch(
     pool: &Database,
     publisher: &dyn EventPublisher,
     cfg: &crate::config::EventsConfig,
-) -> Result<usize, AppError> {
+    stop: &CancellationToken,
+) -> Result<Pass, AppError> {
     // `outbox_max_attempts` only ever excludes an `unparseable` row: whether
     // a row's payload deserializes into the current `DomainEventPayload` is
     // a fixed, structural fact about that row (the `payload` column is never
@@ -174,7 +204,10 @@ async fn deliver_batch(
     // outage, and capping it would drop otherwise-valid events the moment an
     // outage outlasts the limit.
     if !repository::due(pool, cfg.outbox_max_attempts).await? {
-        return Ok(0);
+        return Ok(Pass {
+            claimed: 0,
+            delivered: 0,
+        });
     }
     let claim = Uuid::new_v4();
     let lease = cfg.publish_timeout_secs.saturating_add(CLAIM_MARGIN_SECS);
@@ -186,6 +219,7 @@ async fn deliver_batch(
         cfg.outbox_max_attempts,
     )
     .await?;
+    let claimed = rows.len();
 
     // A row whose payload fails to deserialize must never be marked delivered
     // or handed to `publisher.publish`, but it also must not silently vanish.
@@ -216,12 +250,19 @@ async fn deliver_batch(
         // A broker that accepts the connection but then stalls would otherwise
         // keep the publisher waiting for ever, with nothing logged.
         let timeout = Duration::from_secs(cfg.publish_timeout_secs);
+        let stopping = async {
+            stop.cancelled().await;
+            tokio::time::sleep(STOP_GRACE).await;
+        };
         tokio::select! {
             biased;
             results = publisher.publish(&events) => results,
             _ = tokio::time::sleep(timeout) => Err(publisher::PublishError(format!(
                 "publish timed out after {timeout:?} waiting on the broker"
             ))),
+            _ = stopping => Err(publisher::PublishError(
+                "Atom stopped while waiting on the broker".into(),
+            )),
         }
     };
 
@@ -255,7 +296,10 @@ async fn deliver_batch(
     if failed > 0 {
         crate::metrics::record_outbox_publish_failure(failed as u64);
     }
-    Ok(delivered.len())
+    Ok(Pass {
+        claimed,
+        delivered: delivered.len(),
+    })
 }
 
 /// Deletes delivered and exhausted/unparseable outbox rows older than the

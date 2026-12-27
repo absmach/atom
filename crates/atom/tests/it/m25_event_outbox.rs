@@ -765,6 +765,106 @@ async fn two_publishers_never_hold_the_same_event() {
     assert_eq!(delivered, 150);
 }
 
+/// The worker over `publisher`, polling once a minute: whatever it does within
+/// a test, it did not wait for the next poll.
+async fn worker(
+    pool: &Database,
+    publisher: std::sync::Arc<dyn EventPublisher>,
+) -> (
+    tokio::task::JoinHandle<()>,
+    tokio_util::sync::CancellationToken,
+) {
+    let mut config = atom::config::Config::for_tests();
+    config.events = EventsConfig {
+        outbox_poll_interval_secs: 60,
+        ..test_events_config()
+    };
+    atom::keys::bootstrap_if_needed(pool, &config.signing_keys)
+        .await
+        .expect("signing keys");
+    let keys = atom::keys::load_active_keys(pool, &config.signing_keys)
+        .await
+        .expect("signing keys");
+    let state = atom::state::AppState::new(pool.clone(), config, keys, None)
+        .with_event_publisher(publisher);
+    let stop = tokio_util::sync::CancellationToken::new();
+    let task = atom::events::spawn_event_publisher_with_shutdown(state, stop.clone())
+        .expect("events are configured");
+    (task, stop)
+}
+
+async fn waiting(pool: &Database) -> i64 {
+    crate::common::db::query_scalar("SELECT COUNT(*) FROM event_outbox WHERE delivered_at IS NULL")
+        .fetch_one(pool)
+        .await
+        .expect("count")
+}
+
+/// `ATOM_TEST_EVENTS` says how many; the default keeps the suite short.
+#[tokio::test]
+#[ignore]
+async fn a_backlog_is_drained_without_waiting_between_batches() {
+    let pool = common::pool().await;
+    truncate_event_outbox(&pool).await;
+    let events: i64 = std::env::var("ATOM_TEST_EVENTS").map_or(2_000, |n| n.parse().unwrap());
+    let payload = serde_json::to_value(sample_payload("resource.create")).unwrap();
+    crate::common::db::query(
+        "INSERT INTO event_outbox (id, event, payload)
+         SELECT id, 'resource.create', jsonb_set($2, '{event_id}', to_jsonb(id))
+         FROM (SELECT gen_random_uuid() AS id FROM generate_series(1, $1)) AS ids",
+    )
+    .on_sqlite(
+        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < $1)
+         INSERT INTO event_outbox (id, event, payload)
+         SELECT randomblob(16), 'resource.create', $2 FROM n",
+    )
+    .bind(events)
+    .bind(payload)
+    .execute(&pool)
+    .await
+    .expect("fill the outbox");
+
+    let publisher = std::sync::Arc::new(MockPublisher::default());
+    let started = std::time::Instant::now();
+    let (task, stop) = worker(&pool, publisher.clone()).await;
+    while waiting(&pool).await > 0 {
+        assert!(started.elapsed().as_secs() < 55, "it waits between batches");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    println!("{events} events in {:?}", started.elapsed());
+    stop.cancel();
+    task.await.expect("the worker ends");
+    assert_eq!(publisher.event_ids_seen().len() as i64, events);
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_worker_stops_soon_while_the_broker_stalls_and_backs_off_while_it_fails() {
+    let pool = common::pool().await;
+    truncate_event_outbox(&pool).await;
+    let id = insert_outbox_row(&pool, &sample_payload("resource.create")).await;
+
+    let gated = std::sync::Arc::new(GatedPublisher::default());
+    let (task, stop) = worker(&pool, gated.clone()).await;
+    gated.reached.notified().await;
+    stop.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(5), task)
+        .await
+        .expect("shutdown does not wait for the broker's timeout")
+        .expect("the worker ends");
+    assert!(delivered_at(&pool, id).await.is_none());
+
+    // Given back on the way out: the next worker has it at once. Tries follow
+    // after 1 and 2 seconds.
+    let failing = std::sync::Arc::new(MockPublisher::default());
+    failing.fail_next_n(usize::MAX);
+    let (task, stop) = worker(&pool, failing.clone()).await;
+    tokio::time::sleep(std::time::Duration::from_millis(2_000)).await;
+    stop.cancel();
+    task.await.expect("the worker ends");
+    assert_eq!(failing.call_count(), 2);
+}
+
 /// A refused event waits before its next attempt, so that going from batch to
 /// batch without a pause does not become a busy loop.
 #[tokio::test]
