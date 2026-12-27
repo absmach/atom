@@ -72,6 +72,7 @@ mod m72_sql_console;
 mod m73_other_logins;
 mod m73_retries;
 mod m74_paged_lists;
+mod m74_queries;
 mod m78_statement_counts;
 mod m7_audit;
 mod sqlite_operations;

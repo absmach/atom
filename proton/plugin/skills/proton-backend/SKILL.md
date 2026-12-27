@@ -65,6 +65,7 @@ A service needs an identity and rules of its own:
 | one action, for one person | `POST /authz/check` |
 | a few, about different records or people | `POST /authz/check/bulk`, at most 20 |
 | which records they may see: a list | `POST /authz/authorized-ids`, or `POST /app/list` with their token |
+| how many, or a total, of what a person may see | `POST /app/summary` with their token: groups, sums and averages in one request |
 | who may see this record: mentions, notices | `GET /app/holders` |
 | the same thing about several tenants or records | one GraphQL request with an alias for each |
 

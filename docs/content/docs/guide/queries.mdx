@@ -31,6 +31,7 @@ caller may not read is `null`.
 | `search` | Text to find in the fields marked `@search` |
 | `sort` | One field. `desc` turns it around |
 | `joins` | References to follow |
+| `fields` | The fields to return, such as `"title"` and `"service.name"`. All without it. The id always comes, and so does the field of the sort |
 | `limit` | How many |
 | `after` | Where the last page ended |
 | `total` | `true` counts everything that matches |
@@ -73,6 +74,40 @@ With `"joins": ["service"]`, the fields of the service come with each booking,
 as `"service.name"`. The service has to pass its own read rule. If it does not,
 its fields are `null` and the booking still comes.
 
+## Totals and reports
+
+`POST /app/summary` counts the records the caller may read, in groups, and adds
+up their numbers. It takes `filters` and `search` as a list does:
+
+```bash
+curl -fsS "$base/app/summary" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{
+    "model": "Review",
+    "tenant_id": "00000000-0000-4000-8000-000000000001",
+    "by": ["service.name"],
+    "avg": ["rating"],
+    "sort": {"field": "count", "desc": true},
+    "limit": 10
+  }'
+```
+
+```json
+{"items": [{"by": {"service.name": "Haircut"}, "count": 3, "avg": {"rating": 4.5}}]}
+```
+
+| Field | Means |
+|---|---|
+| `by` | One group for each value of these fields. Without it, one group of all |
+| `sum`, `avg` | Numbers to add up, or to take the average of |
+| `min`, `max` | Numbers or times, to find the least or the most |
+| `sort` | `count`, `sum.price`, or a field of `by` |
+| `limit` | How many groups: 50 without it, 1000 at most |
+
+A value that the caller may not read is in no sum. Its record is counted in the
+group whose value is `null`, so two people can get two answers to one question.
+
+In GraphQL it is `appSummary`, and in MCP `app_summary`.
+
 ## The next page
 
 Take the last item, and send its id and its sorted value:
@@ -92,8 +127,9 @@ between already counts.
 ## When it is slow
 
 1. Leave `total` out if you do not show it. It can cost more than the page.
-2. Ask `proton advise` for missing indexes.
-3. Look at the plan in **Data → Index advice**, with as many rows as you expect.
-4. Compare someone who sees a few records with an admin.
+2. Name the `fields` you show, above all where some have rules of their own.
+3. Ask `proton advise` for missing indexes.
+4. Look at the plan in **Data → Index advice**, with as many rows as you expect.
+5. Compare someone who sees a few records with an admin.
 
 [From a rule to SQL](/guide/database) shows the query behind a list.

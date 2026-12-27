@@ -226,7 +226,7 @@ paths:
       summary: List a model of the Proton app, as the caller may read it
       description: >
         Takes Proton's list query (`model`, `filters`, `search`, `sort`, `joins`,
-        `limit`, `after`) and `tenant_id`. A tenant-bound caller defaults to its
+        `fields`, `limit`, `after`) and `tenant_id`. A tenant-bound caller defaults to its
         home tenant and cannot select another. A global caller must select
         a tenant for scoped models. A caller with no active membership in
         the tenant (and no platform role that admits it) is refused (403). Returns the records the caller may read, with the fields
@@ -270,6 +270,7 @@ paths:
                     field: { type: string }
                     desc: { type: boolean }
                 joins: { type: array, items: { type: string }, description: "Reference fields whose records come along" }
+                fields: { type: array, items: { type: string }, description: "The fields to return, `customer.name` for a joined record's; all without it. The id always comes, and in a list the field of the sort" }
                 limit: { type: integer, minimum: 1 }
                 after:
                   type: object
@@ -298,6 +299,69 @@ paths:
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
+  /app/summary:
+    post:
+      tags: [Apps]
+      operationId: appSummary
+      summary: The records of a model that the caller may read, in groups and added up
+      description: >
+        For totals and reports, in one request. A field the caller may not
+        read is in no sum, and its record is in the group of those without a
+        value. Groups come in the order of `by`, or of `sort`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [model]
+              properties:
+                model: { type: string }
+                tenant_id: { type: string, format: uuid }
+                filters: { type: array, items: { type: object }, description: "As `/app/list` takes them" }
+                search: { type: string, description: "As `/app/list` takes it" }
+                by: { type: array, items: { type: string }, description: "One group for each value of these fields, `customer.region` through a reference. One group of all without it" }
+                sum: { type: array, items: { type: string }, description: "Numbers to add up" }
+                avg: { type: array, items: { type: string }, description: "Numbers to take the average of" }
+                min: { type: array, items: { type: string }, description: "Numbers or times to find the least of" }
+                max: { type: array, items: { type: string }, description: "Numbers or times to find the most of" }
+                sort:
+                  type: object
+                  nullable: true
+                  required: [field]
+                  additionalProperties: false
+                  properties:
+                    field: { type: string, description: "`count`, `sum.price`, or a field of `by`" }
+                    desc: { type: boolean }
+                limit: { type: integer, minimum: 1, description: "How many groups: 50 without it, 1000 at most" }
+      responses:
+        "200":
+          description: The groups
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        by: { type: object, additionalProperties: true }
+                        count: { type: integer }
+                        sum: { type: object, additionalProperties: { type: integer, nullable: true } }
+                        avg: { type: object, additionalProperties: { type: number, nullable: true } }
+                        min: { type: object, additionalProperties: { type: integer, nullable: true } }
+                        max: { type: object, additionalProperties: { type: integer, nullable: true } }
+        "400": { description: "An unknown model or field, or one that cannot be added up" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller is not active in the tenant" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /app/get:
     post:
       tags: [Apps]
@@ -322,6 +386,7 @@ paths:
                 model: { type: string }
                 id: { type: string, format: uuid }
                 joins: { type: array, items: { type: string }, description: "Reference fields whose records come along" }
+                fields: { type: array, items: { type: string }, description: "The fields to return, `customer.name` for a joined record's; all without it. The id always comes, and in a list the field of the sort" }
       responses:
         "200":
           description: The record

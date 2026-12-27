@@ -32,8 +32,8 @@ use std::path::{Path, PathBuf};
 use atom_core::db::{Database, DatabaseKind, DbTransaction};
 use atom_core::metrics::AppTimer;
 use proton_core::contract::{self, AccessContext, Plan};
-pub use proton_core::list::ListQuery;
 use proton_core::list::{Filter, Op, Strategy, Value};
+pub use proton_core::list::{ListQuery, Summary};
 use proton_core::migrate::Snapshot;
 use proton_core::sql::{self, Dialect};
 use proton_core::{Diagnostic, Runtime, Schema, Source};
@@ -529,31 +529,49 @@ impl App {
         Ok((items, count))
     }
 
-    /// Record `id` of `model` as the caller may read it in `tenant`, with the
-    /// records its reference fields `joins` name: what a list of that one
-    /// record holds. `None` when it is not there or not theirs to read.
+    /// Record `id` of `q.model` as the caller may read it in `tenant`, with
+    /// the `joins` and `fields` of `q`: what a list of that one record holds.
+    /// `None` when it is not there or not theirs to read.
     pub async fn get(
         &self,
         db: &Database,
         caller: impl Into<crate::Who>,
         tenant: Option<uuid::Uuid>,
-        model: &str,
         id: uuid::Uuid,
-        joins: Vec<String>,
+        q: ListQuery,
     ) -> Result<Option<serde_json::Map<String, serde_json::Value>>, ListError> {
         let q = ListQuery {
-            model: model.into(),
             filters: vec![Filter {
                 field: "id".into(),
                 op: Op::Eq,
                 value: Some(Value::Text(id.to_string())),
                 values: Vec::new(),
             }],
-            joins,
             limit: Some(1),
-            ..Default::default()
+            ..q
         };
         Ok(self.list(db, caller, tenant, &q).await?.pop())
+    }
+
+    /// The records the caller may read in `tenant`, in groups and added up:
+    /// for each group `by`, what its records share, their `count`, and the
+    /// `sum`, `avg`, `min` and `max` asked for.
+    pub async fn summary(
+        &self,
+        db: &Database,
+        caller: Who,
+        tenant: Option<uuid::Uuid>,
+        of: &Summary,
+    ) -> Result<Vec<serde_json::Value>, ListError> {
+        let mut tx = db.read_snapshot().await?;
+        let ctx = context(&mut tx, self.schema(), caller, tenant).await?;
+        self.admit(&ctx, &of.model)?;
+        let (s, d) = (&self.schema, dialect(db.kind()));
+        let plan = AppTimer::start(db.kind(), "summary_plan")
+            .finish(contract::summary_plan_using(s, of, &ctx, d, self.lists))
+            .map_err(ListError::Plan)?;
+        let rows = run(&mut tx, &plan, "summary_sql").await?;
+        Ok(rows.into_iter().map(group).collect())
     }
 
     /// How many records of `q.model` the caller may read in `tenant`, filters
@@ -643,6 +661,31 @@ impl App {
     ) -> Result<Plan, String> {
         contract::list_plan_using(&self.schema, q, ctx, dialect(db), self.lists)
     }
+}
+
+/// A group of a summary, from its columns `by.status`, `count`, `sum.price`,
+/// and `avg.price` with `of.price`, how many values that adds up.
+fn group(row: serde_json::Map<String, serde_json::Value>) -> serde_json::Value {
+    use serde_json::{json, Value as J};
+    let mut out = json!({ "by": {} });
+    for (name, v) in &row {
+        out[name.as_str()] = match name.split_once('.') {
+            None => v.clone(),
+            Some(("of", _)) => continue,
+            Some((what, field)) => {
+                out[what][field] = match what {
+                    "avg" => {
+                        let of = row.get(&format!("of.{field}")).and_then(J::as_f64);
+                        let average = v.as_f64().zip(of).map(|(sum, of)| sum / of);
+                        json!(average)
+                    }
+                    _ => v.clone(),
+                };
+                continue;
+            }
+        };
+    }
+    out
 }
 
 fn folder(db: DatabaseKind) -> &'static str {

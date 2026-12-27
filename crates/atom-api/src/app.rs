@@ -3,7 +3,9 @@
 //! names unchanged. Caller identity and token scopes come from Atom.
 
 use crate::operation::callout;
-use atom_app::{GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Unmade, Write};
+use atom_app::{
+    GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Summary, Unmade, Write,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -166,6 +168,31 @@ pub async fn list(
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
+pub struct SummaryRequest {
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    #[serde(flatten)]
+    of: Summary,
+}
+
+/// `POST /app/summary`: the records the caller may read, in groups and added
+/// up.
+pub async fn summary(
+    state: &AppState,
+    auth: &AuthContext,
+    req: SummaryRequest,
+) -> Result<Value, AppError> {
+    callout(state, auth, "appSummary", || json!({"input": &req})).await?;
+    let tenant = tenant_of(auth, req.tenant_id, Some(&req.of.model))?;
+    let groups = app()?
+        .summary(state.pool(), who(auth)?, tenant, &req.of)
+        .await
+        .map_err(list_error)?;
+    Ok(json!({ "items": groups }))
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct GetRequest {
     #[serde(default)]
     tenant_id: Option<Uuid>,
@@ -174,6 +201,9 @@ pub struct GetRequest {
     /// Reference fields whose records come along.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     joins: Vec<String>,
+    /// The fields to return; none for all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fields: Vec<String>,
 }
 
 /// `POST /app/get`: one record, as a list has it. One the caller may not read
@@ -182,8 +212,14 @@ pub async fn get(state: &AppState, auth: &AuthContext, req: GetRequest) -> Resul
     callout(state, auth, "appGet", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
     let (db, who) = (state.pool(), who(auth)?);
+    let of = ListQuery {
+        model: req.model,
+        joins: req.joins,
+        fields: req.fields,
+        ..ListQuery::default()
+    };
     let found = app()?
-        .get(db, who, tenant, &req.model, req.id, req.joins)
+        .get(db, who, tenant, req.id, of)
         .await
         .map_err(list_error)?;
     let record = found.ok_or_else(|| AppError::not_found("no such record"))?;

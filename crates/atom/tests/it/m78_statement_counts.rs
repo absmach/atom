@@ -19,7 +19,7 @@ mod world;
 /// Each case of `world::asks` and its statements: the session, what the caller
 /// may do, and the operation, its check and its audit row. A change here is a change of
 /// what every request costs: say why.
-const STATEMENTS: [(&str, usize); 15] = [
+const STATEMENTS: [(&str, usize); 17] = [
     ("owned: a page", 3),
     ("owned: a search", 3),
     ("shared: a page", 3),
@@ -28,6 +28,8 @@ const STATEMENTS: [(&str, usize); 15] = [
     ("broad: a page", 3),
     ("broad: a page and total", 4),
     ("uneven: a small tenant", 4),
+    ("owned: a summary", 3),
+    ("broad: a summary", 3),
     ("one record", 3),
     ("decision: allowed", 3),
     ("decision: denied", 3),

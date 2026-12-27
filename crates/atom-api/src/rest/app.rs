@@ -27,6 +27,14 @@ pub async fn list(
     Ok(axum::Json(app::list(&state, &auth, req).await?))
 }
 
+pub async fn summary(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::SummaryRequest>,
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(app::summary(&state, &auth, req).await?))
+}
+
 pub async fn get(
     State(state): State<AppState>,
     auth: AuthContext,

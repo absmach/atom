@@ -333,6 +333,19 @@ pub fn asks() -> Vec<Ask> {
             })
         },
         ask(
+            "owned: a summary",
+            "/app/summary",
+            |w, _| json!({ "tenant_id": w.tenant, "model": "Note", "min": ["made"], "max": ["made"] }),
+        ),
+        Ask {
+            admin: true,
+            ..ask(
+                "broad: a summary",
+                "/app/summary",
+                |w, _| json!({ "tenant_id": w.tenant, "model": "Ticket", "by": ["state"], "max": ["made"] }),
+            )
+        },
+        ask(
             "one record",
             "/app/get",
             move |w, n| json!({ "tenant_id": w.tenant, "model": "Document", "id": pick(&w.shared, n) }),

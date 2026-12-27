@@ -50,6 +50,7 @@ when { context.platform_roles.contains("shop-backend") };
 | Which buttons to show on a record | `POST /app/access` with `subject_id` |
 | One action, for one person | `POST /authz/check` |
 | Which records they may see | `POST /app/list` with their token, or `POST /authz/authorized-ids` |
+| How many of them, or a total | `POST /app/summary` with their token |
 | Who may see this record | `GET /app/holders` |
 | The same about several tenants or records | One GraphQL request, with an alias for each |
 

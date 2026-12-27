@@ -371,10 +371,11 @@ const TOOLS: &[Tool] = &[
             app_schema(
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
-                "filters": {"type":"array","items":object_schema(json!({"field":{"type":"string"},"op":{"enum":["eq","ne","lt","le","gt","ge","in","is_null","not_null"]},"value":{},"values":{"type":"array"}}), &["field","op"])},
+                "filters": filters(),
                 "search": {"type":"string","description":"Words to find in the text fields the caller may read."},
                 "sort": object_schema(json!({"field":{"type":"string"},"desc":{"type":"boolean"}}), &["field"]),
-                "joins": {"type":"array","items":{"type":"string"}},
+                "joins": names("Reference fields whose records come along."),
+                "fields": names("The fields to return, a joined record's as `customer.name`. All without it."),
                 "limit": {"type":"integer","minimum":1},
                 "after": object_schema(json!({"id":uuid("Last record id."),"sort":{}}), &["id"]),
                 "total": {"type":"boolean"}
@@ -388,6 +389,32 @@ const TOOLS: &[Tool] = &[
         wrap_input: true,
     },
     Tool {
+        name: "app_summary",
+        title: "App summary",
+        description: "Count the records you may read, in groups, and add up their numbers. Use it for totals and reports, and not a walk through every page of app_list. Values you may not read are in no sum.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "model": {"type":"string","description":"Model name from app_models."},
+                "filters": filters(),
+                "search": {"type":"string","description":"Words to find in the text fields the caller may read."},
+                "by": names("One group for each value of these, `customer.region` through a reference. One group of all without it."),
+                "sum": names("Numbers to add up."),
+                "avg": names("Numbers to take the average of."),
+                "min": names("Numbers or times to find the least of."),
+                "max": names("Numbers or times to find the most of."),
+                "sort": object_schema(json!({"field":{"type":"string","description":"`count`, `sum.price`, or a field of `by`."},"desc":{"type":"boolean"}}), &["field"]),
+                "limit": {"type":"integer","minimum":1,"description":"How many groups."}
+                }),
+                &["model"],
+            )
+        },
+        access: Access::Read,
+        query: "query McpAppSummary($input: JSON!) { appSummary(input: $input) }",
+        field: "appSummary",
+        wrap_input: true,
+    },
+    Tool {
         name: "app_get",
         title: "App get",
         description: "Read one record by id. One you may not read is not found.",
@@ -396,7 +423,8 @@ const TOOLS: &[Tool] = &[
                 json!({
                 "model": {"type":"string","description":"Model name from app_models."},
                 "id": uuid("Record id."),
-                "joins": {"type":"array","items":{"type":"string"},"description":"Reference fields whose records come along."}
+                "joins": names("Reference fields whose records come along."),
+                "fields": names("The fields to return. All without it.")
                 }),
                 &["model", "id"],
             )
@@ -882,6 +910,14 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
 
 fn uuid(description: &str) -> Value {
     json!({ "type": "string", "format": "uuid", "description": description })
+}
+
+fn names(description: &str) -> Value {
+    json!({ "type": "array", "items": { "type": "string" }, "description": description })
+}
+
+fn filters() -> Value {
+    json!({ "type": "array", "items": object_schema(json!({"field":{"type":"string"},"op":{"enum":["eq","ne","lt","le","gt","ge","in","is_null","not_null"]},"value":{},"values":{"type":"array"}}), &["field","op"]) })
 }
 
 fn retry_key() -> Value {

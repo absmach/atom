@@ -108,6 +108,7 @@ pub fn create_router(state: AppState) -> Router {
         .route("/app/models", get(crate::rest::app::models))
         .route("/app/list", post(crate::rest::app::list))
         .route("/app/get", post(crate::rest::app::get))
+        .route("/app/summary", post(crate::rest::app::summary))
         .route("/app/check", post(crate::rest::app::check))
         .route("/app/explain", post(crate::rest::app::explain))
         .route("/app/access", post(crate::rest::app::access))
