@@ -15,7 +15,7 @@ switch Atom to the app, and import the existing data.
 | `schema/magistrala.cedarschema`, `magistrala.cedar` | the core: workspaces (Atom tenants), groups (nested), devices in groups, channels with publishers and subscribers, `publish` and `subscribe` |
 | `schema/magistrala-ee.cedarschema`, `magistrala-ee.cedar` | the EE rules engine and alarms: rules on input channels, alarms a rule raises, assigning, acknowledging and resolving them |
 | `schema/magistrala-dashboards.cedarschema`, `magistrala-dashboards.cedar` | dashboards: private to their author, shared with the workspace, or granted to chosen people to view or edit |
-| `migrations/postgres/`, `migrations/sqlite/` | the tables, in one file for each database |
+| `migrations/postgres/`, `migrations/sqlite/` | the tables, for each database |
 | `access.tests.toml` | 61 cases, run through Cedar, Proton's evaluator, and the SQL on SQLite and Postgres |
 | `scenario.py`, `run-scenario.sh` | the whole thing over HTTP on a real Postgres: 77 steps |
 | `docker-compose.proton.yaml` | over Magistrala's Compose file: its Atom runs this app |

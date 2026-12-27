@@ -26,8 +26,9 @@ entity Group in [Workspace, Group] {
 };
 
 // Devices are Atom's machine callers (they sign in with a secret or a
-// certificate), here placed in a group.
+// certificate), here placed in a group. There are many, found by name.
 entity Device in [Group] {
+  @search name: String,
   group?: Group,
 };
 
