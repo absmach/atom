@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { Failure, type Finding, WithExample } from "./access-rules";
 import { AskAgent } from "./ask-agent";
+import { BeforeRelease } from "./release";
 import { ask } from "./server";
 import { StatusIcon } from "./status";
 import { useWork } from "./work";
@@ -15,9 +16,19 @@ type Review = {
   review: { id: string; since: number | null; held: Held[] } | null;
 };
 
+/** What changed: since a person last agreed to it here, and since a release. */
+export function Changes() {
+  return (
+    <div className="grid gap-8">
+      <Accepted />
+      <BeforeRelease />
+    </div>
+  );
+}
+
 /** What is wider in who may do what than a person last agreed to, whoever
  * changed it. */
-export function Changes() {
+function Accepted() {
   const { data, error } = useQuery({
     queryKey: ["review"],
     queryFn: ({ signal }) => ask<Review>("/review", { signal }),

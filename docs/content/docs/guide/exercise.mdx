@@ -20,8 +20,8 @@ proton prove "$old"
 ```
 
 ```text
-60 cases, 0 failed
-227 checks: 227 proved, 0 refuted, 0 unknown, 0 skipped
+70 cases, 0 failed
+256 checks: 256 proved, 0 refuted, 0 unknown, 0 skipped
 ```
 
 The numbers grow with the example.
@@ -39,9 +39,9 @@ when { principal in resource.marketplace.admin };
 
 | Command | Answer |
 |---|---|
-| `proton test "$new" --sql` | 60 cases, 0 failed |
+| `proton test "$new" --sql` | 70 cases, 0 failed |
 | `proton diff "$old" "$new"` | Booking **gained** `read .contactEmail` |
-| `proton prove "$new"` | 226 proved, **1 refuted** |
+| `proton prove "$new"` | 255 proved, **1 refuted** |
 
 The tests pass because none of them is about an admin. The proof does not
 depend on what you thought of:
@@ -69,6 +69,10 @@ lets in every kind of caller with the role.
 | Every admin should have it | Agree on it with the app's owner. Then change the property, and add tests for an admin and for a member |
 
 Never skip a property only to make the result green.
+
+In a repository, `proton release --base main` asks all three questions at once. A
+person can agree there to the wider access, with `--approve`. The release still
+waits until the property holds.
 
 ## 5. Look at it in Studio
 

@@ -31,6 +31,9 @@ access.tests.toml     fixtures and expected decisions (optional)
 4. `test` (or `proton test . --sql`) when there is an `access.tests.toml`.
 5. Before finishing a change to existing policies, `diff` against the
    previous version (`proton diff old new`) and report any access gained.
+   In a Git repository, `release` with the revision that is out does this and
+   all of the above, and says what is in the way. What waits there for a person
+   is theirs to agree to: show it, and never run `--approve` yourself.
 
 Never mark a check passed that came back `unknown`. Only add a
 `@skip_<property>("reason")` when the user agrees the behaviour is intended,

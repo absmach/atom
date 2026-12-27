@@ -80,6 +80,7 @@ pub fn routes() -> Router<Arc<App>> {
         )
         .route("/next", get(asked::next))
         .route("/review", get(review))
+        .route("/release", get(release))
         .route("/review/accept", post(accept))
         .route("/questions", get(asked::questions))
         .route("/new-app", get(new_app::get).put(new_app::put))
@@ -361,6 +362,19 @@ struct Seen {
 
 async fn accept(State(app): Shared, Json(seen): Json<Seen>) -> Answer {
     work(app, move |app| app.accept(&seen.id)).await
+}
+
+#[derive(Deserialize)]
+struct Since {
+    base: String,
+}
+
+/// Whether the project may go out, compared with a Git revision.
+async fn release(State(app): Shared, Query(of): Query<Since>) -> Answer {
+    work(app, move |app| {
+        proton_engine::release::report(&app.dir, Some(&of.base), false)
+    })
+    .await
 }
 
 async fn matrix(State(app): Shared) -> Answer {

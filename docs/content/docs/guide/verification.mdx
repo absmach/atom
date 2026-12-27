@@ -75,8 +75,8 @@ proton prove
 ```
 
 ```text
-60 cases, 0 failed
-SQLite agrees with the evaluator on all 60 cases
+70 cases, 0 failed
+SQLite agrees with the evaluator on all 70 cases
 every list (50) matches the evaluator, hidden fields hidden
 ```
 
@@ -91,10 +91,14 @@ Each command ends with an exit code other than 0 when something fails, and
 most take `--json`.
 
 ```yaml
-- run: proton check --migrations
+- uses: actions/checkout@v4
+  with: { fetch-depth: 0 }
+- run: proton release --base origin/main
 - run: proton test --pg
-- run: proton prove
 ```
+
+`proton release` runs the proofs, the tests and the checks of the migrations.
+[More about it below](#before-a-release).
 
 </details>
 
@@ -123,6 +127,34 @@ proton diff ../before .
 
 The example is made up by the solver, and is the smallest that shows the
 change. If you meant it, keep it as a test.
+
+## Before a release
+
+`proton release` compares the project with a Git revision, the one that is out,
+and says whether the change may follow it:
+
+```bash
+proton release --base v1.4.0
+```
+
+| It looks at | In the way |
+|---|---|
+| Who gained and who lost access | Wider access that no person agreed to |
+| Tests, fixtures, properties and `@skip_…` | One that is gone, changed or switched off, and nobody agreed to it |
+| Every test and every proof | One that fails, did not run or is unknown |
+| Migrations | They lack a change, or one that is out was edited |
+| The app's API | Nothing. It marks what may break a client |
+
+To agree to the changes it lists, run it again with `--approve` and commit
+`access.approved.toml`, so that whoever reviews the change sees it. It counts for
+exactly this change to exactly that revision: when the rules, tests, properties or
+seeds change once more, it asks again. Nobody can agree to a failing test or a
+property that does not hold.
+
+It ends with what it did not run, such as the tests on PostgreSQL.
+
+> **Note** The file guards against mistakes. Who may change it is up to your
+> repository: name its owners, as you do for the rules.
 
 ## What these checks do not cover
 

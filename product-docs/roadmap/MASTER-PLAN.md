@@ -42,7 +42,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | `proton deploy` writes Compose files |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
-| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | Local access review exists. Deploy runs no tests or proofs |
+| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `proton release` does. Keeping a counterexample as a test is left |
 | Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | Planned |
 
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
@@ -151,18 +151,13 @@ wire types. A wrong field fails while developing. CI finds a client that is out 
 
 ## M79 · Release gate
 
-`proton prove` and `proton test` check a project. `proton diff` compares two folders and exits
-successfully even when access widens. `proton deploy` refuses missing requirements but runs no tests
-or proofs. It compares access with a locally accepted state. Without one, it warns and continues.
+`proton release --base <revision>` compares access, checks, tables, migrations and the API with a Git
+revision, and runs every test and proof. One `proton-engine` report serves the command, CI, Studio and
+MCP. It has no lenient mode. Wider access and weakened checks wait for `access.approved.toml`, which
+covers one change against one baseline. What does not hold, nobody can approve.
 
-- Compare access, schema, indexes, migrations and the client contract with a Git revision in one
-  command. Reuse the existing review of changes to tests, fixtures and properties.
-- Strict mode requires a baseline and explicit review of wider access or weakened checks. Approval
-  in the repository covers only the reviewed change against that baseline.
-- Even after approval, every required test must pass and every required property must be proved.
-  List failures, skipped checks, unknown results and checks never run separately in one
-  `proton-engine` report shared by the CLI, CI, Studio and MCP.
-- Keep a counterexample as a test, and replay it against a running Atom.
+- Left: keep a counterexample as a test, and replay it against a running Atom.
+- `proton deploy` still runs no tests or proofs. The guide puts `proton release` before it.
 
 **Exit tests on a clean CI worker**
 
@@ -220,7 +215,6 @@ Run it through MCP with each agent's own credentials.
 
 ## Small leftovers
 
-- `checks.mdx` and `exercise.mdx` print 227 checks for the example. It has 256.
 - The script that takes the guide's pictures stops at `design-problem`: it waits for a Source button
   that does not come.
 - `m28_amqp_mtls_local_principal` runs only by hand: it needs a broker with certificates.

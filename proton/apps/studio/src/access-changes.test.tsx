@@ -50,5 +50,29 @@ it("accepts what it showed, and nothing else", async () => {
 it("offers nothing to accept while an agent is at work", async () => {
   changes({ working: true, review: null });
   expect(await screen.findByText(/An agent is at work/)).toBeTruthy();
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.queryByRole("button", { name: /Accept/ })).toBeNull();
+});
+
+it("says what is in the way of a release, once asked", async () => {
+  changes({ working: false, review: { id: "a1", since: 5, held: [] } });
+  await screen.findByText(/Nobody may do more/);
+  said.answer = {
+    base: "0123456789abcdef",
+    ready: false,
+    blocked: ["access tests: 1 test fails"],
+    access: [],
+    review: [{ text: "access to Item widened" }],
+    approved: false,
+    tables: [],
+    contract: [{ text: "Item.name is gone", breaks: true }],
+    checks: [],
+    not_run: [],
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Check" }));
+  expect(await screen.findByText("Not ready")).toBeTruthy();
+  expect(screen.getByText("access tests: 1 test fails")).toBeTruthy();
+  expect(screen.getByText(/may break a client/)).toBeTruthy();
+  expect(
+    screen.getByText("proton release --base 0123456789ab --approve"),
+  ).toBeTruthy();
 });

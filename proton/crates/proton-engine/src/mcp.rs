@@ -114,6 +114,8 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" } } } },
         { "name": "diff", "description": "Semantic diff: which requests gain or lose access between an older version of the project and this one. Each change comes with an example request.",
           "inputSchema": { "type": "object", "properties": { "old": { "type": "string", "description": "Folder of the older version" }, "dir": dir }, "required": ["old"] } },
+        { "name": "release", "description": "Whether the project may go out, compared with the Git revision that is out: who gained and lost access, changes to tables and to the app's API, every test and proof, and what was not run. `blocked` says what is in the way, `review` what waits for a person: show it to them. Only they agree, with `proton release --base <revision> --approve`; never run that yourself.",
+          "inputSchema": { "type": "object", "properties": { "base": { "type": "string", "description": "A tag, branch or commit" }, "dir": dir }, "required": ["base"] } },
         { "name": "matrix", "description": "Who can do what: for each model, action and field, whether each role is always, never or conditionally allowed.", "inputSchema": only_dir },
         { "name": "explain", "description": "Decide one request against the fixtures in access.tests.toml, with the evaluator's trace and the deciding Cedar policies.",
           "inputSchema": { "type": "object", "properties": {
@@ -259,6 +261,11 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 .map(without_smt)
                 .collect();
             Ok(json!({ "unchanged": findings.len() - changes.len(), "changes": changes }))
+        }
+        "release" => {
+            let base = args["base"].as_str();
+            let report = crate::release::report(&at(root, args, "dir"), base, false)?;
+            Ok(serde_json::to_value(report)?)
         }
         "matrix" => {
             let p = load(root, args, "dir")?;
@@ -449,7 +456,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 24);
+        assert_eq!(tools.as_array().unwrap().len(), 25);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }
