@@ -26,3 +26,8 @@ open = "5"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tokio.workspace = true
+
+# The window's webview itself, as Tauri has it.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk = { version = "3", features = ["v2_40"] }

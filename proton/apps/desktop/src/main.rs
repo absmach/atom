@@ -6,6 +6,9 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod pinch;
+
 use anyhow::{Context as _, Result};
 use proton_engine::studio::recent;
 use proton_server::{Server, Windows};
@@ -160,9 +163,12 @@ fn open(app: &AppHandle, dir: &Path) -> Result<()> {
             }
         })
         .build();
-    if let Err(e) = built {
-        close(app, &label);
-        return Err(e.into());
+    match built {
+        Ok(window) => own_pinch(&window)?,
+        Err(e) => {
+            close(app, &label);
+            return Err(e.into());
+        }
     }
     recent::remember(&dir);
     Ok(())
@@ -198,11 +204,20 @@ fn pop(
             NewWindowResponse::Deny
         })
         .build()?;
+    own_pinch(&window)?;
     lock(&projects.popped)
         .entry(parent.to_string())
         .or_default()
         .push(label);
     Ok(window)
+}
+
+/// A pinch is for the page to zoom what it zooms, not for the webview to make
+/// the whole page larger.
+fn own_pinch(_window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    #[cfg(target_os = "linux")]
+    _window.with_webview(|view| pinch::to_page(&view.inner()))?;
+    Ok(())
 }
 
 fn browse(url: &str) {

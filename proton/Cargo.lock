@@ -3399,6 +3399,7 @@ name = "proton-desktop"
 version = "2.0.0-rc.3"
 dependencies = [
  "anyhow",
+ "gtk",
  "open",
  "proton-engine",
  "proton-server",
@@ -3406,6 +3407,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tokio",
+ "webkit2gtk",
 ]
 
 [[package]]
