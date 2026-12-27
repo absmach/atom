@@ -11,6 +11,7 @@ use atom::db::Database;
 use atom::{
     auth::encode_jwt,
     config::Config,
+    error::AppError,
     grpc::{
         self,
         proto::{auth_service_client::AuthServiceClient, AuthenticateCredentialRequest},
@@ -154,6 +155,69 @@ async fn credential_authenticates_uuid_name_and_alias_without_session() {
             .await
             .expect("session count");
     assert_eq!(sessions, 0, "credential auth must not create sessions");
+}
+
+/// A device that keeps trying with the right key gets in once its wrong ones are
+/// too old to count: what is refused while locked out does not lock it anew.
+#[tokio::test]
+#[ignore]
+async fn retries_while_locked_out_do_not_extend_the_lockout() {
+    let pool = common::pool().await;
+    let cfg = Config::for_tests();
+    let (tenant_id, _) = make_tenant(&pool).await;
+    let (entity_id, name, _, _) = make_device(&pool, tenant_id).await;
+    let sign_in = |secret: &'static str| {
+        identity_service::authenticate_password_credential_in_tenant(
+            &pool,
+            &cfg,
+            &name,
+            secret,
+            Some(tenant_id),
+        )
+    };
+    // Every attempt so far, as if made that much earlier.
+    let earlier = |secs: i64| {
+        let (pool, name) = (&pool, name.clone());
+        async move {
+            crate::common::db::query(
+                "UPDATE auth_login_attempts
+                 SET created_at = created_at - ($2::bigint * interval '1 second')
+                 WHERE identifier = $1",
+            )
+            .on_sqlite(
+                "UPDATE auth_login_attempts SET created_at = atom_ts_add(created_at, -($2))
+                 WHERE identifier = $1",
+            )
+            .bind(name)
+            .bind(secs)
+            .execute(pool)
+            .await
+            .expect("move attempts back");
+        }
+    };
+    let (limit, window) = (cfg.login_failure_limit, cfg.login_failure_window_secs);
+
+    for _ in 0..limit {
+        let wrong = sign_in("wrong").await.expect_err("a wrong key");
+        assert!(matches!(wrong, AppError::Unauthorized(_)), "{wrong:?}");
+    }
+    earlier(window / 2).await;
+    for secret in [DEVICE_SECRET, "wrong"].repeat(limit as usize) {
+        let locked = sign_in(secret).await.expect_err("locked out");
+        assert!(matches!(locked, AppError::RateLimited { .. }), "{locked:?}");
+    }
+
+    earlier(window / 2 + 60).await;
+    let authenticated = sign_in(DEVICE_SECRET).await.expect("the lockout is over");
+    assert_eq!(authenticated.entity_id, entity_id);
+
+    // Wrong keys count again from here.
+    for _ in 0..limit {
+        let wrong = sign_in("wrong").await.expect_err("a wrong key");
+        assert!(matches!(wrong, AppError::Unauthorized(_)), "{wrong:?}");
+    }
+    let locked = sign_in(DEVICE_SECRET).await.expect_err("locked out anew");
+    assert!(matches!(locked, AppError::RateLimited { .. }), "{locked:?}");
 }
 
 #[tokio::test]

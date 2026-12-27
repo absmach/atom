@@ -251,18 +251,15 @@ pub async fn authenticate_credential_in_tenant(
     requested_kind: CredentialKind,
 ) -> Result<CredentialAuthentication, AppError> {
     let attempt_identifier = login_attempt_identifier(identifier);
-    if let Err(err) = ensure_login_not_throttled(
+    // What is refused here does not count, or retries would extend the lockout.
+    ensure_login_not_throttled(
         pool,
         &attempt_identifier,
         tenant_id,
         cfg.login_failure_limit,
         cfg.login_failure_window_secs,
     )
-    .await
-    {
-        record_login_attempt(pool, &attempt_identifier, tenant_id, false).await;
-        return Err(err);
-    }
+    .await?;
 
     let result = async {
         let identity = resolve_login_identity(pool, identifier, tenant_id).await?;
