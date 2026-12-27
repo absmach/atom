@@ -230,6 +230,17 @@ Run it through MCP with each agent's own credentials.
   give out. Proposed: an optional `grant_access` action that sees the template. Open: must an app
   declare it, at least where owners share their own records?
 - **Callers who are not signed in.** Whether an app may have them at all.
+- **Who may create a caller.** Parked on 27 December 2026, to be weighed with the rest. Making a person,
+  device or service in a tenant asks for `update` on the tenant. Whoever adds devices can then also
+  delete any caller in it. The record, its app fields, membership and first key are separate requests,
+  so a failure between them leaves a caller half made. Proton accepts a `create` rule on these models
+  and `proton diff` reports it, but Atom never asks it. Proposed: Atom asks that rule about the values
+  given, and one request makes the record, its fields, links, membership and key, or nothing. Open:
+  - Whether this is `/app/write` taking callers too, or a larger `createEntity`.
+  - What an app without such a rule does after an upgrade: who holds `update` on the tenant could no
+    longer create.
+  - What a retry answers when the first request made a token that cannot be shown again. The retry keys of
+    M73 may settle it.
 
 ## Candidates
 
