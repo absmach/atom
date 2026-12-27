@@ -18,9 +18,9 @@ authentication, authorization, transactions and event delivery.
 4. Features on top of these.
 5. Convenience.
 
-**Atom stays independent of any example.** Work is judged by the workload shapes below. A feature
-needs two unrelated schemas that use it. Example apps are a second check. They never set a limit, an
-index or a target.
+**Atom stays independent of any example.** Judge changes by the workload shapes below. Check new
+abstractions and reusable query strategies against two unrelated schemas. For a fix or infrastructure
+change, reproduce the affected case directly. No example app sets a runtime limit, index or target.
 
 | Shape | What it tests |
 | --- | --- |
@@ -36,97 +36,103 @@ index or a target.
 
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
-| 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Speed is known for every shape, and nothing outside Atom can stop a write | Not started |
+| 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Not started |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). The rest is not started |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id. The rest is not started |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | `proton deploy` writes Compose files |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
-| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI refuses a change that widens access or breaks a proof | Works only on a machine with an accepted state |
+| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | Local access review exists. Deploy runs no tests or proofs |
+| Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | Planned |
 
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
 
-M79 touches Proton's tools and not the runtime, so it can go on beside M78 and M73. M74 needs the
-baseline of M78. M75 waits for M73 and M74 to settle. M77 builds on M73.
+Start the M73 prototype, M79 and the first app alongside M78. M74 needs baseline measurements for
+the paths it changes. Larger scale runs and further optimization continue throughout. M75 waits
+for M73 and M74 to settle. M77 builds on M73.
 
 ## M78 · A fast and measured runtime
 
-1. **Delivery that holds nothing.** Claim events for a limited time, commit, publish, then mark them
-   delivered. Continue until the queue is empty. An empty poll takes no write lock. Delivery stays at
-   least once. Keep today's order, or document what changes.
-2. **One request limit per operation**, the same over REST, GraphQL, MCP and gRPC. `/app/*` over REST
-   has none today.
-3. **A baseline.** A load tool in the repository with generated data for every shape: release build,
-   both databases, 100k, 1M and 3M records, 1 to 100 clients. Cover filters, search, sorting, joins,
-   totals, cursor walks and scoped tokens. Record p50 and p95, throughput, queries per request, time to
-   compile a plan, database plans and index cost, with the hardware. CI checks query counts and plan
-   shapes on small data, because times vary there.
-4. **Concurrency.** Early measurements showed concurrent checks served one at a time. Find out whether
-   that is still so, and why.
-5. **Less work per request.** Set targets from the baseline, take the largest cost first, and stop when
-   the targets hold. Candidates:
-   - Answer a bulk check with one query per model and action.
-   - Insert the events of a group together, and its audit rows together.
-   - Save round trips between beginning a read and its result.
-   - Size the statement cache for the number of different plans.
-   - Let writers of one record wait in line, or pause between tries.
-   - Page Atom's own lists by cursor, as app records are.
+1. **Event delivery.** Claim a batch for a limited time, commit, release the connection, publish,
+   then record the result only if the claim is still current. An empty poll takes no write lock.
+   Keep at-least-once delivery and document any change in ordering.
+2. **Rate limits.** Apply the same rate limit to equivalent operations over REST, GraphQL, MCP and
+   gRPC where supported. REST `/app/*` currently has no rate limit.
+3. **Baseline.** Keep a reproducible load tool in the repository. Start with a release build on both
+   databases and a representative case for each shape. Record hardware, data sizes, concurrency,
+   p50 and p95 latency, throughput, queries per request, plan compilation time and index cost.
+   Check query counts and plans on small fixtures in CI.
+4. **Concurrency.** Check whether concurrent requests still run one at a time. Compare one client
+   with several and fix any unintended serialization.
 
-**Exit test.** With a broker that accepts and never answers, writes on both databases take as long as
-without one. A backlog of 100,000 events drains without waiting between batches. Each change of step 5
-shows the same rows, fields, order and totals as before, a gain in at least one shape, and no shape
-more than 0.5 ms slower at p50.
+**Exit tests.** On both databases, stall the broker and verify that an unrelated write completes
+while publication is still waiting. Back off on failure. With a healthy broker, drain 100,000
+events without sleeping between successful batches. Shutdown stays responsive under continuous load.
+Check equivalent rate limits and publish the baseline and concurrency results.
+
+Stop a worker just after claiming a batch and again after publishing but before recording success.
+Another worker must recover expired claims and reuse the same event IDs. With two PostgreSQL
+publishers, verify that a late result from the first cannot overwrite the second's claim.
 
 ## M73 · Transactional operations
 
-`/app/write` makes up to 100 authorized writes in one transaction. What remains:
+`/app/write` already makes up to 100 authorized writes in one transaction.
 
-1. **Decide how an app's own code runs**, before building it. Write down the choice between Rust linked
-   into a build of Atom, a sandboxed module and declared steps. Compare build effort, isolation,
-   latency, time locks are held and debugging, on both databases. One rule is fixed: no transaction
-   stays open across a network call. On SQLite it would stop every other writer.
-2. **Retry keys**, first on the writes that exist. A key belongs to a caller, tenant, operation and
-   input. The result is committed with the change. Changed input is refused, and access is checked
-   again before a result is repeated. Keys expire. Certificate issuance has a ledger to learn from.
+1. **Prototype the transaction.** Start with a small Rust function using existing authorized plans
+   on both databases. Read stored values, compute a result and commit several changes and their
+   events together. Keep external calls outside the transaction. Use the prototype to decide how
+   apps supply code. Compare linked Rust, sandboxed modules and declared steps on isolation, build
+   effort, debugging, latency and lock duration.
+2. **Retry keys**, first on existing writes. Identify a request by caller, tenant, operation and key.
+   Commit the result and a fingerprint of the input with the change. Refuse different input under
+   the same key. Recheck access before replaying a result. Define when keys expire. Certificate
+   issuance has a ledger to learn from.
 3. **Relative changes.** Add to or subtract from a number inside the write, held by the record's
    conditions, so that contended quantities need no read first.
-4. **Named operations.** An operation is an action in the app's policy. Its code gets the caller, the
-   tenant and authorized plans, never an open database connection. A direct write cannot skip a
-   transition that an operation protects.
+4. **Named operations.** Model each operation as a policy action. In the prototype, check both who
+   may invoke it and which effects the app's policy authorizes during that operation. Pass the
+   caller, tenant and authorized plans to app code. Keep the database connection in Atom. Direct
+   and grouped writes cannot bypass a protected transition.
 5. **Required delivery.** An operation that must hand work on refuses to run without a durable
    destination. Consumers recognize repeats by the event ID, which exists today.
 
-**Exit test.** Each row passes in two schemas that share no models, on both databases.
+**Exit tests.** Exercise the same operation interface across unrelated schemas. Run each case on
+both databases.
 
 | Property | Outcome |
 | --- | --- |
 | Last unit | Many callers race for a quantity of one. One succeeds, with everything that belongs to it |
+| Limited authority | A caller may reserve one unit through the operation but cannot set the quantity directly or through `/app/write` |
 | Bound approval | Approval names a revision. An edit made meanwhile invalidates it |
 | Hand-off | A state change and the work it causes commit together. A retry adds nothing |
 | Intervals | Two overlapping reservations cannot both succeed |
 | Several records | A failure at any step leaves nothing behind |
 
-Inject a failure after each write and during the event insert. Retry after a lost response, with
-changed input and after access was revoked. Ordinary writes get no slower than the M78 baseline.
+Inject a failure after each write and during the event insert. Send the same key concurrently and
+retry after a lost response. Exactly one change and one set of events commit. Test changed input
+and revoked access separately. Compare ordinary writes with the M78 baseline.
 
 ## M74 · One query model
 
-1. **One description of a read** in Proton's compiler, which lists, counts, checks and what follows
-   extend. Change the present builder only as far as this needs. If the baseline shows that compiling
-   costs, reuse plans by this description. Its key holds which conditions on roles and request
-   attributes are met, never the attributes' values, which have no limit. Values stay bound, and a
-   decision is never cached.
-2. **Field selection.** What is not asked for costs nothing, its access lookups included.
+1. **Shared query semantics.** Extend Proton's existing list and count builder. Share filtering and
+   visibility rules wherever they apply. Consider plan reuse only if measurements show that compilation
+   is costly. Keep values bound, account for every condition that changes the plan and never cache
+   a decision.
+2. **Field selection.** Skip unused projections and their visibility checks. Retain fields needed
+   for authorization, filtering, ordering and relationships.
 3. **Several sort fields**, with index advice.
-4. **Related records** in both directions, with a limit per parent, in one statement.
+4. **Related records** in both directions, with a limit per parent. Read the whole result from one
+   snapshot. Choose between one statement and a bounded set of queries using measured plans.
 5. **Grouping and aggregates** over records the caller may read. A hidden field cannot be learned by
    filtering, grouping, sorting or counting.
-6. **Bulk changes** by set, with limits and errors per item, on top of M73.
+6. **Bulk changes.** Start with bounded, atomic changes on top of M73. Report input errors per item
+   only where doing so reveals nothing about inaccessible records.
 
-**Exit test.** Compare rows, masks, order, cursors, totals and denials across REST, GraphQL and MCP,
-for every shape on both databases, and against the evaluator. The number of statements does not grow
-with the rows returned. The simplest list and single read stay within the M78 baseline.
+**Exit tests.** Compare rows, masks, order, cursors, totals and denials across REST, GraphQL and MCP
+for the relevant shapes on both databases and against the evaluator. For a fixed query, the statement
+count stays bounded as the page grows. A denied or conflicting bulk item rolls back the entire change
+and its events. Check simple lists and single reads against their M78 budgets.
 
 ## M75 · Typed contract and clients
 
@@ -141,19 +147,36 @@ wire types. A wrong field fails while developing. CI finds a client that is out 
 
 ## M79 · Release gate
 
-The parts exist. `proton prove` and `proton test` check a project, and `proton diff` compares two folders
-but always reports success. `proton deploy` refuses missing requirements. It compares access only with a
-state accepted on the same machine, and without one it says so and goes on. It runs no tests or proofs.
+`proton prove` and `proton test` check a project. `proton diff` compares two folders and exits
+successfully even when access widens. `proton deploy` refuses missing requirements but runs no tests
+or proofs. It compares access with a locally accepted state. Without one, it warns and continues.
 
-- One command that compares with a git revision: access, schema, indexes, migrations and the client
-  contract.
-- A strict mode fails without a baseline, on a failed or unknown proof, on failed or unexecuted tests
-  and on wider access that nobody accepted. Skipped, unknown and not run are listed apart.
-- One report, made in `proton-engine`, for the CLI, CI, Studio and MCP.
+- Compare access, schema, indexes, migrations and the client contract with a Git revision in one
+  command. Reuse the existing review of changes to tests, fixtures and properties.
+- Strict mode requires a baseline and explicit review of wider access or weakened checks. Approval
+  in the repository covers only the reviewed change against that baseline.
+- Even after approval, every required test must pass and every required property must be proved.
+  List failures, skipped checks, unknown results and checks never run separately in one
+  `proton-engine` report shared by the CLI, CI, Studio and MCP.
 - Keep a counterexample as a test, and replay it against a running Atom.
 
-**Exit test.** On a clean CI worker, a change that passes every test but widens access is stopped, with
-an example of who gained what. Once accepted in the repository, it passes.
+**Exit tests on a clean CI worker**
+
+- With all required checks passing, block wider access and show who gained what. Approving that
+  change lets it through. A further expansion needs fresh review.
+- Repeat the [booking email change](../../docs/content/docs/guide/exercise.mdx). The example tests
+  pass but a required property fails. Approving the access expansion still leaves the release blocked.
+- Block a missing baseline, an unreviewed removal of a required property, an unknown proof or a
+  skipped required test.
+
+## First app without an agent
+
+Use the existing CLI and runtime to ship a small SQLite example with one app model, sample records,
+two people with different permissions and passing tests.
+
+**Exit test.** Within five minutes, a developer new to Atom can start the example, see different
+records as each person, try an allowed and a denied write, then change one rule and explain the
+difference. Try it with someone unfamiliar with the project.
 
 ## M76 · Upgrade and recovery
 
@@ -179,9 +202,15 @@ Run it through MCP with each agent's own credentials.
 
 - **Correctness.** Run affected operations on both databases through REST, GraphQL and MCP, and gRPC
   where it applies. Compare with the evaluator. Name cases that are unsupported or did not run.
-- **Performance.** A change to a hot path is compared with the M78 baseline on the same hardware.
-  Results are compared first, then times. Keep `ATOM_APP_LISTS=plain` as the reference. Capture
-  PostgreSQL's custom and generic plans with buffers, and SQLite's plans.
+- **Performance.** Set budgets per workload from M78 measurements and run-to-run variation. Compare
+  results first, then p50, p95, throughput and database work on the same hardware. Investigate
+  regressions outside the budget. Keep `ATOM_APP_LISTS=plain` as the reference for lists.
+- **Scale.** Run larger comparisons separately at 100k, 1M and 3M records with 1 to 100 clients.
+  Cover filters, search, sorting, joins, totals, cursor walks and scoped tokens. Capture PostgreSQL
+  custom and generic plans with buffers and SQLite plans. Include index maintenance on writes.
+- **Optimization.** Address the largest measured cost first and stop when the budget holds. Candidates
+  include batching checks, event inserts and audit writes, fewer read round trips, statement cache
+  sizing, contention handling and cursor pagination for Atom's own lists.
 - **Simplicity.** A small app works from project files alone. Product rules stay in the app. Ordinary
   reads and writes do not pay for features they do not use.
 
@@ -195,7 +224,8 @@ Run it through MCP with each agent's own credentials.
 
 ## Waiting for a decision
 
-- **How an app's own code runs.** The first step of M73.
+- **Application operations.** Use the M73 prototype to settle which effects an operation may perform
+  and how apps supply code.
 - **Limits on sharing.** Whether someone who may share a record can be limited in which grants they
   give out. Proposed: an optional `grant_access` action that sees the template. Open: must an app
   declare it, at least where owners share their own records?
@@ -203,18 +233,16 @@ Run it through MCP with each agent's own credentials.
 
 ## Candidates
 
-In order. Each needs two unrelated apps that want it, and the simplest alternative named.
+In order. Show the need and compare with the simplest alternative before promoting a candidate.
 
-1. **A first app without an agent.** A small SQLite project with two people who see different things,
-   sample data and passing tests, changed and understood within five minutes.
-2. **Delivery without a broker.** Signed webhooks with retry, replay and duplicate suppression. Check at
+1. **Delivery without a broker.** Signed webhooks with retry, replay and duplicate suppression. Check at
    delivery what the receiver may see.
-3. **Live updates.** A notice that prompts an authorized read, compared with polling. Test revocation,
+2. **Live updates.** A notice that prompts an authorized read, compared with polling. Test revocation,
    deletion and reconnect.
-4. **Sign-in.** MFA, passkeys and recovery. Enterprise federation is separate.
-5. **Recurring work** through a scoped worker, before any scheduler of Atom's own.
-6. **Files and search.** Resumable transfer, full text and vectors under field and row rules.
-7. **Packaging.** Optional builds without PKI, files, broker auth or callouts. Deployment profiles. A
+3. **Sign-in.** MFA, passkeys and recovery. Enterprise federation is separate.
+4. **Recurring work** through a scoped worker, before any scheduler of Atom's own.
+5. **Files and search.** Resumable transfer, full text and vectors under field and row rules.
+6. **Packaging.** Optional builds without PKI, files, broker auth or callouts. Deployment profiles. A
    verified move between databases. Linux on ARM64. Other systems stay paused.
 
 ## Left until something needs it
