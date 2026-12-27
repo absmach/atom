@@ -4,7 +4,13 @@ import { Input } from "@atom/ui/input";
 import { Minus, Plus } from "lucide-react";
 import * as React from "react";
 import { finds } from "../ui/find";
-import { type Design, found, type Layout, type Node } from "./model";
+import {
+  type Design,
+  found,
+  type Layout,
+  type Models,
+  type Node,
+} from "./model";
 import {
   center,
   curve,
@@ -21,6 +27,9 @@ export type Show = { built_in: boolean; generated: boolean };
 
 /** How wide a model's card is, with the space around it. */
 const CARD = 400;
+
+/** How long typing rests, in ms, before what it found is opened. */
+const REST = 200;
 
 const TONES = {
   root: "text-cyan-500",
@@ -59,8 +68,6 @@ export function Graph({
   const [placed, setPlaced] = React.useState<
     Record<string, { x: number; y: number }>
   >({});
-  const [sought, setSought] = React.useState("");
-  const [at, setAt] = React.useState(0);
   /** To be brought to the middle once it is drawn. */
   const [goal, setGoal] = React.useState<string | null>(null);
 
@@ -72,7 +79,6 @@ export function Graph({
     [design.layout, placed],
   );
   const view = moved ?? fit(layout.nodes, size);
-  const hits = found(design.models, sought);
 
   React.useEffect(() => {
     const el = frame.current;
@@ -92,17 +98,6 @@ export function Graph({
     const by = Math.min(Math.max(1 - e.deltaY * 0.0015, 0.5), 2);
     setMoved(zoomAt(view, by, e.clientX - box.left, e.clientY - box.top));
   });
-  const search = React.useRef<HTMLInputElement>(null);
-  React.useEffect(() => {
-    const down = (e: KeyboardEvent) => {
-      if (!finds(e)) return;
-      e.preventDefault();
-      search.current?.focus();
-      search.current?.select();
-    };
-    window.addEventListener("keydown", down);
-    return () => window.removeEventListener("keydown", down);
-  }, []);
   const surface = React.useRef<SVGSVGElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: an effect event is never one
   React.useEffect(() => {
@@ -240,34 +235,7 @@ export function Graph({
         </g>
       </svg>
       <div className="absolute top-2 left-2 flex max-w-[calc(100%-9rem)] flex-wrap items-center gap-1 rounded-lg border bg-popover p-1">
-        <Input
-          ref={search}
-          type="search"
-          title="Ctrl+F or /"
-          aria-label="Find a model or field"
-          placeholder="Find a model or field"
-          className="h-8 w-48"
-          value={sought}
-          onChange={(e) => {
-            const text = e.target.value;
-            setSought(text);
-            setAt(0);
-            const [first] = found(design.models, text);
-            if (first) goTo(first);
-          }}
-          onKeyDown={(e) => {
-            if (e.key !== "Enter" || hits.length === 0) return;
-            const next =
-              (at + (e.shiftKey ? hits.length - 1 : 1)) % hits.length;
-            setAt(next);
-            goTo(hits[next]);
-          }}
-        />
-        {sought.trim() ? (
-          <output className="px-1 text-xs text-muted-foreground">
-            {hits.length > 0 ? `${at + 1} of ${hits.length}` : "None"}
-          </output>
-        ) : null}
+        <Search models={design.models} onFind={goTo} />
         <Toggle
           label="Built-in"
           title="The models every app has: people, devices, memberships"
@@ -336,6 +304,78 @@ export function Graph({
       </div>
       {children}
     </div>
+  );
+}
+
+/** Finds a model by its name or a field's. Opening one draws the graph, its
+ * card and its source again, so that waits until the typing rests. */
+function Search({
+  models,
+  onFind,
+}: {
+  models: Models;
+  onFind: (name: string) => void;
+}) {
+  const input = React.useRef<HTMLInputElement>(null);
+  const [sought, setSought] = React.useState("");
+  const [at, setAt] = React.useState(0);
+  /** What was typed, until its first hit is opened. */
+  const [due, setDue] = React.useState<string | null>(null);
+  const hits = React.useMemo(() => found(models, sought), [models, sought]);
+
+  React.useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (!finds(e)) return;
+      e.preventDefault();
+      input.current?.focus();
+      input.current?.select();
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
+
+  function open(hit: number) {
+    setDue(null);
+    setAt(hit);
+    if (hits[hit]) onFind(hits[hit]);
+  }
+  const rested = React.useEffectEvent(() => open(0));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: an effect event is never one
+  React.useEffect(() => {
+    if (due === null) return;
+    const timer = setTimeout(() => rested(), REST);
+    return () => clearTimeout(timer);
+  }, [due]);
+
+  return (
+    <>
+      <Input
+        ref={input}
+        type="search"
+        title="Ctrl+F or /"
+        aria-label="Find a model or field"
+        placeholder="Find a model or field"
+        className="h-8 w-48"
+        value={sought}
+        onChange={(e) => {
+          setSought(e.target.value);
+          setAt(0);
+          setDue(e.target.value);
+        }}
+        onKeyDown={(e) => {
+          // Escape closes the card, which is not to open after it.
+          if (e.key === "Escape") setDue(null);
+          if (e.key !== "Enter" || hits.length === 0) return;
+          const by = e.shiftKey ? hits.length - 1 : 1;
+          open(due === null ? (at + by) % hits.length : 0);
+        }}
+      />
+      {sought.trim() ? (
+        <output className="px-1 text-xs text-muted-foreground">
+          {hits.length > 0 ? `${at + 1} of ${hits.length}` : "None"}
+        </output>
+      ) : null}
+    </>
   );
 }
 
