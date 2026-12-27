@@ -1,7 +1,8 @@
-//! The project's containers: PostgreSQL, Atom and the app's UI, one Docker
-//! Compose project named after the project's folder. Each service has a file
-//! of its own in `.proton/stack/`, so that a change to one leaves the others
-//! as they run.
+//! The project's containers: PostgreSQL, Atom, the app's UI and the services
+//! the project names itself, one Docker Compose project named after the
+//! project's folder. Each service has a file of its own in `.proton/stack/`,
+//! and the project's own ones have one together, so that a change to one
+//! leaves the others as they run.
 
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_harness::process;
@@ -79,24 +80,50 @@ impl Service {
         self.dir.join(STACK).join(format!("{}.json", self.service))
     }
 
+    /// What the project adds to it, in a file read after its own.
+    fn added(&self) -> PathBuf {
+        self.file().with_extension("added.json")
+    }
+
+    /// The name of the Compose project it is in.
+    pub fn stack(&self) -> String {
+        format!("proton-{}", name(&self.dir))
+    }
+
     /// Say what it is: a service of a Compose file, and the volumes it names.
     /// The values are taken as they are, a `$` too.
     pub fn write(&self, service: Value, volumes: Value) -> Result<()> {
         let mut all = json!({ "services": { self.service: service }, "volumes": volumes });
         plain(&mut all);
-        let file = self.file();
-        std::fs::create_dir_all(file.parent().context("a folder")?)?;
-        std::fs::write(&file, serde_json::to_string_pretty(&all)?)
-            .with_context(|| format!("writing {}", file.display()))
+        self.put(&all)
     }
 
-    /// `docker compose` with `args`, on this service's file, given to `c`.
+    /// Its Compose file, whole.
+    pub fn put(&self, file: &Value) -> Result<()> {
+        put(&self.file(), file)
+    }
+
+    /// Add to it what the Compose file `more` says of it, or nothing.
+    pub fn add(&self, more: Option<&Value>) -> Result<()> {
+        match more {
+            Some(more) => put(&self.added(), more),
+            None => {
+                let _ = std::fs::remove_file(self.added());
+                Ok(())
+            }
+        }
+    }
+
+    /// `docker compose` with `args`, on this service's files, given to `c`.
     fn compose(&self, mut c: Command, args: &[&str]) -> Command {
-        c.args(["compose", "--progress", "quiet", "-p"])
-            .arg(format!("proton-{}", name(&self.dir)))
+        c.args(["compose", "--progress", "quiet", "-p", &self.stack()])
             .arg("-f")
-            .arg(self.file())
-            .args(args)
+            .arg(self.file());
+        let added = self.added();
+        if added.exists() {
+            c.arg("-f").arg(added);
+        }
+        c.args(args)
             // The others are the project's too, in their own files.
             .env("COMPOSE_IGNORE_ORPHANS", "true")
             .env("COMPOSE_MENU", "false");
@@ -142,6 +169,14 @@ impl Service {
         }
     }
 
+    /// Take away the containers of all that its file names, the volumes
+    /// without a name, and the file.
+    pub fn remove_all(&self) {
+        if self.file().exists() && self.ask(&["rm", "-sfv"]).is_ok() {
+            let _ = std::fs::remove_file(self.file());
+        }
+    }
+
     /// Its container and what that does (`running`, `exited`), if there is
     /// one.
     pub fn container(&self) -> Result<Option<(String, String)>> {
@@ -149,10 +184,7 @@ impl Service {
             "ps",
             "-a",
             "--filter",
-            &format!(
-                "label=com.docker.compose.project=proton-{}",
-                name(&self.dir)
-            ),
+            &format!("label=com.docker.compose.project={}", self.stack()),
             "--filter",
             &format!("label=com.docker.compose.service={}", self.service),
             "--filter",
@@ -163,6 +195,12 @@ impl Service {
         let first = said.lines().next().and_then(|l| l.split_once(' '));
         Ok(first.map(|(id, state)| (id.into(), state.into())))
     }
+}
+
+fn put(file: &Path, all: &Value) -> Result<()> {
+    std::fs::create_dir_all(file.parent().context("a folder")?)?;
+    std::fs::write(file, serde_json::to_string_pretty(all)?)
+        .with_context(|| format!("writing {}", file.display()))
 }
 
 /// Compose reads `$` in a value as a variable: double each.
@@ -192,10 +230,14 @@ pub fn owner(dir: &Path) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// Take the network of the containers away, unless one is still on it: Docker
-/// has room for a few dozen.
+/// Take the networks of the containers away, but for one that something is
+/// still on: Docker has room for a few dozen.
 pub fn tidy(dir: &Path) {
-    let _ = docker(&["network", "rm", &format!("proton-{}_default", name(dir))]);
+    let of = format!("label=com.docker.compose.project=proton-{}", name(dir));
+    let all = docker(&["network", "ls", "-q", "--filter", &of]).unwrap_or_default();
+    for network in all.lines() {
+        let _ = docker(&["network", "rm", network]);
+    }
 }
 
 /// Remove the project's containers and what its database keeps.
