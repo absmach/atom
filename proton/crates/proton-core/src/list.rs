@@ -837,6 +837,13 @@ pub fn list_using(
             q.after.as_ref().map(|_| "t.id > :after_id".to_string()),
         ),
     };
+    // Records named by their ids are there to check: looking for what the
+    // caller holds would only add to it.
+    let named = |f: &Filter| f.field == "id" && matches!(f.op, Op::Eq | Op::In);
+    let strategy = match q.filters.iter().any(named) {
+        true => Strategy::Plain,
+        false => strategy,
+    };
     // Where the caller's records are, when the rule says without reading
     // every record (see `Strategy::Candidates`).
     let paths = match strategy {
@@ -1369,6 +1376,12 @@ mod tests {
         assert!(!l.count_sql.contains(hashed), "{}", l.count_sql);
         let l = of("Doc", Dialect::Sqlite, Strategy::Candidates);
         assert!(!l.count_sql.contains("ANY("), "{}", l.count_sql);
+        // One record is only checked.
+        let one = q(r#"{"model":"Doc","filters":[{"field":"id","op":"eq","value":"a"}]}"#);
+        for d in [Dialect::Postgres, Dialect::Sqlite] {
+            let l = list(&s, &one, Some(&BTreeSet::new()), d).unwrap();
+            assert!(!l.sql.contains("UNION ALL"), "{}", l.sql);
+        }
     }
 
     #[test]
