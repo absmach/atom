@@ -29,8 +29,8 @@ wsl --install -d Ubuntu-24.04
 ```
 
 We test on Linux only. [What the installer does](proton/README.md#prebuilt-for-linux):
-it asks before it adds Docker, Node.js or WebKitGTK, and puts `studio` and
-`atom-studio` in `~/.local/bin`. If it added Docker, sign out and in once.
+it asks before it adds Docker, Node.js, TypeScript or WebKitGTK, and puts
+`studio` and `atom-studio` in `~/.local/bin`. If it added Docker, sign out and in once.
 
 The steps below need `v2.0.0-rc.4` or newer: `studio --version` says which you
 have. To update, run the installer again.

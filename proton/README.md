@@ -50,8 +50,9 @@ the same proofs from the command line.
 
 The setup of `install.sh` sets a machine up for Proton: it finds the system
 and its package manager (apt, dnf, pacman or zypper), installs what Studio's
-window needs (WebKitGTK 4.1), Docker, which runs PostgreSQL and Atom, and
-Node.js, which agents check an app's own UI with, asking first; then Studio from the
+window needs (WebKitGTK 4.1), Docker with Compose, which runs PostgreSQL and
+Atom, Node.js, which agents check an app's own UI with, and TypeScript, which
+checks the types of an app's own code, asking first; then Studio from the
 release, and pulls the images of PostgreSQL, Atom and Node.js (`ATOM_IMAGE` and
 `PROTON_PG_IMAGE` name others of the first two). It says what is left to do by hand, such as
 signing in again to be in Docker's group:
@@ -77,7 +78,7 @@ cd atom-X.Y.Z-linux-x86_64
 ### macOS
 
 The same `install.sh --setup` works on Apple silicon, with macOS 11 or newer. It
-installs Node.js with Homebrew, and says where to get Docker Desktop. The files
+installs Node.js with Homebrew and TypeScript, and says where to get Docker Desktop. The files
 come with each release, some hours later when GitHub has no Mac free: an
 archive, `atom-X.Y.Z-macos-aarch64.tar.gz`, and a `.dmg` of Atom Studio's app
 with `studio` and `proton-server` inside. The app is not signed by Apple: the

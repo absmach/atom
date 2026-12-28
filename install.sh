@@ -6,9 +6,10 @@
 #   ./install.sh [PREFIX]                install
 #   ./install.sh --setup [--yes] [PREFIX]
 #                                        set this machine up: what Studio needs,
-#                                        Docker and Node.js, Studio itself (from
-#                                        here, or the release), and the images
-#                                        of Atom and PostgreSQL
+#                                        Docker with Compose, Node.js and
+#                                        TypeScript, Studio itself (from here,
+#                                        or the release), and the images of
+#                                        Atom and PostgreSQL
 #   ./install.sh --download [PREFIX]     fetch and install the release
 #   ./install.sh --uninstall [PREFIX]    remove what it installed
 #
@@ -149,13 +150,25 @@ packages() {
 		done
 	fi
 	case "$pm" in
-	apt-get) webkit=libwebkit2gtk-4.1-0 docker=docker.io node="nodejs npm" ;;
-	dnf) webkit=webkit2gtk4.1 docker=moby-engine node="nodejs nodejs-npm" ;;
-	pacman) webkit=webkit2gtk-4.1 docker=docker node="nodejs npm" ;;
-	zypper) webkit=libwebkit2gtk-4_1-0 docker=docker node="nodejs-default npm-default" ;;
-	brew) webkit='' docker='' node=node ;;
-	*) webkit='' docker='' node='' ;;
+	apt-get)
+		webkit=libwebkit2gtk-4.1-0 docker=docker.io node="nodejs npm"
+		# Ubuntu's docker-compose is the first, which Docker does not know.
+		if grep -qE '^ID(_LIKE)?=.*ubuntu' /etc/os-release; then
+			compose="docker-compose-v2 docker-buildx"
+		else
+			compose="docker-cli docker-compose docker-buildx"
+		fi
+		;;
+	dnf) webkit=webkit2gtk4.1 docker=moby-engine compose="docker-compose docker-buildx" node="nodejs nodejs-npm" ;;
+	pacman) webkit=webkit2gtk-4.1 docker=docker compose="docker-compose docker-buildx" node="nodejs npm" ;;
+	zypper) webkit=libwebkit2gtk-4_1-0 docker=docker compose="docker-compose docker-buildx" node="nodejs-default npm-default" ;;
+	brew) webkit='' docker='' compose='' node=node ;;
+	*) webkit='' docker='' compose='' node='' ;;
 	esac
+	# Docker's own packages have names of their own.
+	if dpkg -s docker-ce >/dev/null 2>&1 || rpm -q docker-ce >/dev/null 2>&1; then
+		compose="docker-compose-plugin docker-buildx-plugin"
+	fi
 }
 
 install_packages() {
@@ -203,10 +216,16 @@ setup() {
 	new_docker=false
 	if ! has docker; then
 		if [ -n "$docker" ] && agree "Install Docker, which runs PostgreSQL and Atom?"; then
-			want="$want $docker"
+			want="$want $docker $compose"
 			new_docker=true
 		else
 			later="$later\n  Docker, which runs PostgreSQL and Atom: https://docs.docker.com/get-docker/"
+		fi
+	elif ! docker compose version >/dev/null 2>&1; then
+		if [ -n "$compose" ]; then
+			want="$want $compose"
+		else
+			later="$later\n  Docker Compose, which starts them: https://docs.docker.com/compose/install/"
 		fi
 	fi
 	if ! has node; then
@@ -237,6 +256,12 @@ setup() {
 		major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 		[ "$major" -ge 20 ] ||
 			later="$later\n  Node.js $(node --version) is older than an app's UI needs: 20 or newer from https://nodejs.org"
+	fi
+	# Beside studio, so not as root.
+	if has npm && ! has tsc && [ ! -x "$prefix/bin/tsc" ] &&
+		agree "Install TypeScript, which checks the types of an app's own code?"; then
+		npm install -g --silent --prefix "$prefix" typescript ||
+			later="$later\n  npm install -g typescript: it failed here"
 	fi
 
 	if local_bin; then
