@@ -1505,13 +1505,30 @@ mod tests {
                                 assert_eq!(run(&counted).0, [n], "{who}: count of {}", m.name);
                             }
                         }
-                        let survey =
-                            contract::ids_plan(schema, &[&m.name], std::slice::from_ref(&ctx), d);
-                        see(
-                            survey.and_then(|p| p.ok_or_else(String::new)),
-                            None,
-                            "survey",
-                        );
+                        // What the caller may do `t` on, asked of all records at once.
+                        let survey = |t: &Target| {
+                            let ctxs = std::slice::from_ref(&ctx);
+                            contract::ids_plan(schema, &[&m.name], t, ctxs, d).unwrap()
+                        };
+                        for t in targets() {
+                            let found: BTreeSet<i64> = survey(&t)
+                                .map(|p| run(&p).0)
+                                .into_iter()
+                                .flatten()
+                                .collect();
+                            for &id in suite.world.records[&m.name].keys() {
+                                let v = Value::Int(id);
+                                let check =
+                                    contract::check_target_plan(schema, &m.name, &v, &t, &ctx, d);
+                                assert_eq!(
+                                    found.contains(&id),
+                                    !run(&check.unwrap()).0.is_empty(),
+                                    "{who}: {t:?} on {} {id}",
+                                    m.name
+                                );
+                            }
+                            see(survey(&t).ok_or_else(String::new), None, "survey");
+                        }
                         see(
                             contract::table_plan(schema, &m.name, &ctx, d),
                             None,

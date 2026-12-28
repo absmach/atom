@@ -348,10 +348,10 @@ pub fn summary_plan_using(
     list_or_count(schema, &of.records(), ctx, d, Shape::Groups(of), strategy)
 }
 
-/// The ids of every record of `models` the caller may read in the tenants of
-/// `ctxs`, the contexts of one caller, as one column `id`: a subquery (see
-/// [`shift`]) that puts what the caller may read into another query. None
-/// when it may read nothing.
+/// The ids of every record of `models` the caller may do `target` on in the
+/// tenants of `ctxs`, the contexts of one caller, as one column `id`: a
+/// subquery (see [`shift`]) that puts what the caller may do into another
+/// query. None when there is nothing.
 ///
 /// Roles decide statically, so the tenants where the caller's roles and token
 /// come to the same share one SELECT, over the tenant records (which must
@@ -359,6 +359,7 @@ pub fn summary_plan_using(
 pub fn ids_plan(
     schema: &Schema,
     models: &[&str],
+    target: &Target,
     ctxs: &[AccessContext],
     d: Dialect,
 ) -> Result<Option<Plan>, String> {
@@ -372,7 +373,6 @@ pub fn ids_plan(
         filter: sql::RowFilter,
         of: Vec<usize>,
     }
-    let read = Target::Action(Action::Read);
     let tenants = schema.tenant.as_ref().and_then(|t| schema.models.get(t));
     let mut parts = Vec::new();
     for model in models {
@@ -380,9 +380,10 @@ pub fn ids_plan(
             .models
             .get(*model)
             .ok_or_else(|| format!("unknown model `{model}`"))?;
+        known(schema, model, target)?;
         let mut groups: Vec<Group> = Vec::new();
         for (i, ctx) in ctxs.iter().enumerate() {
-            let reach = ctx.reach(model, &read);
+            let reach = ctx.reach(model, target);
             let outsider = !ctx.admitted(schema) && m.scope != crate::schema::Scope::Global;
             if outsider || reach == Reach::Nothing {
                 continue;
@@ -397,7 +398,12 @@ pub fn ids_plan(
             }) {
                 Some(g) => g.of.push(i),
                 None => groups.push(Group {
-                    filter: list::readable(schema, m, Some(&roles), d, false),
+                    filter: match target {
+                        Target::Action(Action::Read) => {
+                            list::readable(schema, m, Some(&roles), d, false)
+                        }
+                        of => sql::row_filter(schema, model, of, Some(&roles), d, "t", false),
+                    },
                     roles,
                     reach,
                     in_tenant,
@@ -411,7 +417,7 @@ pub fn ids_plan(
             let mut wh = vec![list::substitute(&filter.sql, |name| {
                 crate::clock::Part::of_param(name).map(|_| format!(":{name}_{}", g.of[0]))
             })];
-            wh.extend(ctxs[g.of[0]].reach_sql(model, &read, "t", d));
+            wh.extend(ctxs[g.of[0]].reach_sql(model, target, "t", d));
             if let Some(w) = tenants.filter(|_| g.in_tenant) {
                 let w = sql::ident(&w.table);
                 if let [one] = g.of.as_slice() {
@@ -1360,6 +1366,8 @@ pub(crate) fn column_type(schema: &Schema, c: &list::Column) -> Result<ColumnTyp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const READ: Target = Target::Action(Action::Read);
 
     fn schema() -> Schema {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
@@ -2362,7 +2370,9 @@ SELECT"#,
         other.clock.hour = 18;
         for d in [Dialect::Sqlite, Dialect::Postgres] {
             for contexts in [[ctx.clone(), other.clone()], [other.clone(), ctx.clone()]] {
-                let plan = ids_plan(&s, &["Note"], &contexts, d).unwrap().unwrap();
+                let plan = ids_plan(&s, &["Note"], &READ, &contexts, d)
+                    .unwrap()
+                    .unwrap();
                 let clocks: Vec<_> = plan
                     .binds
                     .iter()
@@ -2482,7 +2492,7 @@ SELECT"#,
             .unwrap()
             .sql
             .ends_with("scoped WHERE 1 = 0"));
-        assert!(ids_plan(&s, &["Project"], &[writer.clone()], d)
+        assert!(ids_plan(&s, &["Project"], &READ, &[writer.clone()], d)
             .unwrap()
             .is_none());
         let guard = &explain_plans(&s, "Project", &id, &read, &writer, d).unwrap()[0];
@@ -2511,10 +2521,14 @@ SELECT"#,
         other.tenant = Some(Value::Int(2));
         let contexts = [ctx(true), other];
         for d in [Dialect::Postgres, Dialect::Sqlite] {
-            let one = ids_plan(&s, &["Item"], &contexts[..1], d).unwrap().unwrap();
+            let one = ids_plan(&s, &["Item"], &READ, &contexts[..1], d)
+                .unwrap()
+                .unwrap();
             assert!(!one.sql.contains("LATERAL"));
             assert!(one.sql.contains(" w WHERE w.id = "));
-            let both = ids_plan(&s, &["Item"], &contexts, d).unwrap().unwrap();
+            let both = ids_plan(&s, &["Item"], &READ, &contexts, d)
+                .unwrap()
+                .unwrap();
             assert_eq!(both.sql.contains("LATERAL"), d == Dialect::Postgres);
         }
     }
@@ -2535,7 +2549,9 @@ SELECT"#,
         many.push(within(300, "admin", true));
         many.push(within(301, "admin", false));
         for d in [Dialect::Postgres, Dialect::Sqlite] {
-            let ids = ids_plan(&s, &["Project"], &many, d).unwrap().unwrap();
+            let ids = ids_plan(&s, &["Project"], &READ, &many, d)
+                .unwrap()
+                .unwrap();
             // Editor in 300 tenants and admin in one.
             assert_eq!(ids.sql.matches("w.id IN (").count(), 1, "{}", ids.sql);
             assert!(ids.sql.contains(" w WHERE w.id = "), "{}", ids.sql);
@@ -2544,7 +2560,7 @@ SELECT"#,
             let tenants = ids.binds.iter().filter(|b| b.source == Source::Tenant);
             assert_eq!(tenants.count(), 301, "each member tenant once");
             assert_eq!(ids.columns[0].ty, ColumnType::Id);
-            assert!(ids_plan(&s, &["Project"], &many[301..], d)
+            assert!(ids_plan(&s, &["Project"], &READ, &many[301..], d)
                 .unwrap()
                 .is_none());
         }

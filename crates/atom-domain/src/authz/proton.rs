@@ -538,21 +538,26 @@ pub(crate) async fn readable_in(
 }
 
 /// The tenants the caller is an active member of whose `action` the app
-/// allows it.
+/// allows it, in one query: some callers are in thousands.
 pub async fn member_tenants_allowing(
     pool: &Database,
     auth: &AuthContext,
     action: &'static str,
 ) -> Result<Vec<Uuid>, AppError> {
     let mut tx = crate::auth::listing_snapshot(pool, auth).await?;
-    let mut tenants = Vec::new();
-    for tenant in crate::tenants::repo::active_member_tenant_ids_in(&mut tx, auth.entity_id).await?
-    {
-        if allowed_in(&mut tx, auth, Check::tenant(auth, tenant, action)).await? {
-            tenants.push(tenant);
-        }
-    }
-    Ok(tenants)
+    // A scoped token whose credential is unknown may do nothing.
+    let Some(who) = who(auth, auth.entity_id) else {
+        return Ok(Vec::new());
+    };
+    let tenants = crate::tenants::repo::active_member_tenant_ids_in(&mut tx, auth.entity_id)
+        .await?
+        .into_iter()
+        .map(Some)
+        .collect::<Vec<_>>();
+    project()?
+        .tenants_allowing(&mut tx, who, &tenants, tenant_model(), action)
+        .await
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("Proton: {e}")))
 }
 
 /// The models of Atom's app whose records are callers.
