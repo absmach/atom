@@ -330,6 +330,14 @@ pub async fn a_call_sent_again_is_made_once(shop: Shop) {
     }
     assert_eq!(shop.now().await, (4, 1, events + 3));
     assert_eq!(shop.reserve(2, Some("a")).await.0, StatusCode::CONFLICT);
+    // Nor is null what was left out: the code can tell them apart.
+    let input = json!({ "quantity": 1, "note": null });
+    let null =
+        json!({ "operation": "Item.reserve", "id": shop.item, "input": input, "retry_key": "a" });
+    assert_eq!(
+        shop.post(&shop.ben, "execute", null).await.0,
+        StatusCode::CONFLICT
+    );
     // A refusal leaves the key free.
     assert_eq!(shop.reserve(5, Some("b")).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(shop.reserve(4, Some("b")).await.0, StatusCode::OK);

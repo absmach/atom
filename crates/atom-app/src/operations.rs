@@ -628,14 +628,12 @@ pub struct Executed {
 /// The digest of a call, however its fields are ordered. What runs it is no
 /// part of it: a call is the same after its code moved to another language.
 fn digest(call: &Call<'_>) -> String {
-    let mut input = call.input.clone();
-    input.retain(|_, v| !v.is_null());
     keys::digest(serde_json::json!([
         "operation",
         call.operation,
         call.tenant,
         call.target,
-        input
+        call.input
     ]))
 }
 
