@@ -461,10 +461,10 @@ async fn host(app: &Context, method: &str, args: Json) -> Result<Json, Fault> {
     };
     let model = text(0, "a model")?;
     Ok(match method {
-        "get" => Json::Object(app.get(model, id(1)?).await?.0),
+        "get" => Json::Object(app.get(model, id(1)?).await?.fields),
         "list" => {
             let all = app.list(model, &args[1]).await?;
-            all.into_iter().map(|r| Json::Object(r.0)).collect()
+            all.into_iter().map(|r| Json::Object(r.fields)).collect()
         }
         "create" => json!(app.create(model, &args[1]).await?),
         "update" => {

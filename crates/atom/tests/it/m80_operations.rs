@@ -25,7 +25,7 @@ async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
     let total = item.int("price")?.checked_mul(input.quantity);
     let total = total.ok_or_else(|| Fault::invalid("the total is too large"))?;
     let take = json!({ "stock": { "add": -input.quantity } });
-    ctx.update("Item", ctx.target(), take, item.int("version")?)
+    ctx.update("Item", ctx.target(), take, item.revision())
         .await?;
     let made = json!({
         "item": ctx.target(), "owner": ctx.caller(), "quantity": input.quantity,

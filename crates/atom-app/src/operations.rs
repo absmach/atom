@@ -117,11 +117,14 @@ impl Fault {
 
 /// A record as the caller may read it: a hidden field is not there, or null.
 #[derive(Clone, Debug, Default)]
-pub struct Record(pub Map<String, Json>);
+pub struct Record {
+    pub fields: Map<String, Json>,
+    revision: Option<i64>,
+}
 
 impl Record {
     pub fn get(&self, field: &str) -> Option<&Json> {
-        self.0.get(field).filter(|v| !v.is_null())
+        self.fields.get(field).filter(|v| !v.is_null())
     }
 
     fn typed<T>(&self, field: &str, of: impl Fn(&Json) -> Option<T>) -> Result<T, Fault> {
@@ -137,9 +140,10 @@ impl Record {
         self.reference("id")
     }
 
-    /// The revision it was read at, for a model that keeps one.
+    /// The revision it was read at, for a model that keeps one, under
+    /// whatever name the model gives its `@revision`.
     pub fn revision(&self) -> Option<i64> {
-        self.get("revision").and_then(Json::as_i64)
+        self.revision
     }
 
     pub fn int(&self, field: &str) -> Result<i64, Fault> {
@@ -163,7 +167,7 @@ impl Record {
 
     /// The record as a type of the operation's own.
     pub fn read<T: DeserializeOwned>(self) -> Result<T, Fault> {
-        serde_json::from_value(Json::Object(self.0)).map_err(|e| Fault::broken(e.to_string()))
+        serde_json::from_value(Json::Object(self.fields)).map_err(|e| Fault::broken(e.to_string()))
     }
 }
 
@@ -323,7 +327,13 @@ impl Context {
                     .iter()
                     .filter_map(|r| r.get("id")?.as_str()?.parse().ok());
                 run.seen.extend(ids.map(|id| (q.model.clone(), id)));
-                Ok(items.into_iter().map(Record).collect())
+                let counted = app.schema().models.get(&q.model);
+                let counted = counted.and_then(|m| m.revision()).map(|f| &f.name);
+                let record = |fields: Map<String, Json>| Record {
+                    revision: counted.and_then(|name| fields.get(name)?.as_i64()),
+                    fields,
+                };
+                Ok(items.into_iter().map(record).collect())
             })
         })
         .await
