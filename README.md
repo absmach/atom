@@ -51,7 +51,7 @@ fn main() -> anyhow::Result<()> {
   have it from the moment it is declared, with typed input.
 
 Read [Your own code](docs/content/docs/guide/code.mdx), or open the example,
-[a shop](examples/shop/) with the operation in both languages.
+[a shop](examples/shop/) with the operation in both languages, and [equipment lending](examples/lending/).
 
 ## Build an app with your coding agent
 

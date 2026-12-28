@@ -1,0 +1,199 @@
+# Demo data. Sign in as:
+#   Ada, Al    admins of Acme (Ada cannot approve request 1023, Al can)
+#   Mia, Max   members of Acme
+#   Dex        a member of Acme, and an admin of Bolt
+#   Bea, Ben   admins of Bolt;  Bo a member
+#   Cleo       an admin of Corner Studio;  Cy, Cora members
+#
+# Requests to try an approval on, as Ada:
+#   1020 meets two other loans of the item     1021 the item is late from a loan
+#   1022 goes through                          1023 is her own
+#   1024 one to refuse                         1025 its period is over
+#
+# Loans are written out, not generated: each is of its request's item, and an
+# item's times lent is the number of its loans. Times are Unix seconds at
+# midnight UTC, with the days in a comment.
+
+[fixtures]
+Company = [
+  { id = 1, name = "Acme", time_zone = "Europe/Belgrade" },
+  { id = 2, name = "Bolt" },
+  { id = 3, name = "Corner Studio" },
+]
+Human = [
+  { id = 10, name = "Ada", tenant = 1 },
+  { id = 11, name = "Al", tenant = 1 },
+  { id = 12, name = "Mia", tenant = 1 },
+  { id = 13, name = "Max", tenant = 1 },
+  { id = 14, name = "Dex" },
+  { id = 20, name = "Bea", tenant = 2 },
+  { id = 21, name = "Bo", tenant = 2 },
+  { id = 22, name = "Ben", tenant = 2 },
+  { id = 30, name = "Cleo", tenant = 3 },
+  { id = 31, name = "Cy", tenant = 3 },
+  { id = 32, name = "Cora", tenant = 3 },
+]
+Membership = [
+  { id = 1, company = 1, principal = "human:10", roles = ["admin"] },
+  { id = 2, company = 1, principal = "human:11", roles = ["admin"] },
+  { id = 3, company = 1, principal = "human:12", roles = [] },
+  { id = 4, company = 1, principal = "human:13", roles = [] },
+  { id = 5, company = 1, principal = "human:14", roles = [] },
+  { id = 6, company = 2, principal = "human:14", roles = ["admin"] },
+  { id = 7, company = 2, principal = "human:20", roles = ["admin"] },
+  { id = 8, company = 2, principal = "human:21", roles = [] },
+  { id = 9, company = 2, principal = "human:22", roles = ["admin"] },
+  { id = 10, company = 3, principal = "human:30", roles = ["admin"] },
+  { id = 11, company = 3, principal = "human:31", roles = [] },
+  { id = 12, company = 3, principal = "human:32", roles = [] },
+]
+Item = [
+  { id = 100, company = 1, name = "Laser level", category = "Measuring", serialNumber = "ACM-LL-01", condition = "good", timesLent = 3, notes = "Bought used in 2024. Calibrate every spring." },
+  { id = 101, company = 1, name = "Projector", category = "Office", serialNumber = "ACM-PR-01", condition = "worn", timesLent = 2, notes = "Lamp is at 80% of its hours." },
+  { id = 102, company = 1, name = "Thermal camera", category = "Measuring", serialNumber = "ACM-TC-01", condition = "new", timesLent = 2, notes = "Insured for 4200 EUR." },
+  { id = 103, company = 1, name = "Cordless drill", category = "Tools", serialNumber = "ACM-CD-01", condition = "worn", timesLent = 3 },
+  { id = 104, company = 1, name = "Label printer", category = "Office", serialNumber = "ACM-LP-01", condition = "good", timesLent = 1 },
+  { id = 105, company = 1, name = "Camera kit", category = "Media", serialNumber = "ACM-CK-01", condition = "good", timesLent = 2, notes = "The second battery is missing." },
+  { id = 106, company = 1, name = "Conference phone", category = "Office", serialNumber = "ACM-CP-01", condition = "good", timesLent = 1 },
+  { id = 107, company = 1, name = "Extension ladder", category = "Tools", serialNumber = "ACM-EL-01", condition = "good", timesLent = 0 },
+  { id = 108, company = 1, name = "Moisture meter", category = "Measuring", serialNumber = "ACM-MM-01", condition = "new", timesLent = 0 },
+  { id = 109, company = 1, name = "Old beamer", category = "Office", serialNumber = "ACM-OB-01", condition = "damaged", timesLent = 0, notes = "Not worth a repair." },
+  { id = 200, company = 2, name = "Torque wrench", category = "Tools", serialNumber = "BLT-TW-01", condition = "good", timesLent = 1, notes = "Belongs to the workshop." },
+  { id = 201, company = 2, name = "Oscilloscope", category = "Measuring", serialNumber = "BLT-OS-01", condition = "good", timesLent = 2 },
+  { id = 202, company = 2, name = "Soldering station", category = "Tools", serialNumber = "BLT-SS-01", condition = "worn", timesLent = 1 },
+  { id = 203, company = 2, name = "Label printer", category = "Office", serialNumber = "BLT-LP-01", condition = "new", timesLent = 1 },
+  { id = 204, company = 2, name = "Pallet jack", category = "Transport", serialNumber = "BLT-PJ-01", condition = "good", timesLent = 0 },
+  { id = 300, company = 3, name = "Softbox set", category = "Lighting", serialNumber = "CRN-SB-01", condition = "good", timesLent = 1 },
+  { id = 301, company = 3, name = "Field recorder", category = "Sound", serialNumber = "CRN-FR-01", condition = "good", timesLent = 1, notes = "Cleo's own, on loan to the studio." },
+  { id = 302, company = 3, name = "Tripod", category = "Media", serialNumber = "CRN-TR-01", condition = "worn", timesLent = 0 },
+]
+LoanRequest = [
+  # Acme, approved
+  { id = 1001, company = 1, item = 100, borrower = 12, from = 1797724800, until = 1799539200, reason = "Survey of the north site", status = "approved", decidedBy = 10, decidedAt = 1797552000 }, # 20 Dec to 10 Jan
+  { id = 1002, company = 1, item = 100, borrower = 13, from = 1793577600, until = 1793923200, reason = "Fitting shelves", status = "approved", decidedBy = 10, decidedAt = 1793318400, note = "Bring the case back too." }, # 2 to 6 Nov
+  { id = 1003, company = 1, item = 100, borrower = 14, from = 1799712000, until = 1800057600, reason = "Survey of the south site", status = "approved", decidedBy = 11, decidedAt = 1797897600 }, # 12 to 16 Jan
+  { id = 1004, company = 1, item = 101, borrower = 13, from = 1796860800, until = 1797552000, reason = "Customer workshop", status = "approved", decidedBy = 10, decidedAt = 1796688000 }, # 10 to 18 Dec
+  { id = 1005, company = 1, item = 101, borrower = 12, from = 1791158400, until = 1791504000, reason = "Team day", status = "approved", decidedBy = 11, decidedAt = 1790812800 }, # 5 to 9 Oct
+  { id = 1006, company = 1, item = 102, borrower = 10, from = 1798329600, until = 1799107200, reason = "Heat loss in the warehouse", status = "approved", decidedBy = 11, decidedAt = 1797984000 }, # 27 Dec to 5 Jan
+  { id = 1007, company = 1, item = 102, borrower = 11, from = 1789344000, until = 1789689600, reason = "Checking the server room", status = "approved", decidedBy = 10, decidedAt = 1789084800 }, # 14 to 18 Sep
+  { id = 1008, company = 1, item = 103, borrower = 14, from = 1797811200, until = 1800403200, reason = "Building the new desks", status = "approved", decidedBy = 10, decidedAt = 1797465600 }, # 21 Dec to 20 Jan
+  { id = 1009, company = 1, item = 103, borrower = 12, from = 1785715200, until = 1786665600, reason = "Booth for the fair", status = "approved", decidedBy = 10, decidedAt = 1785369600 }, # 3 to 14 Aug
+  { id = 1010, company = 1, item = 103, borrower = 13, from = 1780272000, until = 1780617600, reason = "Signs in the hallway", status = "approved", decidedBy = 11, decidedAt = 1779926400 }, # 1 to 5 Jun
+  { id = 1011, company = 1, item = 104, borrower = 13, from = 1801440000, until = 1801785600, reason = "Stock count", status = "approved", decidedBy = 10, decidedAt = 1797811200 }, # 1 to 5 Feb
+  { id = 1012, company = 1, item = 105, borrower = 12, from = 1783296000, until = 1784246400, reason = "Product photos", status = "approved", decidedBy = 10, decidedAt = 1782864000 }, # 6 to 17 Jul
+  { id = 1013, company = 1, item = 105, borrower = 14, from = 1796083200, until = 1796947200, reason = "Interviews", status = "approved", decidedBy = 11, decidedAt = 1795737600 }, # 1 to 11 Dec
+  { id = 1014, company = 1, item = 106, borrower = 11, from = 1797897600, until = 1799366400, reason = "Calls from the branch office", status = "approved", decidedBy = 10, decidedAt = 1797638400 }, # 22 Dec to 8 Jan
+  # Acme, waiting: see the top of this file
+  { id = 1020, company = 1, item = 100, borrower = 13, from = 1799366400, until = 1799884800, reason = "Hanging the new lamps", status = "waiting" }, # 8 to 14 Jan
+  { id = 1021, company = 1, item = 101, borrower = 12, from = 1799020800, until = 1799366400, reason = "Training for new colleagues", status = "waiting" }, # 4 to 8 Jan
+  { id = 1022, company = 1, item = 108, borrower = 12, from = 1799020800, until = 1799366400, reason = "Damp wall in the basement", status = "waiting" }, # 4 to 8 Jan
+  { id = 1023, company = 1, item = 108, borrower = 10, from = 1800230400, until = 1800576000, reason = "Checking the basement again", status = "waiting" }, # 18 to 22 Jan
+  { id = 1024, company = 1, item = 107, borrower = 13, from = 1799625600, until = 1799971200, reason = "Cleaning my gutters", status = "waiting" }, # 11 to 15 Jan
+  { id = 1025, company = 1, item = 107, borrower = 12, from = 1797206400, until = 1797552000, reason = "Christmas lights", status = "waiting" }, # 14 to 18 Dec
+  # Acme, refused
+  { id = 1030, company = 1, item = 109, borrower = 13, from = 1796083200, until = 1796342400, reason = "Film night", status = "refused", decidedBy = 10, decidedAt = 1795651200, note = "It is broken. Ask for the projector instead." }, # 1 to 4 Dec
+  { id = 1031, company = 1, item = 102, borrower = 10, from = 1792368000, until = 1792713600, reason = "Curious about my flat", status = "refused", decidedBy = 11, decidedAt = 1792022400, note = "Not for private use." }, # 19 to 23 Oct
+  # Bolt
+  { id = 1101, company = 2, item = 200, borrower = 21, from = 1797292800, until = 1799971200, reason = "Servicing the press", status = "approved", decidedBy = 20, decidedAt = 1797206400 }, # 15 Dec to 15 Jan
+  { id = 1102, company = 2, item = 201, borrower = 22, from = 1797984000, until = 1799193600, reason = "Fault in the controller", status = "approved", decidedBy = 20, decidedAt = 1797811200 }, # 23 Dec to 6 Jan
+  { id = 1103, company = 2, item = 201, borrower = 21, from = 1791763200, until = 1792108800, reason = "Testing the new board", status = "approved", decidedBy = 14, decidedAt = 1791504000 }, # 12 to 16 Oct
+  { id = 1104, company = 2, item = 202, borrower = 20, from = 1796601600, until = 1797379200, reason = "Repairing headsets", status = "approved", decidedBy = 14, decidedAt = 1796342400 }, # 7 to 16 Dec
+  { id = 1105, company = 2, item = 203, borrower = 14, from = 1800316800, until = 1800662400, reason = "Relabelling the store", status = "approved", decidedBy = 20, decidedAt = 1797897600 }, # 19 to 23 Jan
+  { id = 1120, company = 2, item = 203, borrower = 21, from = 1799107200, until = 1799452800, reason = "Cable labels", status = "waiting" }, # 5 to 9 Jan
+  { id = 1121, company = 2, item = 204, borrower = 20, from = 1799107200, until = 1799452800, reason = "Moving the archive", status = "waiting" }, # 5 to 9 Jan
+  # Corner Studio
+  { id = 1201, company = 3, item = 300, borrower = 31, from = 1797724800, until = 1799280000, reason = "Portraits", status = "approved", decidedBy = 30, decidedAt = 1797552000 }, # 20 Dec to 7 Jan
+  { id = 1202, company = 3, item = 301, borrower = 32, from = 1794787200, until = 1795132800, reason = "Street sounds", status = "approved", decidedBy = 30, decidedAt = 1794528000 }, # 16 to 20 Nov
+  { id = 1220, company = 3, item = 301, borrower = 30, from = 1799625600, until = 1799971200, reason = "Podcast", status = "waiting" }, # 11 to 15 Jan
+  { id = 1221, company = 3, item = 302, borrower = 31, from = 1799625600, until = 1799971200, reason = "Time lapse", status = "waiting" }, # 11 to 15 Jan
+]
+Loan = [
+  # Out, on time
+  { id = 2001, company = 1, request = 1001, item = 100, from = 1797724800, until = 1799539200 },
+  { id = 2006, company = 1, request = 1006, item = 102, from = 1798329600, until = 1799107200 },
+  { id = 2008, company = 1, request = 1008, item = 103, from = 1797811200, until = 1800403200 },
+  { id = 2014, company = 1, request = 1014, item = 106, from = 1797897600, until = 1799366400 },
+  { id = 2101, company = 2, request = 1101, item = 200, from = 1797292800, until = 1799971200 },
+  { id = 2102, company = 2, request = 1102, item = 201, from = 1797984000, until = 1799193600 },
+  { id = 2201, company = 3, request = 1201, item = 300, from = 1797724800, until = 1799280000 },
+  # Late: over, and not returned
+  { id = 2004, company = 1, request = 1004, item = 101, from = 1796860800, until = 1797552000 },
+  { id = 2013, company = 1, request = 1013, item = 105, from = 1796083200, until = 1796947200 },
+  { id = 2104, company = 2, request = 1104, item = 202, from = 1796601600, until = 1797379200 },
+  # Still to begin
+  { id = 2003, company = 1, request = 1003, item = 100, from = 1799712000, until = 1800057600 },
+  { id = 2011, company = 1, request = 1011, item = 104, from = 1801440000, until = 1801785600 },
+  { id = 2105, company = 2, request = 1105, item = 203, from = 1800316800, until = 1800662400 },
+  # Returned: on time, a day early, three days late
+  { id = 2002, company = 1, request = 1002, item = 100, from = 1793577600, until = 1793923200, returnedAt = 1793923200 },
+  { id = 2005, company = 1, request = 1005, item = 101, from = 1791158400, until = 1791504000, returnedAt = 1791417600 },
+  { id = 2007, company = 1, request = 1007, item = 102, from = 1789344000, until = 1789689600, returnedAt = 1789948800 },
+  { id = 2009, company = 1, request = 1009, item = 103, from = 1785715200, until = 1786665600, returnedAt = 1786665600 },
+  { id = 2010, company = 1, request = 1010, item = 103, from = 1780272000, until = 1780617600, returnedAt = 1780617600 },
+  { id = 2012, company = 1, request = 1012, item = 105, from = 1783296000, until = 1784246400, returnedAt = 1784160000 },
+  { id = 2103, company = 2, request = 1103, item = 201, from = 1791763200, until = 1792108800, returnedAt = 1792108800 },
+  { id = 2202, company = 3, request = 1202, item = 301, from = 1794787200, until = 1795132800, returnedAt = 1795046400 },
+]
+
+# ---- Many more people, items and requests, none of them lent ----
+
+[[generate]]
+model = "Human"
+count = 60
+[generate.fields]
+name = "{first} {last} {n}"
+
+[[generate]]
+model = "Membership"
+each = "principal"
+count = 1
+[generate.fields]
+roles = [[], [], [], [], ["admin"]]
+
+[[generate]]
+model = "Item"
+count = 300
+[generate.fields]
+name = "{adjective} {noun}"
+category = ["Tools", "Office", "Measuring", "Media", "Transport"]
+serialNumber = "GEN-{n}"
+condition = ["new", "good", "good", "worn", "damaged"]
+notes = { of = "{sentence}", share = 0.3 }
+
+[[generate]]
+model = "LoanRequest"
+count = 300
+[generate.fields]
+from = { from = 2027-01-05, to = 2027-01-31 }
+until = { from = 2027-02-01, to = 2027-02-28 }
+reason = "{sentence}"
+status = ["waiting"]
+
+# Refused ones name who asked and who decided, so that nobody decided their own.
+[[generate]]
+model = "LoanRequest"
+count = 60
+[generate.fields]
+company = [1]
+borrower = [12, 13, 14]
+from = { from = 2026-10-05, to = 2026-10-31 }
+until = { from = 2026-11-01, to = 2026-11-30 }
+reason = "{sentence}"
+status = ["refused"]
+decidedBy = [10, 11]
+decidedAt = { from = 2026-09-20, to = 2026-10-04 }
+note = "{sentence}"
+
+[[generate]]
+model = "LoanRequest"
+count = 30
+[generate.fields]
+company = [2]
+borrower = [21]
+from = { from = 2026-10-05, to = 2026-10-31 }
+until = { from = 2026-11-01, to = 2026-11-30 }
+reason = "{sentence}"
+status = ["refused"]
+decidedBy = [14, 20, 22]
+decidedAt = { from = 2026-09-20, to = 2026-10-04 }
+note = "{sentence}"

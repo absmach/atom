@@ -1,0 +1,737 @@
+# Acme: Ada and Al are admins, Mia and Max members. Bolt: Bea is an admin, Bo a
+# member. Nora belongs to no company. Dex belongs to both, an admin of Bolt only.
+now = 1700000000
+
+[fixtures]
+Company = [{ id = 1, name = "Acme" }, { id = 2, name = "Bolt" }]
+Human = [
+  { id = 10, name = "ada", tenant = 1 },
+  { id = 11, name = "al", tenant = 1 },
+  { id = 12, name = "mia", tenant = 1 },
+  { id = 13, name = "max", tenant = 1 },
+  { id = 14, name = "dex" },
+  { id = 20, name = "bea", tenant = 2 },
+  { id = 21, name = "bo", tenant = 2 },
+  { id = 30, name = "nora" },
+]
+Device = [{ id = 3, name = "scanner", tenant = 1 }]
+Membership = [
+  { id = 1, company = 1, principal = "human:10", roles = ["admin"] },
+  { id = 2, company = 1, principal = "human:11", roles = ["admin"] },
+  { id = 3, company = 1, principal = "human:12", roles = [] },
+  { id = 4, company = 1, principal = "human:13", roles = [] },
+  { id = 5, company = 1, principal = "human:14", roles = [] },
+  { id = 6, company = 2, principal = "human:14", roles = ["admin"] },
+  { id = 7, company = 2, principal = "human:20", roles = ["admin"] },
+  { id = 8, company = 2, principal = "human:21", roles = [] },
+  { id = 9, company = 1, principal = "device:3", roles = ["admin"] },
+]
+Item = [
+  { id = 100, company = 1, name = "Laser level", category = "Measuring", serialNumber = "LL-1", timesLent = 0, notes = "Bought used" },
+  { id = 101, company = 1, name = "Projector", category = "Office", serialNumber = "PR-1", timesLent = 3 },
+  { id = 200, company = 2, name = "Drill", category = "Tools", serialNumber = "LL-1", timesLent = 0 },
+]
+LoanRequest = [
+  # Mia's: waiting, approved, refused, and one that a client filled in itself.
+  { id = 300, company = 1, item = 100, borrower = 12, from = 1700100000, until = 1700200000, reason = "Site visit", status = "waiting" },
+  { id = 301, company = 1, item = 101, borrower = 12, from = 1699900000, until = 1700300000, reason = "Workshop", status = "approved", decidedBy = 10, decidedAt = 1699800000 },
+  { id = 302, company = 1, item = 101, borrower = 12, from = 1700100000, until = 1700200000, reason = "Again", status = "refused", decidedBy = 10, decidedAt = 1699800000, note = "Still out" },
+  { id = 303, company = 1, item = 100, borrower = 12, from = 1700100000, until = 1700200000, reason = "Sneaky", status = "waiting", note = "Approved, says Mia" },
+  # Ada's own, waiting.
+  { id = 304, company = 1, item = 100, borrower = 10, from = 1700100000, until = 1700200000, reason = "Demo", status = "waiting" },
+  # Mia's, for a period that is over.
+  { id = 305, company = 1, item = 100, borrower = 12, from = 1699000000, until = 1699100000, reason = "Too late", status = "waiting" },
+  # Ada's own, approved by Al.
+  { id = 306, company = 1, item = 100, borrower = 10, from = 1699000000, until = 1699100000, reason = "Fair", status = "approved", decidedBy = 11, decidedAt = 1698900000 },
+  { id = 400, company = 2, item = 200, borrower = 21, from = 1700100000, until = 1700200000, reason = "Shelf", status = "waiting" },
+]
+Loan = [
+  { id = 501, company = 1, request = 301, item = 101, from = 1699900000, until = 1700300000 },
+  { id = 506, company = 1, request = 306, item = 100, from = 1699000000, until = 1699100000, returnedAt = 1699090000 },
+  # As an approval of 300 would make it, and with things it may not hold.
+  { id = 510, company = 1, request = 300, item = 100, from = 1700100000, until = 1700200000 },
+  { id = 511, company = 1, request = 303, item = 101, from = 1700400000, until = 1700500000 },
+  { id = 512, company = 1, request = 304, item = 100, from = 1700300000, until = 1700400000, returnedAt = 1700350000 },
+]
+
+# ---- Items: every member sees them ----
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+id = 100
+action = "read"
+expect = true
+why = "a member sees the company's items"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+id = 100
+action = "read"
+field = "timesLent"
+expect = true
+why = "a member sees how many times an item was lent"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+id = 100
+action = "read"
+field = "notes"
+expect = false
+why = "notes are for admins"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 100
+action = "read"
+field = "notes"
+expect = true
+why = "an admin reads the notes"
+
+[[case]]
+caller = "human:14"
+tenant = 1
+model = "Item"
+id = 100
+action = "read"
+field = "notes"
+expect = false
+why = "an admin of another company is a plain member here"
+
+[[case]]
+caller = "human:20"
+tenant = 1
+model = "Item"
+id = 100
+action = "read"
+expect = false
+why = "another company's admin sees nothing here"
+
+[[case]]
+caller = "human:20"
+tenant = 2
+model = "Item"
+id = 100
+action = "read"
+expect = false
+why = "nor from their own company"
+
+[[case]]
+caller = "human:30"
+tenant = 1
+model = "Item"
+id = 100
+action = "read"
+expect = false
+why = "who belongs to no company sees no items"
+
+[[case]]
+caller = "device:3"
+tenant = 1
+model = "Item"
+id = 100
+action = "read"
+expect = false
+why = "only people use the app"
+
+# ---- Items: admins manage them ----
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 100
+action = "create"
+expect = true
+why = "an admin adds an item"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 101
+action = "create"
+expect = false
+why = "a new item cannot start with times lent"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+id = 100
+action = "create"
+expect = false
+why = "a member adds no items"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+field = "condition"
+expect = true
+why = "an admin changes an item's condition"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+expect = false
+why = "a member changes no items"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 100
+action = "delete"
+expect = true
+why = "an admin removes an item"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+id = 100
+action = "delete"
+expect = false
+why = "a member removes no items"
+
+[[case]]
+caller = "human:20"
+tenant = 2
+model = "Item"
+id = 100
+action = "update"
+expect = false
+why = "an admin manages the items of their own company only"
+
+# ---- Times lent ----
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+field = "timesLent"
+expect = false
+why = "an admin cannot set times lent by hand"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+field = "timesLent"
+context = { operation = "LoanRequest.approve" }
+expect = true
+why = "an approval adds to times lent"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+field = "timesLent"
+context = { operation = "LoanRequest.refuse" }
+expect = false
+why = "a refusal does not"
+
+# ---- Asking ----
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "create"
+expect = true
+why = "a member asks to borrow an item"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 304
+action = "create"
+expect = true
+why = "an admin may borrow too"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "create"
+expect = false
+why = "nobody asks in another's name"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 301
+action = "create"
+expect = false
+why = "a request does not start out approved"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 303
+action = "create"
+expect = false
+why = "the note on a decision is not the borrower's to write"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 305
+action = "create"
+expect = false
+why = "a period that is over cannot be asked for"
+
+[[case]]
+caller = "human:20"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "create"
+expect = false
+why = "somebody of another company borrows nothing here"
+
+# ---- Seeing requests ----
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 302
+action = "read"
+expect = true
+why = "a member sees their own request, also once decided"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 302
+action = "read"
+field = "note"
+expect = true
+why = "the borrower reads why it was refused"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "read"
+expect = false
+why = "a member does not see another's request"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "read"
+expect = true
+why = "an admin sees every request"
+
+[[case]]
+caller = "human:20"
+tenant = 2
+model = "LoanRequest"
+id = 300
+action = "read"
+expect = false
+why = "another company's admin does not"
+
+# ---- Withdrawing ----
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "delete"
+expect = true
+why = "a member withdraws their waiting request"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 301
+action = "delete"
+expect = false
+why = "an approved request cannot be withdrawn"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 302
+action = "delete"
+expect = false
+why = "a refused request cannot be withdrawn"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "delete"
+expect = false
+why = "a member withdraws no one else's request"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "delete"
+expect = false
+why = "an admin refuses a request, and does not withdraw it"
+
+# ---- Deciding ----
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "approve"
+expect = true
+why = "an admin approves a member's request"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "refuse"
+expect = true
+why = "an admin refuses a member's request"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 304
+action = "approve"
+expect = false
+why = "an admin does not approve their own request"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "LoanRequest"
+id = 304
+action = "approve"
+expect = true
+why = "another admin approves it"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "approve"
+expect = false
+why = "a member does not approve their own request"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "approve"
+expect = false
+why = "a member approves nothing"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 301
+action = "refuse"
+expect = false
+why = "a decided request is not decided again"
+
+[[case]]
+caller = "human:14"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "approve"
+expect = false
+why = "an admin of another company decides nothing here"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "update"
+field = "status"
+expect = false
+why = "an admin does not set the status by hand"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "update"
+field = "status"
+context = { operation = "LoanRequest.approve" }
+expect = true
+why = "an approval sets the status"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 304
+action = "update"
+field = "status"
+context = { operation = "LoanRequest.approve" }
+expect = false
+why = "an approval never writes to the admin's own request"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "update"
+field = "status"
+context = { operation = "LoanRequest.approve" }
+expect = false
+why = "nor for a member"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "update"
+field = "until"
+context = { operation = "LoanRequest.approve" }
+expect = false
+why = "a decision does not change the period asked for"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+id = 300
+action = "update"
+field = "borrower"
+context = { operation = "LoanRequest.refuse" }
+expect = false
+why = "nor who asked"
+
+# ---- Loans ----
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Loan"
+id = 510
+action = "create"
+expect = false
+why = "an admin makes no loan by hand"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Loan"
+id = 510
+action = "create"
+context = { operation = "LoanRequest.approve" }
+expect = true
+why = "an approval makes the loan"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Loan"
+id = 511
+action = "create"
+context = { operation = "LoanRequest.approve" }
+expect = false
+why = "a loan is of the item and the period asked for"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Loan"
+id = 512
+action = "create"
+context = { operation = "LoanRequest.approve" }
+expect = false
+why = "no admin makes the loan for their own request"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Loan"
+id = 501
+action = "read"
+expect = true
+why = "a member sees their own loan"
+
+[[case]]
+caller = "human:13"
+tenant = 1
+model = "Loan"
+id = 501
+action = "read"
+expect = false
+why = "a member does not see another's loan"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Loan"
+id = 501
+action = "read"
+expect = true
+why = "an admin sees every loan"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Loan"
+id = 501
+action = "update"
+field = "returnedAt"
+expect = true
+why = "an admin marks the item as returned"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Loan"
+id = 501
+action = "update"
+field = "returnedAt"
+expect = false
+why = "the borrower does not"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Loan"
+id = 512
+action = "update"
+field = "returnedAt"
+expect = false
+why = "nothing is returned at a time still to come"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Loan"
+id = 501
+action = "update"
+field = "until"
+expect = false
+why = "an admin does not move a loan's end"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Loan"
+id = 501
+action = "delete"
+expect = false
+why = "loans are kept"
+
+[[case]]
+caller = "human:20"
+tenant = 2
+model = "Loan"
+id = 501
+action = "update"
+expect = false
+why = "another company's admin returns nothing here"
+
+# ---- Lists ----
+
+[[list]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+expect = [100, 101]
+why = "a member finds the company's items, and only those"
+
+[[list]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+search = "laser"
+expect = [100]
+why = "items are found by name"
+
+[[list]]
+caller = "human:12"
+tenant = 1
+model = "Item"
+search = "bought"
+expect = []
+why = "a search does not give the notes away"
+
+[[list]]
+caller = "human:12"
+tenant = 1
+model = "LoanRequest"
+expect = [300, 301, 302, 303, 305]
+why = "a member finds their own requests"
+
+[[list]]
+caller = "human:13"
+tenant = 1
+model = "LoanRequest"
+expect = []
+why = "somebody who asked for nothing finds none"
+
+[[list]]
+caller = "human:10"
+tenant = 1
+model = "LoanRequest"
+filters = [{ field = "status", op = "eq", value = "waiting" }]
+expect = [300, 303, 304, 305]
+why = "an admin finds all that waits"
+
+[[list]]
+caller = "human:12"
+tenant = 1
+model = "Loan"
+expect = [501, 510, 511]
+why = "a member finds their own loans"
+
+[[list]]
+caller = "human:21"
+tenant = 2
+model = "LoanRequest"
+expect = [400]
+why = "the other company finds its own"

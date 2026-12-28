@@ -49,3 +49,6 @@ node_modules/
 
 # Copies of the apps the canvas is tested on.
 packages/canvas/e2e/.*-*/
+
+# What Proton keeps while it works on a project.
+.proton/

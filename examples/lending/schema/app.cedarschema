@@ -1,0 +1,68 @@
+// Equipment lending: a company, its items, the requests to borrow them, and
+// the loans that approved requests became.
+
+// Whoever belongs to the company is a member; `admin` is the only role.
+@tenant
+entity Company {
+  @length("1,120") name: String,
+  admin: Role,
+};
+
+entity Condition enum ["new", "good", "worn", "damaged"];
+
+@unique("serialNumber")
+@indexes("company, name")
+entity Item in [Company] {
+  company: Company,
+  @search @length("1,120") name: String,
+  @search @length("1,60") category: String,
+  @search @length("1,80") serialNumber: String,
+  @default("good") condition: Condition,
+  // Approving a request adds one. Nobody writes it by hand.
+  @default("0") timesLent: Long,
+  // Only admins read these.
+  @length("0,4000") notes?: String,
+  @revision version: Long,
+};
+
+entity RequestStatus enum ["waiting", "approved", "refused"];
+
+// A member asks to borrow an item. Withdrawing a request deletes it.
+@check("from < until")
+@indexes("company, status, createdAt; company, borrower, createdAt")
+entity LoanRequest in [Company] {
+  company: Company,
+  item: Item,
+  borrower: Human,
+  @type("timestamp") from: Long,
+  @type("timestamp") until: Long,
+  @length("1,1000") reason: String,
+  @default("waiting") status: RequestStatus,
+  // Set by the decision; the borrower reads the note too.
+  @once decidedBy?: Human,
+  @once @type("timestamp") decidedAt?: Long,
+  @once @length("1,1000") note?: String,
+  @created createdAt: Long,
+  @revision version: Long,
+};
+
+// An approved request. It keeps every other loan of the item out of its
+// period until it is returned.
+@check("from < until")
+@no_overlap("item, from, until unless returnedAt")
+entity Loan in [Company] {
+  company: Company,
+  @unique request: LoanRequest,
+  item: Item,
+  // When the request starts, or the time of approval when that is later.
+  @type("timestamp") from: Long,
+  @type("timestamp") until: Long,
+  // Set by an admin once the item is back.
+  @once @type("timestamp") returnedAt?: Long,
+  @revision version: Long,
+};
+
+action "approve", "refuse" appliesTo {
+  principal: [Human],
+  resource: [LoanRequest],
+};

@@ -1,0 +1,12 @@
+runtime = "atom"
+database = "sqlite"
+
+[operations."LoanRequest.approve"]
+input = { "note?" = "String" }
+result = "Loan"
+handler = "operations/decide.ts#approve"
+
+[operations."LoanRequest.refuse"]
+input = { note = "String" }
+result = "LoanRequest"
+handler = "operations/decide.ts#refuse"
