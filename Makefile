@@ -34,7 +34,7 @@ dev: ## Build this checkout's image as :latest, unoptimized and not pushed
 	$(HEAD_BUILD) --target dev -t "$(IMAGE):latest" .
 
 install: studio-build ## Build Atom Studio and its CLI and install them into ~/.local
-	proton/install.sh "$(PREFIX)"
+	./install.sh "$(PREFIX)"
 
 clean: ## Remove what the builds made
 	cargo clean

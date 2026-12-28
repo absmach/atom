@@ -57,7 +57,7 @@ release, and pulls the images of PostgreSQL, Atom and Node.js (`ATOM_IMAGE` and
 signing in again to be in Docker's group:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/install.sh | sh -s -- --setup
 ```
 
 `--yes` answers its questions. Each `vX.Y.Z` release of
@@ -132,7 +132,7 @@ make clean                                   # remove what the builds made
 
 `make install PREFIX=/usr/local` installs somewhere else,
 `make install FEATURES=bundled` compiles Z3 in (see [Z3](#z3)), and
-`proton/install.sh --uninstall` removes what it installed.
+`./install.sh --uninstall` removes what it installed.
 
 ## A project
 

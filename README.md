@@ -18,7 +18,7 @@ change. Where a step needs code, write it [in TypeScript or Rust](#a-runtime-and
 (Apple silicon, with [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) running)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/install.sh | sh -s -- --setup
 ```
 
 **Windows**: the same, inside WSL 2. In PowerShell, run this, and then the line
@@ -204,7 +204,7 @@ who can see each field and build a frontend. The searchable guide is under
 desktop's menu, or with `atom-studio`. To remove it again:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --uninstall
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/install.sh | sh -s -- --uninstall
 ```
 
 To build it from a checkout instead, with the

@@ -7,7 +7,7 @@ name: Atom release
 on:
   push:
     branches: [v2]
-    paths: [.github/workflows/release.yml, proton/dist.sh, Dockerfile]
+    paths: [.github/workflows/release.yml, install.sh, proton/dist.sh, Dockerfile]
     tags: ["v*.*.*"]
   workflow_dispatch:
 

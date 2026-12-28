@@ -13,10 +13,10 @@
 #   ./install.sh --uninstall [PREFIX]    remove what it installed
 #
 # It runs from a release archive (binaries in bin/) or from the source tree
-# after `cargo build --release` (binaries in target/release/), and, for
+# after `make studio-build` (binaries in proton/target/release/), and, for
 # --setup and --download, from anywhere:
 #
-#   curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
+#   curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/install.sh | sh -s -- --setup
 #
 # --setup asks before it installs anything, unless --yes. ATOM_IMAGE and
 # PROTON_PG_IMAGE name other images than Atom's and PostgreSQL's.
@@ -64,16 +64,17 @@ esac
 here=
 case "$0" in */install.sh | install.sh) here=$(cd "$(dirname "$0")" && pwd) ;; esac
 
-# The programs beside this script, if there are.
+# The programs, and the folder of what goes with them: beside this script in a
+# release archive, in proton/ in the source tree.
 local_bin() {
 	[ -n "$here" ] || return 1
-	for b in "$here/bin" "$here/target/release"; do
-		[ -x "$b/atom-studio" ] && {
-			bin=$b
-			return 0
-		}
-	done
-	return 1
+	if [ -x "$here/bin/atom-studio" ]; then
+		bin=$here/bin from=$here
+	elif [ -x "$here/proton/target/release/atom-studio" ]; then
+		bin=$here/proton/target/release from=$here/proton
+	else
+		return 1
+	fi
 }
 
 # Stop where the release has nothing for this machine.
@@ -239,7 +240,7 @@ setup() {
 	fi
 
 	if local_bin; then
-		install_proton
+		install_studio
 	else
 		download
 	fi
@@ -287,23 +288,23 @@ uninstall() {
 	say "removed studio and atom-studio from $prefix"
 }
 
-install_proton() {
-	local_bin || fail "no atom-studio in ${here:-.}/bin or ${here:-.}/target/release: build it, or use --download"
+install_studio() {
+	local_bin || fail "no atom-studio in ${here:-.}/bin or ${here:-.}/proton/target/release: build it, or use --download"
 	mkdir -p "$prefix/bin" "$prefix/share/proton"
 	for b in studio proton-server atom-studio; do
 		[ -x "$bin/$b" ] || fail "no $b in $bin"
 		install -m 755 "$bin/$b" "$prefix/bin/$b"
 	done
 	rm -rf "$prefix/share/proton/plugin"
-	cp -R "$here/plugin" "$prefix/share/proton/plugin"
+	cp -R "$from/plugin" "$prefix/share/proton/plugin"
 	# What an older one installed: pages beside its programs, the command as
 	# `proton`, and Studio under its name up to 2.0.0-rc.1.
 	rm -rf "$prefix/share/proton/studio" "$prefix/bin/proton"
 	remove_studio proton-studio
 	if [ "$os" = linux ]; then
 		mkdir -p "$icons/scalable/apps" "$icons/512x512/apps" "$(dirname "$desktop")"
-		install -m 644 "$here/atom-studio.svg" "$icons/scalable/apps/atom-studio.svg"
-		install -m 644 "$here/atom-studio.png" "$icons/512x512/apps/atom-studio.png"
+		install -m 644 "$from/atom-studio.svg" "$icons/scalable/apps/atom-studio.svg"
+		install -m 644 "$from/atom-studio.png" "$icons/512x512/apps/atom-studio.png"
 		cat >"$desktop" <<ENTRY
 [Desktop Entry]
 Type=Application
@@ -325,5 +326,5 @@ case "$mode" in
 setup) setup ;;
 download) download ;;
 uninstall) uninstall ;;
-install) install_proton ;;
+install) install_studio ;;
 esac
