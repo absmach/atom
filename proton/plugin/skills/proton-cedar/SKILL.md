@@ -167,6 +167,10 @@ when { principal == resource.device };
 - `resource.members.contains(principal)` needs the caller's kind in the
   scope (`principal is Human`): a set of `Human` cannot hold another kind of
   caller, and Cedar refuses to ask. `resource.owner == principal` needs none.
+- An update rule has to hold before the change and after it, also when a set
+  changes. So whoever may change a set only because they are in it cannot take
+  themselves out: where people leave, make the link a model of its own
+  (`@through`), with a `delete` rule such as `resource.user == principal`.
 - Optional attributes need a guard: `resource has handler && resource.handler == principal`.
 - Enum values: `Status::"archived"`, never a bare string.
 - Readable: record attributes (and their references, `resource.project.owner`)

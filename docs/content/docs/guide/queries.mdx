@@ -72,8 +72,8 @@ So a filter cannot be used to guess a value.
 
 With `"joins": ["service"]`, the fields of the service come with each booking,
 as `"service.name"`. The service has to pass its own read rule. If it does not,
-its fields are `null` and the booking still comes. To get only some of them,
-name those in `fields`: `"service.name"` follows the reference by itself.
+its fields are `null` and the booking still comes. They are also `null` when the
+caller may not read the reference itself. To get only some of them, name those in `fields`: `"service.name"` follows the reference by itself.
 
 ## Totals and reports
 

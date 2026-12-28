@@ -101,7 +101,19 @@ A set such as the readers of a note is changed one at a time, with
 {"tenant_id": "…", "model": "Note", "id": "…", "field": "readers", "member": "…"}
 ```
 
-Add `"remove": true` to take someone out. The answer is that of an update.
+Add `"remove": true` to take someone out. The answer is that of an update, and
+so is the check: the rule has to hold before the change and after it. With this
+rule nobody can make the author of a note its reviewer:
+
+```cedar
+forbid (principal, action == Action::"update", resource is Note)
+when { resource.reviewers.contains(resource.author) };
+```
+
+> **Note** Whoever may change a set only because they are in it can take out
+> others, but not themselves. To let people leave, make the link a
+> [record of its own](/guide/checks), with a rule for `delete` such as
+> `resource.user == principal`: a delete is checked only before.
 
 `GET /app/members?tenant_id=…&model=Note&id=…&field=readers` returns the ids in
 the set to whoever may read the record and the field:
