@@ -311,7 +311,7 @@ fn operation(schema: &Schema, name: &str, of: &Value) -> Result<Operation, Diagn
         let ty = ty.as_str().unwrap_or_default();
         let known = InputType::resolve(schema, ty).ok_or_else(|| {
             Diagnostic::new("P0192", format!("the input `{field}` has no type `{ty}`"))
-                .help("a type is Long, String, Bool, an enum of the schema, or a model, for the id of a record")
+                .help("a type is Long, String, Bool, an enum that a model uses, or a model, for the id of a record")
         })?;
         let (field, optional) = match field.strip_suffix('?') {
             Some(field) => (field.to_string(), true),

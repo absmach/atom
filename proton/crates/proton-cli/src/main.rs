@@ -6,7 +6,7 @@ use proton_engine::{
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
-use proton_core::project::{self, Project};
+use proton_core::project::Project;
 use proton_core::verify::{Status, Verifier};
 use proton_core::Schema;
 use proton_z3::Z3;
@@ -934,7 +934,7 @@ fn print_finding(f: &drift::Finding, place: &str) {
 }
 
 fn load(dir: &Path) -> Result<Project> {
-    project::load(dir).with_context(|| format!("reading {}", dir.display()))
+    proton_engine::operations::open(dir)
 }
 
 /// The schema alone: problems in the test or property files do not stop
@@ -1389,7 +1389,10 @@ fn run(cli: Cli) -> Result<bool> {
             let schema = schema_of(&p)?;
             let matrix = ui::plan::matrix(schema);
             let rules = proton_core::screens::Rules::new(schema, &matrix);
-            print!("{}", ui::contract::for_server(schema, &rules, &server));
+            print!(
+                "{}",
+                ui::contract::for_server(schema, &rules, &p.operations, &server)
+            );
             Ok(true)
         }
         Cmd::Agent { cmd } => agent(cmd),

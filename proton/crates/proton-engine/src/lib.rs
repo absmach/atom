@@ -24,6 +24,7 @@ pub mod kept;
 pub mod mcp;
 pub mod migrations;
 pub mod more;
+pub mod operations;
 pub mod pg;
 pub mod release;
 pub mod report;

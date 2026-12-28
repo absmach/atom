@@ -4019,6 +4019,7 @@ dependencies = [
  "postgres",
  "proton-core",
  "proton-harness",
+ "proton-script",
  "proton-z3",
  "quick-xml 0.41.0",
  "regex",

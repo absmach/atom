@@ -16,6 +16,7 @@ mod tab;
 pub mod test;
 pub mod theme;
 
+use crate::operations;
 use anyhow::{bail, Context as _, Result};
 use proton_core::schema::Schema;
 use proton_core::screens::{self, Finding, Level, Rules, Screens};
@@ -73,8 +74,11 @@ pub fn prepare(dir: &Path, schema: &Schema, matrix: &Matrix) -> Result<Vec<PathB
         settings.save(dir)?;
     }
     let contract = dir.join(CONTRACT);
-    fs::write(&contract, contract::text(schema, &rules))
-        .with_context(|| format!("writing {}", contract.display()))?;
+    fs::write(
+        &contract,
+        contract::text(schema, &rules, &operations::of(dir, schema)),
+    )
+    .with_context(|| format!("writing {}", contract.display()))?;
     let guide = dir.join(GUIDE);
     let before = fs::read_to_string(&guide).unwrap_or_default();
     let asked = fs::read_to_string(dir.join(ASKED)).unwrap_or_default();
@@ -165,7 +169,8 @@ pub fn found(dir: &Path, plan: &Screens, schema: &Schema, rules: &Rules) -> Vec<
 
 /// Whether the API file says what the models do: they may have changed since.
 pub fn behind(dir: &Path, schema: &Schema, rules: &Rules) -> bool {
-    fs::read_to_string(dir.join(CONTRACT)).is_ok_and(|t| t != contract::text(schema, rules))
+    fs::read_to_string(dir.join(CONTRACT))
+        .is_ok_and(|t| t != contract::text(schema, rules, &operations::of(dir, schema)))
 }
 
 #[cfg(test)]

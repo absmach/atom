@@ -42,8 +42,7 @@ pub struct Written {
 /// relative to `ui/`. `without` names the optional parts of Atom the app
 /// leaves out on purpose (`ATOM_APP_WITHOUT`).
 pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result<Written> {
-    let p =
-        proton_core::project::load(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let p = crate::operations::load(dir).with_context(|| format!("reading {}", dir.display()))?;
     let schema = p
         .schema
         .as_ref()

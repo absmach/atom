@@ -16,7 +16,7 @@ mod web;
 
 use crate::db;
 use crate::stack::{self, Service};
-use crate::{docker_pg, draft, migrations, reset};
+use crate::{docker_pg, draft, migrations, operations, reset};
 use anyhow::{bail, ensure, Context as _, Result};
 use database::Person;
 use proton_core::project;
@@ -242,6 +242,7 @@ fn inputs(dir: &Path) -> Vec<(String, String)> {
     }
     let config = std::fs::read_to_string(dir.join("proton.toml")).unwrap_or_default();
     all.push(("proton.toml".into(), config));
+    all.extend(operations::scripts(dir));
     all
 }
 
@@ -250,7 +251,7 @@ fn inputs(dir: &Path) -> Vec<(String, String)> {
 /// run: the compiled schema, the settings and the migrations, the same after
 /// a change to a comment or to the layout of the sources.
 fn check(dir: &Path) -> Result<(Dialect, String)> {
-    let p = project::load(dir)?;
+    let p = operations::load(dir)?;
     if let Some(d) = p.diagnostics.iter().find(|d| {
         !matches!(
             d.file.as_deref(),
@@ -278,7 +279,8 @@ fn check(dir: &Path) -> Result<(Dialect, String)> {
     );
     let mut runs = serde_json::to_string(schema)?;
     runs.push_str(&std::fs::read_to_string(dir.join("proton.toml")).unwrap_or_default());
-    for (name, text) in database::migrations(dir, d) {
+    let scripts = operations::scripts(dir);
+    for (name, text) in database::migrations(dir, d).into_iter().chain(scripts) {
         runs.push_str(&name);
         runs.push_str(&text);
     }

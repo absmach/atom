@@ -4,7 +4,7 @@
 
 use crate::studio::outside;
 use notify::{RecursiveMode, Watcher};
-use proton_core::project::{self, Project};
+use proton_core::project::Project;
 use proton_core::schema::Schema;
 use proton_core::screens::{Screens, FILE};
 use proton_core::sql::Dialect;
@@ -54,17 +54,18 @@ pub enum News {
 
 /// The project in `dir`, or why it could not be read.
 fn read(dir: &Path) -> Result<Project, String> {
-    project::load(dir).map_err(|e| format!("reading {}: {e}", dir.display()))
+    crate::operations::open(dir).map_err(|e| format!("{e:#}"))
 }
 
 /// What of a project's folder is watched, and how: only Proton's inputs and
 /// the files about the app's UI, so that its `node_modules`, a running app's
 /// database and the agents' files take no watch of their own. inotify takes
 /// one per folder, and a user has a few thousand at most.
-const WATCHED: [(&str, RecursiveMode); 6] = [
+const WATCHED: [(&str, RecursiveMode); 7] = [
     ("", RecursiveMode::NonRecursive),
     ("schema", RecursiveMode::Recursive),
     ("migrations", RecursiveMode::Recursive),
+    ("operations", RecursiveMode::Recursive),
     ("seeds", RecursiveMode::Recursive),
     ("ui", RecursiveMode::NonRecursive),
     (".proton", RecursiveMode::NonRecursive),

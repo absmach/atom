@@ -10,7 +10,7 @@ pub use studio::TOUCHED;
 use crate::studio::outside;
 use crate::{coverage, drift, explain, migrations, seeds, ui};
 use anyhow::{bail, Context, Result};
-use proton_core::project::{self, Project};
+use proton_core::project::Project;
 use proton_core::verify::{Status, Verifier};
 use proton_core::Schema;
 use proton_z3::Z3;
@@ -187,7 +187,7 @@ fn at(root: &Path, args: &Value, key: &str) -> PathBuf {
 
 fn load(root: &Path, args: &Value, key: &str) -> Result<Project> {
     let dir = at(root, args, key);
-    project::load(&dir).with_context(|| format!("reading {}", dir.display()))
+    crate::operations::open(&dir)
 }
 
 fn schema(p: &Project) -> Result<&Schema> {

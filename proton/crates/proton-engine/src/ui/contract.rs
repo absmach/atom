@@ -2,6 +2,7 @@
 //! generic JSON, so that any language's generator makes a typed client. The
 //! operations are the ones a UI needs; Atom's whole API is in its own file.
 
+use proton_core::operations::{Input, InputType, Operation};
 use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, Scope, GRANT};
 use proton_core::screens::Rules;
 use serde::Serialize;
@@ -27,8 +28,9 @@ fn models<'a>(schema: &'a Schema, rules: &Rules) -> Vec<&'a Model> {
         .collect()
 }
 
-pub fn text(schema: &Schema, rules: &Rules) -> String {
-    let mut s = serde_json::to_string_pretty(&document(schema, rules)).unwrap_or_default();
+pub fn text(schema: &Schema, rules: &Rules, operations: &[Operation]) -> String {
+    let mut s =
+        serde_json::to_string_pretty(&document(schema, rules, operations)).unwrap_or_default();
     s.push('\n');
     s
 }
@@ -108,8 +110,8 @@ fn undescribed(field: &Value) -> Value {
 /// The same API for a server between the app's people and Atom, which answers
 /// at `url`. It calls with a token, a person's or its own, and may ask what
 /// someone else may do.
-pub fn for_server(schema: &Schema, rules: &Rules, url: &str) -> String {
-    let mut d = document(schema, rules);
+pub fn for_server(schema: &Schema, rules: &Rules, operations: &[Operation], url: &str) -> String {
+    let mut d = document(schema, rules, operations);
     d["info"]["description"] = json!(
         "Written by `proton openapi` from the app's models. `The person` is whoever's token is \
          sent: their rules decide. With a service account's token, the rules for that account do."
@@ -332,7 +334,7 @@ fn add_model(m: &Model, out: &mut Map<String, Value>, writes: &dyn Fn(&str) -> b
     }
 }
 
-fn document(schema: &Schema, rules: &Rules) -> Value {
+fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
     let models = models(schema, rules);
     let mut schemas = Map::new();
     for m in &models {
@@ -546,6 +548,12 @@ fn document(schema: &Schema, rules: &Rules) -> Value {
     if let Some(paths) = d["paths"].as_object_mut() {
         paths.extend(sets(schema, rules, &made, &read));
         paths.extend(sharing(schema, rules));
+        if !operations.is_empty() {
+            paths.insert(
+                "/app/execute".into(),
+                execute(operations, &tenant, &retry_key),
+            );
+        }
     }
     d
 }
@@ -740,6 +748,96 @@ fn sharing(schema: &Schema, rules: &Rules) -> Map<String, Value> {
     out
 }
 
+/// The app's own operations: one shape for each, that `operation` names.
+fn execute(operations: &[Operation], tenant: &Value, retry_key: &Value) -> Value {
+    let uuid = json!({ "type": "string", "format": "uuid" });
+    let takes = |input: &Input| {
+        let mut takes = match &input.ty {
+            InputType::Long => json!({ "type": "integer" }),
+            InputType::String => json!({ "type": "string" }),
+            InputType::Bool => json!({ "type": "boolean" }),
+            InputType::Enum { values, .. } => json!({ "type": "string", "enum": values }),
+            InputType::Record { model } => {
+                json!({ "type": "string", "format": "uuid", "description": format!("A {model}") })
+            }
+        };
+        if input.optional {
+            takes["type"] = json!([takes["type"], "null"]);
+            if let Some(values) = takes["enum"].as_array_mut() {
+                values.push(Value::Null);
+            }
+        }
+        takes
+    };
+    let shapes: Vec<Value> = (operations.iter())
+        .map(|of| {
+            let fields = of.input.iter().map(|(name, i)| (name.clone(), takes(i)));
+            let needed = of.input.iter().filter(|(_, i)| !i.optional);
+            let needed: Vec<String> = needed.map(|(name, _)| name.clone()).collect();
+            let mut asked = vec!["operation".to_string(), "id".into()];
+            if !needed.is_empty() {
+                asked.push("input".into());
+            }
+            let mut id = uuid.clone();
+            id["description"] = json!(format!("The {} it is called on", of.model));
+            let shape = Map::from_iter([
+                ("operation".into(), json!({ "const": of.name })),
+                ("tenant_id".into(), tenant.clone()),
+                ("id".into(), id),
+                ("input".into(), object(fields.collect(), needed)),
+                ("retry_key".into(), retry_key.clone()),
+            ]);
+            let mut shape = object(shape, asked);
+            shape["description"] = json!(format!("Answers with the id of a {}", of.result));
+            shape
+        })
+        .collect();
+    let answer = object(Map::from_iter([("id".into(), uuid)]), vec!["id".into()]);
+    let says =
+        "Run one of the app's own operations on a record: all of what it does lasts, or none";
+    let body = json!({ "oneOf": shapes });
+    json!({ "post": operation("execute", says, Some(body), Some(("200", answer))) })
+}
+
+/// How the operations changed for who calls them.
+pub fn operations(old: &[Operation], new: &[Operation]) -> Vec<Change> {
+    let mut out = Vec::new();
+    let mut say = |breaks, text| out.push(Change { text, breaks });
+    for was in old {
+        let Some(is) = new.iter().find(|n| n.name == was.name) else {
+            say(true, format!("the operation {} is gone", was.name));
+            continue;
+        };
+        if is.result != was.result {
+            let text = format!(
+                "{} answers with a {}, not a {}",
+                is.name, is.result, was.result
+            );
+            say(true, text);
+        }
+        for (name, now) in &is.input {
+            match was.input.get(name) {
+                None if now.optional => say(false, format!("{} takes {name}", is.name)),
+                None => say(true, format!("{} needs {name}", is.name)),
+                Some(then) if then.ty != now.ty => {
+                    say(true, format!("{} takes another kind of {name}", is.name));
+                }
+                Some(then) if then.optional && !now.optional => {
+                    say(true, format!("{} needs {name}", is.name));
+                }
+                Some(_) => {}
+            }
+        }
+        for name in was.input.keys().filter(|n| !is.input.contains_key(*n)) {
+            say(true, format!("{} takes no {name} any more", is.name));
+        }
+    }
+    for of in new.iter().filter(|n| !old.iter().any(|o| o.name == n.name)) {
+        say(false, format!("the operation {} is new", of.name));
+    }
+    out
+}
+
 fn refused(why: &str) -> Value {
     json!({ "description": why, "content": { "application/json": { "schema": {
         "type": "object", "properties": { "error": { "type": "string" }, "code": { "type": "string" } } } } } })
@@ -757,7 +855,7 @@ fn operation(id: &str, says: &str, body: Option<Value>, answer: Option<(&str, Va
     responses.insert("400".into(), refused("The request is wrong, and why"));
     responses.insert("401".into(), refused("Nobody is signed in"));
     responses.insert("403".into(), refused("The rules do not allow it"));
-    if ["create", "update", "delete"].contains(&id) {
+    if ["create", "update", "delete", "execute"].contains(&id) {
         let says = "It clashes with another record, or someone changed this one since it was read";
         responses.insert("409".into(), refused(says));
     }
@@ -773,6 +871,66 @@ fn operation(id: &str, says: &str, body: Option<Value>, answer: Option<(&str, Va
 mod tests {
     use super::*;
     use proton_core::Source;
+
+    #[test]
+    fn an_operation_has_its_own_shape_and_its_changes_are_told() {
+        let c = proton_core::schema::compile_for(
+            &[Source {
+                name: "schema/app.cedarschema".into(),
+                text: r#"@tenant entity Shop { name: String, admin: Role };
+                     entity Item in [Shop] { shop: Shop, stock: Long, size: Size };
+                     entity Size enum ["small", "large"];
+                     action "reserve", "sell" appliesTo { principal: [Human], resource: [Item] };"#
+                    .into(),
+            }],
+            proton_core::schema::Runtime::Atom,
+        );
+        let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+        let of = |name: &str, input: &str| {
+            let text = format!(
+                "[operations.\"{name}\"]\ninput = {{ {input} }}\nresult = \"Item\"\nhandler = \"native:x\""
+            );
+            proton_core::operations::parse(&schema, &text).unwrap_or_else(|d| panic!("{d:?}"))
+        };
+        let old = of("Item.reserve", r#"quantity = "Long", "size?" = "Size""#);
+        let matrix = crate::ui::plan::matrix(&schema);
+        let d = document(&schema, &Rules::new(&schema, &matrix), &old);
+        let body = &d["paths"]["/app/execute"]["post"]["requestBody"]["content"];
+        let shape = &body["application/json"]["schema"]["oneOf"][0];
+        assert_eq!(shape["properties"]["operation"]["const"], "Item.reserve");
+        assert_eq!(shape["required"], json!(["operation", "id", "input"]));
+        let input = &shape["properties"]["input"];
+        assert_eq!(input["required"], json!(["quantity"]));
+        let size = &input["properties"]["size"];
+        assert_eq!(size["enum"], json!(["small", "large", null]));
+
+        let said = |old: &[Operation], new: &[Operation]| -> Vec<(bool, String)> {
+            let all = operations(old, new).into_iter();
+            all.map(|c| (c.breaks, c.text)).collect()
+        };
+        assert!(said(&old, &old).is_empty());
+        let new = of(
+            "Item.reserve",
+            r#"quantity = "String", "note?" = "String", at = "Long""#,
+        );
+        assert_eq!(
+            said(&old, &new),
+            [
+                (true, "Item.reserve needs at".into()),
+                (false, "Item.reserve takes note".into()),
+                (true, "Item.reserve takes another kind of quantity".into()),
+                (true, "Item.reserve takes no size any more".into()),
+            ]
+        );
+        let sell = of("Item.sell", "");
+        assert_eq!(
+            said(&old, &sell),
+            [
+                (true, "the operation Item.reserve is gone".into()),
+                (false, "the operation Item.sell is new".into()),
+            ]
+        );
+    }
 
     #[test]
     fn forms_ask_for_what_a_record_needs() {
@@ -797,7 +955,7 @@ mod tests {
         ]);
         let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
         let matrix = crate::ui::plan::matrix(&schema);
-        let d = document(&schema, &Rules::new(&schema, &matrix));
+        let d = document(&schema, &Rules::new(&schema, &matrix), &[]);
         let of = |name: &str| &d["components"]["schemas"][name];
         assert_eq!(of("OrderCreate")["required"], json!(["owner", "title"]));
         // The request names the tenant; nobody may update.
@@ -827,7 +985,12 @@ mod tests {
         let title = &of("Order")["properties"]["title"]["type"];
         assert_eq!(*title, json!(["string", "null"]));
         // For a server: with a token, no signing in, and asking about others.
-        let served = for_server(&schema, &Rules::new(&schema, &matrix), "https://atom.test");
+        let served = for_server(
+            &schema,
+            &Rules::new(&schema, &matrix),
+            &[],
+            "https://atom.test",
+        );
         let served: Value = serde_json::from_str(&served).expect("JSON");
         assert_eq!(served["security"], json!([{ "bearer": [] }]));
         assert_eq!(served["servers"][0]["url"], "https://atom.test");

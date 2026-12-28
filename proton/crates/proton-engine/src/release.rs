@@ -9,7 +9,7 @@
 use crate::agent::{self, Held};
 use crate::review::Files;
 use crate::ui::contract;
-use crate::{checks, drift, migrations, sandbox};
+use crate::{checks, drift, migrations, operations, sandbox};
 use anyhow::{bail, Context as _, Result};
 use proton_core::migrate;
 use proton_core::project::{self, Project};
@@ -188,7 +188,7 @@ pub fn report(dir: &Path, base: Option<&str>, approve: bool) -> Result<Report> {
             None
         }
     };
-    let now = project::load(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let now = operations::load(dir).with_context(|| format!("reading {}", dir.display()))?;
     let schema = match &now.schema {
         Some(schema) if now.diagnostics.is_empty() => schema,
         _ => {
@@ -317,6 +317,8 @@ fn compare(
     }
     if let Some(old) = old {
         out.contract = contract::changes(old, schema);
+        let was = before.as_ref().map_or(&[][..], |b| &b.operations);
+        (out.contract).extend(contract::operations(was, &now.operations));
     }
     Ok(out)
 }

@@ -1,0 +1,135 @@
+//! The code of an app's operations (`operations/*.ts`), as part of its project:
+//! what is wrong with it, and the types it is written against.
+
+use anyhow::{Context as _, Result};
+use proton_core::operations::{self, Handler, Operation};
+use proton_core::project::{self, Project};
+use proton_core::schema::Schema;
+use std::fs;
+use std::path::Path;
+
+/// The folder they are in.
+pub const FOLDER: &str = "operations";
+/// What makes an editor, and `tsc -p operations`, check the scripts.
+const CONFIG: &str = r#"{
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "es2023",
+    "lib": ["es2023"],
+    "types": [],
+    "module": "esnext",
+    "moduleResolution": "bundler"
+  }
+}
+"#;
+
+/// The project in `dir`, with what is wrong with its scripts.
+pub fn load(dir: &Path) -> std::io::Result<Project> {
+    let mut p = project::load(dir)?;
+    if let Err(wrong) = proton_script::prepare(dir, &p.operations) {
+        p.diagnostics.extend(wrong);
+    }
+    Ok(p)
+}
+
+/// [`load`], for who works on the project: the types follow its models.
+pub fn open(dir: &Path) -> Result<Project> {
+    let p = load(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let scripts = |of: &Operation| matches!(of.handler, Handler::Script { .. });
+    if let (Some(schema), true) = (&p.schema, p.operations.iter().any(scripts)) {
+        keep(dir, schema, &p.operations).context("writing the types of the operations")?;
+    }
+    Ok(p)
+}
+
+fn keep(dir: &Path, schema: &Schema, operations: &[Operation]) -> std::io::Result<()> {
+    let types = proton_script::types(schema, operations);
+    let at = dir.join(proton_script::TYPES_FILE);
+    // Studio watches the folder: only what changed is written.
+    if fs::read_to_string(&at).is_ok_and(|was| was == types) {
+        return Ok(());
+    }
+    fs::create_dir_all(dir.join(FOLDER))?;
+    let config = dir.join(FOLDER).join("tsconfig.json");
+    if !config.exists() {
+        fs::write(config, CONFIG)?;
+    }
+    fs::write(at, types)
+}
+
+/// The operations the project in `dir` declares, for its models; none while
+/// something is wrong with them, which `proton check` says.
+pub fn of(dir: &Path, schema: &Schema) -> Vec<Operation> {
+    let settings = fs::read_to_string(dir.join("proton.toml")).unwrap_or_default();
+    operations::parse(schema, &settings).unwrap_or_default()
+}
+
+/// The scripts of the project in `dir`, by name: what Atom runs changes with
+/// them.
+pub fn scripts(dir: &Path) -> Vec<(String, String)> {
+    fn walk(dir: &Path, name: &str, out: &mut Vec<(String, String)>) {
+        for entry in fs::read_dir(dir.join(name)).into_iter().flatten().flatten() {
+            let name = format!("{name}/{}", entry.file_name().to_string_lossy());
+            if entry.path().is_dir() {
+                walk(dir, &name, out);
+            } else if (name.ends_with(".ts") || name.ends_with(".js")) && !name.ends_with(".d.ts") {
+                let text = fs::read_to_string(entry.path()).unwrap_or_default();
+                out.push((name, text));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(dir, FOLDER, &mut out);
+    out.sort();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn types_follow_the_models_and_a_wrong_script_is_told() {
+        let dir = std::env::temp_dir().join(format!("proton-operations-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("schema")).unwrap();
+        fs::create_dir_all(dir.join(FOLDER)).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write(
+            "proton.toml",
+            "runtime = \"atom\"\n[operations.\"Note.close\"]\nresult = \"Note\"\n\
+             handler = \"operations/close.ts#close\"\n",
+        );
+        write("schema/a.cedar", "");
+        let model = |fields: &str| {
+            write(
+                "schema/a.cedarschema",
+                &format!(
+                    "@tenant entity Shop {{ admin: Role }};\n\
+                     entity Note in [Shop] {{ shop: Shop, title: String{fields} }};\n\
+                     action \"close\" appliesTo {{ principal: [Human], resource: [Note] }};"
+                ),
+            );
+        };
+        model("");
+        let codes = || -> Vec<String> {
+            let p = open(&dir).unwrap();
+            p.diagnostics.iter().map(|d| d.code.to_string()).collect()
+        };
+        assert_eq!(codes(), ["P0194"]);
+        write(
+            "operations/close.ts",
+            "import type { Operation } from \"./atom\"\n\
+             export const close: Operation<\"Note.close\"> = async ({ target }) => target\n",
+        );
+        assert_eq!(codes(), Vec::<String>::new());
+        let types = || fs::read_to_string(dir.join(proton_script::TYPES_FILE)).unwrap();
+        assert!(!types().contains("pages"));
+        model(", pages: Long");
+        codes();
+        assert!(types().contains("pages: bigint"), "{}", types());
+        assert_eq!(scripts(&dir).len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}

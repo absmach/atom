@@ -286,11 +286,11 @@ fn same(a: &impl serde::Serialize, b: &impl serde::Serialize) -> bool {
 impl turn::Checks for Checks {
     fn check(&self) -> turn::Checked {
         let mut out = turn::Checked::default();
-        let now = match project::load(&self.dir) {
+        let now = match crate::operations::open(&self.dir) {
             Ok(p) => p,
             Err(e) => {
                 out.problems
-                    .push(format!("the project cannot be read: {e}"));
+                    .push(format!("the project cannot be read: {e:#}"));
                 return out;
             }
         };
