@@ -11,7 +11,7 @@ use crate::operations::Code;
 use crate::review::Files;
 use crate::ui::contract;
 use crate::CLI;
-use crate::{checks, drift, migrations, operations, sandbox};
+use crate::{checks, deploy, drift, migrations, operations, sandbox};
 use anyhow::{bail, Context as _, Result};
 use proton_core::migrate;
 use proton_core::operations::{Handler, Operation};
@@ -492,6 +492,11 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
             "what the environment gives the settings: a release compares their defaults".into(),
         );
     }
+    if deploy::views_as(dir)? {
+        not_run.push(
+            "what superadmins read: compose.yaml has ATOM_VIEW_AS_ENABLED on, so they may read as any user, whatever the rules say".into(),
+        );
+    }
     not_run.push(format!("random data against the rules: `{CLI} fuzz`"));
     if dir.join("ui").is_dir() {
         not_run.push(format!("the app's own pages in a browser: `{CLI} ui test`"));
@@ -742,6 +747,17 @@ mod tests {
         shop.commit();
         let same = shop.ask(false);
         assert!(same.ready && same.settings.is_empty(), "{same:?}");
+        let views = |r: &Report| r.not_run.iter().any(|n| n.contains("read as any user"));
+        assert!(!views(&same));
+        let compose = |is: &str| {
+            let atom = format!("{{ environment: {{ ATOM_VIEW_AS_ENABLED: {is} }} }}");
+            shop.write("compose.yaml", &format!("services: {{ atom: {atom} }}\n"));
+        };
+        compose("\"false\"");
+        assert!(!views(&shop.ask(false)));
+        compose("\"true\"");
+        assert!(views(&shop.ask(false)));
+        fs::remove_file(shop.dir().join("compose.yaml")).unwrap();
         assert!(same.not_run.iter().any(|n| n.contains("the settings")));
 
         // No rule names the one that reads it.

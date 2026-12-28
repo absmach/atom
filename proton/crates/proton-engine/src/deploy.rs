@@ -153,6 +153,20 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
 /// Where Atom sends events, and with it, that it does.
 pub const EVENTS: &str = "ATOM_EVENTS_AMQP_URL";
 
+/// Whether superadmins may read as a user.
+const VIEW_AS: &str = "ATOM_VIEW_AS_ENABLED";
+
+/// Whether the project's own `compose.yaml` lets superadmins read as a user,
+/// which the app's rules have no say in.
+pub fn views_as(dir: &Path) -> Result<bool> {
+    let all = beside::read(dir)?.all;
+    let said = &all["services"]["atom"]["environment"][VIEW_AS];
+    Ok(match said.as_str() {
+        Some(said) => !matches!(said.trim(), "" | "false" | "0"),
+        None => said.as_bool().unwrap_or(false),
+    })
+}
+
 /// Whether the project's own `compose.yaml` gives Atom the variable `name`. One
 /// without a value, or with an empty one, is not said there.
 fn says(all: &Value, name: &str) -> bool {
