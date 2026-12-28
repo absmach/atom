@@ -8,6 +8,7 @@
 
 use crate::agent::{held, Held};
 use crate::kept::Stale;
+use crate::operations::{self, Code};
 use anyhow::{bail, Context as _, Result};
 use proton_core::project::{self, Project};
 use serde::Serialize;
@@ -34,6 +35,8 @@ impl Files {
             "access.tests.toml".into(),
         ];
         names.extend(project::read_sources(dir)?.into_iter().map(|s| s.name));
+        // The rules can leave to an operation what they allow only inside it.
+        names.extend(operations::scripts(dir).into_iter().map(|(name, _)| name));
         // Tests can stand on the seeds.
         for seed in fs::read_dir(dir.join("seeds")).into_iter().flatten() {
             let name = seed?.file_name().to_string_lossy().into_owned();
@@ -112,7 +115,7 @@ pub fn review(dir: &Path) -> Result<Option<Review>> {
     } else {
         let (now, project) = steady(dir)?;
         let before = project::load(&at)?;
-        let mut all = held(&before, &project);
+        let mut all = held(&before, &Code::of(&before), &project);
         // It compiled when it was accepted: Proton has changed since.
         if !before.diagnostics.is_empty() {
             all.push(Held::said(

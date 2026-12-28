@@ -7,11 +7,13 @@
 //! that is not proved is nobody's to agree to.
 
 use crate::agent::{self, Held};
+use crate::operations::Code;
 use crate::review::Files;
 use crate::ui::contract;
 use crate::{checks, drift, migrations, operations, sandbox};
 use anyhow::{bail, Context as _, Result};
 use proton_core::migrate;
+use proton_core::operations::{Handler, Operation};
 use proton_core::project::{self, Project};
 use proton_core::sql::{self, Dialect};
 use proton_core::verify::{Finding, Status};
@@ -42,6 +44,8 @@ pub struct Report {
     pub approved: bool,
     /// Changes to tables and indexes since, as SQL, by dialect.
     pub tables: Vec<Tables>,
+    /// The operations whose code changed.
+    pub operations: Vec<String>,
     /// Changes to the app's API that its clients see.
     pub contract: Vec<contract::Change>,
     pub checks: Vec<Check>,
@@ -154,7 +158,9 @@ impl Base {
         for name in git(&[OsStr::new("ls-files"), OsStr::new("-z")], &[])?.split(|b| *b == 0) {
             let path = String::from_utf8_lossy(name);
             let kinds = [".cedar", ".cedarschema", ".toml", ".sql", ".json"];
-            if !path.starts_with("ui/") && kinds.iter().any(|k| path.ends_with(k)) {
+            let script =
+                path.starts_with("operations/") && [".ts", ".js"].iter().any(|k| path.ends_with(k));
+            if script || !path.starts_with("ui/") && kinds.iter().any(|k| path.ends_with(k)) {
                 names.extend(name);
                 names.push(0);
             }
@@ -209,6 +215,7 @@ pub fn report(dir: &Path, base: Option<&str>, approve: bool) -> Result<Report> {
     if let Some(c) = compared {
         (out.access, out.review, out.approved) = (c.access, c.review, c.approved);
         (out.tables, out.contract) = (c.tables, c.contract);
+        out.operations = c.operations;
         out.blocked.extend(c.blocked);
         if !out.review.is_empty() && !out.approved {
             let n = out.review.len();
@@ -232,6 +239,7 @@ struct Compared {
     review: Vec<Held>,
     approved: bool,
     tables: Vec<Tables>,
+    operations: Vec<String>,
     contract: Vec<contract::Change>,
     blocked: Vec<String>,
 }
@@ -256,7 +264,11 @@ fn compare(
         }
         Some(before) => {
             out.access = agent::access(before, now);
-            out.review = agent::held_for(before, now, &out.access);
+            let code = Code::of(now);
+            let was = Code::of(before);
+            let changed = code.changed(&was);
+            out.review = agent::held_for(before, now, &out.access, &changed);
+            out.operations = changed.into_iter().map(str::to_string).collect();
         }
     }
     let change = {
@@ -353,13 +365,26 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
         });
         say("clients", wrong, "as the models are".into());
     }
-    let mut any = false;
     for d in [Dialect::Postgres, Dialect::Sqlite] {
         let m = migrations::load(dir, schema, d)?;
         if m.files.is_empty() {
+            if d == p.database {
+                let of = match d {
+                    Dialect::Postgres => "postgres",
+                    Dialect::Sqlite => "sqlite",
+                };
+                let none = format!(
+                    "there are none, and proton.toml names this database: `proton migrate --dialect {of}`"
+                );
+                say(&m.dir, Some(none), String::new());
+            } else if d == Dialect::Postgres {
+                not_run.push(
+                    "PostgreSQL, on which `proton deploy` runs the app: there are no migrations for it"
+                        .into(),
+                );
+            }
             continue;
         }
-        any = true;
         let wrong = m.left_to_review().or_else(|| {
             if !m.up_to_date() {
                 return Some("the model has changes they lack: `proton migrate`".into());
@@ -388,14 +413,6 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
             not_run.push("the tests and the migrations on PostgreSQL: `proton test --pg`".into());
         }
     }
-    if !any {
-        say(
-            "migrations",
-            Some("there are none: `proton migrate`".into()),
-            String::new(),
-        );
-    }
-
     let (_, mut found) = checks::prove(schema, &p.props);
     sandbox::replay(schema, &mut found)?;
     let of = |s: Status| found.iter().filter(|f| f.status == s).count();
@@ -429,6 +446,22 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
             message: format!("{} proved, {} skipped", proved.0, proved.1),
             finding: None,
         });
+    }
+    let (native, scripts): (Vec<&Operation>, Vec<_>) =
+        (p.operations.iter()).partition(|of| matches!(of.handler, Handler::Native(_)));
+    let names = |of: &[&Operation]| {
+        let names = of.iter().map(|of| of.name.as_str());
+        names.collect::<Vec<_>>().join(", ")
+    };
+    if !scripts.is_empty() {
+        let scripts = names(&scripts);
+        not_run.push(format!(
+            "{scripts}: the code loads, and nothing here calls it"
+        ));
+    }
+    if !native.is_empty() {
+        let native = names(&native);
+        not_run.push(format!("{native}: Rust, in the program that runs Atom"));
     }
     not_run.push("random data against the rules: `proton fuzz`".into());
     if dir.join("ui").is_dir() {
@@ -592,6 +625,101 @@ mod tests {
             skipped.review[0].text.contains("no_self_grant"),
             "{:?}",
             skipped.review
+        );
+    }
+
+    #[test]
+    fn it_needs_the_migrations_of_its_database() {
+        let shop = Shop::new("database");
+        let ready = shop.ask(false);
+        assert!(ready.ready, "{:?}", ready.blocked);
+        let left = |r: &Report| r.not_run.iter().any(|n| n.contains("proton deploy"));
+        assert!(left(&ready), "{:?}", ready.not_run);
+        shop.write(
+            "proton.toml",
+            "runtime = \"atom\"\ndatabase = \"postgres\"\n",
+        );
+        let lacks = shop.ask(false);
+        assert!(
+            lacks.blocked[0].starts_with("migrations/postgres: there are none"),
+            "{:?}",
+            lacks.blocked
+        );
+        assert!(!left(&lacks));
+    }
+
+    /// What the rules allow only inside an operation is for its code to guard,
+    /// so a change of that code waits like one of the rules.
+    #[test]
+    fn the_code_that_a_rule_trusts_waits_for_a_person() {
+        let shop = Shop::new("code");
+        shop.write(
+            "proton.toml",
+            "runtime = \"atom\"\ndatabase = \"sqlite\"\n\
+             [operations.\"Item.close\"]\nresult = \"Item\"\nhandler = \"operations/close.ts#close\"\n\
+             [operations.\"Item.look\"]\nresult = \"Item\"\nhandler = \"operations/look.ts#look\"\n",
+        );
+        shop.write(
+            "schema/app.cedarschema",
+            "entity Shop {};\n\
+             entity Item in [Shop] { shop: Shop, title: String, listed: Bool, shared: Bool };\n\
+             action \"close\", \"look\" appliesTo { principal: [Human], resource: [Item] };\n",
+        );
+        shop.write(
+            "schema/close.cedar",
+            "permit (principal, action == Action::\"update\", resource is Item)\n\
+             when { resource.listed && context.operation == \"Item.close\" };\n\
+             permit (principal, action in [Action::\"close\", Action::\"look\"], resource is Item)\n\
+             when { resource.listed };\n",
+        );
+        fs::create_dir_all(shop.dir().join("operations")).unwrap();
+        let code = |name: &str, more: &str| {
+            let text = format!("import {{ it }} from \"./it\"\nexport const {name} = async ({{ target }}: {{ target: string }}) => {{ {more}return it(target) }}\n");
+            shop.write(&format!("operations/{name}.ts"), &text);
+        };
+        shop.write("operations/it.ts", "export const it = (id: string) => id\n");
+        code("close", "");
+        code("look", "");
+        shop.commit();
+        let same = shop.ask(false);
+        assert!(same.ready && same.operations.is_empty(), "{same:?}");
+
+        // A type, a comment: nothing that runs.
+        code("close", "const is: string = target; void is; ");
+        shop.commit();
+        code("close", "const is = target as string; void is; // is it\n");
+        let same = shop.ask(false);
+        assert!(same.ready && same.operations.is_empty(), "{same:?}");
+
+        // No rule names this one.
+        code("look", "void 1; ");
+        let looks = shop.ask(false);
+        assert!(looks.ready, "{:?}", looks.blocked);
+        assert_eq!(looks.operations, ["Item.look"]);
+
+        // What both import is the code of both.
+        shop.write(
+            "operations/it.ts",
+            "export const it = (id: string) => id + \"\"\n",
+        );
+        let both = shop.ask(false);
+        assert_eq!(both.operations, ["Item.close", "Item.look"]);
+        assert!(!both.ready && both.review.len() == 1, "{:?}", both.review);
+        assert!(both.review[0].text.contains("`Item.close`"));
+        assert!(shop.ask(true).ready);
+        code("close", "void 2; ");
+        assert!(!shop.ask(false).ready, "agreed to other code");
+
+        shop.write("operations/it.ts", "export const it = 1\n");
+        shop.write(
+            "operations/look.ts",
+            "export { it as look } from \"./it\"\n",
+        );
+        let broken = shop.ask(false);
+        assert!(
+            broken.blocked[0].contains("`look` is a number"),
+            "{:?}",
+            broken.blocked
         );
     }
 

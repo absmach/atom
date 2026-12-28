@@ -10,4 +10,4 @@ repository.workspace = true
 proton-core = { workspace = true }
 # The last release that builds with the compiler of Atom's image.
 oxc = { version = "=0.102.0", features = ["codegen", "semantic", "transformer"] }
-
+rquickjs = { version = "0.15", default-features = false, features = ["std", "loader"] }

@@ -2,6 +2,7 @@
 //! held to.
 
 use crate::checks;
+use crate::operations::{self, Code};
 use anyhow::Result;
 use proton_core::cases::{self, Suite};
 use proton_core::eval::{parse_principal, Ent, Record, Val, World};
@@ -33,14 +34,17 @@ pub fn tools() -> Result<Tools> {
 /// project was before the turn tells what a person has to agree to.
 pub struct Checks {
     dir: PathBuf,
-    before: Option<Project>,
+    before: Option<(Project, Code)>,
 }
 
 impl Checks {
     pub fn new(dir: &Path) -> Self {
         Self {
             dir: dir.to_path_buf(),
-            before: project::load(dir).ok(),
+            before: project::load(dir).ok().map(|p| {
+                let code = Code::of(&p);
+                (p, code)
+            }),
         }
     }
 }
@@ -66,8 +70,13 @@ impl Held {
 /// Access that is wider than before, and examples and properties that
 /// are gone or changed: the checks themselves are not an agent's to
 /// loosen.
-pub fn held(before: &Project, now: &Project) -> Vec<Held> {
-    held_for(before, now, &access(before, now))
+pub fn held(before: &Project, was: &Code, now: &Project) -> Vec<Held> {
+    held_for(
+        before,
+        now,
+        &access(before, now),
+        &Code::of(now).changed(was),
+    )
 }
 
 /// Who gained and who lost what; nothing when either does not compile.
@@ -84,8 +93,8 @@ pub fn access(before: &Project, now: &Project) -> Vec<Finding> {
     found
 }
 
-/// [`held`], with the [`access`] that changed.
-pub fn held_for(before: &Project, now: &Project, access: &[Finding]) -> Vec<Held> {
+/// [`held`], with the [`access`] and the operations whose `code` changed.
+pub fn held_for(before: &Project, now: &Project, access: &[Finding], code: &[&str]) -> Vec<Held> {
     let mut held = Vec::new();
     let rules = now.schema.as_ref();
     match (&before.schema, &now.schema) {
@@ -158,6 +167,13 @@ pub fn held_for(before: &Project, now: &Project, access: &[Finding]) -> Vec<Held
             )));
         }
     }
+    let guarding = code.iter().filter(|of| operations::guards(now, of));
+    held.extend(guarding.map(|of| {
+        Held::said(format!(
+            "the code of `{of}` changed, and the rules name it: what they allow only inside it, \
+             its code decides"
+        ))
+    }));
     held
 }
 
@@ -309,7 +325,7 @@ impl turn::Checks for Checks {
             )
         }));
         out.held = (self.before.iter())
-            .flat_map(|before| held(before, &now))
+            .flat_map(|(before, was)| held(before, was, &now))
             .map(|h| h.text)
             .collect();
         let Some(schema) = &now.schema else {

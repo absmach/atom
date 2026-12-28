@@ -7,6 +7,7 @@ use proton_core::diag::Diagnostic;
 use proton_core::operations::{self, Handler, Operation};
 use proton_core::project::{self, Project};
 use proton_core::schema::Schema;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
@@ -79,6 +80,48 @@ fn keep(dir: &Path, schema: &Schema, operations: &[Operation]) -> std::io::Resul
 pub fn of(dir: &Path, schema: &Schema) -> Vec<Operation> {
     let settings = fs::read_to_string(dir.join("proton.toml")).unwrap_or_default();
     operations::parse(schema, &settings).unwrap_or_default()
+}
+
+/// What runs for each operation of a project. `None` where a script does not
+/// load. Without types and comments: those change nothing.
+pub struct Code(BTreeMap<String, Option<String>>);
+
+impl Code {
+    pub fn of(p: &Project) -> Self {
+        let scripts = proton_script::prepare(&p.root, &p.operations).ok();
+        let text = |of: &Operation| match &of.handler {
+            // The project does not have the code itself.
+            Handler::Native(_) => Some(of.handler.to_string()),
+            Handler::Script { file, .. } => {
+                let scripts = scripts.as_ref()?;
+                Some(format!(
+                    "{}\n{}",
+                    of.handler,
+                    proton_script::text(scripts, file)
+                ))
+            }
+        };
+        Self((p.operations.iter().map(|of| (of.name.clone(), text(of)))).collect())
+    }
+
+    /// The operations whose code is other than it `was`, or cannot be compared
+    /// with it. A new one is new in the app's API.
+    pub fn changed(&self, was: &Self) -> Vec<&str> {
+        let now = self.0.iter();
+        now.filter(|(name, code)| match was.0.get(*name) {
+            Some(was) => code.is_none() || was != *code,
+            None => false,
+        })
+        .map(|(name, _)| name.as_str())
+        .collect()
+    }
+}
+
+/// Whether a rule of `p` names `operation`: what may be written only inside it
+/// is then for its code to guard.
+pub fn guards(p: &Project, operation: &str) -> bool {
+    let name = format!("{operation:?}");
+    (p.sources.iter()).any(|s| s.name.ends_with(".cedar") && s.text.contains(&name))
 }
 
 /// The scripts of the project in `dir`, by name: what Atom runs changes with

@@ -4643,6 +4643,7 @@ version = "2.0.0-rc.3"
 dependencies = [
  "oxc",
  "proton-core",
+ "rquickjs",
 ]
 
 [[package]]

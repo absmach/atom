@@ -64,6 +64,7 @@ it("says what is in the way of a release, once asked", async () => {
     review: [{ text: "access to Item widened" }],
     approved: false,
     tables: [],
+    operations: ["Item.reserve"],
     contract: [{ text: "Item.name is gone", breaks: true }],
     checks: [],
     not_run: [],

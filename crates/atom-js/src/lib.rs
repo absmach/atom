@@ -20,18 +20,13 @@ mod tests;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
 use atom_app::operations::{Context, Fault, Input, Operations};
 use atom_app::App;
-use proton_script::{Module as Script, Scripts};
+use proton_script::engine::{self, Files};
 use rquickjs::function::{Async, Func};
-use rquickjs::loader::{ImportAttributes, Loader, Resolver};
-use rquickjs::module::Declared;
-use rquickjs::module::WriteOptions;
 use rquickjs::{
-    AsyncContext, AsyncRuntime, CatchResultExt, Ctx, Error, Function, Module, Promise, Runtime,
-    Value,
+    AsyncContext, AsyncRuntime, CatchResultExt, Ctx, Error, Function, Module, Promise, Value,
 };
 use serde_json::{json, Value as Json};
 use tokio::sync::oneshot;
@@ -40,21 +35,14 @@ use uuid::Uuid;
 
 use convert::{from_js, Js};
 
-/// The memory one call may take.
-const MEMORY: usize = 64 << 20;
-/// The stack of the engine, within that of its thread.
-const STACK: usize = 512 << 10;
-/// How long the scripts of a project may take to load, all of them.
-const LOADING: Duration = Duration::from_secs(5);
-
 const PRELUDE: &str = include_str!("prelude.js");
 /// Its name among the scripts, which none of them can have.
 const PRELUDE_NAME: &str = "atom:prelude";
 /// The engines kept ready, for calls at the same time.
 const READY: usize = 8;
 
-/// `operations`, with the scripts of `app` that its `proton.toml` names. Each
-/// is loaded once here, so that one that cannot run stops Atom from starting.
+/// `operations`, with the scripts of `app` that its `proton.toml` names. One
+/// that cannot run stops Atom from starting.
 pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operations, String> {
     let Some(dir) = app.dir() else {
         return Ok(operations);
@@ -67,10 +55,9 @@ pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operation
         return Ok(operations);
     }
     let models: Vec<Json> = app.models().into_iter().map(|m| m.name.into()).collect();
-    let compiled = compile(scripts.clone())?;
+    let own = BTreeMap::from([(PRELUDE_NAME, PRELUDE)]);
     let code = Arc::new(Code {
-        scripts,
-        compiled,
+        scripts: engine::Code::new(scripts, own)?,
         models: models.into(),
     });
     let engines = Arc::new(Engines::default());
@@ -86,7 +73,6 @@ pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operation
             continue;
         }
         let entry = Arc::new((file.to_string(), export.to_string()));
-        code.clone().check(entry.clone()).await?;
         let (code, engines) = (code.clone(), engines.clone());
         out = out.operation(&name, move |ctx: Context, input: Input| {
             engines
@@ -97,37 +83,10 @@ pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operation
     Ok(out)
 }
 
-/// The scripts of a project, ready to run.
+/// The scripts of a project, and the models they may use.
 struct Code {
-    scripts: Scripts,
-    /// Each of them, and [`PRELUDE`], as QuickJS runs it.
-    compiled: BTreeMap<String, Vec<u8>>,
+    scripts: Arc<engine::Code>,
     models: Json,
-}
-
-/// The scripts and the prelude as bytecode, so that no call reads them anew.
-fn compile(scripts: Scripts) -> Result<BTreeMap<String, Vec<u8>>, String> {
-    let start = |e: Error| e.to_string();
-    let names: Vec<String> = scripts.keys().cloned().collect();
-    let runtime = Runtime::new().map_err(start)?;
-    let sources = Arc::new(Code {
-        scripts,
-        compiled: BTreeMap::new(),
-        models: Json::Null,
-    });
-    // An import is looked for as soon as a file is read.
-    runtime.set_loader(Files(sources.clone()), Files(sources.clone()));
-    let context = rquickjs::Context::full(&runtime).map_err(start)?;
-    let mut all = BTreeMap::new();
-    for name in names.iter().map(String::as_str).chain([PRELUDE_NAME]) {
-        let compiled = context.with(|ctx| {
-            let module = sources.module(&ctx, name);
-            let bytes = module.and_then(|m| m.write(WriteOptions::default()));
-            bytes.catch(&ctx).map_err(|e| format!("{name}: {e}"))
-        })?;
-        all.insert(name.to_string(), compiled);
-    }
-    Ok(all)
 }
 
 /// The file and the export of a handler.
@@ -240,55 +199,14 @@ impl Engines {
 }
 
 impl Code {
-    /// Load the script of `entry` alone: does it run, and export a function?
-    async fn check(self: Arc<Self>, entry: Entry) -> Result<(), String> {
-        let stop = Stop::default();
-        let _until = Until(stop.clone());
-        let here = tokio::runtime::Handle::current();
-        let loaded = tokio::task::spawn_blocking(move || here.block_on(self.load(&entry, &stop)));
-        match tokio::time::timeout(LOADING, loaded).await {
-            Ok(done) => done.map_err(|e| format!("its engine stopped: {e}"))?,
-            Err(_) => Err("a script did not load in time: only functions belong at its top".into()),
-        }
-    }
-
-    /// The script `name`, or the prelude: compiled, once it is.
-    fn module<'js>(&self, ctx: &Ctx<'js>, name: &str) -> Result<Module<'js, Declared>, Error> {
-        if let Some(compiled) = self.compiled.get(name) {
-            // SAFETY: `compile` wrote these bytes in this process, with the
-            // same QuickJS, and nothing has changed them since.
-            return unsafe { Module::load(ctx.clone(), compiled) };
-        }
-        let source = match self.scripts.get(name) {
-            Some(script) => script.code.as_str(),
-            None if name == PRELUDE_NAME => PRELUDE,
-            None => return Err(Error::new_loading(name)),
-        };
-        Module::declare(ctx.clone(), name, source)
-    }
-
     /// An engine with the project's scripts to import.
     async fn engine(self: &Arc<Self>) -> Result<AsyncContext, Error> {
         let runtime = AsyncRuntime::new()?;
-        runtime.set_memory_limit(MEMORY).await;
-        runtime.set_max_stack_size(STACK).await;
-        runtime
-            .set_loader(Files(self.clone()), Files(self.clone()))
-            .await;
+        runtime.set_memory_limit(engine::MEMORY).await;
+        runtime.set_max_stack_size(engine::STACK).await;
+        let files = || Files(self.scripts.clone());
+        runtime.set_loader(files(), files()).await;
         AsyncContext::full(&runtime).await
-    }
-
-    async fn load(self: &Arc<Self>, entry: &Entry, stop: &Stop) -> Result<(), String> {
-        let context = self.engine().await.map_err(|e| e.to_string())?;
-        until(&context, stop).await;
-        let named = |e: String| self.placed(&format!("{}#{}: {e}", entry.0, entry.1));
-        let loaded = context
-            .async_with(async |ctx| {
-                let handler = handler(&ctx, entry).await.catch(&ctx);
-                handler.map(drop).map_err(|e| e.to_string())
-            })
-            .await;
-        loaded.unwrap_or_else(|e| Err(e.to_string())).map_err(named)
     }
 
     async fn answer(self: &Arc<Self>, engine: Result<AsyncContext, Error>, job: Job) {
@@ -321,7 +239,7 @@ impl Code {
             // A call under way is let go of: what it holds, it frees.
             _ = stop.0 .1.notified() => return Err(Fault::TimedOut),
         };
-        let done = done.map_err(|e| Fault::broken(self.placed(&e)))?;
+        let done = done.map_err(|e| Fault::broken(self.scripts.placed(&e)))?;
         let text = |name: &str| done[name].as_str().map(str::to_string);
         if let Some(id) = text("id") {
             return id
@@ -339,41 +257,8 @@ impl Code {
             Some("invalid") => Fault::Refused(message),
             Some("database") => Fault::Database,
             Some(_) => Fault::broken(message),
-            None => Fault::broken(self.placed(&text("broken").unwrap_or_default())),
+            None => Fault::broken(self.scripts.placed(&text("broken").unwrap_or_default())),
         })
-    }
-
-    /// `text`, a message with a stack, with the places it names in what runs
-    /// as places in the project's files.
-    fn placed(&self, text: &str) -> String {
-        let mut out = String::with_capacity(text.len());
-        for line in text.trim_end().lines() {
-            if !out.is_empty() {
-                out.push('\n');
-            }
-            // Of what Atom itself runs, the reader has nothing.
-            if line.trim_start().starts_with("at") && line.contains("(atom:prelude") {
-                out.pop();
-                continue;
-            }
-            out.push_str(&self.placed_line(line).unwrap_or_else(|| line.into()));
-        }
-        out
-    }
-
-    fn placed_line(&self, line: &str) -> Option<String> {
-        let (file, script): (&String, &Script) =
-            (self.scripts.iter()).find(|(file, _)| line.contains(&format!("{file}:")))?;
-        let (before, after) = line.split_once(&format!("{file}:"))?;
-        let mut numbers = after.split(|c: char| !c.is_ascii_digit());
-        let row: u32 = numbers.next()?.parse().ok()?;
-        let column: Option<u32> = numbers.next().and_then(|n| n.parse().ok());
-        let mut used = row.to_string().len();
-        if let Some(column) = column {
-            used += 1 + column.to_string().len();
-        }
-        let (row, column) = script.original(row, column.unwrap_or(1));
-        Some(format!("{before}{file}:{row}:{column}{}", &after[used..]))
     }
 }
 
@@ -487,36 +372,4 @@ async fn host(app: &Context, method: &str, args: Json) -> Result<Json, Fault> {
         }
         _ => return Err(Fault::broken(format!("there is no `{method}`"))),
     })
-}
-
-/// The project's scripts, as what an `import` finds.
-struct Files(Arc<Code>);
-
-impl Resolver for Files {
-    fn resolve<'js>(
-        &mut self,
-        _: &Ctx<'js>,
-        base: &str,
-        name: &str,
-        _: Option<ImportAttributes<'js>>,
-    ) -> Result<String, Error> {
-        // Atom's own import of a handler names the file.
-        if name == PRELUDE_NAME || self.0.scripts.contains_key(name) {
-            return Ok(name.into());
-        }
-        let from = self.0.scripts.get(base).and_then(|s| s.imports.get(name));
-        from.cloned()
-            .ok_or_else(|| Error::new_resolving(base, name))
-    }
-}
-
-impl Loader for Files {
-    fn load<'js>(
-        &mut self,
-        ctx: &Ctx<'js>,
-        name: &str,
-        _: Option<ImportAttributes<'js>>,
-    ) -> Result<Module<'js, Declared>, Error> {
-        self.0.module(ctx, name)
-    }
 }

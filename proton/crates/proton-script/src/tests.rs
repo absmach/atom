@@ -118,15 +118,26 @@ fn what_cannot_run_says_where_and_why() {
         ("export class reserve {}", "a class"),
         ("const it = [1]\nexport { it as reserve }", "an array"),
         (
+            "const all = { it: 1n }\nexport const reserve = all.it",
+            "a number",
+        ),
+        ("export let reserve = undefined", "undefined"),
+        (
             "export const reserve = 42 as unknown as () => string",
             "a number",
         ),
     ] {
-        let (is, at, says) = code(text);
-        assert_eq!((is, at.starts_with("line 1")), ("P0195", true), "{text}");
         let wanted = format!("`Item.reserve`: `reserve` is {what} and no function");
-        assert_eq!(says, wanted, "{text}");
+        let (is, _, says) = code(text);
+        assert_eq!((is, says), ("P0195", wanted), "{text}");
     }
+    // The place is the one in the file, not in what runs.
+    let thrown = "interface A {\n  a: string\n}\nconst of: A | undefined = undefined\nexport const reserve = (of as any).a.b";
+    let (is, _, says) = code(thrown);
+    assert_eq!(is, "P0194");
+    assert!(says.contains("operations/reserve.ts:5:"), "{says}");
+    let (_, _, says) = code("await new Promise(() => {})\nexport const reserve = async () => 1");
+    assert!(says.contains("does not load"), "{says}");
     let (is, at, says) = code("import fs from \"node:fs\"\nexport function reserve() { fs.x() }");
     assert_eq!((is, at.starts_with("line 1")), ("P0196", true), "{says}");
     assert_eq!(
@@ -140,50 +151,60 @@ fn what_cannot_run_says_where_and_why() {
     assert_eq!(ready("none", &[]).expect_err("no file")[0].code, "P0194");
 }
 
-/// `export *` adds another file's exports, and hides nothing of its own.
+/// However it comes to export the name, the engine says what it is.
 #[test]
 fn what_a_script_exports_of_another_is_looked_at_too() {
-    let other = |text: &'static str| ("operations/other.ts", text);
-    let told = |text: &str, from: &'static str| {
-        let all = [("operations/reserve.ts", text), other(from)];
-        match ready("star", &all) {
-            Ok(_) => String::new(),
-            Err(mut d) => {
-                let d = d.remove(0);
-                assert_eq!(d.code, "P0195", "{d}");
-                format!("{}: {}", d.file.unwrap_or_default(), d.message)
-            }
-        }
+    let told = |text: &str, other: &'static str| {
+        let all = [
+            ("operations/reserve.ts", text),
+            ("operations/other.ts", other),
+        ];
+        ready("other", &all)
+            .err()
+            .map_or(String::new(), |d| d[0].message.clone())
     };
     let star = "export * from \"./other\"";
-    let handler = "export async function reserve() {}";
-    let own = format!("export const reserve = 42\n{star}");
-    let no_function = "`Item.reserve`: `reserve` is a number and no function";
-    for from in ["export const it = 1", handler, star] {
-        assert_eq!(
-            told(&own, from),
-            format!("operations/reserve.ts: {no_function}")
-        );
-    }
-    assert_eq!(told(star, handler), "");
-    assert_eq!(
-        told(&format!("{handler}\n{star}"), "export const reserve = 1"),
-        ""
+    let (number, function) = (
+        "export const reserve = 42",
+        "export async function reserve() {}",
     );
-    let there = format!("operations/other.ts: {no_function}");
-    assert_eq!(told(star, "export const reserve = 42"), there);
-    let none = "operations/reserve.ts: `Item.reserve`: operations/reserve.ts exports no `reserve`";
-    assert_eq!(told(star, "export const it = 1"), none);
-    assert_eq!(
-        told(
-            &format!("{star} \nexport * as reserve2 from \"./other\""),
-            "export {}"
+    let is_none = "`Item.reserve`: `reserve` is a number and no function";
+    let lacks = "`Item.reserve`: operations/reserve.ts exports no `reserve`";
+    for (text, other, says) in [
+        (star, function, ""),
+        (star, number, is_none),
+        (star, "export const it = 1", lacks),
+        (&format!("{number}\n{star}"), function, is_none),
+        (&format!("{function}\n{star}"), number, ""),
+        ("export { reserve } from \"./other\"", number, is_none),
+        ("export { reserve } from \"./other\"", function, ""),
+        (
+            "import { reserve } from \"./other\"\nexport { reserve }",
+            number,
+            is_none,
         ),
-        none
-    );
+        (
+            "export { it as reserve } from \"./other\"",
+            "export const it = 1",
+            is_none,
+        ),
+        (
+            "import * as all from \"./other\"\nexport const reserve = all.reserve",
+            number,
+            is_none,
+        ),
+        (
+            "export * as reserve from \"./other\"",
+            function,
+            "`Item.reserve`: `reserve` is an object and no function",
+        ),
+    ] {
+        assert_eq!(told(text, other), says, "{text}, of {other}");
+    }
+    let gone = told("export { reserve } from \"./other\"", "export const it = 1");
+    assert!(gone.contains("does not load"), "{gone}");
 }
 
-/// What only running a script tells is not refused here.
 #[test]
 fn what_may_be_a_function_is_one() {
     for text in [

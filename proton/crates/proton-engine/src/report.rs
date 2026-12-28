@@ -266,6 +266,9 @@ pub fn release(r: &crate::release::Report) {
             println!("  {}", sql.replace('\n', "\n  "));
         }
     }
+    if !r.operations.is_empty() {
+        println!("\nother code: {}", r.operations.join(", "));
+    }
     if !r.contract.is_empty() {
         println!("\nthe API:");
         for c in &r.contract {

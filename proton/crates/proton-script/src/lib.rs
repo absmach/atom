@@ -1,26 +1,27 @@
 //! The scripts of an app's operations (`operations/*.ts`), made ready to run.
 //!
 //! [`prepare`] reads each script a handler names, with the project's own files
-//! it imports, takes the types off and says what is wrong with them. Nothing of
-//! them runs here. [`types`] writes the types they are written against.
+//! it imports, takes the types off, loads it as Atom does ([`engine`]), and says
+//! what is wrong. [`types`] writes the types they are written against.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use oxc::allocator::Allocator;
-use oxc::ast::ast::{BindingPatternKind, Declaration, Expression, Program, Statement};
+use oxc::ast::ast::Statement;
 use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::diagnostics::OxcDiagnostic;
 use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
 use oxc::span::{GetSpan, SourceType, Span};
-use oxc::syntax::module_record::{ExportExportName, ExportLocalName};
 use oxc::transformer::{TransformOptions, Transformer};
 use proton_core::operations::{Handler, Operation};
 use proton_core::Diagnostic;
 
+pub mod engine;
 mod types;
 
+use engine::Wrong;
 pub use types::{types, TYPES_FILE};
 
 /// One script, as JavaScript.
@@ -49,11 +50,26 @@ impl Module {
 /// The scripts of a project by file, `operations/reserve.ts`.
 pub type Scripts = BTreeMap<String, Module>;
 
+/// The text that runs for `file`: its own and that of the files it imports.
+pub fn text(scripts: &Scripts, file: &str) -> String {
+    let (mut next, mut seen) = (vec![file], BTreeMap::new());
+    while let Some(file) = next.pop() {
+        if let (false, Some(script)) = (seen.contains_key(file), scripts.get(file)) {
+            seen.insert(file, script.code.as_str());
+            next.extend(script.imports.values().map(String::as_str));
+        }
+    }
+    let texts = seen
+        .into_iter()
+        .map(|(file, code)| format!("// {file}\n{code}"));
+    texts.collect()
+}
+
 /// Make the scripts of `operations` ready, from the project in `dir`.
 pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diagnostic>> {
     let mut out = Scripts::new();
     let mut diags = Vec::new();
-    let mut exports: BTreeMap<String, Option<Exports>> = BTreeMap::new();
+    let mut seen = std::collections::BTreeSet::new();
     let mut next: Vec<(String, String)> = operations
         .iter()
         .filter_map(|of| match &of.handler {
@@ -64,7 +80,7 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
         })
         .collect();
     while let Some((file, from)) = next.pop() {
-        if exports.contains_key(&file) {
+        if !seen.insert(file.clone()) {
             continue;
         }
         let text = match std::fs::read_to_string(dir.join(&file)) {
@@ -87,52 +103,58 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
                     ));
                 }
                 diags.push(d);
-                exports.insert(file, None);
                 continue;
             }
         };
         match module(dir, &file, &text) {
-            Ok((module, exported)) => {
+            Ok(module) => {
                 let imports = module.imports.values();
                 next.extend(imports.map(|to| (to.clone(), file.clone())));
-                exports.insert(file.clone(), Some(exported));
                 out.insert(file, module);
             }
-            Err(d) => {
-                diags.extend(d);
-                exports.insert(file, None);
-            }
+            Err(d) => diags.extend(d),
         }
     }
+    if !diags.is_empty() {
+        return Err(diags);
+    }
+    if out.is_empty() {
+        return Ok(out);
+    }
+    let code = match engine::Code::new(out.clone(), BTreeMap::new()) {
+        Ok(code) => code,
+        Err(e) => return Err(vec![Diagnostic::new("P0194", e)]),
+    };
     for of in operations {
         let Handler::Script { file, export } = &of.handler else {
+            continue;
+        };
+        let Err(wrong) = code.load(file, export) else {
             continue;
         };
         let write = format!(
             "export const {export}: Operation<{:?}> = async (…) => …",
             of.name
         );
-        let (says, at, help) = match find(&exports, file, export) {
-            // What is wrong with the file is said already.
-            Found::Unread | Found::There(_, None) => continue,
-            Found::There(from, Some((what, at))) => {
-                let says = format!("`{}`: `{export}` is {what} and no function", of.name);
-                (says, Some((from, at)), write)
+        let (code, says, help) = match wrong {
+            Wrong::Fails(why) => ("P0194", format!("{file} does not load: {why}"), None),
+            Wrong::Is(what) => {
+                let says = format!("`{export}` is {what} and no function");
+                ("P0195", says, Some(write))
             }
-            Found::Not(known) => {
-                let says = format!("`{}`: {file} exports no `{export}`", of.name);
+            Wrong::Lacks(known) => {
                 let help = match known.is_empty() {
                     true => write,
                     false => format!("it exports {}", known.join(", ")),
                 };
-                (says, None, help)
+                ("P0195", format!("{file} exports no `{export}`"), Some(help))
             }
         };
-        let d = Diagnostic::new("P0195", says).help(help);
-        diags.push(match at {
-            Some((from, at)) => d.in_file(from).at(at.clone()),
-            None => d.in_file(file),
-        });
+        let mut d = Diagnostic::new(code, format!("`{}`: {says}", of.name)).in_file(file);
+        if let Some(help) = help {
+            d = d.help(help);
+        }
+        diags.push(d);
     }
     match diags.is_empty() {
         true => Ok(out),
@@ -150,108 +172,7 @@ fn place(text: &str, at: u32) -> (usize, usize) {
     )
 }
 
-/// What clearly is no function: what it is, and where.
-type NoFunction = (&'static str, String);
-
-/// What a script exports.
-struct Exports {
-    /// By name. What only running it tells is left to the engine.
-    own: BTreeMap<String, Option<NoFunction>>,
-    /// The files whose exports are its own too: `export * from "./other"`.
-    all_of: Vec<String>,
-}
-
-enum Found<'a> {
-    /// In this file.
-    There(&'a str, Option<&'a NoFunction>),
-    /// These are.
-    Not(Vec<&'a str>),
-    /// One of the files that may have it could not be read.
-    Unread,
-}
-
-/// `name` among the exports of `file`: its own first, as the engine takes them.
-fn find<'a>(
-    exports: &'a BTreeMap<String, Option<Exports>>,
-    file: &'a str,
-    name: &str,
-) -> Found<'a> {
-    let (mut next, mut seen) = (vec![file], BTreeSet::new());
-    let (mut known, mut unread) = (Vec::new(), false);
-    while let Some(file) = next.pop() {
-        if !seen.insert(file) {
-            continue;
-        }
-        let Some(Some(of)) = exports.get(file) else {
-            unread = true;
-            continue;
-        };
-        if let Some(is) = of.own.get(name) {
-            return Found::There(file, is.as_ref());
-        }
-        known.extend(of.own.keys().map(String::as_str));
-        // The default of another file is not among them.
-        if name != "default" {
-            next.extend(of.all_of.iter().map(String::as_str));
-        }
-    }
-    match unread {
-        true => Found::Unread,
-        false => Found::Not(known),
-    }
-}
-
-/// A script as JavaScript, and what it exports.
-type Made = (Module, Exports);
-
-/// What `e` is, when that is no function to call.
-fn no_function(e: &Expression) -> Option<&'static str> {
-    Some(match e.without_parentheses() {
-        Expression::BooleanLiteral(_) => "a boolean",
-        Expression::NullLiteral(_) => "null",
-        Expression::NumericLiteral(_) | Expression::BigIntLiteral(_) => "a number",
-        Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => "text",
-        Expression::RegExpLiteral(_) => "a pattern",
-        Expression::ObjectExpression(_) => "an object",
-        Expression::ArrayExpression(_) => "an array",
-        Expression::ClassExpression(_) => "a class",
-        _ => return None,
-    })
-}
-
-/// The names at the top of `program` that are no function, and never become
-/// one: its classes and constants.
-fn no_functions<'a>(program: &'a Program) -> BTreeMap<&'a str, (&'static str, Span)> {
-    let mut out = BTreeMap::new();
-    for of in &program.body {
-        let (constants, class) = match of {
-            Statement::VariableDeclaration(v) => (Some(v), None),
-            Statement::ClassDeclaration(c) => (None, Some(c)),
-            Statement::ExportNamedDeclaration(e) => match &e.declaration {
-                Some(Declaration::VariableDeclaration(v)) => (Some(v), None),
-                Some(Declaration::ClassDeclaration(c)) => (None, Some(c)),
-                _ => continue,
-            },
-            _ => continue,
-        };
-        if let Some(name) = class.and_then(|c| c.id.as_ref()) {
-            out.insert(name.name.as_str(), ("a class", name.span));
-        }
-        for d in constants.iter().filter(|v| v.kind.is_const()) {
-            for d in &d.declarations {
-                let what = d.init.as_ref().and_then(no_function);
-                if let (BindingPatternKind::BindingIdentifier(name), Some(what)) =
-                    (&d.id.kind, what)
-                {
-                    out.insert(name.name.as_str(), (what, name.span));
-                }
-            }
-        }
-    }
-    out
-}
-
-fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
+fn module(dir: &Path, file: &str, text: &str) -> Result<Module, Vec<Diagnostic>> {
     let at = |span: Span| {
         let (line, column) = place(text, span.start);
         format!("line {line}, column {column}")
@@ -297,20 +218,16 @@ fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
     // The imports left are of values: those of types went with the types.
     let mut diags = Vec::new();
     let mut imports = BTreeMap::new();
-    let mut all_of = Vec::new();
     for of in &program.body {
-        let (name, all) = match of {
-            Statement::ImportDeclaration(i) => (Some(&i.source), false),
-            Statement::ExportNamedDeclaration(e) => (e.source.as_ref(), false),
-            Statement::ExportAllDeclaration(e) => (Some(&e.source), e.exported.is_none()),
-            _ => (None, false),
+        let name = match of {
+            Statement::ImportDeclaration(i) => Some(&i.source),
+            Statement::ExportNamedDeclaration(e) => e.source.as_ref(),
+            Statement::ExportAllDeclaration(e) => Some(&e.source),
+            _ => None,
         };
         let Some(name) = name else { continue };
         match resolve(dir, file, &name.value) {
             Ok(to) => {
-                if all {
-                    all_of.push(to.clone());
-                }
                 imports.insert(name.value.to_string(), to);
             }
             Err((says, help)) => diags.push(
@@ -321,8 +238,7 @@ fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
             ),
         }
     }
-    let record = parsed.module_record;
-    if let Some(import) = record.dynamic_imports.first() {
+    if let Some(import) = parsed.module_record.dynamic_imports.first() {
         diags.push(
             Diagnostic::new("P0196", "an operation imports at the top of its file")
                 .in_file(file)
@@ -333,19 +249,6 @@ fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
     if !diags.is_empty() {
         return Err(diags);
     }
-    let names = record.exported_bindings.keys();
-    let mut own: BTreeMap<_, _> = names.map(|name| (name.to_string(), None)).collect();
-    let values = no_functions(&program);
-    for e in &record.local_export_entries {
-        if let (ExportExportName::Name(name), ExportLocalName::Name(of)) =
-            (&e.export_name, &e.local_name)
-        {
-            if let Some((what, span)) = values.get(of.name.as_str()) {
-                own.insert(name.name.to_string(), Some((*what, at(*span))));
-            }
-        }
-    }
-    let exports = Exports { own, all_of };
     let options = CodegenOptions {
         source_map_path: Some(file.into()),
         ..CodegenOptions::default()
@@ -361,12 +264,11 @@ fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
             })
             .collect()
     });
-    let module = Module {
+    Ok(Module {
         code: code.code,
         imports,
         places,
-    };
-    Ok((module, exports))
+    })
 }
 
 /// The file `name`, imported in `from`, is: one of the project's operations.
