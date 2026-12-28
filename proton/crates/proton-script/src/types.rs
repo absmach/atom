@@ -54,8 +54,9 @@ export interface Records<M, New, Values, Sets extends string> {
   /** With the revision it was read at, for a model that keeps one. */
   update(id: Id, values: Values, revision?: bigint): Promise<void>
   delete(id: Id, revision?: bigint): Promise<void>
-  addMember(id: Id, field: Sets, member: Id): Promise<void>
-  removeMember(id: Id, field: Sets, member: Id): Promise<void>
+  /** With the revision it was read at, as `update`. */
+  addMember(id: Id, field: Sets, member: Id, revision?: bigint): Promise<void>
+  removeMember(id: Id, field: Sets, member: Id, revision?: bigint): Promise<void>
 }
 
 export interface Context {

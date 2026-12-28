@@ -476,12 +476,12 @@ async fn host(app: &Context, method: &str, args: Json) -> Result<Json, Fault> {
             Json::Null
         }
         "addMember" => {
-            app.add_member(model, id(1)?, text(2, "a field")?, id(3)?)
+            app.add_member(model, id(1)?, text(2, "a field")?, id(3)?, revision(4)?)
                 .await?;
             Json::Null
         }
         "removeMember" => {
-            app.remove_member(model, id(1)?, text(2, "a field")?, id(3)?)
+            app.remove_member(model, id(1)?, text(2, "a field")?, id(3)?, revision(4)?)
                 .await?;
             Json::Null
         }

@@ -84,6 +84,21 @@ async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
             assert!(matches!(none, Err(Fault::NotFound)));
             Ok(made)
         }
+        "watch" => {
+            let me = ctx.caller();
+            ctx.add_member("Item", item, "watchers", me, version)
+                .await?;
+            let version = ctx.get("Item", item).await?.revision();
+            ctx.remove_member("Item", item, "watchers", me, version)
+                .await?;
+            Ok(made)
+        }
+        "watch_late" => {
+            let me = ctx.caller();
+            ctx.add_member("Item", item, "watchers", me, version - 1)
+                .await?;
+            Ok(made)
+        }
         "second_fails" => {
             let take = json!({ "stock": { "add": -1000 } });
             ctx.update("Item", item, take, version).await?;
@@ -133,6 +148,7 @@ holds!(
     a_call_sent_again_is_made_once,
     nothing_lasts_of_what_failed,
     a_caught_mistake_undoes_all,
+    a_set_changes_at_the_revision_read,
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,

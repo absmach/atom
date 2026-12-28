@@ -103,6 +103,15 @@ export const misbehave: Operation<"Item.misbehave"> = async (context: Context, {
       const e = await caught(() => db.Item.get("6f0ed02c-3f49-4b6f-a3a6-94b8a6b6f2a1"))
       return (e as { code: string }).code === "not_found" ? made : fail("another error")
     }
+    case "watch": {
+      await db.Item.addMember(target, "watchers", caller.id, item.version)
+      const { version } = await db.Item.get(target)
+      await db.Item.removeMember(target, "watchers", caller.id, version)
+      return made
+    }
+    case "watch_late":
+      await db.Item.addMember(target, "watchers", caller.id, item.version - 1n)
+      return made
     case "second_fails":
       await db.Item.update(target, { stock: { add: -1000n } }, item.version)
       return made
@@ -189,6 +198,7 @@ holds!(
     a_call_sent_again_is_made_once,
     nothing_lasts_of_what_failed,
     a_caught_mistake_undoes_all,
+    a_set_changes_at_the_revision_read,
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,

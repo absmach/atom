@@ -20,6 +20,7 @@ pub const MODELS: &str = r#"
 @check("stock >= 0")
 entity Item in [Tenant] {
   tenant: Tenant, @revision version: Long, name: String, price: Long, stock: Long, cost?: Long,
+  watchers: Set<Human>,
 };
 entity Reservation in [Tenant] { tenant: Tenant, item: Item, owner: Human, quantity: Long, total: Long, note?: String, @type("json") about?: String };
 entity Draft in [Tenant] {
@@ -359,6 +360,15 @@ pub async fn a_caught_mistake_undoes_all(shop: Shop) {
     let (status, made) = shop.call("Item.misbehave", shop.item, input).await;
     assert_eq!(status, StatusCode::OK, "{made}");
     assert_eq!(shop.now().await.1, 1);
+}
+
+/// A set of a record that counts its changes is changed at the revision that
+/// was read, as its fields are.
+pub async fn a_set_changes_at_the_revision_read(shop: Shop) {
+    leaves_nothing(&shop, "watch_late", StatusCode::CONFLICT).await;
+    let input = json!({ "how": "watch" });
+    let (status, made) = shop.call("Item.misbehave", shop.item, input).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
 }
 
 /// Whatever goes wrong, and whatever the code makes of it, nothing lasts.

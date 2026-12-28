@@ -387,15 +387,18 @@ impl Context {
         self.write(Ok(write)).await.map(drop)
     }
 
-    /// Add `member` to the set `field` of a record.
+    /// Add `member` to the set `field` of a record, with its `revision` as for
+    /// [`Context::update`].
     pub async fn add_member(
         &self,
         model: &str,
         id: Uuid,
         field: &str,
         member: Uuid,
+        revision: impl Into<Option<i64>>,
     ) -> Result<(), Fault> {
-        self.members(model, id, field, member, false).await
+        self.members(model, id, field, (member, false), revision.into())
+            .await
     }
 
     /// Take `member` out of the set `field` of a record.
@@ -405,8 +408,10 @@ impl Context {
         id: Uuid,
         field: &str,
         member: Uuid,
+        revision: impl Into<Option<i64>>,
     ) -> Result<(), Fault> {
-        self.members(model, id, field, member, true).await
+        self.members(model, id, field, (member, true), revision.into())
+            .await
     }
 
     async fn members(
@@ -414,13 +419,13 @@ impl Context {
         model: &str,
         id: Uuid,
         field: &str,
-        member: Uuid,
-        remove: bool,
+        (member, remove): (Uuid, bool),
+        expected_revision: Option<i64>,
     ) -> Result<(), Fault> {
         let write = Write::Members {
             model: model.into(),
             id: Named::Id(id),
-            expected_revision: None,
+            expected_revision,
             field: field.into(),
             member: Named::Id(member),
             remove,
