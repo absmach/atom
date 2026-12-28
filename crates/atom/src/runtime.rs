@@ -44,6 +44,9 @@ pub async fn initialize_with(
     let operations = atom_js::with_scripts(app, operations)
         .await
         .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;
+    let operations = operations
+        .settings(app, |name| std::env::var(name))
+        .map_err(|e| anyhow::anyhow!("the app's settings: {e}"))?;
     operations
         .check(app)
         .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;

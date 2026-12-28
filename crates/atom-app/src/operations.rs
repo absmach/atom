@@ -10,6 +10,7 @@
 //! functions with it, and so does the engine that runs a project's scripts.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::env::VarError;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
@@ -25,6 +26,7 @@ use proton_core::contract::AccessContext;
 use proton_core::list::Value;
 pub use proton_core::operations::Operation;
 use proton_core::policy::{Target, OPERATION};
+use proton_core::settings::Setting;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
@@ -187,6 +189,7 @@ struct Running {
     tenant: Option<Uuid>,
     caller: Uuid,
     now: i64,
+    settings: Arc<Map<String, Json>>,
     /// The operation has answered, or was given up.
     over: AtomicBool,
     run: Mutex<Option<Run>>,
@@ -245,6 +248,13 @@ impl Context {
     /// The time of this run, in seconds since 1970: what the rules go by.
     pub fn now(&self) -> i64 {
         self.0.now
+    }
+
+    /// The settings that `proton.toml` declares, as a type of the operation's
+    /// own: each is a field of its name.
+    pub fn settings<T: DeserializeOwned>(&self) -> Result<T, Fault> {
+        serde_json::from_value(Json::Object(Map::clone(&self.0.settings)))
+            .map_err(|e| Fault::broken(format!("its type does not take the settings: {e}")))
     }
 
     /// Do `what` in the transaction, one at a time, and note if it fails.
@@ -481,6 +491,8 @@ pub struct Operations {
     code: BTreeMap<String, Code>,
     /// Registered more than once.
     twice: BTreeSet<String>,
+    /// What the environment says of the settings the app declares.
+    settings: Arc<Map<String, Json>>,
     time: Duration,
     slots: Semaphore,
 }
@@ -490,6 +502,7 @@ impl Default for Operations {
         Self {
             code: BTreeMap::new(),
             twice: BTreeSet::new(),
+            settings: Arc::default(),
             time: TIME,
             slots: Semaphore::new(AT_ONCE),
         }
@@ -561,6 +574,32 @@ impl Operations {
         self
     }
 
+    /// Give the code the settings that `app` declares, from the environment:
+    /// `env` is `std::env::var`. All that is wrong with them, if anything is.
+    pub fn settings(
+        mut self,
+        app: &App,
+        env: impl Fn(&str) -> Result<String, VarError>,
+    ) -> Result<Self, String> {
+        let (mut all, mut wrong) = (Map::new(), Vec::new());
+        for of in &app.settings {
+            let read = match env(&of.name) {
+                Ok(text) => of.read(Some(&text)),
+                Err(VarError::NotPresent) => of.read(None),
+                Err(VarError::NotUnicode(_)) => Err(format!("{} is not text", of.name)),
+            };
+            match read {
+                Ok(value) => drop(all.insert(of.name.clone(), value)),
+                Err(why) => wrong.push(why),
+            }
+        }
+        if !wrong.is_empty() {
+            return Err(wrong.join("; "));
+        }
+        self.settings = Arc::new(all);
+        Ok(self)
+    }
+
     /// Why these are not the operations `app` declares, if they are not. Atom
     /// asks before it serves.
     pub fn check(&self, app: &App) -> Result<(), String> {
@@ -595,10 +634,14 @@ impl Operations {
         }
         let used =
             |name: &String| (app.operations.iter()).any(|of| of.handler.to_string() == *name);
-        match self.code.keys().find(|name| !used(name)) {
-            Some(name) => Err(format!(
+        if let Some(name) = self.code.keys().find(|name| !used(name)) {
+            return Err(format!(
                 "`{name}` is registered, but no operation in proton.toml has it as its handler"
-            )),
+            ));
+        }
+        let unread = |of: &&Setting| !self.settings.contains_key(&of.name);
+        match app.settings.iter().find(unread) {
+            Some(of) => Err(format!("the setting {} was not read", of.name)),
             None => Ok(()),
         }
     }
@@ -668,15 +711,13 @@ impl App {
             .find(|of| of.name == call.operation)
             .ok_or_else(|| Fault::Unknown(call.operation.into()))?;
         of.check(call.input).map_err(Fault::Invalid)?;
-        let run = code.code.get(&of.handler.to_string());
-        let run = run.ok_or_else(|| Fault::broken(format!("no code for `{}`", of.handler)))?;
         let (caller, request) = (caller.into(), digest(&call));
         let all = async {
             // Before a connection: who waits for a turn holds none.
             let waits = AppTimer::start(db.kind(), "operation_wait");
             let _slot = waits.finish(code.slots.acquire().await);
             let one = || async {
-                match self.run(db, of, run, caller, &call, &request).await {
+                match self.run(db, of, code, caller, &call, &request).await {
                     Err(Fault::App(e @ ListError::Database(_))) => Err(e),
                     done => Ok(done),
                 }
@@ -692,11 +733,13 @@ impl App {
         &'static self,
         db: &Database,
         of: &Operation,
-        code: &Code,
+        all: &Operations,
         caller: Who,
         call: &Call<'_>,
         request: &str,
     ) -> Result<Executed, Fault> {
+        let code = all.code.get(&of.handler.to_string());
+        let code = code.ok_or_else(|| Fault::broken(format!("no code for `{}`", of.handler)))?;
         let target = Target::Custom(of.action.clone());
         let mut tx = db.write_snapshot().await.map_err(ListError::from)?;
         let mut access = crate::context(&mut tx, self.schema(), caller, call.tenant).await?;
@@ -729,6 +772,7 @@ impl App {
             tenant: call.tenant,
             caller: caller.caller,
             now: access.now,
+            settings: all.settings.clone(),
             over: AtomicBool::new(false),
             run: Mutex::new(Some(Run {
                 tx,

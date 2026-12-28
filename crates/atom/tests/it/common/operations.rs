@@ -3,7 +3,7 @@
 //! Rust. A shop whose customers take from the stock only by reserving, and
 //! drafts that a reviewer approves at the revision they read.
 
-use std::time::Duration;
+use std::{env::VarError, time::Duration};
 
 use atom_app::operations::Operations;
 use axum::http::{Method, StatusCode};
@@ -80,8 +80,22 @@ handler = "{approve}"
 input = {{ how = "String" }}
 result = "Reservation"
 handler = "{misbehave}"
+[settings]
+APP_GREETING = "String"
+APP_MOST = {{ type = "Long", default = 9007199254740993 }}
+APP_OPEN = {{ type = "Bool", default = false }}
 "#
     )
+}
+
+/// The environment the shop runs in: one setting is set, and one is empty.
+pub fn env(name: &str) -> Result<String, VarError> {
+    match name {
+        "APP_GREETING" => Ok("a $HOME of \"ours\"".into()),
+        "APP_OPEN" => Ok(String::new()),
+        "APP_MOST" => Err(VarError::NotPresent),
+        name => panic!("{name} is not declared"),
+    }
 }
 
 /// A shop with an admin, Ada, and a customer, Ben, and an item in stock.
@@ -98,6 +112,7 @@ pub struct Shop {
 impl Shop {
     pub async fn new(mut w: World, code: Operations, stock: i64) -> Self {
         let app = atom_app::atom_project().expect("app");
+        let code = code.settings(app, env).expect("the settings of the app");
         code.check(app).expect("the operations of the app");
         w.state = w.state.with_operations(code);
         let id = w.tenant("Shop").await;
@@ -349,6 +364,15 @@ pub async fn a_call_sent_again_is_made_once(shop: Shop) {
     shop.leave(shop.ben_id).await;
     assert_eq!(shop.reserve(1, Some("a")).await.0, StatusCode::FORBIDDEN);
     assert_eq!(shop.now().await.0, 0);
+}
+
+/// The code gets what the environment says, or the default, and no more than
+/// the project declares.
+pub async fn the_code_reads_its_settings(shop: Shop) {
+    let input = json!({ "how": "settings" });
+    let (status, says) = shop.call("Item.misbehave", shop.item, input).await;
+    let expected = "a $HOME of \"ours\" 9007199254740993 false";
+    assert_eq!((status.as_u16(), &says["error"]), (400, &json!(expected)));
 }
 
 /// `Item.misbehave` ends with `status`, and nothing it did is left.

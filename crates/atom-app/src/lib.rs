@@ -134,6 +134,8 @@ pub struct App {
     schema: Schema,
     /// The operations its `proton.toml` declares.
     operations: Vec<proton_core::operations::Operation>,
+    /// The settings of their code, which it declares too.
+    settings: Vec<proton_core::settings::Setting>,
     /// The project's folder; `None` for Atom's default app.
     dir: Option<PathBuf>,
     /// How lists find the caller's records: [`LISTS`].
@@ -398,6 +400,8 @@ impl App {
         match compiled.schema {
             Some(schema) => Ok(Self {
                 operations: proton_core::operations::parse(&schema, settings)
+                    .map_err(LoadError::Invalid)?,
+                settings: proton_core::settings::parse(Runtime::Atom, settings)
                     .map_err(LoadError::Invalid)?,
                 schema,
                 dir,

@@ -138,7 +138,7 @@ impl InputType {
     }
 
     /// What the input takes, in words for who sent something else.
-    fn takes(&self) -> String {
+    pub(crate) fn takes(&self) -> String {
         match self {
             Self::Long => "a whole number of 64 bits".into(),
             Self::String => "text".into(),
@@ -148,7 +148,7 @@ impl InputType {
         }
     }
 
-    fn holds(&self, value: &Json) -> bool {
+    pub(crate) fn holds(&self, value: &Json) -> bool {
         match self {
             Self::Long => value.as_i64().is_some(),
             Self::String => value.is_string(),

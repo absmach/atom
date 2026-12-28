@@ -51,6 +51,17 @@ struct Misbehave {
     how: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    #[serde(rename = "APP_GREETING")]
+    greeting: String,
+    #[serde(rename = "APP_MOST")]
+    most: i64,
+    #[serde(rename = "APP_OPEN")]
+    open: bool,
+}
+
 async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
     let item = ctx.target();
     let made = json!({ "item": item, "owner": ctx.caller(), "quantity": 1, "total": 1 });
@@ -109,6 +120,14 @@ async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
             ctx.update("Item", item, take, version).await?;
             Ok(made)
         }
+        "settings" => {
+            let Settings {
+                greeting,
+                most,
+                open,
+            } = ctx.settings()?;
+            Err(Fault::invalid(format!("{greeting} {most} {open}")))
+        }
         "stranger" => Ok(Uuid::new_v4()),
         "broken" => Err(Fault::broken("a secret of the code")),
         "panic" => panic!("a secret of the code"),
@@ -157,6 +176,7 @@ holds!(
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,
+    the_code_reads_its_settings,
 );
 
 /// Atom does not start with code that is not what the project declares.
@@ -179,6 +199,19 @@ async fn code_and_contract_agree_before_it_serves() {
     assert!(says.contains("no operation"), "{says}");
     let says = why(all(Operations::new().operation("Item.reserve", approve)));
     assert!(says.contains("missing field `revision`"), "{says}");
+    // The settings are read before, and all that is wrong with them is said.
+    let says = why(good());
+    assert!(says.contains("APP_GREETING was not read"), "{says}");
+    let from = |name: &str| match name {
+        "APP_MOST" => Ok("hunter2".into()),
+        _ => Err(std::env::VarError::NotPresent),
+    };
+    let says = good().settings(app, from).expect_err("refused");
+    let (greeting, most) = ("APP_GREETING is not set", "APP_MOST must be a whole");
+    assert!(says.contains(greeting) && says.contains(most), "{says}");
+    assert!(!says.contains("hunter2"), "{says}");
+    let read = good().settings(app, shared::env).expect("read");
+    assert_eq!(read.check(app), Ok(()));
     // An operation that needs its event sent does not run where none is.
     let mut state = shop.w.state.clone();
     state.config.events.amqp_url = None;

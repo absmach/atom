@@ -25,6 +25,7 @@ pub mod rls;
 pub mod row_check;
 pub mod schema;
 pub mod screens;
+pub mod settings;
 pub mod smt;
 pub mod sql;
 pub mod verify;

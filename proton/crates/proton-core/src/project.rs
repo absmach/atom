@@ -16,6 +16,7 @@ use crate::cases::{self, Suite};
 use crate::diag::Diagnostic;
 use crate::operations::{self, Operation};
 use crate::schema::{compile_for, Runtime, Schema, Source};
+use crate::settings::{self, Setting};
 use crate::sql::Dialect;
 use crate::verify::{parse_props, Props};
 use std::path::{Path, PathBuf};
@@ -33,6 +34,8 @@ pub struct Project {
     pub suite: Option<Suite>,
     /// The operations it declares (`proton.toml`).
     pub operations: Vec<Operation>,
+    /// The settings of their code (`proton.toml`).
+    pub settings: Vec<Setting>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -108,6 +111,7 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
                 props: Props::default(),
                 suite: None,
                 operations: Vec::new(),
+                settings: Vec::new(),
                 diagnostics: vec![d],
             })
         }
@@ -120,11 +124,16 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
         runtime,
     );
     p.database = database;
+    let text = read("proton.toml").unwrap_or_default();
     if let Some(schema) = &p.schema {
-        match operations::parse(schema, &read("proton.toml").unwrap_or_default()) {
+        match operations::parse(schema, &text) {
             Ok(all) => p.operations = all,
             Err(d) => p.diagnostics.extend(d),
         }
+    }
+    match settings::parse(runtime, &text) {
+        Ok(all) => p.settings = all,
+        Err(d) => p.diagnostics.extend(d),
     }
     Ok(p)
 }
@@ -180,6 +189,7 @@ pub fn load_for(
             props: Props::default(),
             suite: None,
             operations: Vec::new(),
+            settings: Vec::new(),
             diagnostics: vec![d],
         };
     }
@@ -194,6 +204,7 @@ pub fn load_for(
         props: Props::default(),
         suite: None,
         operations: Vec::new(),
+        settings: Vec::new(),
         diagnostics: Vec::new(),
     };
     if let Some(schema) = compiled.schema {
