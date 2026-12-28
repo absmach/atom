@@ -125,7 +125,7 @@ fn ask(port: u16, path: &str, token: &str, body: serde_json::Value) -> Result<se
     Ok(a.json())
 }
 
-fn sign_in(port: u16, who: &str) -> Result<String> {
+pub(super) fn sign_in(port: u16, who: &str) -> Result<String> {
     let body = json!({ "identifier": who, "secret": PASSWORD });
     let a = ask(port, "/auth/login", "", body)?;
     Ok(a["token"].as_str().unwrap_or_default().to_string())

@@ -8,6 +8,7 @@ import { expect, test, vi } from "vitest";
 import { calls, place } from "./cedar";
 import { type Operation, Operations } from "./operations";
 import { script } from "./source";
+import { named, sent } from "./try-operation";
 
 const reserve: Operation = {
   name: "Item.reserve",
@@ -25,12 +26,26 @@ const reserve: Operation = {
   ],
 };
 
+// What a select asks of a browser, and jsdom does not have.
+Element.prototype.hasPointerCapture = () => false;
+Element.prototype.scrollIntoView = () => {};
+
 const server = vi.hoisted(() => ({ ask: vi.fn() }));
 vi.mock("../server", () => server);
 
-test("an operation says what it does and opens its code", async () => {
+test("a call is tried as one of the app's people", async () => {
+  const people = [
+    {
+      identifier: "ben",
+      name: "Ben",
+      tenants: [{ id: "t1", name: "North", roles: ["buyer"] }],
+    },
+  ];
   const answers: Record<string, unknown> = {
     "/operations": { operations: [reserve], settings: [] },
+    "/run": { up: true, heard: { people } },
+    "/operations/records": { items: [{ id: "item-1234", title: "Lamp" }] },
+    "/operations/call": { id: "made" },
   };
   server.ask.mockImplementation(async (path: string) => answers[path]);
   const open = vi.fn();
@@ -54,6 +69,35 @@ test("an operation says what it does and opens its code", async () => {
     file: "operations/reserve.ts",
     path: "export reserve",
   });
+  await userEvent.click(screen.getByText("Try it"));
+  await userEvent.click(await screen.findByRole("combobox", { name: "Item" }));
+  await userEvent.click(
+    await screen.findByRole("option", { name: "Lamp · 1234" }),
+  );
+  await userEvent.type(screen.getByLabelText("quantity"), "2");
+  await userEvent.click(screen.getByText("Call Item.reserve"));
+  await screen.findByText("made");
+  expect(server.ask).toHaveBeenCalledWith("/operations/call", {
+    body: {
+      who: "ben",
+      tenant: "t1",
+      operation: "Item.reserve",
+      id: "item-1234",
+      input: { quantity: 2 },
+    },
+  });
+});
+
+test("only what was filled in is sent", () => {
+  const input: Operation["input"] = {
+    ...reserve.input,
+    why: { type: "String" },
+    now: { type: "Bool" },
+  };
+  expect(sent(input, {})).toEqual({ why: "", now: false });
+  expect(named({ id: "a-1234", shop_id: "x", title: "Lamp" })).toBe(
+    "Lamp · 1234",
+  );
 });
 
 test("a problem's place is found in code and in proton.toml", () => {

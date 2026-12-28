@@ -4,6 +4,7 @@
 //! migrations change, Atom starts again on them, but only once they would
 //! work: until then the last version that did keeps running.
 
+pub mod call;
 pub mod compose;
 pub mod console;
 pub mod database;

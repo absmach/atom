@@ -24,6 +24,12 @@ impl Answer {
     }
 }
 
+/// The port in an address of this machine.
+pub fn port(url: &str) -> Result<u16> {
+    let port = url.trim().rsplit(':').next().unwrap_or_default();
+    port.parse().with_context(|| format!("{url} has no port"))
+}
+
 /// Connect to `port` on this machine: some servers listen on its IPv6 address
 /// only.
 pub fn connect(port: u16) -> std::io::Result<TcpStream> {

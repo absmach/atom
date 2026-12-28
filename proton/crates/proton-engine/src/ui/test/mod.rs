@@ -219,7 +219,7 @@ fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
     if let Ok(url) = fs::read_to_string(dir.join(run::UI_ADDRESS)) {
         // Where nothing answers, the run that wrote it is over.
         let session =
-            api::port(&url).and_then(|p| api::ask(p, "GET", "/atom/auth/session", &[], ""));
+            run::http::port(&url).and_then(|p| api::ask(p, "GET", "/atom/auth/session", &[], ""));
         if let Ok(a) = session {
             ensure!(a.status < 500, "{}", a.body);
             return Ok((url, None));

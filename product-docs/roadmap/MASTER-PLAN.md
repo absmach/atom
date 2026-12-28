@@ -82,8 +82,8 @@ publishers, verify that a late result from the first cannot overwrite the second
 
 All seven steps are built. An app declares its operations in `proton.toml` and supplies their code: scripts
 that the standard image runs, or functions of a Rust program with Atom inside. Both register in one way.
-[Your own code](../../docs/content/docs/guide/code.mdx) is the guide, `examples/shop` the example. Left to
-do: show an app's operations in Studio.
+[Your own code](../../docs/content/docs/guide/code.mdx) is the guide, `examples/shop` the example.
+Studio shows an app's operations and their code, checks its types, and calls one on the running app.
 
 Tried on 28 December 2026 with Magistrala, whose 24 models run on PostgreSQL, on a copy of it: an operation
 took the place of a check that its rules could not make. It held for refused callers, for one key sent

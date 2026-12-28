@@ -1,7 +1,7 @@
 //! The calls. Those that work do so on a thread that may block.
 
 use crate::{asked, design, files, made, new_app, terminal, turns, ui, App};
-use anyhow::{anyhow, ensure, Context as _, Result};
+use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -101,6 +101,8 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/matrix", get(matrix))
         .route("/types", get(types))
         .route("/operations", get(operations))
+        .route("/operations/records", post(records))
+        .route("/operations/call", post(call))
         .route("/tests", get(tests))
         .route("/tests/answers", post(answers))
         .route("/tests/case", post(save_case))
@@ -416,6 +418,74 @@ async fn operations(State(app): Shared) -> Answer {
         let matrix = app.matrix(&open)?;
         let shown = code::shown(&p.operations, &matrix, &Rules::new(s, &matrix));
         Ok(json!({ "operations": shown, "settings": p.settings }))
+    })
+    .await
+}
+
+/// Someone of the running app, in one of their tenants.
+#[derive(Deserialize)]
+struct Caller {
+    who: String,
+    tenant: Option<String>,
+}
+
+impl App {
+    /// Where the app answers, for a call as `who`: one of the people it has
+    /// said it has.
+    fn answers(&self, who: &str) -> Result<u16> {
+        let heard = self.heard();
+        let Some(run::Event::Running(url)) = &heard.state else {
+            bail!("the app does not run as the project is now");
+        };
+        ensure!(
+            heard.people.iter().any(|p| p.identifier == who),
+            "the app has nobody called {who}"
+        );
+        run::http::port(url)
+    }
+}
+
+#[derive(Deserialize)]
+struct Of {
+    #[serde(flatten)]
+    caller: Caller,
+    model: String,
+}
+
+/// The records an operation can be tried on, as a person sees them.
+async fn records(State(app): Shared, Json(of): Json<Of>) -> Answer {
+    work(app, move |app| {
+        let Caller { who, tenant } = &of.caller;
+        run::call::records(app.answers(who)?, who, tenant.as_deref(), &of.model)
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Call {
+    #[serde(flatten)]
+    caller: Caller,
+    operation: String,
+    id: String,
+    input: Value,
+}
+
+/// Try an operation on the running app.
+async fn call(State(app): Shared, Json(of): Json<Call>) -> Answer {
+    work(app, move |app| {
+        let Caller { who, tenant } = &of.caller;
+        let port = app.answers(who)?;
+        let done = run::call::call(
+            port,
+            who,
+            tenant.as_deref(),
+            &of.operation,
+            &of.id,
+            &of.input,
+        );
+        // It may have written, whatever it answered.
+        app.tell("database", Value::Null);
+        done
     })
     .await
 }

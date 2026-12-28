@@ -29,7 +29,7 @@ pub struct Api {
 
 impl Api {
     pub fn sign_in(url: &str, v: &Visitor) -> Result<Self> {
-        let port = port(url)?;
+        let port = http::port(url)?;
         let body = json!({ "identifier": v.identifier, "secret": PASSWORD }).to_string();
         let headers = [("Content-Type", "application/json")];
         let a = ask(port, "POST", "/atom/auth/login", &headers, &body)?;
@@ -90,12 +90,6 @@ pub fn ask(
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-}
-
-/// The port in an address of this machine.
-pub fn port(url: &str) -> Result<u16> {
-    let port = url.trim().rsplit(':').next().unwrap_or_default();
-    port.parse().with_context(|| format!("{url} has no port"))
 }
 
 pub fn id(record: &Value) -> Option<String> {

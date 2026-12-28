@@ -1,7 +1,10 @@
 import { Button } from "@atom/ui/button";
-import { FileCode } from "lucide-react";
+import { FileCode, Play } from "lucide-react";
+import * as React from "react";
 import { Failure, useRules } from "../access-rules";
+import { useEmbedded } from "../embedded";
 import type { Goal } from "./source";
+import { Try } from "./try-operation";
 
 type Takes = { optional?: boolean } & (
   | { type: "Long" | "String" | "Bool" }
@@ -37,7 +40,7 @@ function opened([model, target]: [string, string]) {
   return field ? `${action} ${field} of ${model}` : `${action} ${model}`;
 }
 
-/** What the app's own code does, and for whom. */
+/** What the app's own code does, for whom, and a way to try it. */
 export function Operations({ onOpen }: { onOpen: (goal: Goal) => void }) {
   const { data, error } = useOperations();
   if (error)
@@ -86,6 +89,8 @@ export function Operations({ onOpen }: { onOpen: (goal: Goal) => void }) {
 }
 
 function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
+  const embedded = useEmbedded();
+  const [trying, setTrying] = React.useState(false);
   const code = "script" in of.handler ? of.handler.script : null;
   const input = Object.entries(of.input);
   return (
@@ -109,6 +114,16 @@ function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
           <span className="text-muted-foreground">
             In Rust, in the program that runs Atom
           </span>
+        )}
+        {embedded ? null : (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-expanded={trying}
+            onClick={() => setTrying(!trying)}
+          >
+            <Play /> Try it
+          </Button>
         )}
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
@@ -139,6 +154,7 @@ function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
           </>
         ) : null}
       </dl>
+      {trying ? <Try of={of} /> : null}
     </section>
   );
 }
