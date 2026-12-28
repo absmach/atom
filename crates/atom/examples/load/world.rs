@@ -289,6 +289,17 @@ pub async fn operations() -> Operations {
             let values = json!({ "title": stock.text("name")?, "made": 0, "owner": ctx.caller() });
             ctx.create("Note", &values).await
         });
+    let keep = |model: &'static str, title: &'static str| {
+        move |ctx: Context, _: Input| async move {
+            ctx.hold(model, ctx.target()).await?;
+            let held = ctx.get(model, ctx.target()).await?;
+            let values = json!({ "title": held.text(title)?, "made": 0, "owner": ctx.caller() });
+            ctx.create("Note", &values).await
+        }
+    };
+    let code = code
+        .operation("Note.keep", keep("Note", "title"))
+        .operation("Stock.keep", keep("Stock", "name"));
     let app = atom_app::atom_project().expect("the app");
     let code = atom_js::with_scripts(app, code).await.expect("scripts");
     code.check(app).expect("the operations of the app");
@@ -437,6 +448,16 @@ pub fn asks() -> Vec<Ask> {
             "Rust: one record",
             "/app/execute",
             |w, _| json!({ "tenant_id": w.tenant, "operation": "Stock.put", "id": w.stock }),
+        ),
+        ask(
+            "Rust: hold, apart",
+            "/app/execute",
+            move |w, n| json!({ "tenant_id": w.tenant, "operation": "Note.keep", "id": pick(&w.notes, n) }),
+        ),
+        ask(
+            "Rust: hold, one record",
+            "/app/execute",
+            |w, _| json!({ "tenant_id": w.tenant, "operation": "Stock.keep", "id": w.stock }),
         ),
         ask(
             "script: one record",

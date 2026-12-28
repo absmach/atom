@@ -355,6 +355,22 @@ impl Context {
         .await
     }
 
+    /// Hold a record the caller may read, or is, until the operation ends. When two
+    /// hold the same one at once, the second runs again after the first, on what
+    /// that left: so a limit over several records holds, such as three loans for
+    /// each member. It keeps out nobody who does not hold the record too, and
+    /// changes nothing of it. One that is not there is [`Fault::NotFound`].
+    pub async fn hold(&self, model: &str, id: Uuid) -> Result<(), Fault> {
+        let model = model.to_string();
+        self.in_run(|app, run| {
+            Box::pin(async move {
+                let held = app.hold_in(&mut run.tx, &run.access, &model, id).await?;
+                held.then_some(()).ok_or(Fault::NotFound)
+            })
+        })
+        .await
+    }
+
     /// Create a record of `model`; its id.
     pub async fn create(&self, model: &str, values: impl Serialize) -> Result<Uuid, Fault> {
         let write = object(values).map(|values| Write::Create {

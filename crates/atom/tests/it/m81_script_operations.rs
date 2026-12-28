@@ -61,7 +61,23 @@ const caught = async (what: () => Promise<unknown>) => {
 export const misbehave: Operation<"Item.misbehave"> = async (context: Context, { how }) => {
   const { db, target, caller, fail } = context
   if (calls++ > 0) throw new Error("the call before left something behind")
+  const [first, held] = how.split(" ")
+  if (first === "one_each") {
+    if (held === "Item") await db.Item.hold(target)
+    if (held === "Human") await db.Human.hold(caller.id)
+    if (held === "Tenant") await db.Tenant.hold(context.tenant!)
+    if ((await db.Reservation.list()).length > 0) fail("one each")
+    // The others count meanwhile.
+    for (let n = 0; n < 30; n++) await db.Item.list()
+  }
   const made = await db.Reservation.create({ item: target, owner: caller.id, quantity: 1n, total: 1n })
+  if (first === "one_each") return made
+  if (first === "hold") {
+    const e = await caught(() => db.Reservation.hold(held))
+    if ((e as { code: string }).code !== "not_found") fail("another error")
+    await db.Reservation.hold(made)
+    return made
+  }
   const item = await db.Item.get(target)
   switch (how) {
     case "swallow": {
@@ -208,6 +224,7 @@ holds!(
     nothing_lasts_of_what_failed,
     a_caught_mistake_undoes_all,
     a_set_changes_at_the_revision_read,
+    a_limit_over_records_holds,
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,

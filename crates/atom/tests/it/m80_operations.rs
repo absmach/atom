@@ -64,8 +64,35 @@ struct Settings {
 
 async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
     let item = ctx.target();
+    if let Some(held) = input.how.strip_prefix("one_each ") {
+        let id = match held {
+            "Item" => Some(item),
+            "Human" => Some(ctx.caller()),
+            "Tenant" => ctx.tenant(),
+            _ => None,
+        };
+        if let Some(id) = id {
+            ctx.hold(held, id).await?;
+        }
+        if !ctx.list("Reservation", json!({})).await?.is_empty() {
+            return Err(Fault::invalid("one each"));
+        }
+        // The others count meanwhile.
+        for _ in 0..30 {
+            ctx.list("Item", json!({})).await?;
+        }
+    }
     let made = json!({ "item": item, "owner": ctx.caller(), "quantity": 1, "total": 1 });
     let made = ctx.create("Reservation", made).await?;
+    if input.how.starts_with("one_each ") {
+        return Ok(made);
+    }
+    if let Some(id) = input.how.strip_prefix("hold ") {
+        let id = id.parse().expect("an id");
+        let hidden = ctx.hold("Reservation", id).await;
+        assert!(matches!(hidden, Err(Fault::NotFound)));
+        return ctx.hold("Reservation", made).await.map(|()| made);
+    }
     let read = ctx.get("Item", item).await?;
     let version = read.int("version")?;
     match input.how.as_str() {
@@ -173,6 +200,7 @@ holds!(
     nothing_lasts_of_what_failed,
     a_caught_mistake_undoes_all,
     a_set_changes_at_the_revision_read,
+    a_limit_over_records_holds,
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,

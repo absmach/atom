@@ -125,6 +125,18 @@ The engine used to start while the transaction was open, and SQLite's one writer
 | An operation in Rust | 1992 a second | Refused: 503 after all attempts |
 | One record for all | 370 a second | 366 a second |
 
+**Holding a record.** `hold` is for limits over several records. Of two operations that hold one record,
+the second runs again after the first, at `REPEATABLE READ`. An operation that holds a record, reads it
+and creates another, beside one that changes the record in place of holding it. Operations a second with
+16 clients, all measured in one run:
+
+| | Changes it, SQLite | Holds it, SQLite | Changes it, PostgreSQL | Holds it, PostgreSQL |
+| --- | ---: | ---: | ---: | ---: |
+| Each its own record | 1196 | 1498 | 1591 | 2109 |
+| One record for all | 1195 | 1575 | 351 | 407 |
+
+No request was refused. It takes 7 statements, and the change 9.
+
 What was decided from this:
 
 - **QuickJS stays, and scripts are the default way to add code.** 0.3 ms is less than one commit on
@@ -132,7 +144,8 @@ What was decided from this:
 - **V8 is not needed.** The time goes to statements, not to JavaScript.
 - **Operations run at `REPEATABLE READ`**, as every write of Atom. `SERIALIZABLE` refuses requests that
   have nothing to do with one another. So a record that an operation only reads may change before it
-  commits: the guide says to write with the revision that was read, and to hold limits with `@check`.
+  commits: the guide says to write with the revision that was read, and to hold limits with `@check`, or
+  with `hold` where they are over several records.
 
 ## A caller in 1,000 tenants
 

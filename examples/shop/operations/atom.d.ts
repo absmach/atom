@@ -61,6 +61,13 @@ export interface Records<
   /** The record. One that is not there, or not the caller's to read, ends the operation. */
   get(id: Id): Promise<M>
   list(of?: List<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<M[]>
+  /**
+   * Hold the record until the operation ends. When two hold the same one at once, the second runs
+   * again after the first, on what that left: for a limit over several records, such as three loans
+   * for each member. It keeps out nobody who does not hold it too. One that is not there, or not the
+   * caller's to read, ends the operation.
+   */
+  hold(id: Id): Promise<void>
   /** Its id. */
   create(values: New): Promise<Id>
   update(id: Id, values: Values, ...revision: Revision): Promise<void>

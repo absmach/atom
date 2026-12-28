@@ -10,6 +10,14 @@ input = { title = "String" }
 result = "Note"
 handler = "operations/load.ts#renew"
 
+[operations."Note.keep"]
+result = "Note"
+handler = "native:Note.keep"
+
+[operations."Stock.keep"]
+result = "Note"
+handler = "native:Stock.keep"
+
 [operations."Stock.put"]
 result = "Note"
 handler = "native:Stock.put"

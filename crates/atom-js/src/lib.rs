@@ -352,6 +352,10 @@ async fn host(app: &Context, method: &str, args: Json) -> Result<Json, Fault> {
             let all = app.list(model, &args[1]).await?;
             all.into_iter().map(|r| Json::Object(r.fields)).collect()
         }
+        "hold" => {
+            app.hold(model, id(1)?).await?;
+            Json::Null
+        }
         "create" => json!(app.create(model, &args[1]).await?),
         "update" => {
             app.update(model, id(1)?, &args[2], revision(3)?).await?;

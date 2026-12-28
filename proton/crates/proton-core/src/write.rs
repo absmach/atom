@@ -590,6 +590,40 @@ pub fn queue_plan(
     Ok(Some(plan))
 }
 
+/// Hold record `id` of `model`, which the caller may read or is, until the
+/// transaction ends: of two that hold it at once, the second is undone when the
+/// first commits, whatever the two have read and written. No lock does that: who
+/// waited for one goes on with what they read before. So PostgreSQL gets an
+/// update that changes nothing. The table of a caller counts its updates, and
+/// its row in `principals`, which Atom locks callers by, stands for it. SQLite's
+/// writers take turns already. Returns the id.
+pub fn hold_plan(
+    schema: &Schema,
+    model_name: &str,
+    id: &Value,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let m = model(schema, model_name)?;
+    let mut read = filter(schema, m, Target::Action(Action::Read), ctx, d, "t");
+    // Most people belong to no tenant, and a call inside one does not see them.
+    if m.principal.is_some() {
+        read = format!("t.id = :caller OR ({read})");
+    }
+    let table = ident(&m.table);
+    let registered = schema.runtime == Runtime::Atom && m.principal.is_some();
+    let text = match d {
+        Dialect::Sqlite => format!("SELECT t.id FROM {table} t WHERE t.id = :record AND ({read})"),
+        Dialect::Postgres if registered => format!(
+            "UPDATE \"principals\" AS p SET id = p.id FROM {table} t WHERE p.id = t.id AND t.id = :record AND ({read}) RETURNING p.id"
+        ),
+        Dialect::Postgres => format!(
+            "UPDATE {table} AS t SET id = id WHERE t.id = :record AND ({read}) RETURNING id"
+        ),
+    };
+    finish(&text, &BTreeMap::from([record(id)]), ctx, d)
+}
+
 /// Update record `id` of `model` with `values`, where the caller's update
 /// rule and the update rule of every field written hold on it, and it is still
 /// at the `expected` revision (see [`unmoved`]). An empty `values` changes

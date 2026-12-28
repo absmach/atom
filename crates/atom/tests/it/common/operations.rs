@@ -406,6 +406,60 @@ pub async fn a_set_changes_at_the_revision_read(shop: Shop) {
     assert_eq!(status, StatusCode::OK, "{made}");
 }
 
+/// One for each customer, however many calls count at once: they hold a record,
+/// whichever it is that they all know. It stays as it was, revision and all.
+pub async fn a_limit_over_records_holds(shop: Shop) {
+    let ben = "SELECT revision FROM entities WHERE id = $1";
+    let ben = || async {
+        let revision = query_scalar::<i64>(ben).bind(shop.ben_id);
+        revision.fetch_one(shop.w.state.pool()).await.expect("ben")
+    };
+    let item = "SELECT version FROM item WHERE id = $1";
+    let item = || async {
+        let version = query_scalar::<i64>(item).bind(shop.item);
+        version
+            .fetch_one(shop.w.state.pool())
+            .await
+            .expect("version")
+    };
+    let sqlite = atom::db::testing::is_sqlite();
+    for held in ["nothing", "Item", "Human", "Tenant"] {
+        let before = (shop.now().await, ben().await, item().await);
+        let how = json!({ "how": format!("one_each {held}") });
+        let calls = (0..8).map(|_| shop.call("Item.misbehave", shop.item, how.clone()));
+        let answers = join_all(calls).await;
+        let made = answers.iter().filter(|(s, _)| s.is_success()).count();
+        // Without it the calls do meet, or this shows nothing.
+        match held == "nothing" && !sqlite {
+            true => assert!(made > 1, "{answers:?}"),
+            false => assert_eq!(made, 1, "{held}: {answers:?}"),
+        }
+        let refused = answers.iter().filter(|(s, _)| !s.is_success());
+        for (status, says) in refused {
+            let is = (*status, &says["error"]);
+            assert_eq!(is, (StatusCode::BAD_REQUEST, &json!("one each")), "{held}");
+        }
+        let now = shop.now().await;
+        let (was, made) = (before.0, made as i64);
+        // An event of the call and one of the reservation, and none of what is held.
+        assert_eq!(now, (was.0, made, was.2 + 2 * made), "{held}");
+        assert_eq!((ben().await, item().await), (before.1, before.2), "{held}");
+        query("DELETE FROM reservation WHERE tenant_id = $1")
+            .bind(shop.id)
+            .execute(shop.w.state.pool())
+            .await
+            .expect("none left");
+    }
+
+    // What the caller may not read is not there, which is an answer.
+    let ada = json!({ "operation": "Item.reserve", "id": shop.item, "input": { "quantity": 1 } });
+    let (status, hers) = shop.post(&shop.ada, "execute", ada).await;
+    assert_eq!(status, StatusCode::OK, "{hers}");
+    let how = json!({ "how": format!("hold {}", hers["id"].as_str().expect("id")) });
+    let (status, made) = shop.call("Item.misbehave", shop.item, how).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+}
+
 /// Whatever goes wrong, and whatever the code makes of it, nothing lasts.
 pub async fn nothing_lasts_of_what_failed(shop: Shop) {
     let mut before = shop.now().await;

@@ -122,6 +122,20 @@ impl App {
         Ok(())
     }
 
+    /// Hold record `id` of `model` until the transaction ends (see
+    /// [`proton_core::write::hold_plan`]). Whether the caller may read it.
+    pub(crate) async fn hold_in(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        ctx: &AccessContext,
+        model: &str,
+        id: Uuid,
+    ) -> Result<bool, ListError> {
+        let (id, d) = (Value::Text(id.to_string()), crate::dialect(tx.kind()));
+        let plan = proton_core::write::hold_plan(self.schema(), model, &id, ctx, d);
+        Self::written("hold_sql", tx, plan).await
+    }
+
     /// Whether the plan wrote anything.
     async fn written(
         stage: &'static str,

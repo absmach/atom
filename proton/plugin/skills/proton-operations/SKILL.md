@@ -157,7 +157,8 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, s
 | `await` every call of `db`, one after another | They share one transaction. One left open fails the operation |
 | Pass the `@revision` you read as the last argument of `update`, `delete`, `addMember` and `removeMember`, and read again before the next change | On PostgreSQL a record you only read may change before you commit. A model with a revision refuses a change without it. A caller's own `revision` is Atom's, and takes no part |
 | Take with `{ add: -n }`, and hold the limit with `@check` in the model | Two at once then both count, and nobody takes what is not there |
-| Hold a limit over several records ("3 loans at a time") as a number on one record, with `@check`, and add to it | Two calls at once both count the same list, and both pass |
+| For a limit over several records ("3 loans at a time"), first `await db.Human.hold(caller.id)`, or hold whatever the limit is for, then `list` and count | Two calls at once both count the same list, and both pass. Of two that hold one record, the second runs again after the first |
+| Hold the narrowest record, in every operation that counts, and allow the create only where `context.operation` names one of them | Calls that hold the same record take turns. A create outside of them goes around the limit |
 | `if (!card) return fail("…")` before you use what may be missing | TypeScript does not see that `fail` ends the function without `return` |
 | Say no with `fail("why")`, in words for the person | They read it, with 400. A thrown `Error` is a 500 that says nothing |
 | Keep nothing outside the function | It runs again from its start when another write came first |
@@ -166,7 +167,7 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, s
 There is no `fetch`, `process.env` (use `settings`), `Date.now` to rely on (use `now`), `setTimeout`,
 file or npm package. Files in `operations/` may import each other. A read or
 write that is refused, or given what it cannot take, ends the operation, also
-when the code catches it. Only the "not found" of a `get` may be caught. Limits: 5
+when the code catches it. Only the "not found" of a `get` or `hold` may be caught. Limits: 5
 seconds, 1000 reads and writes, of which 100 writes.
 
 ## 5. Check and try it

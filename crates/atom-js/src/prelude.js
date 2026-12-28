@@ -74,6 +74,7 @@ export default (call, log, about, input) => {
     db[model] = Object.freeze({
       get: of("get"),
       list: (query) => ask(`db.${model}.list`, "list", model, query ?? {}),
+      hold: of("hold"),
       create: of("create"),
       update: of("update"),
       delete: of("delete"),

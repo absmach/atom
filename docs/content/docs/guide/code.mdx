@@ -109,7 +109,7 @@ npx -p typescript tsc -p operations
 
 | It gets | Which is |
 |---|---|
-| `db.<Model>` | `get`, `list`, `create`, `update`, `delete`, `addMember`, `removeMember`, as the caller |
+| `db.<Model>` | `get`, `list`, `hold`, `create`, `update`, `delete`, `addMember`, `removeMember`, as the caller |
 | `target` | The id of the record it was called on |
 | `caller.id`, `tenant` | Who called, and where |
 | `now` | The time, in seconds since 1970 |
@@ -124,12 +124,42 @@ npx -p typescript tsc -p operations
   counts one: read the record again before you change it once more.
 - **A `list` leaves out** what the caller may not read, and does not say so. An
   operation that has to know that there is none, as "is it linked?", is only for
-  callers who may read them all. Where somebody else may make one at the same
-  moment, let both change the same record: the second of them then runs again.
+  callers who may read them all.
+- **Hold a record** before you [count others](#a-limit-over-several-records).
 - **Wait for each read and write** with `await`.
 - **There is nothing else**: no files, network, packages or other variables of the
   environment, which holds Atom's own keys. Files of
   `operations/` may import each other.
+
+### A limit over several records
+
+"Three loans for each member" counts records. Two calls at the same moment both
+count two, and both make the third. So first hold a record that both know:
+
+```ts
+export const borrow: Operation<"Item.borrow"> = async ({ db, target, caller, fail }) => {
+  await db.Human.hold(caller.id)
+  const loans = await db.Loan.list({ filters: [{ field: "borrower", op: "eq", value: caller.id }] })
+  if (loans.length >= 3) fail("3 loans at a time")
+  return db.Loan.create({ item: target, borrower: caller.id })
+}
+```
+
+When two hold the same record at once, the second runs again after the first,
+and counts what that made. In Rust it is `ctx.hold("Human", ctx.caller())`.
+
+- **Hold what the limit is for**: the member for loans of a member, the workspace
+  for its seats. Calls that hold different records do not wait for each other.
+  Those that hold the same one take turns, so do not hold the tenant for the
+  limit of one member.
+- **It works among operations that hold it.** A rule that lets people create a
+  `Loan` without the operation goes around the limit: allow it only where
+  `context.operation == "Item.borrow"`.
+- Callers may hold a record they may read, and themselves. It stays as it was:
+  no new revision, and no event.
+
+A limit on one record needs none of this: `@check("stock >= 0")` and
+`{ add: -1n }` hold it.
 
 ## Write it in Rust
 
@@ -283,7 +313,8 @@ call for each.
 
 - **All or nothing.** When the code fails, or one read or write is refused or
   is given what it cannot take, nothing lasts. Catching the error does not change
-  that. Only a `get` that finds no record may be caught, and the code goes on.
+  that. Only a `get` or `hold` that finds no record may be caught, and the code goes
+  on.
 - **Once for each `retry_key`.** The same request under the same key is not run
   again: it gets the id the first one got, while the caller is in the tenant and
   their token may run the operation on that record. A field left out and one sent
@@ -295,9 +326,7 @@ call for each.
 - **Guard what you read.** On PostgreSQL, a record you only read may change
   before your write is committed. Give `update` the revision you read, take with
   `{ add: -1n }` and hold the limit with `@check`, or both.
-  A limit over several records, such as three loans for each member, needs a
-  counter on one record: two calls at once would both count the same list, and
-  both pass.
+  Before you count records, [hold one](#a-limit-over-several-records).
 - **A panic is a 500**, as an error of a script is. The log has its words, and
   nothing lasts.
 - **Limits.** 5 seconds, 1000 reads and writes of which 100 writes, 32 operations
