@@ -1,6 +1,6 @@
 # Atom v2 roadmap
 
-This is the active plan for Atom and Proton, updated 27 December 2026, and the one place that says
+This is the active plan for Atom and Proton, updated 28 December 2026, and the one place that says
 what is done and what is next. For shipping behavior see the
 [product guide](../../docs/content/docs/index.mdx). The order gives priority and dependencies,
 without promising dates.
@@ -37,7 +37,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
-| 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. The steps with an app's own code are parked |
+| 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `proton migrate --database` says what an upgrade will block |
@@ -79,27 +79,26 @@ publishers, verify that a late result from the first cannot overwrite the second
 
 `/app/write` already makes up to 100 authorized writes in one transaction.
 
-Steps 1 and 4 bring an app's own code into Atom. They are parked on 27 December 2026 until that is
-planned with more care. Steps 2 and 3 need no such code and are done. Step 5 is of named operations,
-and waits with them.
+All five steps are built. An app declares its operations in `proton.toml` and supplies their code: scripts
+that the standard image runs, or functions of a Rust program with Atom inside. Both register in one way.
+[Your own code](../../docs/content/docs/guide/code.mdx) is the guide, `examples/shop` the example. Left to
+do: show an app's operations in Studio, and try them with an app that somebody uses.
 
-1. **Prototype the transaction** (parked). Start with a small Rust function using existing authorized plans
-   on both databases. Read stored values, compute a result and commit several changes and their
-   events together. Keep external calls outside the transaction. Use the prototype to decide how
-   apps supply code. Compare linked Rust, sandboxed modules and declared steps on isolation, build
-   effort, debugging, latency and lock duration.
+1. **Prototype the transaction** (done). A function reads stored values, computes and writes on one
+   transaction, with its events. Rust, scripts and `/app/write` were
+   [compared](../development/runtime-baseline.md#code-of-an-apps-own): a script adds 0.3 ms to a call. Declared steps
+   were not built: code says the same with less to learn.
 2. **Retry keys** (done). Every write of the app API takes a `retry_key`, on REST, GraphQL and MCP. The
    key is the caller's own. The tenant and the operation are part of the fingerprint, so another
    request under the same key is refused. A caller who left the tenant, or whose token no longer
    allows such a write, does not get the old answer. Keys last a day.
 3. **Relative changes** (done). `{"add": -1}` in an update adds to the number the record holds, held by
    the record's `@check`.
-4. **Named operations** (parked). Model each operation as a policy action. In the prototype, check both who
-   may invoke it and which effects the app's policy authorizes during that operation. Pass the
-   caller, tenant and authorized plans to app code. Keep the database connection in Atom. Direct
-   and grouped writes cannot bypass a protected transition.
-5. **Required delivery.** An operation that must hand work on refuses to run without a durable
-   destination. Consumers recognize repeats by the event ID, which exists today.
+4. **Named operations** (done). Each is an action of the policies: a rule says who may call it, and
+   `context.operation`, which only Atom sets, what it may do beyond its caller. The code never holds the
+   database connection. Proofs, tests and `proton fuzz` know the new fact.
+5. **Required delivery** (done). With `requires_events`, an operation refuses to run while events are off.
+   Consumers recognize repeats by the event ID.
 
 **Exit tests.** Exercise the same operation interface across unrelated schemas. Run each case on
 both databases.
@@ -225,8 +224,6 @@ Run it through MCP with each agent's own credentials.
 
 ## Waiting for a decision
 
-- **Application operations.** Use the M73 prototype to settle which effects an operation may perform
-  and how apps supply code.
 - **Limits on sharing.** Whether someone who may share a record can be limited in which grants they
   give out. Proposed: an optional `grant_access` action that sees the template. Open: must an app
   declare it, at least where owners share their own records?

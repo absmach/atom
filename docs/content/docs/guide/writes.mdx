@@ -186,7 +186,8 @@ and not the old answer.
 
 A write and its event are kept together, or not at all. Two calls are two
 transactions, and so are two mutations in one GraphQL request. For one
-transaction, send [several at once](#several-at-once).
+transaction, send [several at once](#several-at-once), or put the step in
+[an operation](/guide/code), which can also read and decide in between.
 
 ### Keep a slot for one person
 
@@ -207,5 +208,5 @@ get 409, "this time is taken", which does not say by whom. A booking may start
 as another ends. Setting `cancelledAt` frees the slot, and `@once` keeps it
 cancelled.
 
-For other rules about several records, use `@unique`, or a database transaction
-of your own, and test two at once.
+For other rules about several records, use `@unique` or
+[an operation](/guide/code#what-holds), and test two at once.

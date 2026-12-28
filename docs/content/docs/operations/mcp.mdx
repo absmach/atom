@@ -199,6 +199,8 @@ the token's scopes or the app's rules for the owner do not cover that tool.
 | `app_list_grants` / `app_holders` | Inspect access to a record | read |
 | `app_list_members` | List who is in a record's set field | read |
 | `app_create` / `app_update` / `app_delete` | Change records | write |
+| `app_write` | Make several writes, all or none | write |
+| `app_execute` | Run one of the app's [own operations](/guide/code) | write |
 | `app_members` | Add or remove a member of a record's set field | write |
 | `app_create_grant` / `app_delete_grant` | Share a record or revoke a grant | write |
 | `app_create_role` / `app_delete_role` | Manage custom roles and their grants | write |

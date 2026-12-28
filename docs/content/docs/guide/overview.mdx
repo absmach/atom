@@ -56,6 +56,10 @@ Closing Studio does nothing to a server that is deployed elsewhere.
 You decide what a booking means, who may cancel it, how to show available
 times and how to take a payment.
 
+A step that is more than one write, such as taking from the stock and making the
+order, is [code of your own](/guide/code), in TypeScript or Rust. Atom runs it in
+one transaction, under the same rules.
+
 A rule says who *may* book. That two people do not get the same slot at the
 same moment is for the model to say: `@no_overlap`, or a unique value. Separate
 calls commit separately.
@@ -68,4 +72,5 @@ calls commit separately.
 | Start a server from source | [Run your first app](/quickstart) |
 | Make an app from a description | [With your coding agent](/quickstart#build-an-app-with-your-coding-agent), or [in Studio](/guide/studio-new-app) |
 | Learn the rules | [Read Cedar rules](/guide/cedar), then the [recipes](/guide/recipes) |
+| Add code of your own | [Your own code](/guide/code) |
 | Look something up | [Annotations](/guide/annotations), [operations](/guide/operations), [commands](/guide/cli), [error codes](/guide/diagnostics) |

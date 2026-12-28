@@ -1,11 +1,56 @@
 # Atom
 
-Atom runs applications whose data model and access rules are defined together.
-Write the schema and policies in Cedar. Proton generates migrations and
-authorized SQL for PostgreSQL or SQLite. Atom authenticates callers, resolves
-tenant membership and serves the application from one Rust binary.
+**The backend that checks every read and write, and a place for your own code
+inside it.**
+
+Describe your records and who may touch them, in Cedar. Atom gives you the rest
+of the backend: tables and migrations for PostgreSQL or SQLite, sign-in,
+tenants and roles, REST, GraphQL and MCP, events, files, and proofs that nobody
+sees what they should not. When a step needs code, write it in TypeScript or Rust.
+It runs in Atom, in one transaction, under the same rules.
 
 [Get started](docs/content/docs/quickstart.mdx) · [Product guide](docs/content/docs/index.mdx) · [Roadmap](product-docs/roadmap/MASTER-PLAN.md)
+
+## A runtime and a framework
+
+| | As a runtime | As a framework |
+|---|---|---|
+| You write | Models, rules, and TypeScript where you need it | The same, and a Rust program |
+| You run | The Atom image | Your own binary, with Atom inside |
+| Good for | Most apps. Nothing to build | Libraries, heavy work, one binary of your own |
+
+Both have one way to add code, the **operation**, so you can start with the first
+and move one operation at a time to the second. Its callers notice nothing.
+
+```ts
+// operations/reserve.ts: take from the stock and make the reservation, or neither
+export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, fail }, input) => {
+  const item = await db.Item.get(target)
+  if (item.stock < input.quantity) fail(`only ${item.stock} left`)
+  await db.Item.update(target, { stock: { add: -input.quantity } }, item.version)
+  return db.Reservation.create({
+    item: target, owner: caller.id, quantity: input.quantity, total: item.price * input.quantity,
+  })
+}
+```
+
+```rust
+// The same operation in Rust: this is the whole server
+fn main() -> anyhow::Result<()> {
+    Atom::new().operation("Item.reserve", reserve).run()
+}
+```
+
+- **The rules hold for the code too.** It reads and writes as the person who called
+  it. A rule can let the operation do what that person may not do alone, and
+  Proton proves what follows from it.
+- **All or nothing.** The writes, the events and the answer to a repeated request
+  are kept together, or not at all. When someone else was first, Atom runs it again.
+- **One call, everywhere.** `/app/execute`, GraphQL, MCP and the generated OpenAPI
+  have it from the moment it is declared, with typed input.
+
+Read [Your own code](docs/content/docs/guide/code.mdx), or open the example,
+[a shop](examples/shop/) with the operation in both languages.
 
 ## Build an app with your coding agent
 
@@ -47,7 +92,8 @@ Tell it what you want:
 > manage them.
 
 It asks a few questions and shows a plan. Once you agree, it writes the models,
-access rules, tests, migrations and sample data, and proves the rules.
+access rules, tests, migrations and sample data, and proves the rules. Where a
+step needs code, it writes an operation, against types made from your models.
 
 Open Studio on the folder whenever you want to see the app:
 
@@ -120,8 +166,9 @@ ATOM_IMAGE=ghcr.io/absmach/atom:latest atom-studio .
 
 ## Coding agents
 
-Atom has a plugin with three skills, **proton-new-app** (interviews you, then
-builds an app), **proton-cedar** (writes and fixes models and access rules) and
+Atom has a plugin with four skills, **proton-new-app** (interviews you, then
+builds an app), **proton-cedar** (writes and fixes models and access rules),
+**proton-operations** (writes code that runs in Atom, in TypeScript or Rust) and
 **proton-backend** (connects a server of your own), and two MCP servers:
 
 - **proton** works on the project in the current folder: it checks, proves

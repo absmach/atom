@@ -70,6 +70,7 @@ curl -fsS "$base/mcp" -H "Authorization: Bearer $agent_token" \
 |---|---|
 | `app_models`, `app_list`, `app_summary`, `app_list_members` | Finding and reading records |
 | `app_create`, `app_update`, `app_delete`, `app_members` | Changing them |
+| `app_execute` | Running the app's [own operations](/guide/code). `app_models` lists them |
 | `app_check`, `app_access`, `app_explain`, `app_holders` | Questions about access |
 | `app_list_grants`, `app_create_grant`, `app_delete_grant` | Sharing |
 | `app_create_role`, `app_delete_role` | Custom roles |

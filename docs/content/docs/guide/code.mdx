@@ -1,0 +1,235 @@
+---
+title: Your own code
+description: Put a step that the rules cannot say into Atom itself, as a named operation in TypeScript or Rust.
+---
+
+Models and rules say what records there are and who may touch them. Some steps
+need more: take from the stock **and** make the reservation, at the price of
+today. Write that step as an **operation**. Atom runs it in one transaction,
+with the rules on every read and write.
+
+There are two ways to use Atom with code of your own. What an operation is, how
+it is called and what it may do are the same in both.
+
+| | As a runtime | As a framework |
+|---|---|---|
+| You write | TypeScript, in `operations/` of your project | A Rust program with Atom inside |
+| You run | The standard Atom image | Your own binary |
+| To change it | Save the file: `proton run` starts Atom again | Build and start your program |
+| A newer Atom | Pull the image | Change the version, build, test |
+| It can use | JavaScript itself and the app's records | Any crate |
+
+Start with TypeScript. Move an operation to Rust when it needs a library, or
+when you measured that it is too slow. One project can have both.
+
+The whole example is in `examples/shop`. Coding agents have the same advice in the
+**proton-operations** skill.
+
+## Declare it
+
+An operation belongs to an action of a model. Declare the action in the schema:
+
+```cedar
+action "reserve" appliesTo { principal: [Human], resource: [Item] };
+```
+
+and the operation in `proton.toml`:
+
+```toml
+[operations."Item.reserve"]
+input = { quantity = "Long", "note?" = "String" }
+result = "Reservation"
+handler = "operations/reserve.ts#reserve"
+```
+
+| Key | Means |
+|---|---|
+| `input` | What the caller sends: `Long`, `String`, `Bool`, an enum that a model uses, or a model, for the id of a record. A `?` makes it optional |
+| `result` | The model of the record it answers with |
+| `handler` | A file and its export, or `native:<name>` for Rust |
+| `requires_events` | `true` refuses to run it while events are off |
+
+## Say who may
+
+Two rules do the work. One lets a person call it, the other lets the operation
+change what the person may not change alone:
+
+```cedar
+permit (principal, action in [Action::"read", Action::"reserve"], resource is Item)
+when { principal in resource.shop.member };
+
+permit (principal, action == Action::"update", resource is Item)
+when { context.operation == "Item.reserve" && principal in resource.shop.member };
+```
+
+`context.operation` is the name of the operation that runs. Only Atom sets it: a
+request that sends it is refused. So a customer cannot change the stock with
+`/app/update`, and can while reserving.
+
+> **Important** That rule opens the whole record: while the operation runs, every
+> field without a rule of its own may be changed. Give the others one, so that a
+> mistake in the code cannot set a price.
+
+```cedar
+permit (principal, action in [Action::"update.name", Action::"update.price"], resource is Item)
+when { principal in resource.shop.admin };
+```
+
+Test it as any rule, with `context = { operation = "Item.reserve" }` in a case
+of `access.tests.toml`. `proton prove` covers it too.
+
+## Write it in TypeScript
+
+```ts
+import type { Operation } from "./atom"
+
+export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, fail }, input) => {
+  if (input.quantity <= 0n) fail("quantity must be more than 0")
+  const item = await db.Item.get(target)
+  if (item.stock < input.quantity) fail(`only ${item.stock} left`)
+
+  await db.Item.update(target, { stock: { add: -input.quantity } }, item.version)
+  return db.Reservation.create({
+    item: target,
+    owner: caller.id,
+    quantity: input.quantity,
+    total: item.price * input.quantity,
+    note: input.note,
+  })
+}
+```
+
+`proton check` writes `operations/atom.d.ts` from your models, so an editor knows
+every field. To check the types on the command line:
+
+```bash
+npx -p typescript tsc -p operations
+```
+
+| It gets | Which is |
+|---|---|
+| `db.<Model>` | `get`, `list`, `create`, `update`, `delete`, `addMember`, `removeMember`, as the caller |
+| `target` | The id of the record it was called on |
+| `caller.id`, `tenant` | Who called, and where |
+| `now` | The time, in seconds since 1970 |
+| `fail(why)` | Says no. The caller reads `why`, with 400 |
+| `console.log` | Atom's log |
+
+- **Numbers are `bigint`**: write `1n`. A JavaScript number would round the
+  large ones. In a request they are plain JSON numbers.
+- **Wait for each read and write** with `await`.
+- **There is nothing else**: no files, network, packages or environment. Files of
+  `operations/` may import each other.
+
+## Write it in Rust
+
+```rust
+use atom::program::{Atom, Context, Fault};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+#[derive(Deserialize)]
+struct Reserve {
+    quantity: i64,
+}
+
+async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
+    let item = ctx.get("Item", ctx.target()).await?;
+    let less = json!({ "stock": { "add": -input.quantity } });
+    ctx.update("Item", ctx.target(), &less, item.revision()).await?;
+    let reservation = json!({
+        "item": ctx.target(), "owner": ctx.caller(),
+        "quantity": input.quantity, "total": item.int("price")? * input.quantity,
+    });
+    ctx.create("Reservation", &reservation).await
+}
+
+fn main() -> anyhow::Result<()> {
+    Atom::new().operation("Item.reserve", reserve).run()
+}
+```
+
+```toml
+# Cargo.toml
+[dependencies]
+atom = { git = "https://github.com/absmach/atom", branch = "v2" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = "1"
+```
+
+With `handler = "native:Item.reserve"` in `proton.toml`, start your program as you
+would start `atom`: it reads the same environment, and serves the same APIs. It
+needs the project in `ATOM_APP_DIR`. For `proton run` and `proton deploy`, build
+an image of it and name that in `ATOM_IMAGE`.
+
+Atom does not start when an operation has no code, or code has no operation.
+
+## Move from one to the other
+
+Change `handler`, and nothing else. Callers send and get the same, the rules are
+the same, and a `retry_key` that the old code answered is not run again.
+
+## Call it
+
+```bash
+curl -fsS "$base/app/execute" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{
+    "tenant_id": "00000000-0000-4000-8000-000000000001",
+    "operation": "Item.reserve",
+    "id": "00000000-0000-4000-8000-000000000064",
+    "input": {"quantity": 2},
+    "retry_key": "6f1c…"
+  }'
+```
+
+```json
+{"id": "018f…"}
+```
+
+GraphQL has `appExecute` and MCP `app_execute`. `GET /app/models` lists the
+operations with what they take, and `proton openapi` and `ui/app.openapi.json`
+have a typed call for each.
+
+| Answer | When |
+|---|---|
+| 400 | The input is wrong, the code said no, or a write broke a `@check` |
+| 403 | The rules do not let the caller run it, or let it write that |
+| 404 | No such operation, or a record it reads is not there for the caller |
+| 409 | A record changed since the operation read it |
+| 503 | It took longer than 5 seconds |
+| 500 | The code is broken. The log says where, by line of your file |
+
+## What holds
+
+- **All or nothing.** When the code fails, or one write is refused, nothing
+  lasts. Catching the error does not change that.
+- **It may run more than once.** When another write came first, Atom runs it again
+  from its start. So keep nothing in variables outside the function, and send no
+  mail from it: use [an event](/guide/integrations#react-after-a-write), which
+  goes out only when it is committed.
+- **Guard what you read.** On PostgreSQL, a record you only read may change
+  before your write is committed. Give `update` the revision you read, take with
+  `{ add: -1n }` and hold the limit with `@check`, or both.
+- **Limits.** 5 seconds, 1000 reads and writes of which 100 writes, 32 operations
+  at once. A script also has 64 MB of memory. A Rust program can change the first
+  and the third with `time_limit` and `at_once`.
+- **No callouts.** Atom does not start an app with operations while a
+  [callout](/guide/integrations#ask-before-a-write) is set on its records: no
+  other service can be asked inside a transaction.
+
+> **Important** Scripts are your own code. Their engine is in the same process as
+> Atom and its signing keys. It keeps your code to the rules and stops code that
+> runs away. It is not a wall between people who do not trust each other: do not
+> run scripts of strangers on an Atom that others share.
+
+## Or not at all
+
+| You need | Use |
+|---|---|
+| Several writes that the caller knows beforehand | [`/app/write`](/guide/writes#several-at-once) |
+| A limit, a unique value, no two at the same time | [`@check`, `@unique`, `@no_overlap`](/guide/annotations) |
+| To do something after a write: mail, a payment | [An event](/guide/integrations#react-after-a-write) |
+| To call other services, or work for minutes | [Your own server](/guide/backend) |
