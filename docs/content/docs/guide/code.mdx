@@ -136,7 +136,14 @@ struct Reserve {
 }
 
 async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
+    if input.quantity <= 0 {
+        return Err(Fault::invalid("quantity must be more than 0"));
+    }
     let item = ctx.get("Item", ctx.target()).await?;
+    let stock = item.int("stock")?;
+    if stock < input.quantity {
+        return Err(Fault::invalid(format!("only {stock} left")));
+    }
     let less = json!({ "stock": { "add": -input.quantity } });
     ctx.update("Item", ctx.target(), &less, item.revision()).await?;
     let reservation = json!({
@@ -222,8 +229,9 @@ have a typed call for each.
 - **Guard what you read.** On PostgreSQL, a record you only read may change
   before your write is committed. Give `update` the revision you read, take with
   `{ add: -1n }` and hold the limit with `@check`, or both.
-  A limit over several records, as three loans at a time, needs a number on one
-  record: two calls at once would both count the same list, and both pass.
+  A limit over several records, such as three loans for each member, needs a
+  counter on one record: two calls at once would both count the same list, and
+  both pass.
 - **Limits.** 5 seconds, 1000 reads and writes of which 100 writes, 32 operations
   at once. A script also has 64 MB of memory. A Rust program can change the first
   and the third with `time_limit` and `at_once`.

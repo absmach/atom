@@ -5,9 +5,9 @@ inside it.**
 
 Describe your records and who may touch them, in Cedar. Atom gives you the rest
 of the backend: tables and migrations for PostgreSQL or SQLite, sign-in,
-tenants and roles, REST, GraphQL and MCP, events, files, and proofs that nobody
-sees what they should not. When a step needs code, write it in TypeScript or Rust.
-It runs in Atom, in one transaction, under the same rules.
+tenants and roles, REST, GraphQL and MCP, events, files, and proofs of what your
+rules allow. When a step needs code, write it in TypeScript or Rust. It runs in
+Atom, in one transaction, under the same rules.
 
 [Get started](docs/content/docs/quickstart.mdx) · [Product guide](docs/content/docs/index.mdx) · [Roadmap](product-docs/roadmap/MASTER-PLAN.md)
 
@@ -25,6 +25,7 @@ and move one operation at a time to the second. Its callers notice nothing.
 ```ts
 // operations/reserve.ts: take from the stock and make the reservation, or neither
 export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, fail }, input) => {
+  if (input.quantity <= 0n) fail("quantity must be more than 0")
   const item = await db.Item.get(target)
   if (item.stock < input.quantity) fail(`only ${item.stock} left`)
   await db.Item.update(target, { stock: { add: -input.quantity } }, item.version)
