@@ -1,5 +1,6 @@
 // The typed clients of examples/shop on a running Atom: what two programs, in
-// TypeScript and in Go, get done with them, one after the other.
+// TypeScript and in Go, get done with them, one after the other, and that
+// nothing is changed or left out on the way (scripts/clients).
 //
 //   node scripts/clients.mjs [path of proton]
 //
@@ -8,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -20,6 +21,18 @@ cpSync(join(root, "examples/shop"), project, {
   recursive: true,
   filter: (from) => !from.endsWith(".proton"),
 });
+const edges = join(root, "scripts/clients/edges");
+cpSync(`${edges}.ts`, join(project, "clients/typescript/edges.ts"));
+cpSync(`${edges}.go`, join(project, "clients/go/edges/main.go"));
+// Ana is in more shops than a page holds.
+const more = Array.from({ length: 120 }, (_, i) => 1000 + i);
+writeFileSync(
+  join(project, "seeds/0002_more.toml"),
+  `[fixtures]
+Shop = [${more.map((id) => `{ id = ${id}, name = "Shop ${id}" }`).join(", ")}]
+Membership = [${more.map((id) => `{ id = ${id}, shop = ${id}, principal = "human:10", roles = ["admin"] }`).join(", ")}]
+`,
+);
 const app = spawn(proton, ["run", project], { stdio: ["ignore", "pipe", "inherit"] });
 const ended = new Promise((done) => app.once("exit", done));
 
@@ -41,15 +54,17 @@ const address = () =>
 
 try {
   const url = await address();
-  for (const [language, folder, program, args] of [
-    ["TypeScript", "typescript", process.execPath, ["main.ts"]],
-    ["Go", "go", "go", ["run", "."]],
+  for (const [language, folder, program, main, edges] of [
+    ["TypeScript", "typescript", process.execPath, ["main.ts"], ["edges.ts"]],
+    ["Go", "go", "go", ["run", "."], ["run", "./edges"]],
   ]) {
-    const said = execFileSync(program, [...args, url], {
-      cwd: join(project, "clients", folder),
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "inherit"],
-    });
+    const run = (args) =>
+      execFileSync(program, [...args, url], {
+        cwd: join(project, "clients", folder),
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "inherit"],
+      });
+    const said = run(main);
     for (const line of [
       "renamed twice at once: Blue Mug, 300 ml",
       "reserved 2 of Blue Mug, 300 ml for 1800",
@@ -58,6 +73,7 @@ try {
     ]) {
       assert(said.includes(`${line}\n`), `${language}: "${line}" is not in\n${said}`);
     }
+    assert.equal(run(edges), "nothing changed, nothing left out\n");
     console.log(`ok   ${language}`);
   }
 } finally {

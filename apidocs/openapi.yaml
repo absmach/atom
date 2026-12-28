@@ -292,7 +292,7 @@ paths:
                   items:
                     type: array
                     items: { type: object, additionalProperties: true }
-                  next: { type: object, nullable: true, description: "Send it as `after` for the page that follows; null on the last page" }
+                  next: { type: object, nullable: true, description: "Send it as `after` for the page that follows, as it is: a whole number beyond 2^53 is text in it. Null on the last page" }
                   total: { type: integer, description: "With `total`" }
         "400":
           description: The query names no model or field of the app

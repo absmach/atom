@@ -154,6 +154,7 @@ type Query struct {
 	Search string
 	Sort   Sort
 	// The fields to return, all without it. The others are empty in the answer.
+	// With one of another record, Through a reference, that record comes along.
 	Fields []Named
 	// References whose records come along.
 	Joins []FieldOf[ID]
@@ -180,7 +181,14 @@ type PageOf[R any] struct {
 }
 
 func (q Query) body(model string) map[string]any {
-	body := map[string]any{"model": model, "filters": list(q.Where), "joins": names(q.Joins), "fields": names(q.Fields), "total": q.Total}
+	fields := names(q.Fields)
+	for _, field := range fields {
+		// The id says whether there is a record, for the caller.
+		if ref, _, ok := strings.Cut(field, "."); ok && !slices.Contains(fields, ref+".id") {
+			fields = append(fields, ref+".id")
+		}
+	}
+	body := map[string]any{"model": model, "filters": list(q.Where), "joins": names(q.Joins), "fields": fields, "total": q.Total}
 	if q.After != nil {
 		body["after"] = q.After
 	}
@@ -233,12 +241,27 @@ type SummaryOf struct {
 
 // SummaryGroup is one group of a summary, each number by its field's name.
 type SummaryGroup struct {
+	// Each a string, a bool, an int64 or nil.
 	By    map[string]any      `json:"by"`
 	Count int64               `json:"count"`
 	Sum   map[string]*int64   `json:"sum"`
 	Avg   map[string]*float64 `json:"avg"`
 	Min   map[string]*int64   `json:"min"`
 	Max   map[string]*int64   `json:"max"`
+}
+
+func (g *SummaryGroup) UnmarshalJSON(raw []byte) error {
+	type plain SummaryGroup
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	// Not as floats, which round a large one.
+	decoder.UseNumber()
+	err := decoder.Decode((*plain)(g))
+	for name, value := range g.By {
+		if number, ok := value.(json.Number); ok && err == nil {
+			g.By[name], err = number.Int64()
+		}
+	}
+	return err
 }
 
 // Made is the record that a write made or changed.
@@ -601,9 +624,22 @@ type OwnTenant struct {
 
 // Tenants is those the caller may see.
 func (a *Atom) Tenants(ctx context.Context) ([]OwnTenant, error) {
-	var page struct{ Items []OwnTenant }
-	err := a.Call(ctx, "GET", "/tenants", nil, &page)
-	return page.Items, err
+	var all []OwnTenant
+	for {
+		var page struct {
+			Items []OwnTenant
+			Total int
+		}
+		// The oldest first: one made meanwhile comes last.
+		path := fmt.Sprintf("/tenants?order=created_at&dir=asc&limit=100&offset=%d", len(all))
+		if err := a.Call(ctx, "GET", path, nil, &page); err != nil {
+			return nil, err
+		}
+		all = append(all, page.Items...)
+		if len(page.Items) == 0 || len(all) >= page.Total {
+			return all, nil
+		}
+	}
 }
 
 // Roles is the caller's roles in a tenant.

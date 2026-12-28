@@ -293,6 +293,9 @@ pub struct Sort {
     pub desc: bool,
 }
 
+/// The largest whole number up to which a double holds each one.
+const MAX_SAFE: u64 = (1 << 53) - 1;
+
 /// Where the previous page ended: its last row's sort value (none when it
 /// was NULL or there is no sort) and id.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -317,7 +320,15 @@ impl ListQuery {
             .filter(|_| items.len() >= self.page() as usize)?;
         let mut next = Map::from_iter([("id".to_string(), last.get("id")?.clone())]);
         if let Some(sort) = self.sort.as_ref().filter(|s| s.field != "id") {
-            next.insert("sort".into(), last.get(&sort.field)?.clone());
+            // JavaScript rounds a number this large, and would come back to
+            // the same record.
+            let value = match last.get(&sort.field)? {
+                Json::Number(n) if n.as_i64().is_some_and(|n| n.unsigned_abs() > MAX_SAFE) => {
+                    n.to_string().into()
+                }
+                value => value.clone(),
+            };
+            next.insert("sort".into(), value);
         }
         Some(Json::Object(next))
     }
@@ -1109,7 +1120,16 @@ fn build(
                     Some(None) => vec![none(Some(format!("t.id {cmp} :after_id")))],
                 });
             }
-            let cursor = q.after.as_ref().map(|c| match &c.sort {
+            let number = matches!(&field.ty, FieldType::Scalar { scalar } if scalar.is_numeric());
+            // A large number comes back as text (see [`ListQuery::next`]).
+            let from = match q.after.as_ref().and_then(|c| c.sort.clone()) {
+                Some(Value::Text(t)) if number => match t.parse() {
+                    Ok(n) => Some(Value::Int(n)),
+                    Err(_) => return Err(format!("`after`: `{}` is a number", s.field)),
+                },
+                from => from,
+            };
+            let cursor = q.after.as_ref().map(|_| match &from {
                 Some(v) if always => {
                     params.push(("after_sort".into(), v.clone()));
                     format!("({expr}, t.id) {cmp} (:after_sort, :after_id)")
@@ -1786,7 +1806,9 @@ mod tests {
             row(serde_json::json!({"id": "a", "title": "One"})),
             row(serde_json::json!({"id": "b", "title": null})),
         ];
-        let of = |json: &str, rows| q(json).next(rows);
+        fn of(json: &str, rows: &[Map<String, Json>]) -> Option<Json> {
+            q(json).next(rows)
+        }
         let sorted = r#"{"model": "Task", "sort": {"field": "title"}, "limit": 2}"#;
         let next = of(sorted, &rows).unwrap();
         assert_eq!(next, serde_json::json!({"id": "b", "sort": null}));
@@ -1797,6 +1819,29 @@ mod tests {
             Some(serde_json::json!({"id": "b"}))
         );
         assert_eq!(of(sorted, &rows[..1]), None, "not full");
+
+        // A number that JavaScript would round comes and goes as text.
+        let s = schema();
+        for (n, sort) in [
+            (
+                9_007_199_254_740_991_i64,
+                serde_json::json!(9_007_199_254_740_991_i64),
+            ),
+            (9_007_199_254_740_993, serde_json::json!("9007199254740993")),
+            (i64::MIN, serde_json::json!("-9223372036854775808")),
+        ] {
+            let rows = [row(serde_json::json!({"id": "a", "budget": n}))];
+            let query = r#"{"model": "Project", "sort": {"field": "budget"}, "limit": 1}"#;
+            let next = of(query, &rows).unwrap();
+            assert_eq!(next["sort"], sort);
+            let mut query = q(query);
+            query.after = serde_json::from_value(next).unwrap();
+            let sql = list(&s, &query, None, Dialect::Sqlite).unwrap();
+            assert!(sql.params.contains(&("after_sort".into(), Value::Int(n))));
+            query.after = serde_json::from_str(r#"{"id": "a", "sort": "many"}"#).unwrap();
+            let no = list(&s, &query, None, Dialect::Sqlite).unwrap_err();
+            assert!(no.contains("`budget` is a number"), "{no}");
+        }
         assert_eq!(of(r#"{"model": "Task", "limit": 2}"#, &[]), None);
     }
 

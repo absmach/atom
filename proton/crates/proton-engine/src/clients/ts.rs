@@ -30,7 +30,7 @@ pub fn text(shapes: &[Shape], operations: &[Operation]) -> String {
         let _ = writeln!(out, "  {:?}: {{\n    input: {{", of.name);
         for (name, input) in &of.input {
             let ty = match &input.ty {
-                InputType::Long => "number".into(),
+                InputType::Long => "Long".into(),
                 InputType::String => "string".into(),
                 InputType::Bool => "boolean".into(),
                 InputType::Enum { values, .. } => one_of(values),
@@ -57,7 +57,7 @@ fn model(out: &mut String, s: &Shape, all: &[Shape]) {
     out.push_str("    }\n");
     let create = s.create.as_ref().filter(|_| s.allows(Action::Create));
     let update = s.allows(Action::Update).then_some(&s.update);
-    for (name, takes, number) in [("create", create, "number"), ("update", update, "Amount")] {
+    for (name, takes, number) in [("create", create, "Long"), ("update", update, "Amount")] {
         match takes {
             Some(takes) => {
                 let _ = writeln!(out, "    {name}: {{");

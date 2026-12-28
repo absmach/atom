@@ -162,8 +162,8 @@ export interface Models {
     }
     create: {
       name: string
-      price: number
-      stock: number
+      price: Long
+      stock: Long
     }
     update: {
       name?: string
@@ -191,8 +191,8 @@ export interface Models {
       item: Id
       note?: string | null
       owner: Id
-      quantity: number
-      total: number
+      quantity: Long
+      total: Long
     }
     update: never
     refs: { item: "Item"; owner: "Human"; shop: "Shop" }
@@ -252,7 +252,7 @@ export interface Operations {
   "Item.reserve": {
     input: {
       note?: string | null
-      quantity: number
+      quantity: Long
     }
     result: "Reservation"
   }
@@ -267,8 +267,14 @@ export type Read<M extends Model> = Models[M]["record"]
 export type Create<M extends Model> = Models[M]["create"]
 /** What a change of a record takes. A field that is left out stays as it is. */
 export type Update<M extends Model> = Models[M]["update"]
+/**
+ * A whole number. One beyond 2^53, which a `number` would round, is read and
+ * written as a `bigint`; a record's type says `number` for the others' sake,
+ * and to mix the two in a sum throws.
+ */
+export type Long = number | bigint
 /** Another number, or how much to add to the one the record holds. */
-export type Amount = number | { add: number }
+export type Amount = Long | { add: Long }
 
 type Refs<M extends Model> = Models[M]["refs"]
 type Ref<M extends Model> = keyof Refs<M> & string
@@ -284,6 +290,7 @@ type Whole<M extends Model, J extends Ref<M>> = Read<M> & { [P in Beyond<M, J>]:
 type Got<M extends Model, J extends Ref<M>, F extends Field<M>> =
   [F] extends [never] ? Whole<M, J> : { [P in F | "id"]: At<M, P> }
 
+type Given<T> = number extends T ? T | bigint : T
 type Test<T> = T | T[] | null | { eq?: T; ne?: T | null; lt?: T; le?: T; gt?: T; ge?: T; in?: T[] }
 /**
  * What the records must be, all of it: `{ status: "open", total: { ge: 100 } }`.
@@ -291,7 +298,7 @@ type Test<T> = T | T[] | null | { eq?: T; ne?: T | null; lt?: T; le?: T; gt?: T;
  * record with that id.
  */
 export type Where<M extends Model> =
-  & { [P in Field<M>]?: Test<NonNullable<At<M, P>>> }
+  & { [P in Field<M>]?: Test<Given<NonNullable<At<M, P>>>> }
   & { [P in keyof Models[M]["sets"] | keyof Models[M]["lists"]]?: Test<Id> }
 
 export interface Query<M extends Model, J extends Ref<M> = never, F extends Field<M> = never> {
@@ -573,7 +580,14 @@ export class Atom {
 
   /** The tenants the caller may see. */
   async tenants(): Promise<{ id: Id; name: string }[]> {
-    return (await this.call<{ items: { id: Id; name: string }[] }>("GET", "/tenants")).items
+    const all: { id: Id; name: string }[] = []
+    for (;;) {
+      // The oldest first: one made meanwhile comes last.
+      const path = `/tenants?order=created_at&dir=asc&limit=100&offset=${all.length}`
+      const page = await this.call<{ items: typeof all; total: number }>("GET", path)
+      all.push(...page.items)
+      if (page.items.length === 0 || all.length >= page.total) return all
+    }
   }
 
   /** The caller's roles in a tenant. */
@@ -646,7 +660,7 @@ export class Atom {
     const bearer = typeof token === "function" ? await token() : token
     if (bearer) headers["authorization"] = `Bearer ${bearer}`
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(timeout) }
-    if (body !== undefined) init.body = JSON.stringify(body)
+    if (body !== undefined) init.body = written(body)
     let answer: Response
     let text: string
     try {
@@ -687,12 +701,34 @@ export class Atom {
 interface Locks { request(name: string, run: () => Promise<unknown>): Promise<unknown> }
 let renewing: Promise<unknown> | undefined
 
+/** Marks a large number in JSON: nobody else's text is the same. */
+const LARGE = `atom:${Math.random()}`
+
+/** JSON, with the whole numbers that a `number` would round as bigints. */
 function parsed(text: string): unknown {
   try {
-    return JSON.parse(text)
+    if (!/\d{16}/.test(text)) return JSON.parse(text)
+    const all = /"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g
+    const marked = text.replace(all, (one) =>
+      /^-?\d+$/.test(one) && !Number.isSafeInteger(Number(one)) ? `{"${LARGE}":"${one}"}` : one,
+    )
+    return JSON.parse(marked, (_, value) => {
+      const large: unknown = value?.[LARGE]
+      return typeof large === "string" && /^-?\d+$/.test(large) ? BigInt(large) : value
+    })
   } catch {
     return undefined
   }
+}
+
+function written(body: unknown): string {
+  let large = false
+  const text = JSON.stringify(body, (_, value) => {
+    if (typeof value !== "bigint") return value
+    large = true
+    return `${LARGE} ${value}`
+  })
+  return large ? text.replace(new RegExp(`"${LARGE} (-?\\d+)"`, "g"), "$1") : text
 }
 
 function key(): string {

@@ -121,6 +121,9 @@ Send the same request with that as `after`. When `next` is `null`, there are no
 more. Keep the model, the tenant, the filters and the order the same. Each page
 is read afresh, so a grant made in between already counts.
 
+A whole number beyond 2^53 is text in `next`, since JavaScript would round it.
+In a record it is a number.
+
 ## When it is slow
 
 1. Leave `total` out if you do not show it. It can cost more than the page.

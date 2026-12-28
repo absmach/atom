@@ -56,6 +56,10 @@ you did not ask for are errors while you write.
 `null` in a record means that it has no value, or that the caller may not read
 it.
 
+> **Note** JavaScript rounds whole numbers beyond 2^53. The TypeScript client
+> reads and writes those as `bigint`, so none is changed. Mixing one with a
+> `number` in a sum throws.
+
 ## Write
 
 ```ts
