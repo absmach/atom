@@ -84,7 +84,6 @@ export function AuthorityDetail({ id }: { id: string }) {
   return (
     <section className="grid gap-4">
       <PageHeader
-        eyebrow="PKI"
         title={authority.subject}
         description={<span className="font-mono text-xs">{authority.id}</span>}
       >

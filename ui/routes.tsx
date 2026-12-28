@@ -57,18 +57,18 @@ export const routes: RouteObject[] = [
           {
             ErrorBoundary: PageError,
             children: [
-              { index: true, element: <Navigate to="/dashboard" replace /> },
-              page("dashboard", "Dashboard", () => import("@/pages/dashboard")),
+              { index: true, element: <Navigate to="/home" replace /> },
+              page("home", "Home", () => import("@/pages/home")),
               page("tenants", "Tenants", () => import("@/pages/tenants")),
               page(
                 "tenants/:id/certificates",
                 "Tenant Certificates",
                 () => import("@/pages/tenant-certificates"),
               ),
-              page("data", "App data", () => import("@/pages/app-data")),
+              page("data", "Data", () => import("@/pages/app-data")),
               page("database", "Database", () => import("@/pages/database")),
               page("access", "Access", () => import("@/pages/access")),
-              page("entities", "Entities", () => import("@/pages/entities")),
+              page("entities", "People", () => import("@/pages/entities")),
               page("audit", "Audit Logs", () => import("@/pages/audit")),
               page(
                 "operations/health",

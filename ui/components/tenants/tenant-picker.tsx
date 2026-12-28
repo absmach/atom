@@ -34,6 +34,10 @@ async function tenants(
   }));
 }
 
+/** The first of the tenants that the caller may read. */
+export const firstTenants = (limit: number, signal?: AbortSignal) =>
+  tenants({ limit, offset: 0 }, signal);
+
 /** The name of one tenant, if the caller may read it. */
 export async function tenantOption(id: string, signal?: AbortSignal) {
   return (await tenants({ id, limit: 1, offset: 0 }, signal))[0] ?? null;

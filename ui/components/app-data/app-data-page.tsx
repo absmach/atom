@@ -7,12 +7,10 @@ import {
   listQuery,
   RecordsProvider,
   recordQuery,
-  recordsOver,
   useRecords,
 } from "@atom/records/client";
 import {
   type AppModel,
-  type AppModels,
   type AppRecord,
   type Cursor,
   cursorAfter,
@@ -52,9 +50,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import * as React from "react";
 import { FieldValue } from "@/components/app-data/field-value";
-import { useTenant } from "@/components/app-shell/tenant-provider";
-import { atomFetch } from "@/lib/auth/session";
-import { tenantQueryValue } from "@/lib/tenant/context";
+import { useApp } from "@/components/app-data/use-app";
+import { ChooseTenant } from "@/components/tenants/choose-tenant";
 
 const PAGE_SIZE = 20;
 const REFRESH_MS = 5_000;
@@ -63,32 +60,14 @@ const COUNT_MS = 30_000;
 const ANY = "__any__";
 
 export function AppDataPage({ caller }: { caller?: Caller }) {
-  const { selection } = useTenant();
-  const tenantId = tenantQueryValue(selection);
+  const { client, tenantId, error, all, own: models } = useApp(caller);
   const { pathname, search, navigate } = useNavigation();
   const wanted = search.get("model");
-  const client = React.useMemo(
-    () =>
-      recordsOver(
-        "atom",
-        tenantId,
-        (path, init) => atomFetch(`/app/${path}`, init),
-        caller,
-      ),
-    [tenantId, caller],
-  );
-
-  const { data, error } = useQuery({
-    queryKey: ["app-models"],
-    queryFn: ({ signal }) => client.request<AppModels>("models", { signal }),
-    staleTime: 60_000,
-  });
 
   if (error)
     return <Problem title="The app's models are unavailable" error={error} />;
-  if (!data) return null;
+  if (!models) return null;
 
-  const models = data.items.filter((m) => !m.built_in);
   const model = models.find((m) => m.name === wanted) ?? models[0];
   if (!model)
     return (
@@ -118,18 +97,12 @@ export function AppDataPage({ caller }: { caller?: Caller }) {
         ))}
       </nav>
       {model.in_tenant && !tenantId ? (
-        <Alert>
-          <AlertTitle>Pick a tenant</AlertTitle>
-          <AlertDescription>
-            These records belong to a tenant. Choose one at the top of the
-            sidebar.
-          </AlertDescription>
-        </Alert>
+        <ChooseTenant />
       ) : (
         <ModelRecords
           key={`${model.name}:${tenantId}`}
           model={model}
-          models={data.items}
+          models={all}
         />
       )}
     </RecordsProvider>

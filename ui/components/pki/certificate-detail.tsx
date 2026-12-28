@@ -74,7 +74,6 @@ export function CertificateDetail({ credentialId }: { credentialId: string }) {
   return (
     <section className="grid gap-4">
       <PageHeader
-        eyebrow="PKI"
         title={cert.identityUri ?? cert.serialNumber ?? cert.credentialId}
         description={
           <span className="font-mono text-xs">{cert.credentialId}</span>

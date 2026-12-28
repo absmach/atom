@@ -66,7 +66,6 @@ export function ApiEndpointsWorkspace() {
   return (
     <section className="grid gap-4">
       <PageHeader
-        eyebrow="Developer"
         title="API Endpoints"
         description="Custom HTTP routes backed by Atom GraphQL operations, request validation, response mapping, and execution auth controls."
       />

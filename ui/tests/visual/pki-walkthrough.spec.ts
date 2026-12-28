@@ -115,7 +115,7 @@ test("1. login as admin via the UI form", async () => {
   await page.getByLabel(/Email or Username/i).fill(ADMIN_IDENTIFIER);
   await page.getByLabel(/^Password$/i).fill(ADMIN_SECRET);
   await page.getByRole("button", { name: /Sign in/i }).click();
-  await expect(page).toHaveURL(/\/dashboard/, { timeout: 15_000 });
+  await expect(page).toHaveURL(/\/home/, { timeout: 15_000 });
   await page.waitForTimeout(1200);
 });
 

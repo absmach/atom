@@ -12,7 +12,9 @@ export async function fillIn(page: Page, identifier = IDENTIFIER) {
 export async function signIn(page: Page) {
   await page.goto("login");
   await fillIn(page);
-  await expect(page.getByText("Control plane overview")).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Home", exact: true }),
+  ).toBeVisible();
 }
 
 /** Asks Atom as the page would: it takes no writes from elsewhere. */

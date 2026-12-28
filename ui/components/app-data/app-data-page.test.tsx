@@ -52,17 +52,25 @@ describe("AppDataPage", () => {
   const queries: Record<string, unknown>[] = [];
   let records: Record<string, unknown>[];
   let total: number;
+  let tenants: string[];
 
   beforeEach(() => {
     queries.length = 0;
     records = [];
     total = 0;
+    tenants = [];
     mocks.push.mockReset();
     mocks.search = "";
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       if (url === "/app/models")
         return Response.json({ tenant_model: "Workspace", items: models });
       const asked = JSON.parse(String(init.body));
+      if (url === "/graphql") {
+        const items = tenants.map((id) => ({ id, name: id, alias: null }));
+        return Response.json({
+          data: { tenants: { items, total: items.length } },
+        });
+      }
       queries.push(asked);
       // As Atom answers: as many as asked for, and a count only if asked.
       const items = records.slice(0, asked.limit ?? records.length);
@@ -102,10 +110,17 @@ describe("AppDataPage", () => {
     expect(screen.queryByRole("button", { name: "Agent" })).toBeNull();
   });
 
-  it("asks for a tenant before it lists records inside one", async () => {
+  it("asks which of several tenants before it lists records inside one", async () => {
+    tenants = ["acme", "globex"];
     show("global");
-    expect(await screen.findByText("Pick a tenant")).toBeTruthy();
+    expect(await screen.findByText(/Whose do you want to see/)).toBeTruthy();
     expect(queries).toEqual([]);
+  });
+
+  it("opens the only tenant by itself", async () => {
+    tenants = ["acme"];
+    show("global");
+    await waitFor(() => expect(queries[0]?.tenant_id).toBe("acme"));
   });
 
   it("shows the name of a reference, or its id when the name is hidden", async () => {

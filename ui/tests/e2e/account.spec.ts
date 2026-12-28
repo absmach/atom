@@ -54,7 +54,7 @@ test("a forgotten password is replaced through an email", async ({ page }) => {
   await enter(page, email, "the first password");
   await expect(page.getByText("Sign in failed")).toBeVisible();
   await enter(page, email, "the second password");
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(/\/home$/);
 });
 
 test("a new email counts once its link is confirmed", async ({ page }) => {
@@ -62,7 +62,7 @@ test("a new email counts once its link is confirmed", async ({ page }) => {
   await page.goto("register");
   await register(page, email, "a password");
   await enter(page, email, "a password");
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(/\/home$/);
   await page.goto("profile");
   await page.getByLabel("New email").fill(other);
   await page.getByRole("button", { name: "Send me a link" }).click();
@@ -74,7 +74,7 @@ test("a new email counts once its link is confirmed", async ({ page }) => {
   await page.context().clearCookies();
   await page.goto("login");
   await enter(page, other, "a password");
-  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page).toHaveURL(/\/home$/);
 });
 
 test("someone invited registers, comes back and joins", async ({

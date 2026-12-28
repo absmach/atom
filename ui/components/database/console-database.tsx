@@ -33,7 +33,7 @@ export function ConsoleDatabaseProvider({
 export function ConsoleDatabase() {
   return (
     <ConsoleDatabaseProvider>
-      <DatabasePage className="-mx-4 -mt-2 -mb-8 h-[calc(100svh-3rem)] border-t sm:-mx-6 lg:-mx-8" />
+      <DatabasePage className="-mx-4 -mt-4 -mb-12 h-[calc(100svh-3rem)] border-t sm:-mx-6 lg:-mx-8" />
     </ConsoleDatabaseProvider>
   );
 }

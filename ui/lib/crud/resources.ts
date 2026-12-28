@@ -127,10 +127,10 @@ export const crudResources: CrudResource[] = [
   },
   {
     key: "entities",
-    title: "Entities",
+    title: "People",
     route: "/entities",
     description:
-      "Humans, devices, services, workloads, and applications managed as first-class principals.",
+      "Everyone and everything that can sign in: people, devices, services.",
     icon: Fingerprint,
     queryName: "entities",
     tenantFilter: true,

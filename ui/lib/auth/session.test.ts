@@ -62,6 +62,6 @@ describe("where signing in leads", () => {
       "//evil.test",
       "/\\evil.test",
     ])
-      expect(afterSignIn(away)).toBe("/dashboard");
+      expect(afterSignIn(away)).toBe("/home");
   });
 });

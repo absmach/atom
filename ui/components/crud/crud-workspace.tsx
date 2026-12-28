@@ -4,7 +4,6 @@ import type { FilterPicker } from "@atom/ui/data-table";
 import { useNavigation } from "@atom/ui/navigation";
 import { PageHeader } from "@atom/ui/page-header";
 import { useQuery } from "@tanstack/react-query";
-import { sectionOf } from "@/components/app-shell/navigation";
 import { useTenant } from "@/components/app-shell/tenant-provider";
 import { CrudTable } from "@/components/crud/crud-table";
 import { CrudTableLoading } from "@/components/crud/crud-table-loading";
@@ -56,11 +55,7 @@ export function CrudWorkspace({
 
   return (
     <section className="grid gap-4">
-      <PageHeader
-        eyebrow={sectionOf(resource.route)}
-        title={resource.title}
-        description={resource.description}
-      />
+      <PageHeader title={resource.title} description={resource.description} />
       {rows.error ? (
         <LoadProblem
           what={resource.title}

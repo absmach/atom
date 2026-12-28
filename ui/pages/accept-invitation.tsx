@@ -7,7 +7,7 @@ import { BrokenLink } from "@/components/auth/outcome";
 import { signInPath } from "@/lib/auth/after-sign-in";
 import { atomFetch, failure, openSession } from "@/lib/auth/session";
 
-const onward = { href: "/dashboard", label: "Go on to Atom" };
+const onward = { href: "/home", label: "Go on to Atom" };
 
 async function accept(token: string) {
   const response = await atomFetch("/invitations/accept", {

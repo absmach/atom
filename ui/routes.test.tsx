@@ -81,7 +81,7 @@ describe("a link opened in the console", () => {
           Component: page.Component,
           children: [
             ...(children ?? []),
-            { path: "dashboard", element: <p>The dashboard</p> },
+            { path: "home", element: <p>All there is</p> },
           ],
         },
       ],
@@ -194,9 +194,9 @@ describe("a link opened in the console", () => {
   it("ends a sign-in with a provider where it began, once", async () => {
     answers["/auth/oauth/exchange"] = ok;
     sessionStorage.setItem("atom-provider-sign-in", "mine");
-    const router = open("/auth/callback?code=c1&return_to=%2Fdashboard");
-    expect(await screen.findByText("The dashboard")).toBeVisible();
-    expect(router.state.location.pathname).toBe("/dashboard");
+    const router = open("/auth/callback?code=c1&return_to=%2Fhome");
+    expect(await screen.findByText("All there is")).toBeVisible();
+    expect(router.state.location.pathname).toBe("/home");
     expect(sent).toEqual([
       ["/auth/oauth/exchange", { code: "c1", client_state: "mine" }],
     ]);

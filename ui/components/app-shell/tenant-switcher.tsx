@@ -64,8 +64,8 @@ export function TenantSwitcher({
           content={{ side: isMobile ? "bottom" : "right", className: "w-64" }}
           onChange={(id, { label }) => {
             setTenant({ id, name: label });
-            // App data asks for a tenant: stay there once it has one.
-            if (pathname !== "/data") navigate("/dashboard");
+            // Its records are what one came for: stay there.
+            if (pathname !== "/data") navigate("/home");
           }}
           trigger={
             <SidebarMenuButton

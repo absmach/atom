@@ -51,7 +51,7 @@ test("signing out ends the session", async ({ page }) => {
   await user.click();
   await page.getByRole("menuitem", { name: "Log out" }).click();
   await expect(page.getByText("Sign in to Atom")).toBeVisible();
-  await page.goto("dashboard");
+  await page.goto("home");
   await expect(page).toHaveURL(/\/login$/);
 });
 

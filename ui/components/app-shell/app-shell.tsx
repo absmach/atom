@@ -1,14 +1,13 @@
 "use client";
 
 import { BrandMark } from "@atom/ui/brand";
+import { cn } from "@atom/ui/cn";
 import { Link, useNavigation } from "@atom/ui/navigation";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
-  SidebarGroupContent,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -20,7 +19,13 @@ import {
 } from "@atom/ui/sidebar";
 import { ChevronRight } from "lucide-react";
 import * as React from "react";
-import { isAt, navSections, placeOf } from "@/components/app-shell/navigation";
+import {
+  ADVANCED,
+  isAt,
+  NAV,
+  type NavItem,
+  placeOf,
+} from "@/components/app-shell/navigation";
 import { SessionRefresh } from "@/components/app-shell/session-refresh";
 import {
   TenantProvider,
@@ -49,6 +54,7 @@ export function AppShell({
     setOpen(open);
     localStorage.setItem(SIDEBAR, open ? "open" : "closed");
   }, []);
+  const { pathname } = useNavigation();
   return (
     <TenantProvider>
       {caller.session.expiresAt ? (
@@ -66,11 +72,14 @@ export function AppShell({
             <Breadcrumb />
             <ThemeToggle />
           </header>
-          <main>
-            <div className="mx-auto flex w-full flex-col gap-6 px-4 pt-2 pb-8 sm:px-6 lg:px-8">
+          <div>
+            <div
+              key={pathname}
+              className="mx-auto flex w-full animate-arrive flex-col gap-6 px-4 pt-4 pb-12 sm:px-6 lg:px-8"
+            >
               {children}
             </div>
-          </main>
+          </div>
         </SidebarInset>
       </SidebarProvider>
     </TenantProvider>
@@ -85,7 +94,7 @@ function Breadcrumb() {
       aria-label="Breadcrumb"
       className="flex min-w-0 grow items-center gap-1.5 text-xs text-muted-foreground"
     >
-      <Link href="/dashboard" className="truncate hover:text-foreground">
+      <Link href="/home" className="truncate hover:text-foreground">
         {tenantLabel(selection)}
       </Link>
       <ChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
@@ -117,14 +126,13 @@ function AppSidebar({
   const { pathname } = useNavigation();
   const { selection } = useTenant();
   const isTenantScoped = selection.id !== GLOBAL_TENANT;
-  const visibleSections = navSections
-    .map((section) => ({
-      ...section,
-      items: isTenantScoped
-        ? section.items.filter((item) => item.href !== "/tenants")
-        : section.items,
-    }))
-    .filter((section) => section.items.length > 0);
+  const advanced = ADVANCED.some((i) => isAt(pathname, i.href));
+  const [more, setMore] = React.useState(advanced);
+  // On one of its pages it is open, however one came there.
+  React.useEffect(() => {
+    if (advanced) setMore(true);
+  }, [advanced]);
+  const main = isTenantScoped ? NAV.filter((i) => i.href !== "/tenants") : NAV;
 
   return (
     <Sidebar collapsible="icon">
@@ -137,7 +145,7 @@ function AppSidebar({
               tooltip="Atom"
               className="hover:bg-transparent active:bg-transparent"
             >
-              <Link href="/dashboard">
+              <Link href="/home">
                 <BrandMark />
                 <span className="text-lg font-semibold tracking-tight text-foreground">
                   Atom
@@ -150,34 +158,31 @@ function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
-        {visibleSections.map((section) => (
-          <SidebarGroup key={section.items[0].href} className="py-1">
-            {section.title ? (
-              <SidebarGroupLabel className="h-7 text-[0.68rem] font-semibold tracking-wider uppercase">
-                {section.title}
-              </SidebarGroupLabel>
-            ) : null}
-            <SidebarGroupContent>
-              <SidebarMenu className="gap-0.5">
-                {section.items.map((item) => (
-                  <SidebarMenuItem key={item.href}>
-                    <SidebarMenuButton
-                      asChild
-                      isActive={isAt(pathname, item.href)}
-                      tooltip={item.title}
-                      className="font-medium data-active:bg-tint data-active:text-link"
-                    >
-                      <Link href={item.href}>
-                        <item.icon />
-                        <span>{item.title}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        ))}
+        <SidebarGroup>
+          <Items items={main} at={pathname} />
+        </SidebarGroup>
+        <SidebarGroup className="pt-0">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                aria-expanded={more}
+                tooltip="Advanced"
+                className="text-muted-foreground"
+                onClick={() => setMore(!more)}
+              >
+                <ChevronRight
+                  className={cn("transition-transform", more && "rotate-90")}
+                />
+                <span>Advanced</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+          {more ? (
+            <div className="animate-arrive">
+              <Items items={ADVANCED} at={pathname} />
+            </div>
+          ) : null}
+        </SidebarGroup>
       </SidebarContent>
 
       <SidebarFooter className="border-t">
@@ -186,5 +191,27 @@ function AppSidebar({
 
       <SidebarRail />
     </Sidebar>
+  );
+}
+
+function Items({ items, at }: { items: NavItem[]; at: string }) {
+  return (
+    <SidebarMenu className="gap-0.5">
+      {items.map((item) => (
+        <SidebarMenuItem key={item.href}>
+          <SidebarMenuButton
+            asChild
+            isActive={isAt(at, item.href)}
+            tooltip={item.title}
+            className="font-medium data-active:bg-tint data-active:text-link"
+          >
+            <Link href={item.href}>
+              <item.icon />
+              <span>{item.title}</span>
+            </Link>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ))}
+    </SidebarMenu>
   );
 }

@@ -2,10 +2,10 @@ import { expect, test } from "playwright/test";
 import { signIn } from "./sign-in";
 
 const PAGES = [
-  ["dashboard", "Control plane overview"],
+  ["home", "Home"],
   ["tenants", "Tenants"],
-  ["data", "App data"],
-  ["entities", "Entities"],
+  ["data", "Data"],
+  ["entities", "People"],
   ["audit", "Audit Logs"],
   ["operations/health", "System Health"],
   ["operations/signing-keys", "Signing Keys"],
