@@ -1,15 +1,46 @@
 # Atom
 
-**The backend that checks every read and write, and a place for your own code
-inside it.**
+**A backend you can verify: see who gains access before you ship.**
 
 Describe your records and who may touch them, in Cedar. Atom gives you the rest
 of the backend: tables and migrations for PostgreSQL or SQLite, sign-in,
-tenants and roles, REST, GraphQL and MCP, events, files, and proofs of what your
-rules allow. When a step needs code, write it in TypeScript or Rust. It runs in
-Atom, in one transaction, under the same rules.
+tenants and roles, REST, GraphQL and MCP, typed clients, events and files. It
+checks every read and write against your rules, and proves what they allow. When
+a step needs code, write it in TypeScript or Rust. It runs in Atom, in one
+transaction, under the same rules.
 
 [Get started](docs/content/docs/quickstart.mdx) · [Product guide](docs/content/docs/index.mdx) · [Roadmap](product-docs/roadmap/MASTER-PLAN.md)
+
+## See who gains access
+
+In [the example shop](examples/shop/), only an admin deletes items. Say that
+somebody, or their coding agent, adds one action to the rule for members:
+
+```diff
+-permit (principal, action in [Action::"read", Action::"reserve"], resource is Item)
++permit (principal, action in [Action::"read", Action::"reserve", Action::"delete"], resource is Item)
+ when { principal in resource.shop.member };
+```
+
+All 7 access tests still pass, and so do all 131 proofs: none of them is about who
+deletes an item. `proton release --base HEAD` compares the rules themselves:
+
+```text
+~ Item gained: some requests gained `delete` access  [diff.Item.delete.gained]
+    for example: caller Agent#0 · member: true · roles: {"member"}
+
+for a person to agree to:
+  access to Item widened: some requests gained `delete` access
+
+✓ access tests: 7 passed, on SQLite too
+✓ proofs: 131 proved, 0 skipped
+
+blocked 1 change to who may do what, or to what checks it, waits for a person to agree
+```
+
+A person who meant it runs it again with `--approve`, which covers this change and
+no later one. The same holds for a check that was made weaker, and for code that a
+rule trusts. Read [Verification](docs/content/docs/guide/verification.mdx).
 
 ## A runtime and a framework
 

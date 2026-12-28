@@ -44,6 +44,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
 | Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `proton release` does, and `--keep` turns a counterexample into a test |
 | Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `examples/first-app` and its guide. Trying it with someone new is left |
+| After First app | [Browser playground](#browser-playground-with-webassembly) | A visitor changes a rule and sees which records each person can read without installing Atom | Proton compiled the shop example and generated SQL in Wasm. Browser execution of SQL and the playground are planned |
 
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
@@ -79,7 +80,7 @@ publishers, verify that a late result from the first cannot overwrite the second
 
 `/app/write` already makes up to 100 authorized writes in one transaction.
 
-All six steps are built. An app declares its operations in `proton.toml` and supplies their code: scripts
+All seven steps are built. An app declares its operations in `proton.toml` and supplies their code: scripts
 that the standard image runs, or functions of a Rust program with Atom inside. Both register in one way.
 [Your own code](../../docs/content/docs/guide/code.mdx) is the guide, `examples/shop` the example. Left to
 do: show an app's operations in Studio.
@@ -89,9 +90,10 @@ took the place of a check that its rules could not make. It held for refused cal
 20 times at once and for agents over MCP. What it taught:
 
 - An operation that only reads that there is *no* record, as "nothing is linked to it", can pass while
-  another request makes one: 48 of 150 such pairs, sent at once, both went through. Both have to change
-  one record. The guide and the skill say so. `SERIALIZABLE` stays ruled out, for what the
-  [baseline](../development/runtime-baseline.md#code-of-an-apps-own) found.
+  another request makes one: 48 of 150 such pairs, sent at once, both went through. Both have to hold
+  one record: `hold`, step 7. `SERIALIZABLE` stays ruled out. It refused requests that have nothing to do
+  with one another ([baseline](../development/runtime-baseline.md#code-of-an-apps-own)), and it protects
+  only from others that are serializable too, which an ordinary write is not.
 - Since rc.3, JSON is written as it is read. A client that still sends it as text is not refused: the
   text is stored as a string. This belongs in the notes of the next release.
 
@@ -113,6 +115,9 @@ took the place of a check that its rules could not make. It held for refused cal
 6. **Settings** (done). `[settings]` in `proton.toml` declares the environment variables an operation's
    code gets, in both runtimes. Atom checks them as it starts. Left out until an app needs them: a page
    in Studio, and secrets for scripts.
+7. **Limits over several records** (done). `db.Human.hold(caller.id)`, then count: of two operations that
+   hold one record, the second runs again after the first. It works among operations that hold it, and
+   needs only the right to read the record. It adds no revision and no event.
 
 **Exit tests.** Exercise the same operation interface across unrelated schemas. Run each case on
 both databases.
@@ -178,9 +183,19 @@ covers one change against one baseline. What does not hold, nobody can approve.
 
 - `proton prove --keep` and `proton diff --keep` write a counterexample as a test (done).
 - It loads each operation as Atom does, asks for the migrations of the configured database, and names
-  the operations whose code changed (done).
-- Left: replay a counterexample against a running Atom, and call an operation in a test. Until then the
-  report says of each that its code loads and that nothing calls it.
+  the operations whose code changed, and the settings that changed (done). A new default waits for a
+  person where a rule trusts code that may use it.
+- Left: replay a counterexample against a running Atom.
+- Left: call an operation in a test. Until then the report says of each that its code loads and that
+  nothing calls it. The design:
+  - `[[call]]` in `access.tests.toml`, beside `[[case]]`: caller, tenant, operation, record and input; what
+    is expected, done or 400, 403 or 409 and its words; and the records afterwards.
+  - Atom runs them, not Proton: a second runtime could disagree with the real one. The Atom binary gets a
+    `test` mode that calls `App::execute` on a prepared SQLite database, looks at the records in the
+    transaction it gets back, and drops it. A Rust program with Atom inside tests its operations the same
+    way.
+  - Without Docker the calls are reported as not run, and `proton release` is blocked while some were not.
+  - Later: calls at once and repeated retry keys. They need commits, and mean something only on PostgreSQL.
 - `proton deploy` still runs no tests or proofs. The guide puts `proton release` before it.
 
 **Exit tests on a clean CI worker**
@@ -200,6 +215,24 @@ two people with different permissions and passing tests.
 **Exit test.** Within five minutes, a developer new to Atom can start the example, see different
 records as each person, try an allowed and a denied write, then change one rule and explain the
 difference. Try it with someone unfamiliar with the project.
+
+### Browser playground with WebAssembly
+
+Open `examples/first-app` on the website, switch between the two people and see who can read a
+draft. Edit the Cedar rule and see the SQL and the list of notes change together.
+
+On 28 December 2026 a temporary wrapper ran the unchanged `proton-core` in Chrome, Node.js and
+Wasmtime. It compiled `examples/shop`, generated SQLite table definitions and planned a reservation
+list for SQLite and PostgreSQL. The probe ran no SQL.
+
+1. Expose diagnostics and SQL plans through a small `proton-wasm` crate in a Web Worker. Reuse
+   the same compiler in the playground and Studio.
+2. Run the SQLite plans against disposable sample data with SQLite Wasm. Show PostgreSQL queries
+   as previews. Keep authentication and enforcement for real data in Atom.
+
+**Exit test.** With no local server or installation, change one rule and compare each person's
+visible notes before and after. The rows must match native Atom on SQLite. A broken rule shows a
+diagnostic and clears stale results. Reset restores the original example.
 
 ## M76 · Upgrade and recovery
 
