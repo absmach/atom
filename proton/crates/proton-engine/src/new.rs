@@ -4,7 +4,7 @@
 
 use crate::ui;
 use anyhow::{ensure, Context as _, Result};
-use proton_core::project;
+use proton_core::{project, screens};
 use regex::Regex;
 use std::fs;
 use std::path::Path;
@@ -35,17 +35,37 @@ const TENANT: &str = "Team";
 /// For any coding agent, whether it has Proton's plugin or not.
 const AGENTS: &str = include_str!("new.md");
 
-/// Write a project into `dir`. A file that is there already stays as it is.
-/// Returns what was written.
+/// Whether `dir` holds the example as it was written, and no other model.
+fn is_example(dir: &Path) -> bool {
+    let same = |(file, text): &(&str, &str)| {
+        fs::read_to_string(dir.join(file)).is_ok_and(|there| there == *text)
+    };
+    let models = EXAMPLE.iter().filter(|(f, _)| f.starts_with("schema/"));
+    EXAMPLE.iter().all(same)
+        && fs::read_dir(dir.join("schema")).is_ok_and(|all| all.count() == models.count())
+}
+
+/// Write a project into `dir`. A file that is there already stays as it is,
+/// but an app with a tenant of its own takes the place of an example that
+/// nobody changed: that is how most begin. Returns what was written.
 pub fn new(dir: &Path, tenant: Option<&str>) -> Result<Vec<&'static str>> {
-    ensure!(
-        !dir.join("proton.toml").exists() && !dir.join("schema").exists(),
-        "{} holds a project already",
-        dir.display()
-    );
     let name = Regex::new("^[A-Z][A-Za-z0-9]*$")?;
     if let Some(t) = tenant {
         ensure!(name.is_match(t), "`{t}` is no name for a model: `Library`");
+    }
+    if tenant.is_some() && is_example(dir) {
+        for (file, _) in &EXAMPLE {
+            fs::remove_file(dir.join(file))?;
+        }
+        // It plans screens of models that are gone. The UI's code stays: it
+        // shows whatever is planned.
+        fs::remove_file(dir.join(screens::FILE)).ok();
+    } else {
+        ensure!(
+            !dir.join("proton.toml").exists() && !dir.join("schema").exists(),
+            "{} holds a project already",
+            dir.display()
+        );
     }
     let word = Regex::new(&format!(r"\b{TENANT}\b"))?;
     let files = match tenant {
@@ -127,6 +147,31 @@ mod tests {
         assert!(m.up_to_date() && m.draft.is_none());
         let again = new(&at.0, None).unwrap_err().to_string();
         assert!(again.contains("holds a project already"), "{again}");
+    }
+
+    #[test]
+    fn a_tenant_of_its_own_takes_the_place_of_an_example_nobody_changed() {
+        let at = folder("instead");
+        let there = |file: &str| at.0.join(file).exists();
+        new(&at.0, None).unwrap();
+        new(&at.0, Some("Library")).unwrap();
+        assert!(!there("schema/access.cedar") && !there("seeds/0001_team.toml"));
+        assert!(!there("ui/screens.toml") && there("ui/src/main.tsx"));
+        let schema = fs::read_to_string(at.0.join("schema/core.cedarschema")).unwrap();
+        assert!(schema.contains("Library") && !schema.contains("Team"));
+
+        // Whatever a person did to it is theirs.
+        for (file, text) in [
+            ("schema/access.cedar", "// mine\n"),
+            ("schema/more.cedar", ""),
+        ] {
+            let at = folder("changed");
+            new(&at.0, None).unwrap();
+            fs::write(at.0.join(file), text).unwrap();
+            let no = new(&at.0, Some("Library")).unwrap_err().to_string();
+            assert!(no.contains("holds a project already"), "{no}");
+            assert!(at.0.join("access.tests.toml").exists());
+        }
     }
 
     #[test]

@@ -32,7 +32,8 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
         /// Only what every app needs, with this model as its tenant:
-        /// `Library`, `Clinic`.
+        /// `Library`, `Clinic`. It takes the place of the example, unless that
+        /// was changed.
         #[arg(long)]
         tenant: Option<String>,
     },

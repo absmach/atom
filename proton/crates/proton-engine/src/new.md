@@ -13,6 +13,12 @@ proves them; Atom runs them and is the whole backend: API, sign-in, database.
 | `operations/*.ts` | steps that need code, if any |
 | `ui/` | the app's own UI: `studio ui prepare` makes a plain one that works, with an `AGENTS.md` of its own |
 
+## To make another app of it
+
+While this is the example, a team's notes, and nobody changed it, start over right here:
+`studio new . --tenant Library`, with your own name for the tenant. That takes the example away
+and writes what every app needs. It touches nothing once a file of the example was changed.
+
 ## Before you write
 
 Read the guide for the task. Each is one page, for exactly this version:

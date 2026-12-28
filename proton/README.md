@@ -251,7 +251,7 @@ caller's role (`"member"` for a member with none).
 
 | Command | What it does |
 |---|---|
-| `studio new <dir>` | a small app that runs as it is, with a plain UI and an `AGENTS.md` for whichever coding agent goes on with it; `--tenant Library` writes only what every app needs |
+| `studio new <dir>` | a small app that runs as it is, with a plain UI and an `AGENTS.md` for whichever coding agent goes on with it; `--tenant Library` writes only what every app needs, also in place of that app while it is unchanged |
 | `studio guide <name>` | print a guide: `new-app`, `cedar`, `operations` or `backend`, the plugin's skills |
 | `studio check [dir]` | compile the schema, report problems with codes and hints; `--migrations` also checks the migration files for drift from Cedar |
 | `studio prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
