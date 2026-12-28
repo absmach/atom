@@ -83,6 +83,10 @@ export function NextLine({ project }: { project: Project }) {
   const at = step.go?.[1];
   const to = at ? PATHS[at.tab] + (at.view ? `?view=${at.view}` : "") : null;
   const here = pathname + (search.size ? `?${search}` : "");
+  const skips = project.skips_ui && pathname === PATHS.app;
+  // Nothing to do, and nothing to say but that all is well.
+  if (step.tone === "good" && !step.go && !data.skippable && !skips)
+    return null;
   return (
     <div className="flex min-h-10 items-center gap-3 border-b bg-muted/40 px-3 py-1 text-sm">
       <strong className={COLORS[step.tone]}>Next</strong>
@@ -103,7 +107,7 @@ export function NextLine({ project }: { project: Project }) {
         >
           Skip the UI
         </Button>
-      ) : project.skips_ui && pathname === PATHS.app ? (
+      ) : skips ? (
         <Button
           size="sm"
           variant="ghost"

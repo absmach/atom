@@ -128,6 +128,9 @@ export function useNews() {
     const stop = new AbortController();
     listen(
       (news) => {
+        // What a check before a release found is of the project as it was.
+        if (news.what === "project" || news.what === "all")
+          client.resetQueries({ queryKey: ["release"] });
         if (news.what === "all") {
           client.invalidateQueries({
             predicate: (q) => q.queryKey[0] !== "drafts",

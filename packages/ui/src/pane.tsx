@@ -5,8 +5,8 @@ import * as React from "react";
 import { Button } from "./button";
 import { cn } from "./cn";
 
-/** How someone left a pane. */
-export type PaneView = { width?: number; side?: Side };
+/** How someone left a pane, or another part of a page that opens. */
+export type PaneView = { width?: number; side?: Side; open?: boolean };
 
 type Side = "left" | "right";
 

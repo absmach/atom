@@ -123,3 +123,16 @@ it("takes one back into the box", async () => {
   await last("done");
   await waitFor(() => expect(texts()).toEqual(["And that"]));
 });
+
+it("draws a line where a new conversation begins, and starts one once", async () => {
+  await last("stopped");
+  const begin = await screen.findByRole("button", { name: "New conversation" });
+  const line = () => screen.queryByText(/the agent forgets what is above/);
+  expect(line()).toBeNull();
+  await userEvent.click(begin);
+  expect(line()).toBeTruthy();
+  expect(document.activeElement).toBe(box());
+  await userEvent.type(box(), "Afresh{Enter}");
+  await waitFor(() => expect(server.sent[0].after).toBeNull());
+  expect(line()).toBeNull();
+});

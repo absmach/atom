@@ -13,7 +13,7 @@ import * as React from "react";
 import { goesOn, useAgents, useOutside } from "./agent-context";
 import { ask } from "./server";
 import { LeftTasks, Outside } from "./tasks";
-import { OneTurn } from "./turns";
+import { OneTurn, type Turn } from "./turns";
 import { useWork } from "./work";
 
 /** Of the choice of an agent: the one the person runs themselves. */
@@ -21,14 +21,14 @@ const OWN = "own";
 
 /** The turns of the agent, and where it is asked for the next. */
 export function Work() {
-  const { turns, tasks, own } = useAgents();
+  const { turns, tasks, own, afresh } = useAgents();
   const { data: outside } = useOutside();
   const end = React.useRef<HTMLDivElement>(null);
   const size = turns?.turns.reduce((n, t) => n + t.events.length, 0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: what came is new
   React.useEffect(() => {
     end.current?.scrollIntoView({ block: "end" });
-  }, [size, turns?.working, tasks?.length]);
+  }, [size, turns?.working, tasks?.length, afresh]);
   if (!turns) return null;
   const last = turns.turns.at(-1)?.turn.id;
   return (
@@ -41,14 +41,17 @@ export function Work() {
               : "Ask for a change. The agent works on the project's files, Studio checks what it did, and you can undo it."}
           </p>
         )}
-        {turns.turns.map((t) => (
-          <OneTurn
-            key={t.turn.id}
-            turn={t}
-            last={t.turn.id === last}
-            waits={t.turn.id === turns.waiting}
-          />
+        {turns.turns.map((t, i) => (
+          <React.Fragment key={t.turn.id}>
+            {forgets(turns.turns[i - 1], t) ? <Forgets /> : null}
+            <OneTurn
+              turn={t}
+              last={t.turn.id === last}
+              waits={t.turn.id === turns.waiting}
+            />
+          </React.Fragment>
         ))}
+        {afresh && !own ? <Forgets /> : null}
         <LeftTasks tasks={tasks ?? []} connected={!!outside?.length} />
         <div ref={end} />
       </div>
@@ -61,6 +64,18 @@ export function Work() {
     </div>
   );
 }
+
+/** Whether `next` was asked without what was said in the turn `before`. */
+const forgets = (before: Turn | undefined, next: Turn) =>
+  !!before?.turn.conversation &&
+  !!next.turn.conversation &&
+  before.turn.conversation !== next.turn.conversation;
+
+const Forgets = () => (
+  <p className="flex animate-arrive items-center gap-3 text-xs text-muted-foreground before:h-px before:grow before:bg-border after:h-px after:grow after:bg-border">
+    New conversation: the agent forgets what is above
+  </p>
+);
 
 /** Who is asked, and whether it goes on with what was said before. */
 export function Asked() {
@@ -112,6 +127,10 @@ function Composer() {
   const { turns, own, afresh, queued, setQueued, sendQueued, sending } =
     useAgents();
   const [text, setText] = React.useState("");
+  const box = React.useRef<HTMLTextAreaElement>(null);
+  React.useEffect(() => {
+    if (afresh) box.current?.focus();
+  }, [afresh]);
   const stop = useWork(() => ask("/turns", { method: "DELETE" }));
   // What is left for the person's own agent waits for nothing.
   const working = !own && (sending || turns?.working);
@@ -172,6 +191,7 @@ function Composer() {
         </ol>
       ) : null}
       <Textarea
+        ref={box}
         aria-label="Ask the agent"
         className={cn(
           "max-h-60 resize-none pr-12",

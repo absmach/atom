@@ -1,4 +1,5 @@
 import { NavigationProvider } from "@atom/ui/navigation";
+import { PaneKeeperContext, type PaneView } from "@atom/ui/pane";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -62,9 +63,11 @@ describe("DatabasePage", () => {
   let refused: Response | undefined;
   let search: URLSearchParams;
   let client: DatabaseClient;
+  let left: Record<string, PaneView>;
 
   beforeEach(() => {
     asked = [];
+    left = {};
     refused = undefined;
     search = new URLSearchParams();
     client = databaseOver("test", async (path, init) => {
@@ -106,7 +109,16 @@ describe("DatabasePage", () => {
           }}
         >
           <DatabaseProvider value={{ client, path: "/database", tenant: null }}>
-            <DatabasePage />
+            <PaneKeeperContext
+              value={{
+                load: (name) => left[name] ?? {},
+                keep: (name, view) => {
+                  left[name] = view;
+                },
+              }}
+            >
+              <DatabasePage />
+            </PaneKeeperContext>
           </DatabaseProvider>
         </NavigationProvider>
       </QueryClientProvider>,
@@ -124,6 +136,19 @@ describe("DatabasePage", () => {
     await userEvent.type(editor, sql);
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
   }
+
+  it("leaves the editor as it was last left", async () => {
+    show();
+    await editing();
+    cleanup();
+    show();
+    expect(await screen.findByLabelText("SQL")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "SQL" }));
+    cleanup();
+    show();
+    await screen.findByText("Acme");
+    expect(screen.queryByLabelText("SQL")).toBeNull();
+  });
 
   it("opens the app's first table, and the others only when asked", async () => {
     show();

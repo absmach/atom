@@ -80,6 +80,9 @@ export function steps(events: TurnEvent[]): Step[] {
     } else if (e.event === "checked" && e.problems.length) {
       all.push({ is: "problems", problems: e.problems });
     } else if (e.event === "failure") {
+      // Some agents say it as their answer too.
+      if (last?.is === "text" && last.text.trim() === e.message.trim())
+        all.pop();
       all.push({ is: "failure", text: e.message });
     }
   }
@@ -136,7 +139,7 @@ export function OneTurn({
         </ul>
       ) : null}
       {status === "running" ? (
-        <p className="animate-pulse text-sm text-muted-foreground">
+        <p className="animate-wait text-sm text-muted-foreground">
           {now(events)}
         </p>
       ) : (

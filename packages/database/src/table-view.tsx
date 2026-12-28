@@ -12,6 +12,7 @@ import {
 } from "@atom/ui/alert-dialog";
 import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
+import { PaneKeeperContext } from "@atom/ui/pane";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@atom/ui/tabs";
 import {
   keepPreviousData,
@@ -72,7 +73,8 @@ export function TableView({
   const [tab, setTab] = React.useState("rows");
   const [view, setView] = React.useState<View>({ only });
   const [find, setFind] = React.useState("");
-  const [sql, setSql] = React.useState(false);
+  const keeper = React.useContext(PaneKeeperContext);
+  const [sql, setSql] = React.useState(() => !!keeper.load("sql").open);
   const [draft, setDraft] = React.useState(() =>
     selectSql(table, { only }, dialect),
   );
@@ -261,7 +263,10 @@ export function TableView({
                 variant="ghost"
                 aria-pressed={sql}
                 className="aria-pressed:bg-tint aria-pressed:text-link"
-                onClick={() => setSql(!sql)}
+                onClick={() => {
+                  setSql(!sql);
+                  keeper.keep("sql", { open: !sql });
+                }}
               >
                 <Code2 /> SQL
               </Button>
@@ -430,10 +435,7 @@ function Result({
         ? "No rows."
         : "It did not run.";
   return (
-    <div
-      aria-busy={busy}
-      className="min-h-0 grow overflow-auto aria-busy:opacity-70"
-    >
+    <div aria-busy={busy} className="min-h-0 grow overflow-auto">
       {page && page.columns.length > 0 ? children : null}
       {page?.rows.length ? null : (
         <p className="p-4 text-sm text-muted-foreground">{empty}</p>

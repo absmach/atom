@@ -8,7 +8,7 @@ export function Who() {
   if (error) return <Failure error={error} />;
   if (!data)
     return (
-      <p className="animate-pulse text-sm text-muted-foreground">
+      <p className="animate-wait text-sm text-muted-foreground">
         Reading the rules…
       </p>
     );
@@ -19,6 +19,14 @@ export function Who() {
           Who may do what
         </h1>
         <Holds />
+        <p className="basis-full text-sm text-muted-foreground">
+          What people may do themselves. Devices, services and what only an
+          operation may do are in{" "}
+          <Link href="/access?view=roles" className="text-link hover:underline">
+            every role and field
+          </Link>
+          .
+        </p>
       </header>
       <div className="grid items-start gap-4 md:grid-cols-2">
         {data.said.map(({ model, who }) => (
@@ -99,6 +107,9 @@ function Holds() {
           many="tests pass"
         />
       ) : null}
+      <Link href="/app?view=release" className="text-link hover:underline">
+        Before a release
+      </Link>
     </p>
   );
 }

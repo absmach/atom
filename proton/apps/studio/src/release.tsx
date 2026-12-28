@@ -24,9 +24,10 @@ type Report = {
 /** Whether the project may go out, compared with a Git revision. */
 export function BeforeRelease() {
   const [base, setBase] = useState("main");
-  // Asked for, not as one types: the proofs run.
+  // Asked for, not as one types: the proofs run. Of this revision only, and
+  // forgotten when the project changes (see `useNews`).
   const { data, error, isFetching, refetch } = useQuery({
-    queryKey: ["release"],
+    queryKey: ["release", base.trim()],
     queryFn: ({ signal }) =>
       ask<Report>(`/release?base=${encodeURIComponent(base.trim())}`, {
         signal,

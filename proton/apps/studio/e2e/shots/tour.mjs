@@ -144,7 +144,7 @@ export const reading = {
     await shot("access", [
       main.getByRole("heading", { name: "Booking", exact: true }),
       main.locator("summary").first(),
-      right(main.getByText(/tests? pass/)),
+      right(main.locator("p").filter({ hasText: "Before a release" })),
       right(button(page, "Advanced")),
     ]);
     await open(page, "/access?view=roles");

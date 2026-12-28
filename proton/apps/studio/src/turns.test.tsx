@@ -37,4 +37,11 @@ it("shows tools used in a row as one step, and only checks that found something"
     held: [],
   };
   expect(steps([good])).toEqual([]);
+  // What an agent both answers and fails with is said once.
+  const limit = "You've hit your limit";
+  const failed: TurnEvent[] = [
+    { event: "text", text: limit },
+    { event: "failure", message: limit },
+  ];
+  expect(steps(failed)).toEqual([{ is: "failure", text: limit }]);
 });

@@ -272,8 +272,8 @@ impl Facts {
             ),
             _ if self.running == Running::Yes => step(
                 Tone::Good,
-                "The app runs. Sign in as someone to try it; it follows your changes.".into(),
-                run("Sign in"),
+                "The app runs, and follows your changes.".into(),
+                None,
             ),
             _ => step(
                 Tone::Good,
