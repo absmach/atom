@@ -6,11 +6,14 @@
 //! access.props.cedar    properties to prove, as tagged Cedar policies (optional)
 //! access.tests.toml     fixtures and expected decisions (optional)
 //! proton.toml          settings: `runtime = "atom"` compiles for Atom, `database`
-//!                      is what it runs on, "postgres" (as without it) or "sqlite"
+//!                      is what it runs on, "postgres" (as without it) or "sqlite",
+//!                      and `[operations."Item.reserve"]` declares an operation
+//! operations/*.ts      the code of operations (optional)
 //! ```
 
 use crate::cases::{self, Suite};
 use crate::diag::Diagnostic;
+use crate::operations::{self, Operation};
 use crate::schema::{compile_for, Runtime, Schema, Source};
 use crate::sql::Dialect;
 use crate::verify::{parse_props, Props};
@@ -27,6 +30,8 @@ pub struct Project {
     pub schema: Option<Schema>,
     pub props: Props,
     pub suite: Option<Suite>,
+    /// The operations it declares (`proton.toml`).
+    pub operations: Vec<Operation>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
@@ -101,6 +106,7 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
                 schema: None,
                 props: Props::default(),
                 suite: None,
+                operations: Vec::new(),
                 diagnostics: vec![d],
             })
         }
@@ -113,6 +119,12 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
         runtime,
     );
     p.database = database;
+    if let Some(schema) = &p.schema {
+        match operations::parse(schema, &read("proton.toml").unwrap_or_default()) {
+            Ok(all) => p.operations = all,
+            Err(d) => p.diagnostics.extend(d),
+        }
+    }
     Ok(p)
 }
 
@@ -166,6 +178,7 @@ pub fn load_for(
             schema: None,
             props: Props::default(),
             suite: None,
+            operations: Vec::new(),
             diagnostics: vec![d],
         };
     }
@@ -179,6 +192,7 @@ pub fn load_for(
         schema: None,
         props: Props::default(),
         suite: None,
+        operations: Vec::new(),
         diagnostics: Vec::new(),
     };
     if let Some(schema) = compiled.schema {
