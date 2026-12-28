@@ -60,7 +60,7 @@ members covers admins. The included role gives nothing back.
 | `@type("timestamp")`, `@type("date")` | `Long` | A time |
 | `@type("duration")` | `Long` | Seconds |
 | `@type("uuid")` | `String` | Stored as such |
-| `@type("json")` | `String` | Stored as such. A rule can ask whether it is there (`resource has metadata`), and not what is in it |
+| `@type("json")` | `String` | Any JSON: an object, a list, a number. What you send is what you read. A rule can ask whether it is there (`resource has metadata`), and not what is in it |
 | `@column("unit_price")` | Any | Names the column. Cedar keeps the field's name |
 
 > **Note** A `@check` on an optional field holds while that field is empty, as

@@ -17,16 +17,20 @@ export default (call, log, about, input) => {
   class Refusal extends Error {}
   let refused
 
-  // A value as Atom takes it: a number is whole, and has 64 bits.
+  // A value as Atom takes it: a whole number has 64 bits, and text no half of
+  // a character. Whether a field takes a fraction is for Atom to say.
   const plain = (value, name) => {
     switch (typeof value) {
       case "bigint":
         if (value < LEAST || value > MOST) throw new AtomError("invalid", `${name} is beyond 64 bits`)
         return value
       case "number":
-        if (!Number.isSafeInteger(value)) throw new AtomError("invalid", `${name} is ${value}, which is no whole number`)
-        return BigInt(value)
+        if (Number.isSafeInteger(value)) return BigInt(value)
+        if (Number.isInteger(value) && Math.abs(value) < 2 ** 63) throw new AtomError("invalid", `${name} is ${value}, which a number rounds: use a bigint`)
+        if (!Number.isFinite(value)) throw new AtomError("invalid", `${name} is ${value}`)
+        return value
       case "string":
+        return value.toWellFormed()
       case "boolean":
       case "undefined":
         return value
@@ -36,7 +40,7 @@ export default (call, log, about, input) => {
         return Object.fromEntries(
           Object.entries(value)
             .filter(([, of]) => of !== undefined)
-            .map(([key, of]) => [key, plain(of, key)]),
+            .map(([key, of]) => [key.toWellFormed(), plain(of, key)]),
         )
       default:
         throw new TypeError(`${name} is a ${typeof value}`)
@@ -76,7 +80,7 @@ export default (call, log, about, input) => {
       if (typeof v === "string") return v
       if (v instanceof Error) return `${v}`
       return JSON.stringify(v, (_, of) => (typeof of === "bigint" ? `${of}n` : of)) ?? String(v)
-    }).join(" ")
+    }).join(" ").toWellFormed()
   globalThis.console = Object.freeze({
     log: (...of) => log(false, text(of)),
     error: (...of) => log(true, text(of)),
@@ -90,7 +94,7 @@ export default (call, log, about, input) => {
     operation: about.operation,
     now: about.now,
     fail: (why) => {
-      refused ??= new Refusal(String(why))
+      refused ??= new Refusal(String(why).toWellFormed())
       throw refused
     },
   })

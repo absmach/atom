@@ -112,7 +112,8 @@ export type RecordAccess = {
 /** A value as it is typed in a form; empty is none. */
 export type Draft = Record<string, string>;
 
-export type Written = string | number | boolean | null;
+/** What a field is given: whatever JSON there is for one that holds JSON. */
+export type Written = unknown;
 
 const NUMBERS = ["int", "bigint", "money", "duration", "timestamp"];
 
@@ -158,7 +159,7 @@ export function writtenOf(field: AppField, text: string): Written {
   }
   if (field.type === "json") {
     try {
-      return JSON.stringify(JSON.parse(text));
+      return JSON.parse(text);
     } catch {
       throw new Error(`${name} is not valid JSON`);
     }

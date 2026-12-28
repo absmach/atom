@@ -21,7 +21,7 @@ pub const MODELS: &str = r#"
 entity Item in [Tenant] {
   tenant: Tenant, @revision version: Long, name: String, price: Long, stock: Long, cost?: Long,
 };
-entity Reservation in [Tenant] { tenant: Tenant, item: Item, owner: Human, quantity: Long, total: Long, note?: String };
+entity Reservation in [Tenant] { tenant: Tenant, item: Item, owner: Human, quantity: Long, total: Long, note?: String, @type("json") about?: String };
 entity Draft in [Tenant] {
   tenant: Tenant, @revision version: Long, author: Human, reviewer: Human, text: String,
   @default("submitted") state: DraftState,
@@ -350,6 +350,7 @@ pub async fn nothing_lasts_of_what_failed(shop: Shop) {
         // It answers with a record it never saw.
         ("stranger", StatusCode::INTERNAL_SERVER_ERROR),
         ("broken", StatusCode::INTERNAL_SERVER_ERROR),
+        ("panic", StatusCode::INTERNAL_SERVER_ERROR),
         // It would read what the caller may not.
         ("hidden", StatusCode::IM_A_TEAPOT),
         ("missing", StatusCode::NOT_FOUND),

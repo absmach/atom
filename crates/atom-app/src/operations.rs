@@ -11,6 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use std::time::Duration;
 use atom_core::db::{Database, DbTransaction};
 use atom_core::error::is_write_conflict;
 use atom_core::metrics::AppTimer;
+use futures_util::FutureExt as _;
 use proton_core::contract::{AccessContext, Reach};
 pub use proton_core::operations::Operation;
 use proton_core::policy::{Target, OPERATION};
@@ -625,6 +627,18 @@ fn digest(call: &Call<'_>) -> String {
     ]))
 }
 
+/// The answer of `code`. A panic of it is a fault of its own, and not the end
+/// of the connection its caller waits on: what it held is only this run's.
+async fn unpanicked(code: &Code, ctx: Context, input: Input) -> Result<Uuid, Fault> {
+    let run = AssertUnwindSafe(async { (code.run)(ctx, input).await });
+    run.catch_unwind().await.unwrap_or_else(|panic| {
+        let says = (panic.downcast_ref::<&str>().copied())
+            .or_else(|| panic.downcast_ref::<String>().map(String::as_str));
+        let says = says.unwrap_or("without a message");
+        Err(Fault::broken(format!("it panicked: {says}")))
+    })
+}
+
 impl App {
     /// The operations the project declares.
     pub fn operations(&self) -> &[Operation] {
@@ -716,7 +730,7 @@ impl App {
         }));
         let _ends = Ends(&ctx.0);
         let timer = AppTimer::start(db.kind(), "operation_code");
-        let answer = timer.finish((code.run)(ctx.clone(), call.input.clone()).await);
+        let answer = timer.finish(unpanicked(code, ctx.clone(), call.input.clone()).await);
         // Taken back: whoever still has the context has nothing.
         let left = ctx.0.run.try_lock().ok().and_then(|mut held| held.take());
         let Some(mut run) = left else {

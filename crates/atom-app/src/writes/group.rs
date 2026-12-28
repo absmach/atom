@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use atom_core::db::{Database, DbTransaction};
+use proton_core::schema::{FieldType, Model, Scalar};
 use proton_core::write::Values;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
@@ -98,6 +99,13 @@ pub struct Written {
     pub tx: Option<DbTransaction<'static>>,
 }
 
+/// Whether field `name` of `model` holds JSON.
+fn json(model: Option<&Model>, name: &str) -> bool {
+    let field = model.and_then(|m| m.fields.get(name));
+    let scalar = Scalar::Json;
+    field.is_some_and(|f| f.ty == FieldType::Scalar { scalar })
+}
+
 /// The records written so far, and whether each was created.
 #[derive(Default)]
 pub(crate) struct Made(Vec<(Uuid, bool)>);
@@ -115,10 +123,19 @@ impl Made {
         }
     }
 
-    fn values(&self, values: &Map<String, Json>) -> Result<(Values, BTreeSet<String>), ListError> {
+    fn values(
+        &self,
+        model: Option<&Model>,
+        values: &Map<String, Json>,
+    ) -> Result<(Values, BTreeSet<String>), ListError> {
         let mut known = values.clone();
-        for value in known.values_mut().filter(|v| v.is_object()) {
-            if let Ok(named) = Named::deserialize(&*value) {
+        for (name, value) in &mut known {
+            if json(model, name) {
+                // Whatever it is, and as it is read: `{"add": 1}` too.
+                if !value.is_null() {
+                    *value = value.to_string().into();
+                }
+            } else if let (true, Ok(named)) = (value.is_object(), Named::deserialize(&*value)) {
                 *value = self.id(named)?.to_string().into();
             }
         }
@@ -195,7 +212,7 @@ impl App {
         };
         let (id, done) = match write {
             Write::Create { model, values } => {
-                let (values, added) = made.values(values)?;
+                let (values, added) = made.values(self.schema().models.get(model), values)?;
                 if let Some(field) = added.first() {
                     let says = format!("`{field}`: a new record has nothing to add to");
                     return Err(ListError::Plan(says));
@@ -209,7 +226,7 @@ impl App {
                 values,
             } => {
                 let of = record(model, *id, expected_revision)?;
-                let (values, added) = made.values(values)?;
+                let (values, added) = made.values(self.schema().models.get(model), values)?;
                 let done = self.update_in(tx, ctx, of, &values, &added);
                 (of.id, done.await?)
             }

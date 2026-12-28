@@ -136,6 +136,7 @@ it("sends each value as its field takes it", () => {
   expect(writtenOf(field("t", "text", { optional: true }), "")).toBeNull();
   expect(writtenOf(field("t"), "")).toBe("");
   expect(() => writtenOf(field("n", "int"), "1.5")).toThrow(/whole/);
+  expect(writtenOf(field("j", "json"), '{"a": [1.5]}')).toEqual({ a: [1.5] });
   expect(() => writtenOf(field("j", "json"), "{")).toThrow(/JSON/);
   expect(() => writtenOf(field("r", "ref"), "")).toThrow(/needs a value/);
 });

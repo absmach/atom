@@ -68,6 +68,17 @@ export const misbehave: Operation<"Item.misbehave"> = async (context: Context, {
       return made
     case "stranger":
       return "6f0ed02c-3f49-4b6f-a3a6-94b8a6b6f2a1"
+    case "half_a_word":
+      console.log("😀".slice(0, 1))
+      return fail("no 😀".slice(0, 4))
+    case "values": {
+      const about = { lat: 45.25, all: [1, 2n, -0.5, 1e300], none: null }
+      const values = { item: target, owner: caller.id, quantity: 1, total: 1n }
+      const first = await db.Reservation.create({ ...values, note: "ab😀".slice(0, 3), about })
+      const read = await db.Reservation.get(first)
+      return db.Reservation.create({ ...values, note: read.note, about: read.about })
+    }
+    case "panic":
     case "broken":
       throw new Error("a secret of the code")
     case "hidden":
@@ -158,8 +169,9 @@ async fn a_script_that_runs_away_is_stopped() {
         ("hoard", 500, "internal error"),
         ("deep", 500, "internal error"),
         ("no_wait", 500, "internal error"),
-        ("half", 400, "stock is 0.5, which is no whole number"),
+        ("half", 400, "`stock` is not an integer"),
         ("caught", 400, "no"),
+        ("half_a_word", 400, "no \u{fffd}"),
         // None of these is there.
         ("process", 400, "nothing"),
         ("require", 400, "nothing"),
@@ -178,6 +190,22 @@ async fn a_script_that_runs_away_is_stopped() {
         assert_eq!(shop.now().await, before, "{how}");
     }
     assert_eq!(shop.reserve(1, None).await.0, 200);
+}
+
+/// What a script writes is what it had, and what it read before.
+#[tokio::test]
+#[ignore]
+async fn a_script_loses_nothing_of_a_value() {
+    let shop = shop(5).await;
+    let input = json!({ "how": "values" });
+    let (status, made) = shop.call("Item.misbehave", shop.item, input).await;
+    assert_eq!(status, 200, "{made}");
+    let get = json!({ "model": "Reservation", "id": made["id"] });
+    let (_, held) = shop.post(&shop.ben, "get", get).await;
+    // Half a character is no text: it is replaced, as JSON.stringify's reader does.
+    assert_eq!(held["note"], json!("ab\u{fffd}"));
+    let about = json!({ "lat": 45.25, "all": [1, 2, -0.5, 1e300], "none": null });
+    assert_eq!(held["about"], about);
 }
 
 /// Code moves from a script to Rust and its callers see nothing of it: a

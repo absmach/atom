@@ -72,6 +72,7 @@ async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
         }
         "stranger" => Ok(Uuid::new_v4()),
         "broken" => Err(Fault::broken("a secret of the code")),
+        "panic" => panic!("a secret of the code"),
         "hidden" if read.get("cost").is_none() => Err(Fault::invalid("hidden")),
         "missing" => ctx.get("Item", Uuid::new_v4()).await?.id(),
         "endless" => loop {
