@@ -118,6 +118,9 @@ npx -p typescript tsc -p operations
 
 - **Numbers are `bigint`**: write `1n`. A JavaScript number would round the
   large ones. In a request they are plain JSON numbers.
+- **Give the revision** you read as the last argument of `update`, `delete`,
+  `addMember` and `removeMember`, for a model with `@revision`. Each of them
+  counts one: read the record again before you change it once more.
 - **Wait for each read and write** with `await`.
 - **There is nothing else**: no files, network, packages or environment. Files of
   `operations/` may import each other.
@@ -223,8 +226,13 @@ have a typed call for each.
 
 ## What holds
 
-- **All or nothing.** When the code fails, or one write is refused, nothing
-  lasts. Catching the error does not change that.
+- **All or nothing.** When the code fails, or one read or write is refused or
+  is given what it cannot take, nothing lasts. Catching the error does not change
+  that. Only a `get` that finds no record may be caught, and the code goes on.
+- **Once for each `retry_key`.** The same request under the same key is not run
+  again: it gets the id the first one got, while the caller is in the tenant and
+  their token may run the operation on that record. A field left out and one sent
+  as `null` are two different requests.
 - **It may run more than once.** When another write came first, Atom runs it again
   from its start. So keep nothing in variables outside the function, and send no
   mail from it: use [an event](/guide/integrations#react-after-a-write), which

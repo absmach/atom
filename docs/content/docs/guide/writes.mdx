@@ -164,8 +164,9 @@ request again:
 It is made once, with one set of events, and each time you get the same answer.
 All the calls above take the key. It is yours alone, and Atom knows it for a
 day. A write that was refused was not made, so its key is free. If you are no
-longer in the tenant, or your token no longer allows such a write, you get 403
-and not the old answer.
+longer in the tenant, or your token does not allow such a write on that record,
+you get 403 and not the old answer. So does a token for single records that asks
+again for one it created: ask again with the token that made it.
 
 ## When it is refused
 

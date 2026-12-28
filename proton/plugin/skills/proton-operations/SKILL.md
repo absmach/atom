@@ -122,7 +122,7 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
 |---|---|
 | Write numbers as `1n`, and compare with `1n` | Every number is a `bigint`. `1` beside one is a type error, or throws |
 | `await` every call of `db`, one after another | They share one transaction. One left open fails the operation |
-| Pass the `@revision` you read as the third argument of `update` | On PostgreSQL a record you only read may change before you commit |
+| Pass the `@revision` you read as the last argument of `update`, `delete`, `addMember` and `removeMember`, and read again before the next change | On PostgreSQL a record you only read may change before you commit. A model with a revision refuses a change without it |
 | Take with `{ add: -n }`, and hold the limit with `@check` in the model | Two at once then both count, and nobody takes what is not there |
 | Hold a limit over several records ("3 loans at a time") as a number on one record, with `@check`, and add to it | Two calls at once both count the same list, and both pass |
 | `if (!card) return fail("…")` before you use what may be missing | TypeScript does not see that `fail` ends the function without `return` |
@@ -131,8 +131,9 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
 | Page a `list`: at most 1000 records, 50 without `limit` | It says nothing when there are more |
 
 There is no `fetch`, `process`, `Date.now` to rely on (use `now`), `setTimeout`,
-file or npm package. Files in `operations/` may import each other. A refused
-read or write ends the operation, also when the code catches it. Limits: 5
+file or npm package. Files in `operations/` may import each other. A read or
+write that is refused, or given what it cannot take, ends the operation, also
+when the code catches it. Only the "not found" of a `get` may be caught. Limits: 5
 seconds, 1000 reads and writes, of which 100 writes.
 
 ## 5. Check and try it
