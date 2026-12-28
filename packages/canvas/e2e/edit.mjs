@@ -689,7 +689,18 @@ await on("plain", [
         await field.press("Enter");
       };
       await n("Padding", "12");
-      await n("Corners", "8");
+      // The panel is drawn again when a change is made, which may be between
+      // coming to a field and typing in it.
+      await panel.evaluate((of) => {
+        const field = of.shadowRoot.querySelector(
+          '[aria-label="Corners in pixels"]',
+        );
+        field.focus();
+        field.select();
+        globalThis.editor.dispatchEvent(new Event("change"));
+      });
+      await t.page.keyboard.type("8");
+      await t.page.keyboard.press("Enter");
       await t.idle();
       if (show) await t.page.screenshot({ path: join(show, "looks.png") });
       assert.equal(

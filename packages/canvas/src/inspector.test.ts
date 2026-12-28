@@ -81,8 +81,29 @@ async function panelOf(look: Record<string, string>) {
     field(name).dispatchEvent(new Event("change"));
     return editor.look.mock.lastCall?.[0];
   };
-  return { panel, field, enter };
+  return { editor, panel, field, enter };
 }
+
+it("has what is typed next replace a number, also once drawn again", async () => {
+  const { editor, field } = await panelOf({ borderRadius: "0px" });
+  field("Corners in pixels").select();
+  field("Corners in pixels").focus();
+  const select = vi.spyOn(HTMLInputElement.prototype, "select");
+  const again = async () => {
+    const was = field("Corners in pixels");
+    editor.dispatchEvent(new Event("change"));
+    await Promise.resolve();
+    expect(field("Corners in pixels")).not.toBe(was);
+  };
+  await again();
+  expect(select).toHaveBeenCalledTimes(1);
+  // Not what is being typed.
+  field("Corners in pixels").value = "1";
+  await again();
+  expect(field("Corners in pixels").value).toBe("1");
+  expect(select).toHaveBeenCalledTimes(1);
+  select.mockRestore();
+});
 
 it("moves along one axis and keeps the other", async () => {
   const { field, enter } = await panelOf({ translate: "12px -4px" });

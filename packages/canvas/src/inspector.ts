@@ -367,6 +367,7 @@ export abstract class Drawn extends HTMLElement {
     const ref = editor.state.element?.ref ?? -1;
     const at = root.activeElement as HTMLInputElement | null;
     const key = at?.dataset.key;
+    const { selectionStart: from, selectionEnd: to } = at ?? {};
     const same = ref === this.#ref;
     this.#ref = ref;
     const open = new Set(
@@ -395,10 +396,15 @@ export abstract class Drawn extends HTMLElement {
       const v = typed.get(i.dataset.key);
       if (v !== undefined) i.value = v;
     }
-    if (key)
-      [...root.querySelectorAll<HTMLElement>("[data-key]")]
-        .find((e) => e.dataset.key === key)
-        ?.focus({ preventScroll: true });
+    if (!key) return;
+    const back = [
+      ...root.querySelectorAll<HTMLInputElement>("[data-key]"),
+    ].find((e) => e.dataset.key === key);
+    back?.focus({ preventScroll: true });
+    // What is typed next goes where it would have gone. A number does not say
+    // what is selected in it: one just come to is, and typing replaces it.
+    if (from != null && to != null) back?.setSelectionRange?.(from, to);
+    else if (!typed.has(key)) back?.select?.();
   }
 
   protected abstract view(editor: Editor): Child[];
