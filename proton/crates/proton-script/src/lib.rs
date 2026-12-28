@@ -4,16 +4,17 @@
 //! it imports, takes the types off and says what is wrong with them. Nothing of
 //! them runs here. [`types`] writes the types they are written against.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use oxc::allocator::Allocator;
-use oxc::ast::ast::Statement;
+use oxc::ast::ast::{BindingPatternKind, Declaration, Expression, Program, Statement};
 use oxc::codegen::{Codegen, CodegenOptions};
 use oxc::diagnostics::OxcDiagnostic;
 use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
 use oxc::span::{GetSpan, SourceType, Span};
+use oxc::syntax::module_record::{ExportExportName, ExportLocalName};
 use oxc::transformer::{TransformOptions, Transformer};
 use proton_core::operations::{Handler, Operation};
 use proton_core::Diagnostic;
@@ -52,7 +53,7 @@ pub type Scripts = BTreeMap<String, Module>;
 pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diagnostic>> {
     let mut out = Scripts::new();
     let mut diags = Vec::new();
-    let mut exports: BTreeMap<String, Option<BTreeSet<String>>> = BTreeMap::new();
+    let mut exports: BTreeMap<String, Option<Exports>> = BTreeMap::new();
     let mut next: Vec<(String, String)> = operations
         .iter()
         .filter_map(|of| match &of.handler {
@@ -108,7 +109,16 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
             continue;
         };
         if let Some(Some(known)) = exports.get(file) {
-            if !known.contains(export) {
+            if let Some(Some((what, at))) = known.get(export) {
+                let says = format!("`{}`: `{export}` is {what} and no function", of.name);
+                let help = format!(
+                    "export const {export}: Operation<{:?}> = async (…) => …",
+                    of.name
+                );
+                let d = Diagnostic::new("P0195", says);
+                diags.push(d.in_file(file).at(at.clone()).help(help));
+            }
+            if !known.contains_key(export) {
                 let help = match known.is_empty() {
                     true => format!(
                         "export const {export}: Operation<{:?}> = async (…) => …",
@@ -116,7 +126,7 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
                     ),
                     false => format!(
                         "it exports {}",
-                        known.iter().cloned().collect::<Vec<_>>().join(", ")
+                        known.keys().cloned().collect::<Vec<_>>().join(", ")
                     ),
                 };
                 diags.push(
@@ -146,9 +156,60 @@ fn place(text: &str, at: u32) -> (usize, usize) {
     )
 }
 
+/// What a script exports by name, and of what clearly is no function, what it
+/// is and where. What only running it tells is left to the engine.
+type Exports = BTreeMap<String, Option<(&'static str, String)>>;
+
 /// A script as JavaScript, and what it exports; `None` when another file's
 /// exports are among them.
-type Made = (Module, Option<BTreeSet<String>>);
+type Made = (Module, Option<Exports>);
+
+/// What `e` is, when that is no function to call.
+fn no_function(e: &Expression) -> Option<&'static str> {
+    Some(match e.without_parentheses() {
+        Expression::BooleanLiteral(_) => "a boolean",
+        Expression::NullLiteral(_) => "null",
+        Expression::NumericLiteral(_) | Expression::BigIntLiteral(_) => "a number",
+        Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => "text",
+        Expression::RegExpLiteral(_) => "a pattern",
+        Expression::ObjectExpression(_) => "an object",
+        Expression::ArrayExpression(_) => "an array",
+        Expression::ClassExpression(_) => "a class",
+        _ => return None,
+    })
+}
+
+/// The names at the top of `program` that are no function, and never become
+/// one: its classes and constants.
+fn no_functions<'a>(program: &'a Program) -> BTreeMap<&'a str, (&'static str, Span)> {
+    let mut out = BTreeMap::new();
+    for of in &program.body {
+        let (constants, class) = match of {
+            Statement::VariableDeclaration(v) => (Some(v), None),
+            Statement::ClassDeclaration(c) => (None, Some(c)),
+            Statement::ExportNamedDeclaration(e) => match &e.declaration {
+                Some(Declaration::VariableDeclaration(v)) => (Some(v), None),
+                Some(Declaration::ClassDeclaration(c)) => (None, Some(c)),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        if let Some(name) = class.and_then(|c| c.id.as_ref()) {
+            out.insert(name.name.as_str(), ("a class", name.span));
+        }
+        for d in constants.iter().filter(|v| v.kind.is_const()) {
+            for d in &d.declarations {
+                let what = d.init.as_ref().and_then(no_function);
+                if let (BindingPatternKind::BindingIdentifier(name), Some(what)) =
+                    (&d.id.kind, what)
+                {
+                    out.insert(name.name.as_str(), (what, name.span));
+                }
+            }
+        }
+    }
+    out
+}
 
 fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
     let at = |span: Span| {
@@ -230,7 +291,18 @@ fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
     }
     let exports = record.star_export_entries.is_empty().then(|| {
         let names = record.exported_bindings.keys();
-        names.map(|name| name.to_string()).collect()
+        let mut all: Exports = names.map(|name| (name.to_string(), None)).collect();
+        let values = no_functions(&program);
+        for e in &record.local_export_entries {
+            if let (ExportExportName::Name(name), ExportLocalName::Name(of)) =
+                (&e.export_name, &e.local_name)
+            {
+                if let Some((what, span)) = values.get(of.name.as_str()) {
+                    all.insert(name.name.to_string(), Some((what, at(*span))));
+                }
+            }
+        }
+        all
     });
     let options = CodegenOptions {
         source_map_path: Some(file.into()),

@@ -702,6 +702,8 @@ mod tests {
         refused("it cannot be read");
         script("export const other = async ({ target }) => target");
         refused("it does not export it");
+        script("export const settle = 42");
+        refused("it is no function");
         script("export const settle = async ({ target }) => target");
         // A test that is wrong does not stop Atom.
         append("access.tests.toml", "[[nonsense");

@@ -111,6 +111,22 @@ fn what_cannot_run_says_where_and_why() {
         "P0194"
     );
     assert_eq!(code("export function resrve() {}").0, "P0195");
+    for (text, what) in [
+        ("export const reserve = 42", "a number"),
+        ("export const reserve = (`x`)", "text"),
+        ("export const reserve = { run: async () => 1 }", "an object"),
+        ("export class reserve {}", "a class"),
+        ("const it = [1]\nexport { it as reserve }", "an array"),
+        (
+            "export const reserve = 42 as unknown as () => string",
+            "a number",
+        ),
+    ] {
+        let (is, at, says) = code(text);
+        assert_eq!((is, at.starts_with("line 1")), ("P0195", true), "{text}");
+        let wanted = format!("`Item.reserve`: `reserve` is {what} and no function");
+        assert_eq!(says, wanted, "{text}");
+    }
     let (is, at, says) = code("import fs from \"node:fs\"\nexport function reserve() { fs.x() }");
     assert_eq!((is, at.starts_with("line 1")), ("P0196", true), "{says}");
     assert_eq!(
@@ -122,6 +138,23 @@ fn what_cannot_run_says_where_and_why() {
         "P0196"
     );
     assert_eq!(ready("none", &[]).expect_err("no file")[0].code, "P0194");
+}
+
+/// What only running a script tells is not refused here.
+#[test]
+fn what_may_be_a_function_is_one() {
+    for text in [
+        "export async function reserve() {}",
+        "const it = async () => 1\nexport { it as reserve }",
+        "const make = () => async () => 1\nexport const reserve = make()",
+        "export let reserve: any = 42\nreserve = async () => 1",
+        "const all = { it: async () => 1 }\nexport const reserve = all.it",
+        "export { it as reserve } from \"./it\"",
+    ] {
+        let it = ("operations/it.ts", "export const it = async () => 1");
+        let made = ready("may", &[("operations/reserve.ts", text), it]);
+        assert!(made.is_ok(), "{text}: {made:?}");
+    }
 }
 
 #[test]
