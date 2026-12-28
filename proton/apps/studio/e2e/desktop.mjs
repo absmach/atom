@@ -475,7 +475,8 @@ try {
   await wd("DELETE", "/session/:s").catch(() => {});
   session = "";
   let left = [];
-  for (let i = 0; i < 100; i++) {
+  // WebKit gives a page that is busy 10 seconds to end by itself.
+  for (let i = 0; i < 200; i++) {
     left = started.map(named).filter(Boolean);
     if (left.length === 0) break;
     await sleep(100);
