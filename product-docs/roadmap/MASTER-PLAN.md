@@ -37,6 +37,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
+| Next | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A platform admin sees what a user sees for a few minutes, can change nothing, and history names both | Planned |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
@@ -52,7 +53,7 @@ M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md)
 
 Start the M73 prototype, M79 and the first app alongside M78. M74 needs baseline measurements for
 the paths it changes. Larger scale runs and further optimization continue throughout. M75 waits
-for M73 and M74 to settle. M77 builds on M73.
+for M73 and M74 to settle. M77 builds on M73. M81 depends on nothing here; do its history part before M77.
 
 ## M80 · Try the app as anyone
 
@@ -74,11 +75,44 @@ canvas has **View as**, which takes a role and picks the person itself.
 
 The list of people, the sign-in links and the list of screens stay in `proton-engine`, so that a hosted
 product can offer the same. This signs in with the sample password of a local run, and can write, as a test
-has to.
+has to. Seeing what a real user sees is [M81](#m81--view-as-a-user-in-production).
 
 **Exit tests.** From any tab of Studio, two clicks open the running app as a chosen person, by mouse and by
 keyboard. In an app with a page that `ui/screens.toml` does not list, and a screen for one role only, the
 canvas shows both or says why not.
+
+## M81 · View as a user in production
+
+Support has to see what a user sees. Without a way to, people share passwords or give themselves roles. A
+platform admin asks Atom for an access token that reads as one user, and only reads.
+
+1. **The token.** `POST /auth/view-as` takes the user, a reason and a tenant, and answers a token for 15
+   minutes at most. There is no refresh token, and the token can get no other token, key or session. It is
+   a session of its own: it ends at once when it is revoked, when the admin signs out or loses the role,
+   and when the user is disabled. It names both, the user as `sub` and the admin as `act`
+   ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693#section-4.1)).
+2. **It never writes, whatever the app's rules say.** An app names its own actions, so the name of an
+   action is not proof that it only reads. Each entry point refuses first: REST, GraphQL mutations, gRPC, MCP,
+   files, and `/app/execute`, whose code may do anything. Beneath that, the request's database transaction is
+   read-only, so that a path somebody forgot fails too. History and rate limits are written outside it.
+3. **Not everything a user may read.** Passwords, keys, tokens, sign-in codes and recovery links stay
+   hidden. The user's rules decide the rest, unchanged.
+4. **Who may.** Off until the deployment turns it on. Then a platform role with a permission of its own
+   may, and never as another platform admin. This lets an admin read what the app's rules may deny them, and
+   proofs do not cover that, so `studio release` says when it is on.
+5. **History.** Start, end, reason and each request name both people. The user can see in their own sessions
+   that it happened.
+6. **In the console.** **View as** on a user's page asks for the reason, and opens the app or the console
+   with a bar that says who is viewed, how long is left, and ends it.
+
+It shares "history names both" with [M77](#m77--delegated-agents), which acts with a person's approval and
+may write. Build that part once.
+
+**Exit tests.** On both databases, with a token for a user who may do everything in their tenant: every
+write route of every API is refused, listed from the routes themselves so that a new one cannot be missed, and
+a write put past those checks fails in the database. The token reads what the user reads and no more, no
+credential, and no other tenant. It stops after expiry, revocation, the admin's sign-out and the loss of
+their role. It cannot be made for a platform admin or by a tenant's own admin.
 
 ## M78 · A fast and measured runtime
 
