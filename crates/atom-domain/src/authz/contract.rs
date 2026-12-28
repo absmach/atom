@@ -142,18 +142,18 @@ mod tests {
         ));
     }
 
-    /// The files Proton's new-app skill starts every app from, with nothing
-    /// but a tenant added, pass strict.
+    /// The files every new app starts from, with nothing but a tenant added,
+    /// pass strict.
     #[test]
     fn a_new_app_starts_with_everything_atom_checks() {
         let core = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../proton/plugin/skills/proton-new-app/core");
+            .join("../../examples/first-app/schema");
         let dir = std::env::temp_dir().join(format!("atom-new-app-{}", uuid::Uuid::new_v4()));
         let schema = dir.join("schema");
         std::fs::create_dir_all(&schema).unwrap();
         for file in ["core.cedarschema", "core.cedar"] {
             let text = std::fs::read_to_string(core.join(file)).unwrap();
-            std::fs::write(schema.join(file), text.replace("Tenant", "Shop")).unwrap();
+            std::fs::write(schema.join(file), text.replace("Team", "Shop")).unwrap();
         }
         std::fs::write(
             schema.join("app.cedarschema"),
