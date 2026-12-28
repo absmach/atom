@@ -351,7 +351,7 @@ impl Server {
                 }
                 News::Outside => app.tell("outside", Value::Null),
                 News::Database => app.touched(),
-                News::Project(p) => app.reopen(|open| open.set(*p)),
+                News::Project => app.reload(),
             }
         });
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;

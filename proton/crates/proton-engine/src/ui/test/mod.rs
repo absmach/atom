@@ -11,7 +11,7 @@ use super::settings::Settings;
 use crate::kept;
 use crate::run::compose::{self, Said};
 use crate::run::services::State;
-use crate::run::{self, database, http, Event, Runner};
+use crate::run::{self, database, Event, Runner};
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::project;
 use proton_core::screens::{Rules, Screens};
@@ -216,10 +216,11 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
 /// The app's address: where it runs already, or a run of our own.
 fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
     if let Ok(url) = fs::read_to_string(dir.join(run::UI_ADDRESS)) {
-        // Atom answers, whoever is signed in: the gateway says 502 without it.
+        // Where nothing answers, the run that wrote it is over.
         let session =
-            api::port(&url).and_then(|p| http::ask(p, "GET", "/atom/auth/session", &[], ""));
-        if session.is_ok_and(|a| a.status < 500) {
+            api::port(&url).and_then(|p| api::ask(p, "GET", "/atom/auth/session", &[], ""));
+        if let Ok(a) = session {
+            ensure!(a.status < 500, "{}", a.body);
             return Ok((url, None));
         }
     }

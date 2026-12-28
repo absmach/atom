@@ -48,8 +48,9 @@ pub enum News {
     Outside,
     /// An agent changed the database.
     Database,
-    /// The project, read again.
-    Project(Box<Result<Project, String>>),
+    /// The project. Whoever keeps it reads it again: read here, it could be
+    /// older than what was saved meanwhile.
+    Project,
 }
 
 /// The project in `dir`, or why it could not be read.
@@ -178,7 +179,7 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
                 cover(&dir, &watcher, &list);
             }
             if all.contains(&Seen::Input) {
-                tell(News::Project(Box::new(read(&dir))));
+                tell(News::Project);
             } else if all.contains(&Seen::Ui) {
                 tell(News::Screens);
             }
@@ -242,7 +243,7 @@ impl Open {
     }
 
     /// Take the project as read again; one that cannot be read keeps the last.
-    pub fn set(&mut self, loaded: Result<Project, String>) {
+    fn set(&mut self, loaded: Result<Project, String>) {
         match loaded {
             Ok(p) => {
                 self.project = Some(p);
@@ -408,7 +409,7 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn a_change_of_an_input_is_told_with_the_project_read_again() {
+    fn a_change_of_an_input_is_told() {
         let dir = std::env::temp_dir().join(format!("proton-watch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("ui/node_modules/react/cjs")).unwrap();
@@ -431,17 +432,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("schema")).unwrap();
         std::thread::sleep(Duration::from_millis(400));
         std::fs::write(dir.join("schema/app.cedarschema"), "entity Note {};").unwrap();
-        // The folder may be told first, then the file.
-        let sources = loop {
-            let News::Project(p) = next() else {
-                panic!("the project changed")
-            };
-            let n = (*p).map_or(0, |p| p.sources.len());
-            if n > 0 {
-                break n;
-            }
-        };
-        assert_eq!(sources, 1);
+        assert!(matches!(next(), News::Project));
         assert!(watched(&watcher).contains(&"schema".to_string()));
         settle();
         std::fs::create_dir_all(dir.join(".proton/ui")).unwrap();
