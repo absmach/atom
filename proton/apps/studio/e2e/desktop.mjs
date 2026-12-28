@@ -296,7 +296,7 @@ try {
   const tabs = [
     ["Model", /New model/],
     ["Access", /Who may do what/],
-    ["Data", /database|Database/],
+    ["Data", /Tables ·/i],
     ["App", /How should it look|View as/],
   ];
   const switches = [];
@@ -375,11 +375,13 @@ try {
   if (bench) {
     // The model diagram zoomed with the wheel, a frame at a time.
     await click("Model's tab", "a", tab("Model"));
-    await until("the diagram", () => document.querySelector("main svg"));
+    await until("the diagram", () =>
+      document.querySelector("main svg:has([role=button])"),
+    );
     numbers.diagramFrames = await run(
       () =>
         new Promise((done) => {
-          const svg = document.querySelector("main svg");
+          const svg = document.querySelector("main svg:has([role=button])");
           const box = svg.getBoundingClientRect();
           const times = [];
           let last = performance.now();

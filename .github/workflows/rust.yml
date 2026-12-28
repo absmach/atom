@@ -302,7 +302,7 @@ jobs:
           for app in ../crates/atom-app/project ../examples/magistrala ../examples/proton-app ../examples/first-app ../examples/shop ../examples/lending \
             examples/device-fleets examples/fleet examples/grants examples/projects examples/projects-fixed; do
             echo "== $app"
-            target/debug/studio fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"
+            target/debug/studio fuzz "$app" --worlds 8 --lists 2 --seed "$GITHUB_RUN_NUMBER"
             target/debug/studio fuzz "$app" --worlds 4 --lists 0 --seed "$GITHUB_RUN_NUMBER" --pg
             # Its rules, for every record and caller. `projects` is there to show
             # proofs that fail.

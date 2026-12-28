@@ -208,7 +208,7 @@ try {
     }
     return { coldMs: median(cold), warmMs: median(warm), heapMb };
   }
-  out.studio.openDesign = await open("/", /models/);
+  out.studio.openDesign = await open("/", /New model/);
   out.studio.openData = await open("/data", /Tables ·/);
 
   // From a click on a tab to what it shows.
@@ -277,10 +277,7 @@ try {
       answers.push(performance.now() - t);
     }
     out.atom.healthMs = Math.round(median(answers) * 100) / 100;
-    await page
-      .getByRole("link", { name: /^Run\b/ })
-      .first()
-      .click();
+    await page.goto(`${origin}/app?view=run`);
     await page.getByText("Sign in as").first().waitFor({ timeout: 60000 });
     const consoleLink = await page
       .getByRole("link", { name: /^Console/ })
