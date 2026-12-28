@@ -235,6 +235,10 @@ fn only(dir: &Path) -> Result<std::fs::File> {
 
 /// How Atom says that it does not take the project itself.
 const REFUSES: [&str; 2] = ["Atom's Proton app: ", "the app's operations: "];
+/// How it says that a setting of the app is not set, or not right.
+const UNSET: &str = "the app's settings: ";
+/// Where the app's settings are, beside `proton.toml`.
+const ENV: &str = ".env";
 
 /// The files a run depends on. Tests, properties and seeds are not.
 fn inputs(dir: &Path) -> Vec<(String, String)> {
@@ -246,7 +250,12 @@ fn inputs(dir: &Path) -> Vec<(String, String)> {
     let config = std::fs::read_to_string(dir.join("proton.toml")).unwrap_or_default();
     all.push(("proton.toml".into(), config));
     all.extend(operations::scripts(dir));
+    all.push((ENV.into(), env(dir)));
     all
+}
+
+fn env(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join(ENV)).unwrap_or_default()
 }
 
 /// Whether Atom would run the project: it compiles for Atom, and its
@@ -282,6 +291,9 @@ fn check(dir: &Path) -> Result<(Dialect, String)> {
     for (name, text) in database::migrations(dir, d).into_iter().chain(scripts) {
         runs.push_str(&name);
         runs.push_str(&text);
+    }
+    if !p.settings.is_empty() {
+        runs.push_str(&env(dir));
     }
     Ok((d, runs))
 }
@@ -490,7 +502,10 @@ impl Run {
                 "ATOM_PKI_CA_KEY_ENCRYPTION_KEY": "YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=",
             },
         });
-        self.atom.write(service, json!({}))?;
+        let settings = project::load(&self.dir)?.settings;
+        let settings: Vec<&str> = settings.iter().map(|of| of.name.as_str()).collect();
+        self.atom.write_with(service, json!({}), &settings)?;
+        let env = (!settings.is_empty()).then(|| self.dir.join(ENV));
         self.atom.add(self.compose.atom.as_ref())?;
         // An Atom that does not take the project runs an app of its own.
         let took = Arc::new(AtomicBool::new(false));
@@ -509,7 +524,7 @@ impl Run {
                  {image}, or name another in ATOM_IMAGE)"
             )
         };
-        let mut p = Process::start(self.atom.up(), &log)?;
+        let mut p = Process::start(self.atom.up(env.as_deref()), &log)?;
         let ready = p.ready(
             http,
             "/health/ready",
@@ -530,6 +545,11 @@ impl Run {
                     from.unwrap_or_default()
                 )))
             }
+            Err(e) if e.to_string().contains(UNSET) => Err(e.context(format!(
+                "Atom needs the settings that proton.toml declares: set them in {}, or in the \
+                 shell this runs in",
+                self.dir.join(ENV).display()
+            ))),
             Err(e) if took.load(Ordering::Relaxed) || process::from_docker(&e) => Err(e),
             Err(e) if self.compose.atom.is_some() => {
                 let before = &self.compose.before;
@@ -598,6 +618,16 @@ mod tests {
         );
         assert_ne!(wider, text);
         std::fs::write(&rules, wider).unwrap();
+        assert_ne!(check(&dir).unwrap().1, before);
+        // `.env` matters to a project with settings.
+        let (_, before) = check(&dir).unwrap();
+        std::fs::write(dir.join(ENV), "APP_MOST=3").unwrap();
+        assert_eq!(check(&dir).unwrap().1, before);
+        let config = std::fs::read_to_string(dir.join("proton.toml")).unwrap();
+        let config = format!("{config}\n[settings]\nAPP_MOST = \"Long\"\n");
+        std::fs::write(dir.join("proton.toml"), config).unwrap();
+        let (_, before) = check(&dir).unwrap();
+        std::fs::write(dir.join(ENV), "APP_MOST=4").unwrap();
         assert_ne!(check(&dir).unwrap().1, before);
         std::fs::remove_dir_all(&dir).unwrap();
     }

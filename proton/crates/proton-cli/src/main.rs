@@ -1211,6 +1211,13 @@ fn run(cli: Cli) -> Result<bool> {
                     w.dir.join(".env").display()
                 );
             }
+            if !w.unset.is_empty() {
+                println!(
+                    "the app needs {}: set it in {}",
+                    w.unset.join(", "),
+                    w.dir.join(".env").display()
+                );
+            }
             println!(
                 "then: cd {} && docker compose up -d --build",
                 w.dir.display()

@@ -14,6 +14,7 @@ use crate::ui::settings::Settings;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 use proton_core::atom;
+use proton_core::settings::Setting;
 use proton_core::sql::Dialect;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -37,6 +38,8 @@ pub struct Written {
     pub ui: bool,
     /// The operation that needs events, while nothing says where they go.
     pub events_for: Option<String>,
+    /// The settings of the app that nothing says yet, and have no default.
+    pub unset: Vec<String>,
 }
 
 /// Write the deployment of the project in `dir` to `out`, a folder of the
@@ -82,7 +85,10 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
     let from = relative(out, dir)?;
     let all = beside::read(dir)?.all;
     let own = own(&all, dir, &from)?;
-    let needs = (p.operations.iter()).find(|of| of.requires_events && !sends_events(&all));
+    let needs = (p.operations.iter()).find(|of| of.requires_events && !says(&all, EVENTS));
+    let asked: Vec<&Setting> = (p.settings.iter())
+        .filter(|of| !says(&all, &of.name))
+        .collect();
     let name = dir
         .canonicalize()?
         .file_name()
@@ -101,7 +107,15 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         Ok(())
     };
     let at = relative(dir, out)?;
-    let text = compose(&name, &from, &at, ui, without, &own, needs.is_some());
+    let text = compose(
+        &name,
+        &from,
+        &at,
+        ui,
+        without,
+        &own,
+        &from_env(needs.is_some(), &asked),
+    );
     put("compose.yml", text)?;
     put(".gitignore", ".env\n".into())?;
     if ui {
@@ -121,24 +135,50 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         }
         written.wrote.push(".env".into());
     }
-    if let Some(of) = needs {
-        let set = std::fs::read_to_string(&env).context("reading .env")?;
-        let mut said = set.lines().filter_map(|l| l.trim().split_once('='));
-        if !said.any(|(name, is)| name.trim() == EVENTS && !is.trim().is_empty()) {
-            written.events_for = Some(of.name.clone());
-        }
-    }
+    let set = std::fs::read_to_string(&env).context("reading .env")?;
+    let set: Vec<&str> = (set.lines())
+        .filter_map(|l| l.trim().split_once('='))
+        .filter(|(_, is)| !is.trim().is_empty())
+        .map(|(name, _)| name.trim())
+        .collect();
+    written.events_for = needs
+        .filter(|_| !set.contains(&EVENTS))
+        .map(|of| of.name.clone());
+    written.unset = (asked.iter())
+        .filter(|of| of.default.is_none() && !set.contains(&of.name.as_str()))
+        .map(|of| of.name.clone())
+        .collect();
     Ok(written)
 }
 
 /// Where Atom sends events, and with it, that it does.
 pub const EVENTS: &str = "ATOM_EVENTS_AMQP_URL";
 
-/// Whether the project's own `compose.yaml` says where Atom sends events. A
-/// name without a value, or with an empty one, is not said there.
-fn sends_events(all: &Value) -> bool {
-    let said = all["services"]["atom"]["environment"][EVENTS].as_str();
-    said.is_some_and(|url| !url.trim().is_empty())
+/// Whether the project's own `compose.yaml` gives Atom the variable `name`. One
+/// without a value, or with an empty one, is not said there.
+fn says(all: &Value, name: &str) -> bool {
+    let said = all["services"]["atom"]["environment"][name].as_str();
+    said.is_some_and(|is| !is.trim().is_empty())
+}
+
+/// What Atom takes from `.env` for the app's own code. Docker Compose does not
+/// start while one is missing that has to be there.
+fn from_env(events: bool, settings: &[&Setting]) -> String {
+    let mut out = String::new();
+    let mut line = |name: &str, needed: bool| {
+        let or = if needed { ":?set it in .env" } else { ":-" };
+        out.push_str(&format!("      {name}: ${{{name}{or}}}\n"));
+    };
+    if events {
+        line(EVENTS, true);
+    }
+    for of in settings {
+        line(&of.name, of.default.is_none());
+    }
+    match out.is_empty() {
+        true => out,
+        false => format!("      # What the code of the app's operations needs.\n{out}"),
+    }
 }
 
 /// Write what builds and serves the UI alone to `at`, a folder of the project:
@@ -301,7 +341,7 @@ fn compose(
     ui: bool,
     without: &[String],
     own: &Own,
-    events: bool,
+    code: &str,
 ) -> String {
     let atom_port = if ui {
         // The console and the API, on this machine only: the UI forwards
@@ -355,7 +395,7 @@ fn compose(
          \x20     LISTEN_ADDR: 0.0.0.0:8080\n\
          \x20     ATOM_APP_DIR: /app/project\n\
          {without}\
-         {events}\
+         {code}\
          \x20     ADMIN_SECRET: ${{ADMIN_SECRET:?set it in .env}}\n\
          \x20     ATOM_KEY_ENCRYPTION_KEY: ${{ATOM_KEY_ENCRYPTION_KEY:?set it in .env}}\n\
          \x20     ATOM_PKI_CA_KEY_ENCRYPTION_KEY: ${{ATOM_PKI_CA_KEY_ENCRYPTION_KEY:?set it in .env}}\n\
@@ -378,13 +418,6 @@ fn compose(
          \x20 files:\n\
          {volumes}{others}",
         extends = own.atom,
-        events = match events {
-            true => format!(
-                "\x20     # An operation of the app runs only while Atom sends events.\n\
-                 \x20     {EVENTS}: ${{{EVENTS}:?set it in .env}}\n"
-            ),
-            false => String::new(),
-        },
         services = own.services,
         volumes = own.volumes,
         others = own.others,
@@ -541,7 +574,7 @@ mod tests {
             },
         });
         let own = own(&all, &dir, "..").unwrap();
-        let text = compose("shop", "..", "deploy", false, &[], &own, false);
+        let text = compose("shop", "..", "deploy", false, &[], &own, "");
         let has = |part: &str| assert!(text.contains(part), "{part}\n{text}");
         let extends = "    extends:\n      file: ../compose.yaml\n      service: ";
         has(&format!("  atom:\n{extends}atom\n    image: "));
@@ -751,6 +784,17 @@ mod tests {
         append("deploy/.env", "ATOM_EVENTS_AMQP_URL=amqp://broker:5672");
         assert_eq!(deploy().unwrap().events_for, None);
         assert!(read(&dir, "compose.yml").contains(line));
+        // Its settings: one that has to be set, and one that need not be.
+        append(
+            "proton.toml",
+            "[settings]\nAPP_CURRENCY = \"String\"\nAPP_MOST = { type = \"Long\", default = 5 }",
+        );
+        assert_eq!(deploy().unwrap().unset, ["APP_CURRENCY"]);
+        let text = read(&dir, "compose.yml");
+        assert!(text.contains("      APP_CURRENCY: ${APP_CURRENCY:?set it in .env}\n"));
+        assert!(text.contains("      APP_MOST: ${APP_MOST:-}\n"), "{text}");
+        append("deploy/.env", "APP_CURRENCY=EUR");
+        assert_eq!(deploy().unwrap().unset, [""; 0]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -759,12 +803,12 @@ mod tests {
     fn a_project_says_itself_where_its_events_go() {
         let of = |is: Value| {
             let atom = serde_json::json!({ "environment": { EVENTS: is } });
-            sends_events(&serde_json::json!({ "services": { "atom": atom } }))
+            says(&serde_json::json!({ "services": { "atom": atom } }), EVENTS)
         };
         assert!(of("amqp://broker:5672".into()));
         assert!(!of(Value::Null));
         assert!(!of("".into()) && !of(" ".into()));
-        assert!(!sends_events(&Value::Null));
+        assert!(!says(&Value::Null, EVENTS));
     }
 
     #[test]

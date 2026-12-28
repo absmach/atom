@@ -221,7 +221,7 @@ fn build(
         .context("the UI's build failed")?;
     process::on_free(std::slice::from_ref(port), log, || {
         describe()?;
-        let mut p = Process::start(service.up(), log)?;
+        let mut p = Process::start(service.up(None), log)?;
         p.ready(port.get(), "/", Duration::from_secs(30), stopping)?;
         Ok(p)
     })
@@ -256,7 +256,7 @@ fn serve(
     }
     process::on_free(std::slice::from_ref(port), log, || {
         describe(dir, service, dev, port.get())?;
-        let mut p = Process::start(service.up(), log)?;
+        let mut p = Process::start(service.up(None), log)?;
         p.ready(port.get(), "/", Duration::from_secs(120), stopping)
             .with_context(|| format!("`{dev}` should serve the UI on $PORT"))?;
         Ok(p)

@@ -100,8 +100,17 @@ impl Service {
     /// Say what it is: a service of a Compose file, and the volumes it names.
     /// The values are taken as they are, a `$` too.
     pub fn write(&self, service: Value, volumes: Value) -> Result<()> {
+        self.write_with(service, volumes, &[])
+    }
+
+    /// The same, with the variables it takes from the shell, or from the file
+    /// given to [`Self::up`]. One that neither has is empty.
+    pub fn write_with(&self, service: Value, volumes: Value, from: &[&str]) -> Result<()> {
         let mut all = json!({ "services": { self.service: service }, "volumes": volumes });
         plain(&mut all);
+        for name in from {
+            all["services"][self.service]["environment"][name] = format!("${{{name}:-}}").into();
+        }
         self.put(&all)
     }
 
@@ -158,15 +167,19 @@ impl Service {
         Ok(())
     }
 
-    /// Start it anew and stay with it: what it prints comes out here.
-    pub fn up(&self) -> Command {
-        self.attached(&[
+    /// Start it anew and stay with it: what it prints comes out here. `env`
+    /// is a file of variables, for those it takes.
+    pub fn up(&self, env: Option<&Path>) -> Command {
+        let env = env.and_then(Path::to_str).filter(|f| Path::new(f).exists());
+        let mut args: Vec<&str> = env.into_iter().flat_map(|f| ["--env-file", f]).collect();
+        args.extend([
             "up",
             "--no-log-prefix",
             "--no-color",
             "--force-recreate",
             self.service,
-        ])
+        ]);
+        self.attached(&args)
     }
 
     /// Take its container away, if there is one.
