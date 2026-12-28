@@ -2,8 +2,9 @@
 //! generic JSON, so that any language's generator makes a typed client. The
 //! operations are the ones a UI needs; Atom's whole API is in its own file.
 
+use proton_core::api;
 use proton_core::operations::{Input, InputType, Operation};
-use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, Scope, GRANT};
+use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, GRANT};
 use proton_core::screens::Rules;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
@@ -50,7 +51,7 @@ pub fn changes(old: &Schema, new: &Schema) -> Vec<Change> {
         let models = models.filter(|m| !m.join && !m.membership && !m.access.is_empty());
         let shapes = models.map(|m| {
             let mut shapes = Map::new();
-            add_model(m, &mut shapes, &|_| true);
+            add_model(s, m, &mut shapes, &|_| true);
             (m.name.clone(), shapes)
         });
         shapes.collect()
@@ -219,13 +220,6 @@ fn about_others(models: &[&str]) -> Map<String, Value> {
     ])
 }
 
-fn tenant_field(m: &Model) -> Option<&str> {
-    match &m.scope {
-        Scope::Tenant { field } => Some(field),
-        _ => None,
-    }
-}
-
 /// A field's value. One read may always be null: the reader may not see it.
 fn value(f: &Field, read: bool) -> Value {
     let mut v = match &f.ty {
@@ -240,6 +234,7 @@ fn value(f: &Field, read: bool) -> Value {
             }
             Scalar::Uuid => json!({ "type": "string", "format": "uuid" }),
             Scalar::Json => json!({}),
+            Scalar::BigInt => json!({ "type": "integer", "format": "int64" }),
             _ => json!({ "type": "integer" }),
         },
         FieldType::Enum { values, .. } => json!({ "type": "string", "enum": values }),
@@ -293,50 +288,50 @@ fn object(fields: Map<String, Value>, required: Vec<String>) -> Value {
     o
 }
 
-fn add_model(m: &Model, out: &mut Map<String, Value>, writes: &dyn Fn(&str) -> bool) {
-    let fields = || {
-        m.fields
-            .values()
-            .filter(|f| f.name != "id" && !matches!(f.ty, FieldType::Many { .. }))
-    };
+fn add_model(
+    schema: &Schema,
+    m: &Model,
+    out: &mut Map<String, Value>,
+    writes: &dyn Fn(&str) -> bool,
+) {
+    let shape = api::shape(schema, m);
     let mut read = Map::new();
     read.insert("id".into(), json!({ "type": "string", "format": "uuid" }));
-    for f in fields().filter(|f| !f.implicit || f.name == "name") {
-        read.insert(f.name.clone(), value(f, true));
+    for v in &shape.record {
+        let is = match v.of {
+            // The kind of the caller that field names.
+            Some(_) => json!({ "type": ["string", "null"] }),
+            None => value(&m.fields[&v.name], true),
+        };
+        read.insert(v.name.clone(), is);
     }
     let mut seen = object(read, vec!["id".into()]);
     // Joined records come along as `customer.name`.
     seen["additionalProperties"] = json!(true);
     out.insert(m.name.clone(), seen);
-    let written: Vec<&Field> = fields()
-        .filter(|f| !f.implicit && f.stamp.is_none() && Some(f.name.as_str()) != tenant_field(m))
-        .collect();
-    let all = || {
-        written
-            .iter()
-            .map(|f| (f.name.clone(), value(f, false)))
-            .collect::<Map<_, _>>()
+    let takes = |v: &api::Value| {
+        let to = value(&m.fields[&v.name], false);
+        if !v.adds {
+            return to;
+        }
+        let amount = object(
+            Map::from_iter([("add".into(), json!({ "type": "integer" }))]),
+            vec!["add".into()],
+        );
+        json!({ "anyOf": [to, amount], "description": "A new number, or an amount to add to the one the record holds" })
     };
-    if writes("create") {
-        let needed = written
-            .iter()
-            .filter(|f| !f.optional && f.default.is_none());
-        let needed = needed.map(|f| f.name.clone()).collect();
-        out.insert(format!("{}Create", m.name), object(all(), needed));
+    let all = |of: &[api::Value]| {
+        let fields = of.iter().map(|v| (v.name.clone(), takes(v)));
+        fields.collect::<Map<_, _>>()
+    };
+    if let Some(create) = shape.create.as_ref().filter(|_| writes("create")) {
+        let needed = create.iter().filter(|v| !v.optional);
+        let needed = needed.map(|v| v.name.clone()).collect();
+        out.insert(format!("{}Create", m.name), object(all(create), needed));
     }
     if writes("update") {
-        let mut changes = all();
-        for f in written.iter().filter(|f| !f.optional) {
-            let number = matches!(f.ty, FieldType::Scalar { scalar } if scalar.is_numeric());
-            if let (true, Some(to)) = (number, changes.get(&f.name)) {
-                let amount = object(
-                    Map::from_iter([("add".into(), json!({ "type": "integer" }))]),
-                    vec!["add".into()],
-                );
-                changes.insert(f.name.clone(), json!({ "anyOf": [to, amount], "description": "A new number, or an amount to add to the one the record holds" }));
-            }
-        }
-        out.insert(format!("{}Update", m.name), object(changes, Vec::new()));
+        let name = format!("{}Update", m.name);
+        out.insert(name, object(all(&shape.update), Vec::new()));
     }
 }
 
@@ -345,7 +340,7 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
     let mut schemas = Map::new();
     for m in &models {
         let writes = |action: &str| (rules.people().iter()).any(|r| rules.can(&m.name, action, r));
-        add_model(m, &mut schemas, &writes);
+        add_model(schema, m, &mut schemas, &writes);
     }
     let names: Vec<&str> = models.iter().map(|m| m.name.as_str()).collect();
     let uuid = json!({ "type": "string", "format": "uuid" });

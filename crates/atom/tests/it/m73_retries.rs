@@ -113,9 +113,15 @@ async fn many_race_for_the_last_ones() {
         let (is, answer) = shop.post("update", body).await;
         assert_eq!(is, status, "{field}: {answer}");
     }
-    let beyond =
-        json!({ "model": "Stock", "id": shop.chairs, "values": { "left": { "add": i64::MAX } } });
-    assert_eq!(shop.post("update", beyond).await.0, StatusCode::FORBIDDEN);
+    // Neither an amount nor a sum may be more than the field holds.
+    for (add, status) in [
+        (i64::MAX, StatusCode::BAD_REQUEST),
+        ((1 << 53) - 1, StatusCode::FORBIDDEN),
+    ] {
+        let body =
+            json!({ "model": "Stock", "id": shop.chairs, "values": { "left": { "add": add } } });
+        assert_eq!(shop.post("update", body).await.0, status);
+    }
     let new = json!({ "model": "Stock", "values": { "name": "b", "left": { "add": 1 } } });
     assert_eq!(shop.post("create", new).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(shop.now().await.0, 2);

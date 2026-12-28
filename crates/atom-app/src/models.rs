@@ -62,6 +62,9 @@ pub struct FieldInfo {
     /// `expected_revision`.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub revision: bool,
+    /// A change may be an amount to add to it: `{"add": 1}`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub adds: bool,
     /// It can be filled, and then not changed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub once: bool,
@@ -133,6 +136,8 @@ impl App {
                             kept: f.stamp.is_some()
                                 || proton_core::write::kept(self.schema(), m, f),
                             revision: f.stamp == Some(proton_core::schema::Stamp::Revision),
+                            adds: f.stamp.is_none()
+                                && proton_core::write::adds(self.schema(), m, f),
                             once: f.once,
                             searched: m.searched().any(|s| s.name == f.name),
                         })

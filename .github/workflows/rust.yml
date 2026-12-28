@@ -327,6 +327,11 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --fail-if-no-match --filter atom-studio-web build
 
+      # Without Atom: that a wrong field does not compile, in either language.
+      - name: What the typed clients refuse
+        working-directory: .
+        run: node scripts/clients/types.mjs
+
       # The board, the editor and the annotations are shared with other
       # products, which take the package from here.
       - name: The shared canvas in a browser

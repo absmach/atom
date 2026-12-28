@@ -24,6 +24,7 @@ export interface Models {
       alias?: string | null
       external_id?: string | null
     }
+    holds: { sums: "revision"; times: never; json: never; kinds: never }
     refs: { tenant: "Shop" }
     sets: {}
     lists: {}
@@ -48,6 +49,7 @@ export interface Models {
       alias?: string | null
       external_id?: string | null
     }
+    holds: { sums: "revision"; times: never; json: never; kinds: never }
     refs: { tenant: "Shop" }
     sets: {}
     lists: {}
@@ -72,6 +74,7 @@ export interface Models {
       alias?: string | null
       external_id?: string | null
     }
+    holds: { sums: "revision"; times: never; json: never; kinds: never }
     refs: { tenant: "Shop" }
     sets: {}
     lists: {}
@@ -96,6 +99,7 @@ export interface Models {
       alias?: string | null
       external_id?: string | null
     }
+    holds: { sums: "revision"; times: never; json: never; kinds: never }
     refs: { tenant: "Shop" }
     sets: {}
     lists: {}
@@ -120,6 +124,7 @@ export interface Models {
       alias?: string | null
       external_id?: string | null
     }
+    holds: { sums: "revision"; times: never; json: never; kinds: never }
     refs: { tenant: "Shop" }
     sets: {}
     lists: {}
@@ -144,6 +149,7 @@ export interface Models {
       alias?: string | null
       external_id?: string | null
     }
+    holds: { sums: "revision"; times: never; json: never; kinds: never }
     refs: { tenant: "Shop" }
     sets: {}
     lists: {}
@@ -162,14 +168,15 @@ export interface Models {
     }
     create: {
       name: string
-      price: Long
-      stock: Long
+      price: number
+      stock: number
     }
     update: {
       name?: string
-      price?: Amount
-      stock?: Amount
+      price?: Amount<number>
+      stock?: Amount<number>
     }
+    holds: { sums: "price" | "stock" | "version"; times: never; json: never; kinds: never }
     refs: { shop: "Shop" }
     sets: {}
     lists: {}
@@ -191,10 +198,11 @@ export interface Models {
       item: Id
       note?: string | null
       owner: Id
-      quantity: Long
-      total: Long
+      quantity: number
+      total: number
     }
     update: never
+    holds: { sums: "quantity" | "total"; times: never; json: never; kinds: never }
     refs: { item: "Item"; owner: "Human"; shop: "Shop" }
     sets: {}
     lists: {}
@@ -217,6 +225,7 @@ export interface Models {
       time_zone?: string | null
       alias?: string | null
     }
+    holds: { sums: never; times: never; json: never; kinds: never }
     refs: {}
     sets: {}
     lists: {}
@@ -238,6 +247,7 @@ export interface Models {
       name?: string | null
       public?: boolean
     }
+    holds: { sums: never; times: never; json: never; kinds: never }
     refs: { tenant: "Shop" }
     sets: {}
     lists: {}
@@ -268,13 +278,12 @@ export type Create<M extends Model> = Models[M]["create"]
 /** What a change of a record takes. A field that is left out stays as it is. */
 export type Update<M extends Model> = Models[M]["update"]
 /**
- * A whole number. One beyond 2^53, which a `number` would round, is read and
- * written as a `bigint`; a record's type says `number` for the others' sake,
- * and to mix the two in a sum throws.
+ * A whole number that may be beyond 2^53, which a `number` would round: it is a
+ * `bigint` then. `BigInt(it)` is exact, and `Number(it)` is not always.
  */
 export type Long = number | bigint
 /** Another number, or how much to add to the one the record holds. */
-export type Amount = Long | { add: Long }
+export type Amount<N extends Long> = N | { add: N }
 
 type Refs<M extends Model> = Models[M]["refs"]
 type Ref<M extends Model> = keyof Refs<M> & string
@@ -290,22 +299,36 @@ type Whole<M extends Model, J extends Ref<M>> = Read<M> & { [P in Beyond<M, J>]:
 type Got<M extends Model, J extends Ref<M>, F extends Field<M>> =
   [F] extends [never] ? Whole<M, J> : { [P in F | "id"]: At<M, P> }
 
-type Given<T> = number extends T ? T | bigint : T
+type Holds<M extends Model> = Models[M]["holds"]
+/** The model's fields that a query may use, by its keys. */
+interface Uses<M extends Model> {
+  where: Exclude<Own<M>, Holds<M>["kinds"]>
+  sort: Exclude<Own<M>, Holds<M>["kinds"] | Holds<M>["json"]>
+  by: Exclude<Own<M>, Holds<M>["json"]>
+  sum: Holds<M>["sums"]
+  min: Holds<M>["sums"] | Holds<M>["times"]
+}
+/** Those of the records that references name too. */
+type May<M extends Model, K extends keyof Uses<Model>> =
+  Uses<M>[K] | { [R in Ref<M>]: `${R}.${Uses<Of<M, R>>[K]}` }[Ref<M>]
+
 type Test<T> = T | T[] | null | { eq?: T; ne?: T | null; lt?: T; le?: T; gt?: T; ge?: T; in?: T[] }
+/** Of JSON, only whether there is any. */
+type Tested<T> = unknown extends T ? null | { ne: null } : Test<NonNullable<T>>
 /**
  * What the records must be, all of it: `{ status: "open", total: { ge: 100 } }`.
  * A list means one of these, and `null` that there is none. A set has the
  * record with that id.
  */
 export type Where<M extends Model> =
-  & { [P in Field<M>]?: Test<Given<NonNullable<At<M, P>>>> }
+  & { [P in May<M, "where">]?: Tested<At<M, P>> }
   & { [P in keyof Models[M]["sets"] | keyof Models[M]["lists"]]?: Test<Id> }
 
 export interface Query<M extends Model, J extends Ref<M> = never, F extends Field<M> = never> {
   where?: Where<M>
   /** Words to find in the fields marked `@search`. */
   search?: string
-  sort?: { field: Own<M>; desc?: boolean }
+  sort?: { field: Uses<M>["sort"]; desc?: boolean }
   /** The fields to return. All of them without it. */
   fields?: F[]
   /** References whose records come along whole, as `customer.name`. */
@@ -323,28 +346,36 @@ export interface Page<T> {
   total?: number
 }
 
-type Sums<M extends Model> = { [P in Field<M>]: number extends At<M, P> ? P : never }[Field<M>]
-export interface Summary<M extends Model, B extends Field<M> = never> {
+type By<M extends Model> = May<M, "by">
+type Sum<M extends Model> = May<M, "sum">
+type Min<M extends Model> = May<M, "min">
+export interface Summary<
+  M extends Model, B extends By<M> = never,
+  S extends Sum<M> = never, A extends Sum<M> = never, L extends Min<M> = never, H extends Min<M> = never,
+> {
   where?: Where<M>
   search?: string
   /** One group for each value of these. One group of all without it. */
   by?: B[]
-  sum?: Sums<M>[]
-  avg?: Sums<M>[]
-  min?: Sums<M>[]
-  max?: Sums<M>[]
-  /** `count`, `sum.total`, or a field of `by`. */
-  sort?: { field: string; desc?: boolean }
+  sum?: S[]
+  avg?: A[]
+  min?: L[]
+  max?: H[]
+  sort?: {
+    field: NoInfer<"count" | B | `sum.${S}` | `avg.${A}` | `min.${L}` | `max.${H}`>
+    desc?: boolean
+  }
   limit?: number
 }
-export interface Group<M extends Model, B extends Field<M>> {
-  by: { [P in B]: At<M, P> }
-  count: number
-  sum?: Record<string, number | null>
-  avg?: Record<string, number | null>
-  min?: Record<string, number | null>
-  max?: Record<string, number | null>
-}
+type Added<K extends string, P extends string, T> = [P] extends [never] ? unknown : { [Q in K]: { [F in P]: T | null } }
+type Found<K extends string, M extends Model, P extends string> = [P] extends [never] ? unknown : { [Q in K]: { [F in P]: At<M, F> | null } }
+/** A sum is null where there is nothing that the caller may read. */
+export type Group<
+  M extends Model, B extends By<M> = never,
+  S extends Sum<M> = never, A extends Sum<M> = never, L extends Min<M> = never, H extends Min<M> = never,
+> =
+  & { by: { [P in B]: At<M, P> }; count: number }
+  & Added<"sum", S, Long> & Added<"avg", A, number> & Found<"min", M, L> & Found<"max", M, H>
 
 export interface Once {
   /**
@@ -497,8 +528,12 @@ export class Atom {
   }
 
   /** The records the caller may read, counted and added up. */
-  async summary<M extends Model, const B extends Field<M> = never>(model: M, query: Summary<M, B> = {}): Promise<Group<M, B>[]> {
-    const { items } = await this.#post<{ items: Group<M, B>[] }>("/app/summary", { model, ...asked(query) })
+  async summary<
+    M extends Model, const B extends By<M> = never,
+    const S extends Sum<M> = never, const A extends Sum<M> = never,
+    const L extends Min<M> = never, const H extends Min<M> = never,
+  >(model: M, query: Summary<M, B, S, A, L, H> = {}): Promise<Group<M, B, S, A, L, H>[]> {
+    const { items } = await this.#post<{ items: Group<M, B, S, A, L, H>[] }>("/app/summary", { model, ...asked(query) })
     return items
   }
 

@@ -10,8 +10,9 @@
 //! - Pages follow a keyset cursor (the last row's sort value and id), so
 //!   they stay stable as rows are added.
 
+use crate::api::{self, Kind};
 use crate::policy::{Action, Target};
-use crate::schema::{FieldType, Model, Scalar, Schema};
+use crate::schema::{FieldType, Model, Schema, EXACT};
 use crate::sql::{self, ident, kind_column, Dialect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
@@ -125,12 +126,10 @@ impl Summary {
             let expr = sql.strip_suffix(&format!(" AS {}", ident(name)));
             Ok::<_, String>((expr.unwrap_or(sql).to_string(), c))
         };
-        let scalar = |c: &Column| match schema.models[&c.model].fields.get(&c.field) {
-            Some(f) => match f.ty {
-                FieldType::Scalar { scalar } => Some(scalar),
-                _ => None,
-            },
-            None => None,
+        // None is a record's id.
+        let kind = |c: &Column| {
+            let field = schema.models[&c.model].fields.get(&c.field);
+            field.map_or(Some(Kind::Id(None)), |f| api::kind(f, true))
         };
         let mut out = Vec::new();
         let mut add = |expr: String, name: String, field: String, c: &Column| {
@@ -147,7 +146,7 @@ impl Summary {
         };
         for name in &self.by {
             let (expr, c) = find(name)?;
-            if scalar(c) == Some(Scalar::Json) {
+            if !kind(c).is_some_and(Kind::compares) {
                 return Err(format!("`{name}` is JSON, which makes no groups"));
             }
             add(expr, format!("by.{name}"), c.field.clone(), c);
@@ -159,8 +158,6 @@ impl Summary {
             masked: false,
         };
         add("count(*)".into(), "count".into(), COUNTED.into(), &every);
-        // Seconds since 1970 have a first and a last, and no sum.
-        let amount = |s: Scalar| s.is_numeric() && !matches!(s, Scalar::Timestamp | Scalar::Date);
         let sum = |expr: &str| match d {
             Dialect::Postgres => format!("CAST(sum({expr}) AS bigint)"),
             Dialect::Sqlite => format!("sum({expr})"),
@@ -168,7 +165,7 @@ impl Summary {
         for (what, names) in [("sum", &self.sum), ("avg", &self.avg)] {
             for name in names {
                 let (expr, c) = find(name)?;
-                if !scalar(c).is_some_and(amount) {
+                if !kind(c).is_some_and(Kind::sums) {
                     return Err(format!("`{name}` is no number to add up"));
                 }
                 add(sum(&expr), format!("{what}.{name}"), COUNTED.into(), c);
@@ -181,7 +178,7 @@ impl Summary {
         for (what, names) in [("min", &self.min), ("max", &self.max)] {
             for name in names {
                 let (expr, c) = find(name)?;
-                if !scalar(c).is_some_and(Scalar::is_numeric) {
+                if !kind(c).is_some_and(Kind::ranks) {
                     return Err(format!("`{name}` is no number or time"));
                 }
                 let expr = format!("{what}({expr})");
@@ -293,9 +290,6 @@ pub struct Sort {
     pub desc: bool,
 }
 
-/// The largest whole number up to which a double holds each one.
-const MAX_SAFE: u64 = (1 << 53) - 1;
-
 /// Where the previous page ended: its last row's sort value (none when it
 /// was NULL or there is no sort) and id.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -323,7 +317,7 @@ impl ListQuery {
             // JavaScript rounds a number this large, and would come back to
             // the same record.
             let value = match last.get(&sort.field)? {
-                Json::Number(n) if n.as_i64().is_some_and(|n| n.unsigned_abs() > MAX_SAFE) => {
+                Json::Number(n) if n.as_i64().is_some_and(|n| n.unsigned_abs() > EXACT as u64) => {
                     n.to_string().into()
                 }
                 value => value.clone(),
@@ -952,7 +946,17 @@ fn build(
         let col = match &set {
             Some((_, col)) => col.clone(),
             None if *last == "id" => format!("{alias}.id"),
-            None => format!("{alias}.{}", ident(&column_of(at, last)?.column)),
+            None => {
+                let field = column_of(at, last)?;
+                let compares = api::kind(field, true).is_some_and(Kind::compares);
+                if !compares && !matches!(f.op, Op::IsNull | Op::NotNull) {
+                    return Err(format!(
+                        "{}.{last} is JSON, which is compared with nothing: ask whether it is_null",
+                        at.name
+                    ));
+                }
+                format!("{alias}.{}", ident(&field.column))
+            }
         };
         let p = format!("f{i}");
         // What the value is compared with: the field, or a member's id.
@@ -1067,12 +1071,7 @@ fn build(
         Some(s) => {
             let field = column_of(m, &s.field)?;
             // Databases order it as they like, and no page could go on from it.
-            if matches!(
-                field.ty,
-                FieldType::Scalar {
-                    scalar: Scalar::Json
-                }
-            ) {
+            if !api::kind(field, true).is_some_and(Kind::compares) {
                 return Err(format!(
                     "{}.{} is JSON, which has no order",
                     m.name, s.field
@@ -1120,7 +1119,7 @@ fn build(
                     Some(None) => vec![none(Some(format!("t.id {cmp} :after_id")))],
                 });
             }
-            let number = matches!(&field.ty, FieldType::Scalar { scalar } if scalar.is_numeric());
+            let number = api::kind(field, true).is_some_and(Kind::ranks);
             // A large number comes back as text (see [`ListQuery::next`]).
             let from = match q.after.as_ref().and_then(|c| c.sort.clone()) {
                 Some(Value::Text(t)) if number => match t.parse() {

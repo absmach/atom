@@ -26,29 +26,39 @@ export type Id = string
 /** Another value for a number, or how much to add to the one it holds. */
 export type Change = bigint | { add: bigint }
 
-export interface Filter<M> {
-  field: keyof M & string
+export interface Filter<F> {
+  field: F
   op: "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "in" | "is_null" | "not_null"
   value?: string | bigint | boolean
   /** For `in`. */
   values?: (string | bigint | boolean)[]
 }
 
-export interface List<M> {
+/** Of JSON, only whether there is any. */
+export interface Present<F> {
+  field: F
+  op: "is_null" | "not_null"
+}
+
+export interface List<F, Json = never> {
   /** All of them hold. */
-  filters?: Filter<M>[]
-  sort?: { field: keyof M & string; desc?: boolean }
+  filters?: (Filter<F> | Present<Json>)[]
+  sort?: { field: F; desc?: boolean }
   /** At most 1000; 50 without it. */
   limit?: bigint | number
   /** Where the page before ended: its last record's value of the sort, and id. */
   after?: { sort?: string | bigint | boolean | null; id: Id }
 }
 
-/** The records of a model, as the caller may read and write them. */
-export interface Records<M, New, Values, Sets extends string> {
+/**
+ * The records of a model, as the caller may read and write them. `Json` names
+ * its fields of JSON, and `Kinds` those that only say what kind of caller
+ * another field names: neither is sorted on.
+ */
+export interface Records<M, New, Values, Sets extends string, Json = never, Kinds = never> {
   /** The record. One that is not there, or not the caller's to read, ends the operation. */
   get(id: Id): Promise<M>
-  list(of?: List<M>): Promise<M[]>
+  list(of?: List<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<M[]>
   /** Its id. */
   create(values: New): Promise<Id>
   /** With the revision it was read at, for a model that keeps one. */
@@ -111,43 +121,58 @@ pub fn types(schema: &Schema, operations: &[Operation]) -> String {
     for s in &shapes {
         let name = &s.model.name;
         let sets: Vec<String> = s.sets.iter().map(|(field, _)| field.to_string()).collect();
-        let sets = match sets.is_empty() {
-            true => "never".into(),
-            false => one_of(&sets),
-        };
         let new = match s.create {
             // Made through Atom's own API.
             None => "never".into(),
             Some(_) => format!("New{name}"),
         };
+        let named = |of: fn(&Value) -> bool| {
+            let fields = s.record.iter().filter(|v| of(v));
+            fields.map(|v| v.name.clone()).collect::<Vec<_>>()
+        };
+        let json = named(|v| !v.kind.compares());
+        let kinds = named(|v| v.of.is_some());
+        // The two that few models have are left out where they are empty.
+        let mut fields = vec![one_of(&sets)];
+        if !(json.is_empty() && kinds.is_empty()) {
+            fields.push(one_of(&json));
+        }
+        if !kinds.is_empty() {
+            fields.push(one_of(&kinds));
+        }
+        let fields = fields.join(", ");
         let _ = writeln!(
             out,
-            "  {name}: Records<{name}, {new}, {name}Values, {sets}>"
+            "  {name}: Records<{name}, {new}, {name}Values, {fields}>"
         );
     }
     out.push_str("}\n");
     for s in shapes {
         let name = &s.model.name;
-        interface(&mut out, name, "  id: Id\n", &s.record, "bigint");
+        interface(&mut out, name, "  id: Id\n", &s.record);
         if let Some(create) = &s.create {
-            interface(&mut out, &format!("New{name}"), "", create, "bigint");
+            interface(&mut out, &format!("New{name}"), "", create);
         }
-        interface(&mut out, &format!("{name}Values"), "", &s.update, "Change");
+        interface(&mut out, &format!("{name}Values"), "", &s.update);
     }
     out
 }
 
 fn one_of(values: &[String]) -> String {
     let values: Vec<String> = values.iter().map(|v| format!("{v:?}")).collect();
-    values.join(" | ")
+    match values.is_empty() {
+        true => "never".into(),
+        false => values.join(" | "),
+    }
 }
 
-fn interface(out: &mut String, name: &str, first: &str, values: &[Value], number: &str) {
+fn interface(out: &mut String, name: &str, first: &str, values: &[Value]) {
     let _ = write!(out, "\nexport interface {name} {{\n{first}");
     for v in values {
         let ty = match v.kind {
             Kind::Text | Kind::Caller => "string".into(),
-            Kind::Number => number.into(),
+            Kind::Number { .. } | Kind::Time if v.adds => "Change".into(),
+            Kind::Number { .. } | Kind::Time => "bigint".into(),
             Kind::Bool => "boolean".into(),
             Kind::OneOf(_, values) => one_of(values),
             Kind::Id(_) => "Id".into(),

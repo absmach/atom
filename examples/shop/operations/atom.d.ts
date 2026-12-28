@@ -15,29 +15,39 @@ export type Id = string
 /** Another value for a number, or how much to add to the one it holds. */
 export type Change = bigint | { add: bigint }
 
-export interface Filter<M> {
-  field: keyof M & string
+export interface Filter<F> {
+  field: F
   op: "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "in" | "is_null" | "not_null"
   value?: string | bigint | boolean
   /** For `in`. */
   values?: (string | bigint | boolean)[]
 }
 
-export interface List<M> {
+/** Of JSON, only whether there is any. */
+export interface Present<F> {
+  field: F
+  op: "is_null" | "not_null"
+}
+
+export interface List<F, Json = never> {
   /** All of them hold. */
-  filters?: Filter<M>[]
-  sort?: { field: keyof M & string; desc?: boolean }
+  filters?: (Filter<F> | Present<Json>)[]
+  sort?: { field: F; desc?: boolean }
   /** At most 1000; 50 without it. */
   limit?: bigint | number
   /** Where the page before ended: its last record's value of the sort, and id. */
   after?: { sort?: string | bigint | boolean | null; id: Id }
 }
 
-/** The records of a model, as the caller may read and write them. */
-export interface Records<M, New, Values, Sets extends string> {
+/**
+ * The records of a model, as the caller may read and write them. `Json` names
+ * its fields of JSON, and `Kinds` those that only say what kind of caller
+ * another field names: neither is sorted on.
+ */
+export interface Records<M, New, Values, Sets extends string, Json = never, Kinds = never> {
   /** The record. One that is not there, or not the caller's to read, ends the operation. */
   get(id: Id): Promise<M>
-  list(of?: List<M>): Promise<M[]>
+  list(of?: List<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<M[]>
   /** Its id. */
   create(values: New): Promise<Id>
   /** With the revision it was read at, for a model that keeps one. */

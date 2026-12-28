@@ -207,39 +207,58 @@ fn refuse_unmatched(m: &Model, values: &Values) -> Result<(), String> {
     Ok(())
 }
 
-/// Refused when a number in `values` is beyond what a rule can add up.
+/// Refused when a number in `values` is beyond what its field holds, or what a
+/// rule can add up.
 fn refuse_beyond(schema: &Schema, m: &Model, values: &Values) -> Result<(), String> {
     for (name, v) in values {
-        let limit = schema.limits.get(&(m.name.clone(), name.clone()));
-        if let (Some(l), Some(Value::Int(i))) = (limit, v) {
-            if i.unsigned_abs() > *l as u64 {
-                return Err(format!("`{name}` must be between -{l} and {l}"));
-            }
+        let (Some(scalar), Some(Value::Int(i))) = (m.fields.get(name).and_then(number), v) else {
+            continue;
+        };
+        let rule = schema.limits.get(&(m.name.clone(), name.clone()));
+        let most = rule.map_or(scalar.most(), |l| scalar.most().min(*l));
+        if i.unsigned_abs() > most as u64 {
+            let more = match rule {
+                None => ". A field of @type(\"bigint\") holds more",
+                Some(_) => "",
+            };
+            return Err(format!("`{name}` must be between -{most} and {most}{more}"));
         }
     }
     Ok(())
 }
 
-/// What to add to each column, where `added` names its field: a number that
-/// is always there, and that no rule or lock works with as it was sent.
+/// What kind of number `f` is, if it is one.
+fn number(f: &Field) -> Option<crate::schema::Scalar> {
+    match f.ty {
+        FieldType::Scalar { scalar } if scalar.is_numeric() => Some(scalar),
+        _ => None,
+    }
+}
+
+/// Whether a change of `f` may be an amount to add: it is a number that is
+/// always there, and that no rule or lock works with as it was sent.
+pub fn adds(schema: &Schema, m: &Model, f: &Field) -> bool {
+    let taken = (m.no_overlap.as_ref()).is_some_and(|o| o.start == f.name || o.end == f.name);
+    let limited = || {
+        let of = (m.name.clone(), f.name.clone());
+        schema.limits.contains_key(&of)
+    };
+    number(f).is_some() && !f.optional && !taken && !limited()
+}
+
+/// What to add to each column, where `added` names its field, and the most it
+/// holds.
 fn amounts(
     schema: &Schema,
     m: &Model,
     values: &Values,
     added: &BTreeSet<String>,
-) -> Result<BTreeMap<String, i64>, String> {
-    let taken = m.no_overlap.as_ref().map(|o| [&o.start, &o.end]);
+) -> Result<BTreeMap<String, (i64, i64)>, String> {
     let amount = |name: &String| {
-        let f = m.fields.get(name);
-        let number =
-            |f: &&Field| matches!(f.ty, FieldType::Scalar { scalar } if scalar.is_numeric());
-        match (f.filter(number), values.get(name)) {
-            (Some(f), Some(Some(Value::Int(n))))
-                if !f.optional
-                    && !taken.is_some_and(|t| t.contains(&name))
-                    && !schema.limits.contains_key(&(m.name.clone(), name.clone())) =>
-            {
-                Ok((f.column.clone(), *n))
+        let f = (m.fields.get(name)).filter(|f| adds(schema, m, f));
+        match (f.and_then(|f| Some((f, number(f)?))), values.get(name)) {
+            (Some((f, scalar)), Some(Some(Value::Int(n)))) => {
+                Ok((f.column.clone(), (*n, scalar.most())))
             }
             _ => Err(format!(
                 "{}.{name} takes a value, not an amount to add",
@@ -612,10 +631,10 @@ pub fn update_plan_adding(
             false => format!("{} = {v}", ident(c)),
         })
         .collect();
-    // The sum is a whole number of 64 bits: SQLite would keep another.
-    rules.extend(amounts.iter().map(|(c, n)| match n {
-        0.. => format!("t.{} <= {}", ident(c), i64::MAX - n),
-        _ => format!("t.{} >= {}", ident(c), -i64::MAX - n),
+    // The sum is one the field holds.
+    rules.extend(amounts.iter().map(|(c, (n, most))| match n {
+        0.. => format!("t.{} <= {}", ident(c), most - n),
+        _ => format!("t.{} >= {}", ident(c), -most - n),
     }));
     if let Some((same, count)) = unmoved(m, expected, &mut params)? {
         rules.push(same);
@@ -1034,7 +1053,7 @@ mod tests {
         };
         let sql = add("uses", -2).unwrap().sql;
         assert!(sql.contains(r#"SET "uses" = t."uses" + $1"#), "{sql}");
-        assert!(sql.contains(r#"t."uses" >= -9223372036854775805"#), "{sql}");
+        assert!(sql.contains(r#"t."uses" >= -9007199254740989"#), "{sql}");
         for field in ["last", "status", "none"] {
             let e = add(field, 1).unwrap_err();
             assert!(e.contains(field), "{e}");

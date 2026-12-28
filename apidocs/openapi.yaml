@@ -214,6 +214,8 @@ paths:
                               tenant: { type: boolean, description: "Holds the record's tenant" }
                               required: { type: boolean, description: "A new record needs a value for it" }
                               kept: { type: boolean, description: "Atom sets it; a write may not" }
+                              adds: { type: boolean, description: "A change may be an amount to add to it: `{\"add\": 1}`" }
+                              once: { type: boolean, description: "It can be filled, and then not changed" }
         "401":
           description: No caller
         "408":

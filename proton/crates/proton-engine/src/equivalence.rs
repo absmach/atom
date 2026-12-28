@@ -222,6 +222,10 @@ fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
             });
             out.push(q);
         }
+        // What has no order is compared with nothing.
+        if !sorts(m, f) {
+            continue;
+        }
         let column = &m.fields[f].column;
         let found = db.rows(
             &format!(

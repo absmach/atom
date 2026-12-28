@@ -60,10 +60,10 @@ func morning(ctx context.Context, url string) error {
 
 	// What is running out, with only what is needed of it.
 	item := atom.ItemFields
-	page, err := ana.Item.List(ctx, atom.Query{
-		Where:  []atom.Filter{item.Stock.Lt(10)},
+	page, err := ana.Item.List(ctx, atom.Query[atom.Item]{
+		Where:  []atom.Filter[atom.Item]{item.Stock.Lt(10)},
 		Sort:   item.Stock.Asc(),
-		Fields: []atom.Named{item.Name, item.Stock},
+		Fields: []atom.Named[atom.Item]{item.Name, item.Stock},
 	})
 	if err != nil {
 		return err
@@ -109,14 +109,16 @@ func morning(ctx context.Context, url string) error {
 		fmt.Println("Ben deletes it:", no.Status)
 	}
 
-	for i, err := range ana.Item.All(ctx, atom.Query{Sort: item.Name.Asc(), Limit: 2}) {
+	for i, err := range ana.Item.All(ctx, atom.Query[atom.Item]{Sort: item.Name.Asc(), Limit: 2}) {
 		if err != nil {
 			return err
 		}
 		fmt.Printf("%s: %d\n", i.Name, i.Stock)
 	}
 	reserved := atom.ReservationFields
-	all, err := ana.Reservation.Summary(ctx, atom.SummaryOf{Sum: []atom.FieldOf[int64]{reserved.Quantity, reserved.Total}})
+	all, err := ana.Reservation.Summary(ctx, atom.SummaryOf[atom.Reservation]{
+		Of: []atom.Measure[atom.Reservation]{atom.Sum(reserved.Quantity), atom.Sum(reserved.Total)},
+	})
 	if err != nil {
 		return err
 	}

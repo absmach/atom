@@ -35,30 +35,33 @@ const { items, next } = await atom.list("Item", {
 client := atom.New(atom.Config{URL: "http://atom:8080", Token: token, Tenant: tenant})
 
 item := atom.ItemFields
-page, err := client.Item.List(ctx, atom.Query{
-	Where:  []atom.Filter{item.Stock.Lt(10)},
-	Fields: []atom.Named{item.Name, item.Stock},
+page, err := client.Item.List(ctx, atom.Query[atom.Item]{
+	Where:  []atom.Filter[atom.Item]{item.Stock.Lt(10)},
+	Fields: []atom.Named[atom.Item]{item.Name, item.Stock},
 	Sort:   item.Stock.Asc(),
 })
 ```
 
-A field that is not there, a value of another type, and in TypeScript a field
-you did not ask for are errors while you write.
+A field of another model, a value of another type, and in TypeScript a field
+you did not ask for are errors while you write. So is what Atom would refuse: a
+sum of times, or an amount added to a field that may be empty.
 
 | To | TypeScript | Go |
 |---|---|---|
 | Read a page | `atom.list("Item", …)` | `client.Item.List(ctx, …)` |
 | Read all, page by page | `for await (… of atom.all("Item"))` | `for item, err := range client.Item.All(ctx, …)` |
 | Read one | `atom.get("Item", id)`: `null` if it is not there | `client.Item.Get(ctx, id)`: `nil` |
-| Count and add up | `atom.summary("Item", { sum: ["stock"] })` | `client.Item.Summary(ctx, …)` |
+| Count and add up | `atom.summary("Item", { sum: ["stock"] })` | `client.Item.Summary(ctx, atom.SummaryOf[atom.Item]{Of: …{atom.Sum(item.Stock)}})` |
+| Name a field of the record that a reference names | `"shop.name"` | `atom.Through(item.Shop, atom.ShopFields.Name)` |
+| Write a time | Seconds since 1970 | `atom.TimeOf(time.Now())` |
 | Ask what the caller may do | `atom.access("Item", id)` | `client.Item.Check(ctx, id, "update")` |
 
 `null` in a record means that it has no value, or that the caller may not read
 it.
 
-> **Note** JavaScript rounds whole numbers beyond 2^53. The TypeScript client
-> reads and writes those as `bigint`, so none is changed. Mixing one with a
-> `number` in a sum throws.
+> **Note** JavaScript rounds whole numbers beyond 2^53. Atom keeps those only in a
+> field of [`@type("bigint")`](/guide/annotations). In TypeScript that field, and
+> a sum of any, is `number | bigint`: `BigInt(it)` is exact.
 
 ## Write
 

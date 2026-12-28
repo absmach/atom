@@ -362,6 +362,9 @@ pub enum FieldType {
     Roles,
 }
 
+/// The largest whole number up to which a double holds each one.
+pub const EXACT: i64 = (1 << 53) - 1;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Scalar {
@@ -392,6 +395,15 @@ impl Scalar {
             "json" => Scalar::Json,
             _ => return None,
         })
+    }
+
+    /// The largest number it holds, either way. Beyond 2^53 a JSON number is
+    /// rounded by JavaScript and by others: only a `bigint` goes there.
+    pub fn most(self) -> i64 {
+        match self {
+            Scalar::BigInt => i64::MAX,
+            _ => EXACT,
+        }
     }
 
     /// Integer-like scalars support ordering and arithmetic in rules.

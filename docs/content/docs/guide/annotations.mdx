@@ -56,6 +56,7 @@ members covers admins. The included role gives nothing back.
 | `@created`, `@updated` | `Long` | Set by the runtime, in Unix seconds |
 | `@revision` | `Long` | Counts the writes. A change must send the one it read |
 | `@once` | Any optional | Can be filled, then neither changed nor emptied |
+| `@type("bigint")` | `Long` | A number up to 2^63. The TypeScript client gives it as `number \| bigint`. Without it, a number goes up to 2^53, which every client reads exactly |
 | `@type("money")` | `Long` | Whole minor units: 2500 is 25.00 |
 | `@type("timestamp")`, `@type("date")` | `Long` | A time |
 | `@type("duration")` | `Long` | Seconds |

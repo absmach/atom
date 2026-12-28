@@ -141,30 +141,30 @@ func (r Human) TenantRecord() *Shop {
 
 // HumanFields names the fields of Human, for a Query.
 var HumanFields = struct {
-	ID         FieldOf[ID]
-	Name       FieldOf[string]
-	Status     FieldOf[HumanStatus]
-	ManagedBy  FieldOf[string]
-	Alias      FieldOf[string]
-	ExternalID FieldOf[string]
-	Revision   FieldOf[int64]
-	Tenant     FieldOf[ID]
+	ID         FieldOf[Human, ID]
+	Name       FieldOf[Human, string]
+	Status     FieldOf[Human, HumanStatus]
+	ManagedBy  FieldOf[Human, string]
+	Alias      FieldOf[Human, string]
+	ExternalID FieldOf[Human, string]
+	Revision   FieldOf[Human, int64]
+	Tenant     RefOf[Human, Shop]
 }{
-	ID:         FieldOf[ID]{"id"},
-	Name:       FieldOf[string]{"name"},
-	Status:     FieldOf[HumanStatus]{"status"},
-	ManagedBy:  FieldOf[string]{"managed_by"},
-	Alias:      FieldOf[string]{"alias"},
-	ExternalID: FieldOf[string]{"external_id"},
-	Revision:   FieldOf[int64]{"revision"},
-	Tenant:     FieldOf[ID]{"tenant"},
+	ID:         field[Human, ID]("id"),
+	Name:       field[Human, string]("name"),
+	Status:     field[Human, HumanStatus]("status"),
+	ManagedBy:  field[Human, string]("managed_by"),
+	Alias:      field[Human, string]("alias"),
+	ExternalID: field[Human, string]("external_id"),
+	Revision:   field[Human, int64]("revision"),
+	Tenant:     ref[Human, Shop]("tenant"),
 }
 
 // HumanUpdate is what a change of one takes: what is left out stays as it is.
 type HumanUpdate struct {
 	Name       ChangeOf[string] `json:"name,omitzero"`
-	Alias      ChangeOf[string] `json:"alias,omitzero"`
-	ExternalID ChangeOf[string] `json:"external_id,omitzero"`
+	Alias      MaybeOf[string]  `json:"alias,omitzero"`
+	ExternalID MaybeOf[string]  `json:"external_id,omitzero"`
 }
 
 type humanRecords struct {
@@ -197,30 +197,30 @@ func (r Device) TenantRecord() *Shop {
 
 // DeviceFields names the fields of Device, for a Query.
 var DeviceFields = struct {
-	ID         FieldOf[ID]
-	Name       FieldOf[string]
-	Status     FieldOf[DeviceStatus]
-	ManagedBy  FieldOf[string]
-	Alias      FieldOf[string]
-	ExternalID FieldOf[string]
-	Revision   FieldOf[int64]
-	Tenant     FieldOf[ID]
+	ID         FieldOf[Device, ID]
+	Name       FieldOf[Device, string]
+	Status     FieldOf[Device, DeviceStatus]
+	ManagedBy  FieldOf[Device, string]
+	Alias      FieldOf[Device, string]
+	ExternalID FieldOf[Device, string]
+	Revision   FieldOf[Device, int64]
+	Tenant     RefOf[Device, Shop]
 }{
-	ID:         FieldOf[ID]{"id"},
-	Name:       FieldOf[string]{"name"},
-	Status:     FieldOf[DeviceStatus]{"status"},
-	ManagedBy:  FieldOf[string]{"managed_by"},
-	Alias:      FieldOf[string]{"alias"},
-	ExternalID: FieldOf[string]{"external_id"},
-	Revision:   FieldOf[int64]{"revision"},
-	Tenant:     FieldOf[ID]{"tenant"},
+	ID:         field[Device, ID]("id"),
+	Name:       field[Device, string]("name"),
+	Status:     field[Device, DeviceStatus]("status"),
+	ManagedBy:  field[Device, string]("managed_by"),
+	Alias:      field[Device, string]("alias"),
+	ExternalID: field[Device, string]("external_id"),
+	Revision:   field[Device, int64]("revision"),
+	Tenant:     ref[Device, Shop]("tenant"),
 }
 
 // DeviceUpdate is what a change of one takes: what is left out stays as it is.
 type DeviceUpdate struct {
 	Name       ChangeOf[string] `json:"name,omitzero"`
-	Alias      ChangeOf[string] `json:"alias,omitzero"`
-	ExternalID ChangeOf[string] `json:"external_id,omitzero"`
+	Alias      MaybeOf[string]  `json:"alias,omitzero"`
+	ExternalID MaybeOf[string]  `json:"external_id,omitzero"`
 }
 
 type deviceRecords struct {
@@ -253,30 +253,30 @@ func (r ServiceAccount) TenantRecord() *Shop {
 
 // ServiceAccountFields names the fields of ServiceAccount, for a Query.
 var ServiceAccountFields = struct {
-	ID         FieldOf[ID]
-	Name       FieldOf[string]
-	Status     FieldOf[ServiceAccountStatus]
-	ManagedBy  FieldOf[string]
-	Alias      FieldOf[string]
-	ExternalID FieldOf[string]
-	Revision   FieldOf[int64]
-	Tenant     FieldOf[ID]
+	ID         FieldOf[ServiceAccount, ID]
+	Name       FieldOf[ServiceAccount, string]
+	Status     FieldOf[ServiceAccount, ServiceAccountStatus]
+	ManagedBy  FieldOf[ServiceAccount, string]
+	Alias      FieldOf[ServiceAccount, string]
+	ExternalID FieldOf[ServiceAccount, string]
+	Revision   FieldOf[ServiceAccount, int64]
+	Tenant     RefOf[ServiceAccount, Shop]
 }{
-	ID:         FieldOf[ID]{"id"},
-	Name:       FieldOf[string]{"name"},
-	Status:     FieldOf[ServiceAccountStatus]{"status"},
-	ManagedBy:  FieldOf[string]{"managed_by"},
-	Alias:      FieldOf[string]{"alias"},
-	ExternalID: FieldOf[string]{"external_id"},
-	Revision:   FieldOf[int64]{"revision"},
-	Tenant:     FieldOf[ID]{"tenant"},
+	ID:         field[ServiceAccount, ID]("id"),
+	Name:       field[ServiceAccount, string]("name"),
+	Status:     field[ServiceAccount, ServiceAccountStatus]("status"),
+	ManagedBy:  field[ServiceAccount, string]("managed_by"),
+	Alias:      field[ServiceAccount, string]("alias"),
+	ExternalID: field[ServiceAccount, string]("external_id"),
+	Revision:   field[ServiceAccount, int64]("revision"),
+	Tenant:     ref[ServiceAccount, Shop]("tenant"),
 }
 
 // ServiceAccountUpdate is what a change of one takes: what is left out stays as it is.
 type ServiceAccountUpdate struct {
 	Name       ChangeOf[string] `json:"name,omitzero"`
-	Alias      ChangeOf[string] `json:"alias,omitzero"`
-	ExternalID ChangeOf[string] `json:"external_id,omitzero"`
+	Alias      MaybeOf[string]  `json:"alias,omitzero"`
+	ExternalID MaybeOf[string]  `json:"external_id,omitzero"`
 }
 
 type serviceAccountRecords struct {
@@ -309,30 +309,30 @@ func (r Workload) TenantRecord() *Shop {
 
 // WorkloadFields names the fields of Workload, for a Query.
 var WorkloadFields = struct {
-	ID         FieldOf[ID]
-	Name       FieldOf[string]
-	Status     FieldOf[WorkloadStatus]
-	ManagedBy  FieldOf[string]
-	Alias      FieldOf[string]
-	ExternalID FieldOf[string]
-	Revision   FieldOf[int64]
-	Tenant     FieldOf[ID]
+	ID         FieldOf[Workload, ID]
+	Name       FieldOf[Workload, string]
+	Status     FieldOf[Workload, WorkloadStatus]
+	ManagedBy  FieldOf[Workload, string]
+	Alias      FieldOf[Workload, string]
+	ExternalID FieldOf[Workload, string]
+	Revision   FieldOf[Workload, int64]
+	Tenant     RefOf[Workload, Shop]
 }{
-	ID:         FieldOf[ID]{"id"},
-	Name:       FieldOf[string]{"name"},
-	Status:     FieldOf[WorkloadStatus]{"status"},
-	ManagedBy:  FieldOf[string]{"managed_by"},
-	Alias:      FieldOf[string]{"alias"},
-	ExternalID: FieldOf[string]{"external_id"},
-	Revision:   FieldOf[int64]{"revision"},
-	Tenant:     FieldOf[ID]{"tenant"},
+	ID:         field[Workload, ID]("id"),
+	Name:       field[Workload, string]("name"),
+	Status:     field[Workload, WorkloadStatus]("status"),
+	ManagedBy:  field[Workload, string]("managed_by"),
+	Alias:      field[Workload, string]("alias"),
+	ExternalID: field[Workload, string]("external_id"),
+	Revision:   field[Workload, int64]("revision"),
+	Tenant:     ref[Workload, Shop]("tenant"),
 }
 
 // WorkloadUpdate is what a change of one takes: what is left out stays as it is.
 type WorkloadUpdate struct {
 	Name       ChangeOf[string] `json:"name,omitzero"`
-	Alias      ChangeOf[string] `json:"alias,omitzero"`
-	ExternalID ChangeOf[string] `json:"external_id,omitzero"`
+	Alias      MaybeOf[string]  `json:"alias,omitzero"`
+	ExternalID MaybeOf[string]  `json:"external_id,omitzero"`
 }
 
 type workloadRecords struct {
@@ -365,30 +365,30 @@ func (r Application) TenantRecord() *Shop {
 
 // ApplicationFields names the fields of Application, for a Query.
 var ApplicationFields = struct {
-	ID         FieldOf[ID]
-	Name       FieldOf[string]
-	Status     FieldOf[ApplicationStatus]
-	ManagedBy  FieldOf[string]
-	Alias      FieldOf[string]
-	ExternalID FieldOf[string]
-	Revision   FieldOf[int64]
-	Tenant     FieldOf[ID]
+	ID         FieldOf[Application, ID]
+	Name       FieldOf[Application, string]
+	Status     FieldOf[Application, ApplicationStatus]
+	ManagedBy  FieldOf[Application, string]
+	Alias      FieldOf[Application, string]
+	ExternalID FieldOf[Application, string]
+	Revision   FieldOf[Application, int64]
+	Tenant     RefOf[Application, Shop]
 }{
-	ID:         FieldOf[ID]{"id"},
-	Name:       FieldOf[string]{"name"},
-	Status:     FieldOf[ApplicationStatus]{"status"},
-	ManagedBy:  FieldOf[string]{"managed_by"},
-	Alias:      FieldOf[string]{"alias"},
-	ExternalID: FieldOf[string]{"external_id"},
-	Revision:   FieldOf[int64]{"revision"},
-	Tenant:     FieldOf[ID]{"tenant"},
+	ID:         field[Application, ID]("id"),
+	Name:       field[Application, string]("name"),
+	Status:     field[Application, ApplicationStatus]("status"),
+	ManagedBy:  field[Application, string]("managed_by"),
+	Alias:      field[Application, string]("alias"),
+	ExternalID: field[Application, string]("external_id"),
+	Revision:   field[Application, int64]("revision"),
+	Tenant:     ref[Application, Shop]("tenant"),
 }
 
 // ApplicationUpdate is what a change of one takes: what is left out stays as it is.
 type ApplicationUpdate struct {
 	Name       ChangeOf[string] `json:"name,omitzero"`
-	Alias      ChangeOf[string] `json:"alias,omitzero"`
-	ExternalID ChangeOf[string] `json:"external_id,omitzero"`
+	Alias      MaybeOf[string]  `json:"alias,omitzero"`
+	ExternalID MaybeOf[string]  `json:"external_id,omitzero"`
 }
 
 type applicationRecords struct {
@@ -421,30 +421,30 @@ func (r Agent) TenantRecord() *Shop {
 
 // AgentFields names the fields of Agent, for a Query.
 var AgentFields = struct {
-	ID         FieldOf[ID]
-	Name       FieldOf[string]
-	Status     FieldOf[AgentStatus]
-	ManagedBy  FieldOf[string]
-	Alias      FieldOf[string]
-	ExternalID FieldOf[string]
-	Revision   FieldOf[int64]
-	Tenant     FieldOf[ID]
+	ID         FieldOf[Agent, ID]
+	Name       FieldOf[Agent, string]
+	Status     FieldOf[Agent, AgentStatus]
+	ManagedBy  FieldOf[Agent, string]
+	Alias      FieldOf[Agent, string]
+	ExternalID FieldOf[Agent, string]
+	Revision   FieldOf[Agent, int64]
+	Tenant     RefOf[Agent, Shop]
 }{
-	ID:         FieldOf[ID]{"id"},
-	Name:       FieldOf[string]{"name"},
-	Status:     FieldOf[AgentStatus]{"status"},
-	ManagedBy:  FieldOf[string]{"managed_by"},
-	Alias:      FieldOf[string]{"alias"},
-	ExternalID: FieldOf[string]{"external_id"},
-	Revision:   FieldOf[int64]{"revision"},
-	Tenant:     FieldOf[ID]{"tenant"},
+	ID:         field[Agent, ID]("id"),
+	Name:       field[Agent, string]("name"),
+	Status:     field[Agent, AgentStatus]("status"),
+	ManagedBy:  field[Agent, string]("managed_by"),
+	Alias:      field[Agent, string]("alias"),
+	ExternalID: field[Agent, string]("external_id"),
+	Revision:   field[Agent, int64]("revision"),
+	Tenant:     ref[Agent, Shop]("tenant"),
 }
 
 // AgentUpdate is what a change of one takes: what is left out stays as it is.
 type AgentUpdate struct {
 	Name       ChangeOf[string] `json:"name,omitzero"`
-	Alias      ChangeOf[string] `json:"alias,omitzero"`
-	ExternalID ChangeOf[string] `json:"external_id,omitzero"`
+	Alias      MaybeOf[string]  `json:"alias,omitzero"`
+	ExternalID MaybeOf[string]  `json:"external_id,omitzero"`
 }
 
 type agentRecords struct {
@@ -475,19 +475,19 @@ func (r Item) ShopRecord() *Shop {
 
 // ItemFields names the fields of Item, for a Query.
 var ItemFields = struct {
-	ID      FieldOf[ID]
-	Name    FieldOf[string]
-	Price   FieldOf[int64]
-	Shop    FieldOf[ID]
-	Stock   FieldOf[int64]
-	Version FieldOf[int64]
+	ID      FieldOf[Item, ID]
+	Name    FieldOf[Item, string]
+	Price   FieldOf[Item, int64]
+	Shop    RefOf[Item, Shop]
+	Stock   FieldOf[Item, int64]
+	Version FieldOf[Item, int64]
 }{
-	ID:      FieldOf[ID]{"id"},
-	Name:    FieldOf[string]{"name"},
-	Price:   FieldOf[int64]{"price"},
-	Shop:    FieldOf[ID]{"shop"},
-	Stock:   FieldOf[int64]{"stock"},
-	Version: FieldOf[int64]{"version"},
+	ID:      field[Item, ID]("id"),
+	Name:    field[Item, string]("name"),
+	Price:   field[Item, int64]("price"),
+	Shop:    ref[Item, Shop]("shop"),
+	Stock:   field[Item, int64]("stock"),
+	Version: field[Item, int64]("version"),
 }
 
 // ItemCreate is what a new one takes.
@@ -500,8 +500,8 @@ type ItemCreate struct {
 // ItemUpdate is what a change of one takes: what is left out stays as it is.
 type ItemUpdate struct {
 	Name  ChangeOf[string] `json:"name,omitzero"`
-	Price ChangeOf[int64]  `json:"price,omitzero"`
-	Stock ChangeOf[int64]  `json:"stock,omitzero"`
+	Price Amount           `json:"price,omitzero"`
+	Stock Amount           `json:"stock,omitzero"`
 }
 
 type itemRecords struct {
@@ -517,8 +517,8 @@ func itemRecordsOver(r records) itemRecords {
 
 // ItemReserve is what Item.reserve takes.
 type ItemReserve struct {
-	Note     ChangeOf[string] `json:"note,omitzero"`
-	Quantity int64            `json:"quantity"`
+	Note     MaybeOf[string] `json:"note,omitzero"`
+	Quantity int64           `json:"quantity"`
 }
 
 // Reserve is the operation Item.reserve, on the Item with this id. It answers with the
@@ -559,30 +559,30 @@ func (r Reservation) ShopRecord() *Shop {
 
 // ReservationFields names the fields of Reservation, for a Query.
 var ReservationFields = struct {
-	ID       FieldOf[ID]
-	Item     FieldOf[ID]
-	Note     FieldOf[string]
-	Owner    FieldOf[ID]
-	Quantity FieldOf[int64]
-	Shop     FieldOf[ID]
-	Total    FieldOf[int64]
+	ID       FieldOf[Reservation, ID]
+	Item     RefOf[Reservation, Item]
+	Note     FieldOf[Reservation, string]
+	Owner    RefOf[Reservation, Human]
+	Quantity FieldOf[Reservation, int64]
+	Shop     RefOf[Reservation, Shop]
+	Total    FieldOf[Reservation, int64]
 }{
-	ID:       FieldOf[ID]{"id"},
-	Item:     FieldOf[ID]{"item"},
-	Note:     FieldOf[string]{"note"},
-	Owner:    FieldOf[ID]{"owner"},
-	Quantity: FieldOf[int64]{"quantity"},
-	Shop:     FieldOf[ID]{"shop"},
-	Total:    FieldOf[int64]{"total"},
+	ID:       field[Reservation, ID]("id"),
+	Item:     ref[Reservation, Item]("item"),
+	Note:     field[Reservation, string]("note"),
+	Owner:    ref[Reservation, Human]("owner"),
+	Quantity: field[Reservation, int64]("quantity"),
+	Shop:     ref[Reservation, Shop]("shop"),
+	Total:    field[Reservation, int64]("total"),
 }
 
 // ReservationCreate is what a new one takes.
 type ReservationCreate struct {
-	Item     ID               `json:"item"`
-	Note     ChangeOf[string] `json:"note,omitzero"`
-	Owner    ID               `json:"owner"`
-	Quantity int64            `json:"quantity"`
-	Total    int64            `json:"total"`
+	Item     ID              `json:"item"`
+	Note     MaybeOf[string] `json:"note,omitzero"`
+	Owner    ID              `json:"owner"`
+	Quantity int64           `json:"quantity"`
+	Total    int64           `json:"total"`
 }
 
 type reservationRecords struct {
@@ -606,26 +606,26 @@ type Shop struct {
 
 // ShopFields names the fields of Shop, for a Query.
 var ShopFields = struct {
-	ID        FieldOf[ID]
-	Name      FieldOf[string]
-	TimeZone  FieldOf[string]
-	Alias     FieldOf[string]
-	Status    FieldOf[ShopStatus]
-	ManagedBy FieldOf[string]
+	ID        FieldOf[Shop, ID]
+	Name      FieldOf[Shop, string]
+	TimeZone  FieldOf[Shop, string]
+	Alias     FieldOf[Shop, string]
+	Status    FieldOf[Shop, ShopStatus]
+	ManagedBy FieldOf[Shop, string]
 }{
-	ID:        FieldOf[ID]{"id"},
-	Name:      FieldOf[string]{"name"},
-	TimeZone:  FieldOf[string]{"time_zone"},
-	Alias:     FieldOf[string]{"alias"},
-	Status:    FieldOf[ShopStatus]{"status"},
-	ManagedBy: FieldOf[string]{"managed_by"},
+	ID:        field[Shop, ID]("id"),
+	Name:      field[Shop, string]("name"),
+	TimeZone:  field[Shop, string]("time_zone"),
+	Alias:     field[Shop, string]("alias"),
+	Status:    field[Shop, ShopStatus]("status"),
+	ManagedBy: field[Shop, string]("managed_by"),
 }
 
 // ShopUpdate is what a change of one takes: what is left out stays as it is.
 type ShopUpdate struct {
 	Name     ChangeOf[string] `json:"name,omitzero"`
-	TimeZone ChangeOf[string] `json:"time_zone,omitzero"`
-	Alias    ChangeOf[string] `json:"alias,omitzero"`
+	TimeZone MaybeOf[string]  `json:"time_zone,omitzero"`
+	Alias    MaybeOf[string]  `json:"alias,omitzero"`
 }
 
 type shopRecords struct {
@@ -655,24 +655,24 @@ func (r File) TenantRecord() *Shop {
 
 // FileFields names the fields of File, for a Query.
 var FileFields = struct {
-	ID     FieldOf[ID]
-	Alias  FieldOf[string]
-	Name   FieldOf[string]
-	Public FieldOf[bool]
-	Tenant FieldOf[ID]
+	ID     FieldOf[File, ID]
+	Alias  FieldOf[File, string]
+	Name   FieldOf[File, string]
+	Public FieldOf[File, bool]
+	Tenant RefOf[File, Shop]
 }{
-	ID:     FieldOf[ID]{"id"},
-	Alias:  FieldOf[string]{"alias"},
-	Name:   FieldOf[string]{"name"},
-	Public: FieldOf[bool]{"public"},
-	Tenant: FieldOf[ID]{"tenant"},
+	ID:     field[File, ID]("id"),
+	Alias:  field[File, string]("alias"),
+	Name:   field[File, string]("name"),
+	Public: field[File, bool]("public"),
+	Tenant: ref[File, Shop]("tenant"),
 }
 
 // FileUpdate is what a change of one takes: what is left out stays as it is.
 type FileUpdate struct {
-	Alias  ChangeOf[string] `json:"alias,omitzero"`
-	Name   ChangeOf[string] `json:"name,omitzero"`
-	Public ChangeOf[bool]   `json:"public,omitzero"`
+	Alias  MaybeOf[string] `json:"alias,omitzero"`
+	Name   MaybeOf[string] `json:"name,omitzero"`
+	Public ChangeOf[bool]  `json:"public,omitzero"`
 }
 
 type fileRecords struct {
@@ -754,96 +754,186 @@ func RetryKey(key string) WriteOption {
 	return func(body map[string]any) { body["retry_key"] = key }
 }
 
-// ChangeOf is what to write to a field: Set, Null or Add. Without one, the
-// field stays as it is, or a new record has its default.
-type ChangeOf[T any] struct {
-	to    any
-	given bool
-}
+// Time is seconds since 1970, in UTC.
+type Time int64
+
+// TimeOf is t as Atom keeps it, to the second.
+func TimeOf(t time.Time) Time { return Time(t.Unix()) }
+
+func (t Time) Time() time.Time { return time.Unix(int64(t), 0).UTC() }
+
+// ChangeOf is what to write to a field: Set. Without one, the field stays as
+// it is, or a new record has its default.
+type ChangeOf[T any] interface{ changes(T) }
+
+// MaybeOf is what to write to a field that may be empty: Set or Null.
+type MaybeOf[T any] interface{ empties(T) }
+
+// Amount is what to write to a number that may be added to: Set or Add.
+type Amount interface{ adds(int64) }
+
+type set[T any] struct{ to T }
+
+func (set[T]) changes(T) {}
+func (set[T]) empties(T) {}
+func (set[T]) adds(T)    {}
+
+func (s set[T]) MarshalJSON() ([]byte, error) { return json.Marshal(s.to) }
+
+type null[T any] struct{}
+
+func (null[T]) empties(T) {}
+
+func (null[T]) MarshalJSON() ([]byte, error) { return []byte("null"), nil }
+
+type added int64
+
+func (added) adds(int64) {}
+
+func (a added) MarshalJSON() ([]byte, error) { return json.Marshal(map[string]int64{"add": int64(a)}) }
 
 // Set writes a value.
-func Set[T any](value T) ChangeOf[T] { return ChangeOf[T]{value, true} }
+func Set[T any](value T) set[T] { return set[T]{value} }
 
 // Null empties a field that may be empty.
-func Null[T any]() ChangeOf[T] { return ChangeOf[T]{nil, true} }
+func Null[T any]() MaybeOf[T] { return null[T]{} }
 
 // Add adds to the number the record holds, or takes away from it.
-func Add(amount int64) ChangeOf[int64] {
-	return ChangeOf[int64]{map[string]int64{"add": amount}, true}
+func Add(amount int64) Amount { return added(amount) }
+
+// Named is a field of the records of M, whatever it holds.
+type Named[M any] interface {
+	named() string
+	of(M)
 }
 
-// IsZero says that there is no change.
-func (c ChangeOf[T]) IsZero() bool { return !c.given }
+// Grouping is a field that a summary can make groups of.
+type Grouping[M any] interface {
+	Named[M]
+	groups()
+}
 
-func (c ChangeOf[T]) MarshalJSON() ([]byte, error) { return json.Marshal(c.to) }
+// Holding is a field that holds a T: one of M, or Through a reference.
+type Holding[M, T any] interface {
+	Grouping[M]
+	holds(T)
+}
 
-// FieldOf is a field of a model, and what it holds.
-type FieldOf[T any] struct{ name string }
+type part[M any] struct{ path string }
 
-// Named is a field of any type.
-type Named interface{ named() string }
+func (p part[M]) named() string { return p.path }
+func (part[M]) of(M)            {}
 
-func (f FieldOf[T]) named() string { return f.name }
+// IsNull finds the records where it is empty, or the caller may not read it.
+func (p part[M]) IsNull() Filter[M] {
+	return Filter[M]{map[string]any{"field": p.path, "op": "is_null"}}
+}
+
+func (p part[M]) NotNull() Filter[M] {
+	return Filter[M]{map[string]any{"field": p.path, "op": "not_null"}}
+}
+
+// DataOf is a field of JSON. There is no comparing it.
+type DataOf[M any] struct{ part[M] }
+
+// KindOf is the kind of the caller that another field names.
+type KindOf[M any] struct{ kind string }
+
+func (k KindOf[M]) named() string { return k.kind }
+func (KindOf[M]) of(M)            {}
+func (KindOf[M]) groups()         {}
+
+// MembersOf is a set, or the records that name this one.
+type MembersOf[M any] struct{ is part[M] }
+
+// Has finds the records with this member.
+func (s MembersOf[M]) Has(member ID) Filter[M] { return holding[M, ID]{s.is}.Eq(member) }
+
+// HasAny finds the records with one of these members at least.
+func (s MembersOf[M]) HasAny(members ...ID) Filter[M] { return holding[M, ID]{s.is}.In(members...) }
+
+func (s MembersOf[M]) IsEmpty() Filter[M]  { return s.is.IsNull() }
+func (s MembersOf[M]) NotEmpty() Filter[M] { return s.is.NotNull() }
+
+type holding[M, T any] struct{ part[M] }
+
+func (holding[M, T]) groups() {}
+func (holding[M, T]) holds(T) {}
+
+// FieldOf is a field of M that holds a T.
+type FieldOf[M, T any] struct{ holding[M, T] }
+
+func (FieldOf[M, T]) own() {}
+
+// RefOf is a field of M that names a record of N.
+type RefOf[M, N any] struct{ FieldOf[M, ID] }
+
+func (RefOf[M, N]) joins() {}
+
+// Joining is a reference, whatever it names a record of.
+type Joining[M any] interface {
+	Named[M]
+	joins()
+}
+
+// PathOf is a field of the record that a reference of M names.
+type PathOf[M, T any] struct{ holding[M, T] }
+
+func field[M, T any](of string) FieldOf[M, T] { return FieldOf[M, T]{holding[M, T]{part[M]{of}}} }
+
+func ref[M, N any](of string) RefOf[M, N] { return RefOf[M, N]{field[M, ID](of)} }
 
 // Through is a field of the record that a reference names: its customer's
 // region.
-func Through[T any](ref FieldOf[ID], field FieldOf[T]) FieldOf[T] {
-	return FieldOf[T]{ref.name + "." + field.name}
+func Through[M, N, T any](ref RefOf[M, N], field interface {
+	Holding[N, T]
+	own()
+}) PathOf[M, T] {
+	return PathOf[M, T]{holding[M, T]{part[M]{ref.named() + "." + field.named()}}}
 }
 
 // Filter is what a record must be to be found.
-type Filter struct{ body map[string]any }
+type Filter[M any] struct{ body map[string]any }
 
-func (f Filter) MarshalJSON() ([]byte, error) { return json.Marshal(f.body) }
+func (f Filter[M]) MarshalJSON() ([]byte, error) { return json.Marshal(f.body) }
 
-func (f FieldOf[T]) is(op string, value T) Filter {
-	return Filter{map[string]any{"field": f.name, "op": op, "value": value}}
+func (f holding[M, T]) is(op string, value T) Filter[M] {
+	return Filter[M]{map[string]any{"field": f.path, "op": op, "value": value}}
 }
 
-func (f FieldOf[T]) Eq(value T) Filter { return f.is("eq", value) }
-func (f FieldOf[T]) Ne(value T) Filter { return f.is("ne", value) }
-func (f FieldOf[T]) Lt(value T) Filter { return f.is("lt", value) }
-func (f FieldOf[T]) Le(value T) Filter { return f.is("le", value) }
-func (f FieldOf[T]) Gt(value T) Filter { return f.is("gt", value) }
-func (f FieldOf[T]) Ge(value T) Filter { return f.is("ge", value) }
+func (f holding[M, T]) Eq(value T) Filter[M] { return f.is("eq", value) }
+func (f holding[M, T]) Ne(value T) Filter[M] { return f.is("ne", value) }
+func (f holding[M, T]) Lt(value T) Filter[M] { return f.is("lt", value) }
+func (f holding[M, T]) Le(value T) Filter[M] { return f.is("le", value) }
+func (f holding[M, T]) Gt(value T) Filter[M] { return f.is("gt", value) }
+func (f holding[M, T]) Ge(value T) Filter[M] { return f.is("ge", value) }
 
 // In finds the records whose field is one of these.
-func (f FieldOf[T]) In(values ...T) Filter {
-	return Filter{map[string]any{"field": f.name, "op": "in", "values": list(values)}}
-}
-
-func (f FieldOf[T]) IsNull() Filter {
-	return Filter{map[string]any{"field": f.name, "op": "is_null"}}
-}
-
-func (f FieldOf[T]) NotNull() Filter {
-	return Filter{map[string]any{"field": f.name, "op": "not_null"}}
+func (f holding[M, T]) In(values ...T) Filter[M] {
+	return Filter[M]{map[string]any{"field": f.path, "op": "in", "values": list(values)}}
 }
 
 // Sort is an order of records.
-type Sort struct {
+type Sort[M any] struct {
 	field string
 	desc  bool
 }
 
-func (f FieldOf[T]) Asc() Sort  { return Sort{f.name, false} }
-func (f FieldOf[T]) Desc() Sort { return Sort{f.name, true} }
+func (f FieldOf[M, T]) Asc() Sort[M]  { return Sort[M]{f.path, false} }
+func (f FieldOf[M, T]) Desc() Sort[M] { return Sort[M]{f.path, true} }
 
-// SortBy is an order of a summary: by "count", or by "sum.price".
-func SortBy(field string, desc bool) Sort { return Sort{field, desc} }
-
-// Query says which records, and what of them.
-type Query struct {
+// Query says which records of M, and what of them.
+type Query[M any] struct {
 	// All of them hold.
-	Where []Filter
+	Where []Filter[M]
 	// Words to find in the fields marked @search.
 	Search string
-	Sort   Sort
+	Sort   Sort[M]
 	// The fields to return, all without it. The others are empty in the answer.
 	// With one of another record, Through a reference, that record comes along.
-	Fields []Named
+	Fields []Named[M]
 	// References whose records come along.
-	Joins []FieldOf[ID]
+	Joins []Joining[M]
 	// 50 without it, 1000 at most.
 	Limit int
 	// The Next of the page before.
@@ -866,7 +956,7 @@ type PageOf[R any] struct {
 	Total *int64
 }
 
-func (q Query) body(model string) map[string]any {
+func (q Query[M]) body(model string) map[string]any {
 	fields := names(q.Fields)
 	for _, field := range fields {
 		// The id says whether there is a record, for the caller.
@@ -878,15 +968,15 @@ func (q Query) body(model string) map[string]any {
 	if q.After != nil {
 		body["after"] = q.After
 	}
-	return found(body, q.Search, q.Sort, q.Limit)
+	return found(body, q.Search, q.Sort.field, q.Sort.desc, q.Limit)
 }
 
-func found(body map[string]any, search string, sort Sort, limit int) map[string]any {
+func found(body map[string]any, search, sort string, desc bool, limit int) map[string]any {
 	if search != "" {
 		body["search"] = search
 	}
-	if sort.field != "" {
-		body["sort"] = map[string]any{"field": sort.field, "desc": sort.desc}
+	if sort != "" {
+		body["sort"] = map[string]any{"field": sort, "desc": desc}
 	}
 	if limit != 0 {
 		body["limit"] = limit
@@ -894,7 +984,7 @@ func found(body map[string]any, search string, sort Sort, limit int) map[string]
 	return body
 }
 
-func names[N Named](fields []N) []string {
+func names[N interface{ named() string }](fields []N) []string {
 	names := make([]string, len(fields))
 	for i, f := range fields {
 		names[i] = f.named()
@@ -910,17 +1000,42 @@ func list[T any](all []T) []T {
 	return all
 }
 
-// SummaryOf says what to count and add up.
-type SummaryOf struct {
-	Where  []Filter
+// Measure is what a summary works out of each group: Sum, Avg, Min or Max.
+type Measure[M any] struct{ what, field string }
+
+func Sum[M any](of Holding[M, int64]) Measure[M] { return Measure[M]{"sum", of.named()} }
+func Avg[M any](of Holding[M, int64]) Measure[M] { return Measure[M]{"avg", of.named()} }
+
+// Min is the least number, or the first time.
+func Min[M any, T int64 | Time](of Holding[M, T]) Measure[M] { return Measure[M]{"min", of.named()} }
+
+// Max is the greatest number, or the last time.
+func Max[M any, T int64 | Time](of Holding[M, T]) Measure[M] { return Measure[M]{"max", of.named()} }
+
+// GroupSort is an order of the groups of a summary.
+type GroupSort[M any] struct {
+	field string
+	desc  bool
+}
+
+func (m Measure[M]) Asc() GroupSort[M]  { return GroupSort[M]{m.what + "." + m.field, false} }
+func (m Measure[M]) Desc() GroupSort[M] { return GroupSort[M]{m.what + "." + m.field, true} }
+
+// ByCount sorts groups by how many records are in each.
+func ByCount[M any](desc bool) GroupSort[M] { return GroupSort[M]{"count", desc} }
+
+// ByValue sorts groups by the value they are made of.
+func ByValue[M any](of Grouping[M], desc bool) GroupSort[M] { return GroupSort[M]{of.named(), desc} }
+
+// SummaryOf says what of the records of M to count and add up.
+type SummaryOf[M any] struct {
+	Where  []Filter[M]
 	Search string
 	// One group for each value of these. One group of all without it.
-	By   []Named
-	Sum  []FieldOf[int64]
-	Avg  []FieldOf[int64]
-	Min  []FieldOf[int64]
-	Max  []FieldOf[int64]
-	Sort Sort
+	By []Grouping[M]
+	// How many records there are always comes.
+	Of   []Measure[M]
+	Sort GroupSort[M]
 	// 50 groups without it, 1000 at most.
 	Limit int
 }
@@ -978,7 +1093,7 @@ func (r records) body(more map[string]any) map[string]any {
 type reads[R any] struct{ of records }
 
 // List is the records the caller may read, a page at a time.
-func (r reads[R]) List(ctx context.Context, q Query) (PageOf[R], error) {
+func (r reads[R]) List(ctx context.Context, q Query[R]) (PageOf[R], error) {
 	var raw struct {
 		Items []json.RawMessage
 		Next  *Next
@@ -998,7 +1113,7 @@ func (r reads[R]) List(ctx context.Context, q Query) (PageOf[R], error) {
 }
 
 // All is all of them, one after another, whatever the Limit of a page.
-func (r reads[R]) All(ctx context.Context, q Query) iter.Seq2[R, error] {
+func (r reads[R]) All(ctx context.Context, q Query[R]) iter.Seq2[R, error] {
 	return func(yield func(R, error) bool) {
 		for {
 			page, err := r.List(ctx, q)
@@ -1021,7 +1136,7 @@ func (r reads[R]) All(ctx context.Context, q Query) iter.Seq2[R, error] {
 
 // Get is one record, with those its references name in joins. Nil without an
 // error: it is not there, or not the caller's to read.
-func (r reads[R]) Get(ctx context.Context, id ID, joins ...FieldOf[ID]) (*R, error) {
+func (r reads[R]) Get(ctx context.Context, id ID, joins ...Joining[R]) (*R, error) {
 	var raw json.RawMessage
 	err := r.of.conn.post(ctx, "/app/get", r.of.body(map[string]any{"id": id, "joins": names(joins)}), &raw)
 	if no, ok := err.(*Error); ok && no.Status == http.StatusNotFound {
@@ -1035,13 +1150,17 @@ func (r reads[R]) Get(ctx context.Context, id ID, joins ...FieldOf[ID]) (*R, err
 }
 
 // Summary is the records the caller may read, counted and added up.
-func (r reads[R]) Summary(ctx context.Context, of SummaryOf) ([]SummaryGroup, error) {
-	body := r.of.body(map[string]any{
-		"filters": list(of.Where), "by": names(of.By),
-		"sum": names(of.Sum), "avg": names(of.Avg), "min": names(of.Min), "max": names(of.Max),
-	})
+func (r reads[R]) Summary(ctx context.Context, of SummaryOf[R]) ([]SummaryGroup, error) {
+	measures := map[string][]string{}
+	for _, m := range of.Of {
+		measures[m.what] = append(measures[m.what], m.field)
+	}
+	body := r.of.body(map[string]any{"filters": list(of.Where), "by": names(of.By)})
+	for what, fields := range measures {
+		body[what] = fields
+	}
 	var groups struct{ Items []SummaryGroup }
-	err := r.of.conn.post(ctx, "/app/summary", found(body, of.Search, of.Sort, of.Limit), &groups)
+	err := r.of.conn.post(ctx, "/app/summary", found(body, of.Search, of.Sort.field, of.Sort.desc, of.Limit), &groups)
 	return groups.Items, err
 }
 

@@ -58,4 +58,4 @@ for await (const { id, name, stock } of ana.all("Item", { sort: { field: "name" 
   console.log(`${name}: ${stock}${id === mug ? " (new)" : ""}`)
 }
 const [all] = await ana.summary("Reservation", { sum: ["quantity", "total"] })
-console.log(`${all?.count} reservations, ${all?.sum?.["total"]} in all`)
+console.log(`${all?.count} reservations, ${all?.sum.total} in all`)

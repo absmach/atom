@@ -53,15 +53,15 @@ fn model(out: &mut String, s: &Shape, all: &[Shape]) {
     let known = |name: &str| all.iter().any(|s| s.model.name == name);
     let _ = writeln!(out, "  {}: {{", m.name);
     let _ = writeln!(out, "    record: {{\n      id: Id");
-    values(out, &s.record, "number");
+    values(out, &s.record);
     out.push_str("    }\n");
     let create = s.create.as_ref().filter(|_| s.allows(Action::Create));
     let update = s.allows(Action::Update).then_some(&s.update);
-    for (name, takes, number) in [("create", create, "Long"), ("update", update, "Amount")] {
+    for (name, takes) in [("create", create), ("update", update)] {
         match takes {
             Some(takes) => {
                 let _ = writeln!(out, "    {name}: {{");
-                values(out, takes, number);
+                values(out, takes);
                 out.push_str("    }\n");
             }
             // No rule lets anyone do it.
@@ -70,6 +70,19 @@ fn model(out: &mut String, s: &Shape, all: &[Shape]) {
             }
         }
     }
+    // What a query may ask of which fields: see `May` in the runtime.
+    let fields = |of: fn(&Value) -> bool| {
+        let fields = s.record.iter().filter(|v| of(v));
+        one_of(&fields.map(|v| v.name.clone()).collect::<Vec<_>>())
+    };
+    let _ = writeln!(
+        out,
+        "    holds: {{ sums: {}; times: {}; json: {}; kinds: {} }}",
+        fields(|v| v.kind.sums()),
+        fields(|v| v.kind.ranks() && !v.kind.sums()),
+        fields(|v| !v.kind.compares()),
+        fields(|v| v.of.is_some()),
+    );
     let refs = s.record.iter().filter_map(|v| match v.kind {
         Kind::Id(Some(target)) if known(target) => Some((v.name.as_str(), target)),
         _ => None,
@@ -109,11 +122,20 @@ fn one_of(values: &[String]) -> String {
     }
 }
 
-fn values(out: &mut String, values: &[Value], number: &str) {
+fn values(out: &mut String, values: &[Value]) {
     for v in values {
         let ty = match v.kind {
             Kind::Text | Kind::Caller => "string".into(),
-            Kind::Number => number.into(),
+            Kind::Number { .. } | Kind::Time => {
+                let number = match v.kind {
+                    Kind::Number { large: true } => "Long",
+                    _ => "number",
+                };
+                match v.adds {
+                    true => format!("Amount<{number}>"),
+                    false => number.into(),
+                }
+            }
             Kind::Bool => "boolean".into(),
             Kind::OneOf(_, values) => one_of(values),
             Kind::Id(_) => "Id".into(),

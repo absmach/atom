@@ -19,10 +19,10 @@ use super::{
 pub const MODELS: &str = r#"
 @check("stock >= 0")
 entity Item in [Tenant] {
-  tenant: Tenant, @revision version: Long, name: String, price: Long, stock: Long, cost?: Long,
+  tenant: Tenant, @revision version: Long, name: String, @type("bigint") price: Long, stock: Long, cost?: Long,
   watchers: Set<Human>, barred: Set<Human>,
 };
-entity Reservation in [Tenant] { tenant: Tenant, item: Item, owner: Human, quantity: Long, total: Long, note?: String, @type("json") about?: String };
+entity Reservation in [Tenant] { tenant: Tenant, item: Item, owner: Human, quantity: Long, @type("bigint") total: Long, note?: String, @type("json") about?: String };
 entity Draft in [Tenant] {
   tenant: Tenant, @revision version: Long, author: Human, reviewer: Human, text: String,
   @default("submitted") state: DraftState,

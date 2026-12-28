@@ -9,7 +9,13 @@
 
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -24,6 +30,11 @@ cpSync(join(root, "examples/shop"), project, {
 const edges = join(root, "scripts/clients/edges");
 cpSync(`${edges}.ts`, join(project, "clients/typescript/edges.ts"));
 cpSync(`${edges}.go`, join(project, "clients/go/edges/main.go"));
+// A price may be beyond 2^53 here. Its column is the same.
+const models = join(project, "schema/app.cedarschema");
+const large = readFileSync(models, "utf8").replace("price: Long", '@type("bigint") price: Long');
+assert(large.includes("bigint"));
+writeFileSync(models, large);
 // Ana is in more shops than a page holds.
 const more = Array.from({ length: 120 }, (_, i) => 1000 + i);
 writeFileSync(

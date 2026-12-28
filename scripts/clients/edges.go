@@ -37,9 +37,9 @@ func main() {
 		must(client.Item.Create(ctx, atom.ItemCreate{Name: "Dearer", Price: large + n, Stock: 1}))
 	}
 	item := atom.ItemFields
-	dearer := []atom.Filter{item.Price.Ge(large)}
+	dearer := []atom.Filter[atom.Item]{item.Price.Ge(large)}
 	next := large
-	for one, err := range client.Item.All(ctx, atom.Query{Where: dearer, Sort: item.Price.Asc(), Limit: 1}) {
+	for one, err := range client.Item.All(ctx, atom.Query[atom.Item]{Where: dearer, Sort: item.Price.Asc(), Limit: 1}) {
 		if must(one, err).Price != next {
 			log.Fatalf("%d and not %d", one.Price, next)
 		}
@@ -48,7 +48,7 @@ func main() {
 	if next != large+3 {
 		log.Fatalf("the last is %d", next-1)
 	}
-	groups := must(client.Item.Summary(ctx, atom.SummaryOf{Where: dearer, By: []atom.Named{item.Price}}))
+	groups := must(client.Item.Summary(ctx, atom.SummaryOf[atom.Item]{Where: dearer, By: []atom.Grouping[atom.Item]{item.Price}}))
 	for _, group := range groups {
 		if price, ok := group.By["price"].(int64); !ok || price < large || price >= next || group.Count != 1 {
 			log.Fatalf("%v: %d", group.By["price"], group.Count)
@@ -56,7 +56,9 @@ func main() {
 	}
 
 	reservation := atom.ReservationFields
-	page := must(client.Reservation.List(ctx, atom.Query{Fields: []atom.Named{atom.Through(reservation.Item, item.Name)}, Limit: 1}))
+	page := must(client.Reservation.List(ctx, atom.Query[atom.Reservation]{
+		Fields: []atom.Named[atom.Reservation]{atom.Through(reservation.Item, item.Name)}, Limit: 1,
+	}))
 	if of := page.Items[0].ItemRecord(); of == nil || of.Name != "Lamp" {
 		log.Fatalf("the item of a reservation: %v", of)
 	}

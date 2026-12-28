@@ -149,7 +149,8 @@ impl Go {
     fn ty(&mut self, kind: Kind, owner: &str, field: &str) -> String {
         match kind {
             Kind::Text | Kind::Caller => "string".into(),
-            Kind::Number => "int64".into(),
+            Kind::Number { .. } => "int64".into(),
+            Kind::Time => "Time".into(),
             Kind::Bool => "bool".into(),
             Kind::OneOf(name, values) => self.one_of(name, values, owner, field),
             Kind::Id(_) => "ID".into(),
@@ -210,7 +211,9 @@ impl Go {
             let field = names.take(exported(&v.name), "Field");
             let ty = self.ty(v.kind, owner, &v.name);
             let (ty, tag) = match (v.optional, v.null) {
-                (true, _) => (format!("ChangeOf[{ty}]"), ",omitzero"),
+                (true, _) if v.adds => ("Amount".into(), ",omitzero"),
+                (true, true) => (format!("MaybeOf[{ty}]"), ",omitzero"),
+                (true, false) => (format!("ChangeOf[{ty}]"), ",omitzero"),
                 (false, true) if !ty.starts_with(['[', 'j']) => (format!("*{ty}"), ""),
                 (false, _) => (ty, ""),
             };
@@ -326,25 +329,41 @@ fn model(
             field = v.name
         );
     }
-    // Its fields, for queries.
-    let mut lines = vec![vec!["ID".to_string(), "FieldOf[ID]".into()]];
-    let mut values = vec![vec!["\tID:".to_string(), "FieldOf[ID]{\"id\"},".into()]];
-    let mut names = Names::of(["ID"]);
-    let mut field = |name: &str, ty: String| {
+    // Its fields, for queries: each by what may be asked of it.
+    let mut lines = Vec::new();
+    let mut values = Vec::new();
+    let mut names = Names(BTreeSet::new());
+    let mut field = |name: &str, is: String, with: String| {
         let of = names.take(exported(name), "Field");
-        lines.push(vec![of.clone(), format!("FieldOf[{ty}]")]);
-        values.push(vec![
-            format!("\t{of}:"),
-            format!("FieldOf[{ty}]{{{name:?}}},"),
-        ]);
+        lines.push(vec![of.clone(), is]);
+        values.push(vec![format!("\t{of}:"), with + ","]);
     };
+    let named = |name: &str, ty: String| {
+        let made = format!("field[{ty}]({name:?})");
+        (format!("FieldOf[{ty}]"), made)
+    };
+    let (is, with) = named("id", format!("{ty}, ID"));
+    field("id", is, with);
     for v in &s.record {
-        let ty = go.ty(v.kind, ty, &v.name);
-        field(&v.name, ty);
+        let name = v.name.as_str();
+        let (is, with) = match v.kind {
+            _ if v.of.is_some() => (format!("KindOf[{ty}]"), format!("KindOf[{ty}]{{{name:?}}}")),
+            kind if !kind.compares() => {
+                let made = format!("DataOf[{ty}]{{part[{ty}]{{{name:?}}}}}");
+                (format!("DataOf[{ty}]"), made)
+            }
+            Kind::Id(Some(model)) if target(model).is_some() => {
+                let of = format!("{ty}, {}", target(model).unwrap_or_default());
+                (format!("RefOf[{of}]"), format!("ref[{of}]({name:?})"))
+            }
+            kind => named(name, format!("{ty}, {}", go.ty(kind, ty, name))),
+        };
+        field(name, is, with);
     }
-    for name in (s.sets.iter().map(|(f, _)| *f)).chain(s.model.reverses.keys().map(String::as_str))
-    {
-        field(name, "ID".into());
+    let sets = s.sets.iter().map(|(f, _)| *f);
+    for name in sets.chain(s.model.reverses.keys().map(String::as_str)) {
+        let made = format!("MembersOf[{ty}]{{part[{ty}]{{{name:?}}}}}");
+        field(name, format!("MembersOf[{ty}]"), made);
     }
     let var = go.names.take(format!("{ty}Fields"), "Named");
     let _ = writeln!(
@@ -404,7 +423,7 @@ fn model(
             .map(|(name, input)| Value {
                 name: name.clone(),
                 kind: match &input.ty {
-                    InputType::Long => Kind::Number,
+                    InputType::Long => Kind::Number { large: true },
                     InputType::String => Kind::Text,
                     InputType::Bool => Kind::Bool,
                     InputType::Enum { name, values } => Kind::OneOf(Some(name), values),
@@ -412,6 +431,8 @@ fn model(
                 },
                 null: input.optional,
                 optional: input.optional,
+                adds: false,
+                of: None,
             })
             .collect();
         let (takes, sends) = match input.is_empty() {

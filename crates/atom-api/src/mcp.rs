@@ -585,7 +585,7 @@ const TOOLS: &[Tool] = &[
                 "model": {"type":"string","description":"Model name from app_models."},
                 "id": uuid("Record id."),
                 "expected_revision": {"type":"integer","description":"The record's revision as you read it. Required when app_models marks a field of the model as its revision."},
-                "values": {"type":"object","description":"Fields and their new values. {\"add\": -1} adds to the number the record holds, with no need to read it first."},
+                "values": {"type":"object","description":"Fields and their new values. {\"add\": -1} adds to the number the record holds, with no need to read it first: for a field that app_models gives as `adds`."},
                 "retry_key": retry_key()
                 }),
                 &["model", "id", "values"],
