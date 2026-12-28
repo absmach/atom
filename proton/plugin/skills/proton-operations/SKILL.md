@@ -50,6 +50,34 @@ handler = "operations/reserve.ts#reserve"
 - Leave out what the server can find itself. Never take a price, a total, an
   owner or a status as input.
 
+A number or a text that the code needs, and no caller sends:
+
+| It | Is |
+|---|---|
+| is the same everywhere | a constant in the code |
+| differs by tenant, or somebody changes it in the app | a field of a record, such as `shop.max_per_reservation` |
+| differs by installation, and who runs the app sets it | a **setting** |
+| is a password or a key | never in a script: see `proton-backend`, or section 7 |
+
+A setting is an environment variable that `proton.toml` declares:
+
+```toml
+[settings]
+APP_MAX_PER_RESERVATION = { type = "Long", default = 5 }
+APP_CURRENCY = "String"          # no default: Atom does not start without it
+```
+
+- The name begins with `APP_`, in capitals. The types are `Long`, `String` and
+  `Bool` (`true` or `false`). An empty variable is one that is not set.
+- Give a default wherever one makes sense, and tell the person which settings
+  have none: they have to set those.
+- For `proton run`, put `APP_CURRENCY=EUR` in `.env` beside `proton.toml`; Atom
+  starts again when it changes. For `proton deploy`, it is in `deploy/.env`. Do
+  not write a person's `.env` over: add your line.
+- The rules cannot read a setting. What a rule needs is a field of a record.
+- The `check` tool lists them as `settings`. If it does not, this `proton` is too old for
+  them: say so, and have the person update it with the plugin and Atom's image.
+
 ## 3. The rules
 
 Always two, and often a third:
@@ -106,8 +134,9 @@ input of each operation. Do not edit it, and commit it.
 ```ts
 import type { Operation } from "./atom"
 
-export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, fail }, input) => {
+export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, settings, fail }, input) => {
   if (input.quantity <= 0n) fail("quantity must be more than 0")
+  if (input.quantity > settings.APP_MAX_PER_RESERVATION) fail("too many at a time")
   const item = await db.Item.get(target)
   if (item.stock < input.quantity) fail(`only ${item.stock} left`)
 
@@ -134,7 +163,7 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
 | Keep nothing outside the function | It runs again from its start when another write came first |
 | Page a `list`: at most 1000 records, 50 without `limit` | It says nothing when there are more |
 
-There is no `fetch`, `process`, `Date.now` to rely on (use `now`), `setTimeout`,
+There is no `fetch`, `process.env` (use `settings`), `Date.now` to rely on (use `now`), `setTimeout`,
 file or npm package. Files in `operations/` may import each other. A read or
 write that is refused, or given what it cannot take, ends the operation, also
 when the code catches it. Only the "not found" of a `get` may be caught. Limits: 5
@@ -187,9 +216,18 @@ use atom::program::{Atom, Context, Fault};
 #[derive(serde::Deserialize)]
 struct Reserve { quantity: i64, note: Option<String> }
 
+#[derive(serde::Deserialize)]
+struct Settings {
+    #[serde(rename = "APP_MAX_PER_RESERVATION")]
+    max_per_reservation: i64,
+}
+
 async fn reserve(ctx: Context, input: Reserve) -> Result<uuid::Uuid, Fault> {
     if input.quantity <= 0 {
         return Err(Fault::invalid("quantity must be more than 0"));
+    }
+    if input.quantity > ctx.settings::<Settings>()?.max_per_reservation {
+        return Err(Fault::invalid("too many at a time"));
     }
     let item = ctx.get("Item", ctx.target()).await?;
     if item.int("stock")? < input.quantity {

@@ -158,6 +158,8 @@ script that starts them.
 - Reach Atom at `http://atom:8080`, or gRPC at `atom:8081`, by name. Do not add
   Atom, its PostgreSQL or the UI as services: `atom` and `web` in the file only
   add settings and files to those two.
+- Keys and passwords of other systems are your server's own variables. The
+  `[settings]` of `proton.toml` are for the app's operations, and hold no secrets.
 - Pass the UI's development server the address of yours under `web`, and proxy
   to it there.
 - Publish ports on `127.0.0.1` only, and give a service no more of the machine

@@ -141,10 +141,14 @@ or sets a value the client may not choose (a price, a total, who approved), is a
 (`../proton-operations/SKILL.md`) for when the rules alone are enough. Most apps
 have none to three. Do not ask the person about them; put them in the plan as
 "reserve: takes from the stock and makes the reservation, all or nothing".
+A number or a text such a step needs may be a *setting*: one that differs from
+one installation to another, such as a currency or a limit. If that is not clear,
+ask who changes it: whoever runs the app (a setting) or somebody who uses it (a
+field of a record).
 
 **7. The plan.** Show, on one screen: the records and how they relate; a table
-of who can do what; what must never happen; the parts chosen; the operations; what stays
-outside Atom, and why; your assumptions. Ask whether to build it or what to change.
+of who can do what; what must never happen; the parts chosen; the operations and
+their settings; what stays outside Atom, and why; your assumptions. Ask whether to build it or what to change.
 
 ## Building
 
@@ -160,7 +164,8 @@ outside Atom, and why; your assumptions. Ask whether to build it or what to chan
      the app's models and rules
    - for each operation: its action in `app.cedarschema`, its entry in
      `proton.toml`, its rules, and `operations/<name>.ts`, as
-     `proton-operations` says
+     `proton-operations` says, with what its code takes from the environment under
+     `[settings]`
    - `access.props.cedar`: what must never happen, as properties to prove
    - `access.tests.toml`: every sentence from step 2 as cases, for those it
      lets in and those it keeps out, someone of another tenant among them.
@@ -193,8 +198,8 @@ outside Atom, and why; your assumptions. Ask whether to build it or what to chan
    database with a script or with SQL of your own.
 12. Report: the records and roles; each sentence from step 2 with the expected
     and the actual answer; the proofs; what was not run, and why; your
-    assumptions; and for each operation whether it was tried on a running app or
-    only checked. Report only results a tool gave you. End with how to start it
+    assumptions; the settings without a default, which they have to set; and for
+    each operation whether it was tried on a running app or only checked. Report only results a tool gave you. End with how to start it
     (`ATOM_APP_DIR=<folder>` for Atom) and one or two useful next steps.
 
 ## On Atom
