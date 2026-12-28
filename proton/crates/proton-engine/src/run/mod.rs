@@ -233,6 +233,9 @@ fn only(dir: &Path) -> Result<std::fs::File> {
     Ok(file)
 }
 
+/// How Atom says that it does not take the project itself.
+const REFUSES: [&str; 2] = ["Atom's Proton app: ", "the app's operations: "];
+
 /// The files a run depends on. Tests, properties and seeds are not.
 fn inputs(dir: &Path) -> Vec<(String, String)> {
     let sources = project::read_sources(dir).unwrap_or_default();
@@ -513,9 +516,20 @@ impl Run {
             Duration::from_secs(60),
             &self.stopping,
         );
+        // `check` found nothing wrong with the project.
+        let refused = |e: &anyhow::Error| REFUSES.iter().any(|r| e.to_string().contains(r));
         match ready {
             Ok(()) if took.load(Ordering::Relaxed) => Ok(p),
             Ok(()) => bail!("{}", older()),
+            Err(e) if refused(&e) => {
+                let from = stack::revision(&image).map(|r| format!(", built from {r:.12},"));
+                Err(e.context(format!(
+                    "{image}{} refuses what this Proton finds nothing wrong with: it may be older. \
+                     Pull a newer one, build one from the source of this Proton, or name another \
+                     in ATOM_IMAGE",
+                    from.unwrap_or_default()
+                )))
+            }
             Err(e) if took.load(Ordering::Relaxed) || process::from_docker(&e) => Err(e),
             Err(e) if self.compose.atom.is_some() => {
                 let before = &self.compose.before;

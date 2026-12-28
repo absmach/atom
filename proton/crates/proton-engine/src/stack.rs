@@ -62,6 +62,13 @@ pub fn pull(image: &str, say: impl Fn(String)) -> Result<()> {
     Ok(())
 }
 
+/// The commit `image` was built from, as its label says.
+pub fn revision(image: &str) -> Option<String> {
+    let label = r#"{{index .Config.Labels "org.opencontainers.image.revision"}}"#;
+    let said = docker(&["image", "inspect", "--format", label, image]).ok()?;
+    (said.len() >= 12 && said.chars().all(|c| c.is_ascii_hexdigit())).then_some(said)
+}
+
 /// One service of the project's stack.
 pub struct Service {
     dir: PathBuf,
