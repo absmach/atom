@@ -475,8 +475,9 @@ try {
   await wd("DELETE", "/session/:s").catch(() => {});
   session = "";
   let left = [];
-  // WebKit gives a page that is busy 10 seconds to end by itself.
-  for (let i = 0; i < 200; i++) {
+  // WebKit ends a page's process by itself, on a busy machine after more than
+  // 20 seconds. One that stays is still found.
+  for (let i = 0; i < 600; i++) {
     left = started.map(named).filter(Boolean);
     if (left.length === 0) break;
     await sleep(100);
