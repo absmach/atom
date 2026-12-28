@@ -37,7 +37,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
-| Next | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A platform admin sees what a user sees for a few minutes, can change nothing, and history names both | Planned |
+| Next | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Planned |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
@@ -84,7 +84,8 @@ canvas shows both or says why not.
 ## M81 · View as a user in production
 
 Support has to see what a user sees. Without a way to, people share passwords or give themselves roles. A
-platform admin asks Atom for an access token that reads as one user, and only reads.
+superadmin, who holds the platform role `atom-admin`, asks Atom for an access token that reads as one user,
+and only reads.
 
 1. **The token.** `POST /auth/view-as` takes the user, a reason and a tenant, and answers a token for 15
    minutes at most. There is no refresh token, and the token can get no other token, key or session. It is
@@ -97,13 +98,16 @@ platform admin asks Atom for an access token that reads as one user, and only re
    read-only, so that a path somebody forgot fails too. History and rate limits are written outside it.
 3. **Not everything a user may read.** Passwords, keys, tokens, sign-in codes and recovery links stay
    hidden. The user's rules decide the rest, unchanged.
-4. **Who may.** Off until the deployment turns it on. Then a platform role with a permission of its own
-   may, and never as another platform admin. This lets an admin read what the app's rules may deny them, and
-   proofs do not cover that, so `studio release` says when it is on.
+4. **Only superadmins.** Atom itself checks for `atom-admin`, at the start and on every request. No other
+   platform role, tenant role or grant allows it, and an app's rules cannot open it to anyone. It takes a
+   person who is signed in: an access token, a service or an agent cannot ask, even one of a superadmin.
+   Nobody is viewed as another superadmin. It is off until the deployment turns it on. It lets a
+   superadmin read what the app's rules may deny them, and proofs do not cover that, so `studio release`
+   says when it is on.
 5. **History.** Start, end, reason and each request name both people. The user can see in their own sessions
    that it happened.
-6. **In the console.** **View as** on a user's page asks for the reason, and opens the app or the console
-   with a bar that says who is viewed, how long is left, and ends it.
+6. **In the console.** **View as** on a user's page, which only superadmins see, asks for the reason, and
+   opens the app or the console with a bar that says who is viewed, how long is left, and ends it.
 
 It shares "history names both" with [M77](#m77--delegated-agents), which acts with a person's approval and
 may write. Build that part once.
@@ -112,7 +116,8 @@ may write. Build that part once.
 write route of every API is refused, listed from the routes themselves so that a new one cannot be missed, and
 a write put past those checks fails in the database. The token reads what the user reads and no more, no
 credential, and no other tenant. It stops after expiry, revocation, the admin's sign-out and the loss of
-their role. It cannot be made for a platform admin or by a tenant's own admin.
+their role. It cannot be made for a superadmin, nor by anyone else: a tenant's admin, a holder of another
+platform role, a superadmin's access token, a service, or someone the app's rules allow everything.
 
 ## M78 · A fast and measured runtime
 
