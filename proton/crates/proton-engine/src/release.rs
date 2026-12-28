@@ -362,14 +362,27 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
             say("access tests", wrong, format!("{n} passed, on SQLite too"));
         }
     }
-    if !crate::operations::scripts(dir).is_empty() {
-        let wrong = crate::typecheck::problems(p);
-        let wrong = wrong.first().map(|d| {
-            let place = [&d.file, &d.path].into_iter().flatten().cloned();
-            let place = place.collect::<Vec<_>>().join(", ");
-            format!("{} {place}", d.message).trim_end().into()
-        });
-        say("types of the code", wrong, "as the models are".into());
+    if let Some(types) = crate::operations::types(p) {
+        let passed = "as the models are";
+        match crate::typecheck::check(p) {
+            Ok(None) => not_run.push("types of the code: it is JavaScript".into()),
+            Ok(Some(found)) => {
+                let wrong = found.first().map(|d| {
+                    let place = [&d.file, &d.path].into_iter().flatten().cloned();
+                    let place = place.collect::<Vec<_>>().join(", ");
+                    format!("{} {place}", d.message)
+                });
+                say("types of the code", wrong, passed.into());
+            }
+            Err(why) => {
+                let why = format!("not checked: {why:#}");
+                say("types of the code", Some(why), String::new());
+            }
+        }
+        let file = proton_script::TYPES_FILE;
+        let same = fs::read_to_string(dir.join(file)).is_ok_and(|t| t == types);
+        let stale = (!same).then(|| format!("not as the models are: `{CLI} check` writes it"));
+        say(file, stale, passed.into());
     }
     let clients = crate::clients::declared(dir).unwrap_or_default();
     if !clients.is_empty() {
@@ -562,6 +575,8 @@ mod tests {
         }
 
         fn ask(&self, approve: bool) -> Report {
+            // As a person checks what they changed, which writes its types.
+            operations::open(&self.dir()).unwrap();
             report(&self.dir(), Some("HEAD"), approve).unwrap()
         }
     }
@@ -789,6 +804,10 @@ mod tests {
         shop.commit();
         let same = shop.ask(false);
         assert!(same.ready && same.operations.is_empty(), "{same:?}");
+        // Others write code against them.
+        shop.write(proton_script::TYPES_FILE, "");
+        let old = report(&shop.dir(), Some("HEAD"), false).unwrap().blocked;
+        assert!(old.iter().any(|b| b.contains("writes it")), "{old:?}");
 
         // A type, a comment: nothing that runs.
         code("close", "const is: string = target; void is; ");

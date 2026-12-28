@@ -324,7 +324,8 @@ impl turn::Checks for Checks {
             }
         };
         // That no TypeScript is installed is not the agent's to mend.
-        let types = crate::typecheck::check(&now).unwrap_or_default();
+        let types = crate::typecheck::check(&now).ok().flatten();
+        let types = types.unwrap_or_default();
         out.problems
             .extend(now.diagnostics.iter().chain(&types).map(|d| {
                 let place: Vec<&str> = [&d.file, &d.path]

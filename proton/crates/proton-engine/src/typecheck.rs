@@ -27,15 +27,18 @@ const LONGEST: Duration = Duration::from_secs(20);
 
 /// What is wrong with the types, or why they cannot be checked. Neither is among a project's own diagnostics, which Atom goes by.
 pub fn problems(p: &Project) -> Checked {
-    check(p).unwrap_or_else(|why| {
-        let says = format!("the types of {FOLDER}/ are not checked: {why:#}");
-        vec![Diagnostic::new(UNCHECKED, says)]
-    })
+    match check(p) {
+        Ok(found) => found.unwrap_or_default(),
+        Err(why) => {
+            let says = format!("the types of {FOLDER}/ are not checked: {why:#}");
+            vec![Diagnostic::new(UNCHECKED, says)]
+        }
+    }
 }
 
-/// What is wrong with the types. Nothing for a project without TypeScript, or
+/// What is wrong with the types. `None` for a project without TypeScript, or
 /// whose sources have to be mended first; an error when nobody knows.
-pub fn check(p: &Project) -> Result<Checked> {
+pub fn check(p: &Project) -> Result<Option<Checked>> {
     let files: BTreeSet<&str> = (p.operations.iter())
         .filter_map(|of| match &of.handler {
             Handler::Script { file, .. } => Some(file.as_str()),
@@ -45,7 +48,7 @@ pub fn check(p: &Project) -> Result<Checked> {
         .collect();
     let schema = p.schema.as_ref().filter(|_| p.diagnostics.is_empty());
     let (Some(schema), false) = (schema, files.is_empty()) else {
-        return Ok(Vec::new());
+        return Ok(None);
     };
     // Not one the project brings: opening a project runs none of its programs.
     let tsc = launch::find_outside("tsc", &p.root)
@@ -65,12 +68,15 @@ pub fn check(p: &Project) -> Result<Checked> {
     let config = format!("{FOLDER}/tsconfig.json");
     let own = fs::read_to_string(p.root.join(&config));
     write(&config, own.as_deref().unwrap_or(CONFIG))?;
-    // Its options, on every handler and what those import.
+    // Its options, on every handler and what those import; but it is checked,
+    // whatever they say.
     let mut all: Vec<&str> = files.into_iter().collect();
     all.push(proton_script::TYPES_FILE);
     let here = json!({
         "extends": format!("./{config}"),
-        "compilerOptions": { "noEmit": true, "incremental": false, "composite": false },
+        "compilerOptions": {
+            "noCheck": false, "noEmit": true, "incremental": false, "composite": false,
+        },
         "files": all,
         "include": [],
     });
@@ -80,7 +86,7 @@ pub fn check(p: &Project) -> Result<Checked> {
     if !ok && found.is_empty() {
         bail!("{} says: {}", tsc.display(), said.trim());
     }
-    Ok(found)
+    Ok(Some(found))
 }
 
 /// Run `tsc` in `dir`: whether it is content, and what it says.
@@ -191,11 +197,8 @@ mod tests {
     #[test]
     fn one_that_never_ends_is_stopped() {
         let dir = Copy::new().unwrap();
-        let slow = dir.0.join("slow");
-        fs::write(&slow, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        fs::set_permissions(&slow, mode).unwrap();
-        let why = run(&slow, &dir.0, Duration::ZERO).unwrap_err();
+        // `yes` takes any words, and never ends.
+        let why = run(Path::new("yes"), &dir.0, Duration::ZERO).unwrap_err();
         assert!(why.to_string().contains("took longer"), "{why}");
     }
 
@@ -211,6 +214,21 @@ mod tests {
         assert!(found.iter().any(|d| d.code == "P0198"), "{found:?}");
         assert!(found[0].message.contains("price"), "{found:?}");
         p.operations.clear();
-        assert_eq!(problems(&p), []);
+        assert_eq!(check(&p).unwrap(), None);
+    }
+
+    #[test]
+    fn a_project_cannot_have_its_types_left_unchecked() {
+        let shop = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/shop");
+        let mut p = crate::operations::load(&shop).unwrap();
+        let copy = Copy::new().unwrap();
+        fs::create_dir(copy.0.join(FOLDER)).unwrap();
+        for (name, text) in scripts(&shop) {
+            fs::write(copy.0.join(name), text.replace("item.price", "item.prise")).unwrap();
+        }
+        let config = CONFIG.replace("\"strict\"", "\"noCheck\": true, \"strict\"");
+        fs::write(copy.0.join("operations/tsconfig.json"), config).unwrap();
+        p.root = copy.0.clone();
+        assert_eq!(problems(&p)[0].code, WRONG);
     }
 }

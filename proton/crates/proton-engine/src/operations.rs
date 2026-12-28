@@ -53,16 +53,22 @@ pub fn stops(p: &Project) -> Option<&Diagnostic> {
 /// its models.
 pub fn open(dir: &Path) -> Result<Project> {
     let p = load(dir).with_context(|| format!("reading {}", dir.display()))?;
-    let scripts = |of: &Operation| matches!(of.handler, Handler::Script { .. });
-    if let (Some(schema), true) = (&p.schema, p.operations.iter().any(scripts)) {
-        keep(dir, schema, &p).context("writing the types of the operations")?;
+    if let Some(types) = types(&p) {
+        keep(dir, &types).context("writing the types of the operations")?;
     }
     clients::keep(&p)?;
     Ok(p)
 }
 
-fn keep(dir: &Path, schema: &Schema, p: &Project) -> std::io::Result<()> {
-    let types = proton_script::types(schema, &p.operations, &p.settings);
+/// The types that the scripts of `p` are written against, if it has some.
+pub fn types(p: &Project) -> Option<String> {
+    let schema = p.schema.as_ref()?;
+    let scripts = |of: &Operation| matches!(of.handler, Handler::Script { .. });
+    (p.operations.iter().any(scripts))
+        .then(|| proton_script::types(schema, &p.operations, &p.settings))
+}
+
+fn keep(dir: &Path, types: &str) -> std::io::Result<()> {
     let at = dir.join(proton_script::TYPES_FILE);
     // Studio watches the folder: only what changed is written.
     if fs::read_to_string(&at).is_ok_and(|was| was == types) {
