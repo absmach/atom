@@ -23,8 +23,9 @@ fn within(dir: &Path, name: &str) -> Result<PathBuf> {
         "`{name}` is not a file of the project"
     );
     let kind = rel.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let script = rel.starts_with("operations") && ["ts", "js"].contains(&kind);
     ensure!(
-        KINDS.contains(&kind),
+        script || KINDS.contains(&kind),
         "a project's files are .{}",
         KINDS.join(", .")
     );
@@ -50,7 +51,12 @@ pub fn read(dir: &Path, name: &str) -> Result<String> {
 /// Write `name` whole, while it says `was`, or is not there when `was` is
 /// none: what changed it meanwhile is not lost.
 pub fn write(dir: &Path, name: &str, text: &str, was: Option<&str>) -> Result<()> {
-    kept::swap(&within(dir, name)?, name, text, was)
+    let path = within(dir, name)?;
+    ensure!(
+        !name.ends_with(".d.ts"),
+        "`{name}` is written from the models"
+    );
+    kept::swap(&path, name, text, was)
 }
 
 #[cfg(test)]
@@ -79,7 +85,15 @@ mod tests {
             "it is not there"
         );
         assert!(write(&dir, "../a.cedar", "x", None).is_err());
-        assert!(write(&dir, "a.rs", "x", None).is_err());
+        for no in [
+            "a.rs",
+            "ui/a.ts",
+            "operations/atom.d.ts",
+            "operations/../a.ts",
+        ] {
+            assert!(write(&dir, no, "x", None).is_err(), "{no}");
+        }
+        write(&dir, "operations/a.ts", "x", None).unwrap();
         let left: Vec<_> = std::fs::read_dir(dir.join("schema")).unwrap().collect();
         assert_eq!(left.len(), 1, "nothing beside it");
         std::fs::remove_dir_all(&dir).unwrap();

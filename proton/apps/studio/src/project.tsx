@@ -21,7 +21,13 @@ export type Requirement = {
 };
 
 /** A file the project is written in. */
-export type Input = { name: string; label: string; text: string };
+export type Input = {
+  name: string;
+  label: string;
+  text: string;
+  /** Written from the others: only to read. */
+  generated: boolean;
+};
 
 export type Project = {
   dir: string;

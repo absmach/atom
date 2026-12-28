@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { FileCode, Plus } from "lucide-react";
 import * as React from "react";
 import { useEmbedded } from "../embedded";
-import type { Project } from "../project";
+import type { Problem, Project } from "../project";
 import { ask } from "../server";
 import { keepView, view } from "../view";
 import { useView } from "../views";
@@ -28,12 +28,25 @@ const VIEWS: Record<string, React.ComponentType<ViewProps>> = {
   sql: GeneratedSql,
 };
 
+/** What is wrong with the types of the app's code. */
+function useTypes(enabled: boolean) {
+  const { data } = useQuery({
+    queryKey: ["rules", "types"],
+    queryFn: ({ signal }) => ask<Problem[]>("/types", { signal }),
+    enabled,
+  });
+  return data ?? [];
+}
+
 /** The models of the app, and the files that say them. */
 export function ModelTab({ project }: { project: Project }) {
   const View = VIEWS[useView() ?? ""] ?? Models;
   // Closed until asked for, or where something in it is to be mended.
   const [kept, setKept] = React.useState(() => view().source);
-  const open = kept ?? !!project.diagnostics?.length;
+  // Another program's page asks nothing of the programs here.
+  const types = useTypes(!project.embedded);
+  const problems = [...(project.diagnostics ?? []), ...types];
+  const open = kept ?? problems.length > 0;
   const showSource = (source: boolean) => {
     keepView({ source });
     setKept(source);
@@ -71,7 +84,7 @@ export function ModelTab({ project }: { project: Project }) {
           least={320}
           onHide={() => showSource(false)}
         >
-          <Source project={project} goal={goal} />
+          <Source project={project} problems={problems} goal={goal} />
         </Pane>
       ) : null}
     </div>

@@ -17,6 +17,7 @@
     "@atom/database": "workspace:*",
     "@atom/ui": "workspace:*",
     "@codemirror/autocomplete": "^6.20.2",
+    "@codemirror/lang-javascript": "^6.2.5",
     "@codemirror/language": "catalog:",
     "@codemirror/lint": "^6.9.6",
     "@tanstack/react-query": "catalog:",

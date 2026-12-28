@@ -22,12 +22,15 @@ export type Goal = { file: string | null; path: string };
 /** The files the project is written in, to edit where they are Studio's. */
 export function Source({
   project,
+  problems,
   goal,
 }: {
   project: Project;
+  /** Of the sources, and of the types of the code. */
+  problems: Problem[];
   goal: Goal | null;
 }) {
-  const { inputs, diagnostics, error } = project;
+  const { inputs, error } = project;
   const embedded = useEmbedded();
   const [drafts, setDraft] = useDrafts();
   const [chosen, setChosen] = React.useState<string | null>(null);
@@ -36,9 +39,9 @@ export function Source({
 
   /** Show `to`, opening the file it is in. */
   function go(to: Goal) {
-    const file =
-      inputs.find((f) => f.name === to.file) ??
-      inputs.find((f) => place(f.text, to.path));
+    const file = inputs.find((f) =>
+      to.file ? f.name === to.file : place(f.text, to.path),
+    );
     if (file) setChosen(file.name);
     setTarget({ ...to });
   }
@@ -57,19 +60,20 @@ export function Source({
       ask("/files", { method: "PUT", body: of }),
     () => "Saved",
   );
-  const names = React.useMemo(() => {
-    const models = Object.values(project.schema?.models ?? {});
-    const fields = models.flatMap((m) => Object.keys(m.fields));
+  const [models, names] = React.useMemo(() => {
+    const all = Object.values(project.schema?.models ?? {});
+    const models = all.map((m) => m.name);
+    const fields = all.flatMap((m) => Object.keys(m.fields));
     const roles = project.schema?.roles ?? [];
-    return [...new Set([...models.map((m) => m.name), ...fields, ...roles])];
+    return [models, [...new Set([...models, ...fields, ...roles])]];
   }, [project.schema]);
   const here = React.useMemo(
-    () => (diagnostics ?? []).filter((p) => !p.file || p.file === file?.name),
-    [diagnostics, file?.name],
+    () => problems.filter((p) => !p.file || p.file === file?.name),
+    [problems, file?.name],
   );
 
   if (!file) return <p className="p-4 text-sm">There are no sources yet.</p>;
-  const problems = diagnostics ?? [];
+  const readOnly = embedded || file.generated;
   // Saved, or typed back to what it was.
   if (draft && draft.text === file.text) setDraft(file.name, null);
   const moved = draft && draft.base !== file.text;
@@ -90,9 +94,9 @@ export function Source({
             ))}
           </SelectContent>
         </Select>
-        {embedded ? (
+        {readOnly ? (
           <span className="ml-auto text-xs text-muted-foreground">
-            Read only
+            {embedded ? "Read only" : "Written from your models"}
           </span>
         ) : (
           <Button
@@ -130,9 +134,10 @@ export function Source({
           name={file.name}
           text={text}
           names={names}
+          models={models}
           problems={here}
           goal={target}
-          readOnly={embedded}
+          readOnly={readOnly}
           onChange={(now) =>
             setDraft(file.name, {
               base: draft?.base ?? file.text,
@@ -140,7 +145,7 @@ export function Source({
             })
           }
           onSave={(now) => {
-            if (now !== file.text && !embedded)
+            if (now !== file.text && !readOnly)
               save.mutate({ name: file.name, text: now, was: file.text });
           }}
         />

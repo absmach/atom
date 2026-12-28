@@ -2,6 +2,7 @@
 //! a file in the folder changes (an edit in Studio, an agent, an editor
 //! elsewhere).
 
+use crate::operations;
 use crate::studio::outside;
 use notify::{RecursiveMode, Watcher};
 use proton_core::project::Project;
@@ -25,6 +26,8 @@ pub struct InputFile {
     pub name: String,
     pub label: String,
     pub text: String,
+    /// Written from the others: only to read.
+    pub generated: bool,
 }
 
 #[derive(Clone)]
@@ -339,7 +342,7 @@ impl Open {
             ("Properties", |n| n == "access.props.cedar"),
             ("Tests", |n| n == "access.tests.toml"),
         ];
-        let mut out = Vec::new();
+        let mut out: Vec<InputFile> = Vec::new();
         for (label, test) in kinds {
             let of: Vec<_> = all.iter().filter(|(n, _)| test(n)).collect();
             for (name, text) in &of {
@@ -355,8 +358,32 @@ impl Open {
                         label.to_string()
                     },
                     text: text.clone(),
+                    generated: false,
                 });
             }
+        }
+        let mut more = |name: &str, label: String, text: String, generated: bool| {
+            let name = name.into();
+            out.push(InputFile {
+                name,
+                label,
+                text,
+                generated,
+            });
+        };
+        let code = operations::scripts(&self.dir);
+        let any = !code.is_empty();
+        for (name, text) in code {
+            let short = name.trim_start_matches("operations/");
+            more(&name, format!("Code · {short}"), text, false);
+        }
+        if any {
+            let types = proton_script::TYPES_FILE;
+            more(types, "Types for the code".into(), read(types), true);
+        }
+        if self.dir.join("proton.toml").is_file() {
+            let settings = read("proton.toml");
+            more("proton.toml", "Settings".into(), settings, false);
         }
         out
     }

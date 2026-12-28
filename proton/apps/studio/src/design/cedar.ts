@@ -97,6 +97,29 @@ export function completer(names: string[]) {
   };
 }
 
+const CALLS = words(
+  "get list hold create update delete addMember removeMember",
+);
+
+/** Completes `db.` in the code of an operation: a model, then what to do with
+ * it. The rest is for an editor with TypeScript in it. */
+export function calls(models: string[]) {
+  return (context: CompletionContext) => {
+    const w = context.matchBefore(/\bdb\.(\w+\.)?\w*/);
+    if (!w) return null;
+    const dot = w.text.lastIndexOf(".");
+    const model = dot > 2;
+    return {
+      from: w.from + dot + 1,
+      options: (model ? CALLS : models).map((label) => ({
+        label,
+        type: model ? "method" : "class",
+      })),
+      validFor: /^\w*$/,
+    };
+  };
+}
+
 export type Range = { from: number; to: number };
 
 /** `text` with its comments and strings blanked, so that a word in one is
@@ -105,14 +128,29 @@ const bare = (text: string) =>
   text.replace(/\/\/[^\n]*|"(?:[^"\\\n]|\\.)*"/g, (m) => " ".repeat(m.length));
 
 /** Where `path` is in `text`: `Order.total`, `model.Order.fields.total`,
- * `schema/access.cedar policy 3` or `line 12`. */
+ * `schema/access.cedar policy 3`, `line 12, column 5`, `export reserve`, or in
+ * `proton.toml` `operations."Item.reserve"` and `settings.APP_MOST`. */
 export function place(text: string, path: string): Range | null {
-  const line = /\bline (\d+)/.exec(path);
+  const line = /\bline (\d+)(?:, column (\d+))?/.exec(path);
   if (line) {
     const lines = text.split("\n");
     const n = Math.min(Number(line[1]), lines.length) - 1;
     const from = lines.slice(0, n).join("\n").length + (n > 0 ? 1 : 0);
-    return { from, to: from + lines[n].length };
+    const to = from + lines[n].length;
+    if (!line[2]) return { from, to };
+    const at = Math.min(from + Number(line[2]) - 1, to);
+    const word = /^[\w$]+/.exec(text.slice(at, to))?.[0].length;
+    return { from: at, to: word ? at + word : to };
+  }
+  const name = /^(?:(export)|operations|settings)[ .]"?([\w.$]+)"?$/.exec(path);
+  if (name) {
+    const after = name[1] ? "\\bexport\\b[^=({]*?\\b" : "^[^#\\n]*?\\b";
+    const it = new RegExp(
+      `${after}(${name[2].replace(/[.$]/g, "\\$&")})\\b`,
+      "dm",
+    );
+    const at = it.exec(text)?.indices?.[1];
+    return at ? { from: at[0], to: at[1] } : null;
   }
   const code = bare(text);
   const policy = /\bpolicy (\d+)/.exec(path);

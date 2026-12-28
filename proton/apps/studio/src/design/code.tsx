@@ -2,26 +2,46 @@ import { CodeEditor } from "@atom/ui/code-editor";
 import { codeTheme } from "@atom/ui/code-theme";
 import { autocompletion } from "@codemirror/autocomplete";
 import { linter } from "@codemirror/lint";
-import { EditorView, keymap, Prec } from "@uiw/react-codemirror";
+import {
+  EditorView,
+  type Extension,
+  keymap,
+  Prec,
+} from "@uiw/react-codemirror";
 import * as React from "react";
 import type { Problem } from "../project";
-import { cedar, completer, place, toml } from "./cedar";
+import { calls, cedar, completer, place, toml } from "./cedar";
 
 const LOOK =
   "h-full min-h-0 text-sm [&_.cm-editor]:h-full [&_.cm-editor]:outline-none! [&_.cm-scroller]:font-mono";
 
-/** Cedar or TOML, as the file's name says. */
-const language = (name: string) => (name.endsWith(".toml") ? toml : cedar);
+const SCRIPT = /\.[tj]s$/;
+
+/** Cedar, TOML or TypeScript, as the file's name says. The last comes when it
+ * is first wanted: most apps have no code. */
+function useLanguage(name: string): Extension {
+  const [typescript, setTypescript] = React.useState<Extension>([]);
+  const script = SCRIPT.test(name);
+  React.useEffect(() => {
+    if (script)
+      import("@codemirror/lang-javascript").then((m) =>
+        setTypescript(m.javascript({ typescript: true })),
+      );
+  }, [script]);
+  if (script) return typescript;
+  return name.endsWith(".toml") ? toml : cedar;
+}
 
 /** Code to read and copy. */
 export function CodeView({ name, text }: { name: string; text: string }) {
+  const code = useLanguage(name);
   const extensions = React.useMemo(
     () => [
-      language(name),
+      code,
       codeTheme,
       EditorView.contentAttributes.of({ "aria-label": name }),
     ],
-    [name],
+    [name, code],
   );
   return (
     <CodeEditor
@@ -39,6 +59,7 @@ export function CodeFile({
   name,
   text,
   names,
+  models,
   problems,
   goal,
   readOnly,
@@ -49,6 +70,8 @@ export function CodeFile({
   text: string;
   /** What completion offers beside Cedar's own words. */
   names: string[];
+  /** The models, for the code of an operation. */
+  models: string[];
   problems: Problem[];
   /** The place to show: another one each time, to go there again. */
   goal: { path: string } | null;
@@ -63,12 +86,17 @@ export function CodeFile({
     save.current = onSave;
   });
 
+  const code = useLanguage(name);
   const extensions = React.useMemo(() => {
-    const code = language(name);
+    const complete = SCRIPT.test(name)
+      ? [calls(models)]
+      : code === cedar
+        ? [completer(names)]
+        : [];
     return [
       code,
       codeTheme,
-      autocompletion({ override: code === cedar ? [completer(names)] : [] }),
+      autocompletion({ override: complete }),
       linter((v) => {
         const now = v.state.doc.toString();
         return problems.flatMap((p) => {
@@ -91,7 +119,7 @@ export function CodeFile({
       ),
       EditorView.contentAttributes.of({ "aria-label": name }),
     ];
-  }, [name, names, problems]);
+  }, [name, code, names, models, problems]);
 
   React.useEffect(() => {
     if (!view || !goal) return;
