@@ -265,7 +265,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang mold pkg-config libz3-dev \
             libssl-dev libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
-            libjavascriptcoregtk-4.1-dev librsvg2-dev
+            libjavascriptcoregtk-4.1-dev librsvg2-dev xvfb dbus-daemon
 
       - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
         with:
@@ -284,9 +284,14 @@ jobs:
       - name: cargo test
         run: cargo test --locked --workspace
 
-      # PostgreSQL in Docker, and a page read in a browser; not the measures.
-      - name: Tests that need Docker or a browser
-        run: cargo test --locked --workspace -- --ignored --skip bench_
+      # PostgreSQL in Docker, a page read in a browser, and the desktop app's
+      # view on a virtual screen; not the measures. On a message bus of its own:
+      # on the runner's, WebKit waits half a minute for a desktop portal that
+      # has no desktop to start on.
+      - name: Tests that need Docker, a browser or a screen
+        run: |
+          xvfb-run -a dbus-run-session -- \
+            cargo test --locked --workspace -- --ignored --skip bench_
 
       # Random records in every shipped app: the rules as the evaluator reads
       # them, and as the generated SQL does. Other seeds in each run; a
@@ -333,13 +338,11 @@ jobs:
       # Studio's own window, driven through tauri-driver and WebKitWebDriver
       # on a virtual screen: it opens on the project, each tab shows itself, a
       # terminal pops out and back, closing it leaves nothing running; and
-      # what the window costs, within the "desktop" budget. On a message bus of
-      # its own: on the runner's, WebKit waits half a minute for a desktop
-      # portal that has no desktop to start on.
+      # what the window costs, within the "desktop" budget.
       - name: Studio's window
         working-directory: .
         run: |
-          sudo apt-get install -y webkitgtk-webdriver xvfb dbus-daemon
+          sudo apt-get install -y webkitgtk-webdriver
           cargo install tauri-driver --locked --version 2.2.0
           (cd proton && cargo build --locked -p proton-desktop)
           xvfb-run -a dbus-run-session -- node proton/apps/studio/e2e/desktop.mjs \
@@ -379,7 +382,7 @@ jobs:
 
       - name: Build Atom's image and Proton
         run: |
-          docker build --target release -t atom:first-hour . &
+          docker build --target release --build-arg CARGO_BUILD_JOBS="$(nproc)" -t atom:first-hour . &
           image=$!
           (cd proton && cargo build --locked -p proton-cli -p proton-server)
           wait "$image"

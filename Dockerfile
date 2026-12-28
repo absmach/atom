@@ -84,10 +84,12 @@ ENV ATOM_BUILD_VERSION=${ATOM_VERSION}
 ENV ATOM_BUILD_REVISION=${ATOM_REVISION}
 COPY . .
 # BuildKit cache mounts survive across `docker build` invocations, so
-# incremental Rust rebuilds land in seconds after the first build.
+# incremental Rust rebuilds land in seconds after the first build. A new one
+# begins with the dependencies built above: empty, it would hide them, and a
+# clean machine would build each of them twice.
 # The mount shadows /app/target during RUN, so copy the binary out of the
 # cache into a stable path the runner stage can COPY --from=.
-RUN --mount=type=cache,target=/app/target,sharing=locked \
+RUN --mount=type=cache,target=/app/target,from=deps-release,source=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     touch crates/atom/src/main.rs crates/*/src/lib.rs proton/crates/proton-core/src/lib.rs proton/crates/proton-script/src/lib.rs \
@@ -100,7 +102,7 @@ ARG ATOM_REVISION
 ENV ATOM_BUILD_VERSION=${ATOM_VERSION}
 ENV ATOM_BUILD_REVISION=${ATOM_REVISION}
 COPY . .
-RUN --mount=type=cache,target=/app/target,sharing=locked \
+RUN --mount=type=cache,target=/app/target,from=deps-dev,source=/app/target,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     touch crates/atom/src/main.rs crates/*/src/lib.rs proton/crates/proton-core/src/lib.rs proton/crates/proton-script/src/lib.rs \
