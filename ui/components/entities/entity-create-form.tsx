@@ -20,23 +20,16 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import * as React from "react";
 import { type UseFormReturn, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { z } from "zod";
 import { useTenant } from "@/components/app-shell/tenant-provider";
 import { RequiredFormLabel } from "@/components/forms/required-form-label";
+import { TenantPicker } from "@/components/tenants/tenant-picker";
 import { graphqlClient } from "@/lib/graphql/client";
 import { GLOBAL_TENANT } from "@/lib/tenant/context";
-
-const TENANTS_QUERY = `
-  query EntityFormTenants {
-    tenants(limit: 100, offset: 0) {
-      items { id name }
-    }
-  }
-`;
 
 const CREATE_ENTITY_MUTATION = `
   mutation CreateEntity($input: CreateEntityInput!) {
@@ -76,10 +69,8 @@ const ENTITY_KINDS = [
   "workload",
   "application",
 ] as const;
-const GLOBAL_TENANT_VALUE = "__global__";
+const GLOBAL_OPTION = { value: GLOBAL_TENANT, label: "Global" };
 
-type TenantOption = { id: string; name: string };
-type TenantsData = { tenants: { items: TenantOption[] } };
 const entityFormSchema = z.object({
   name: z.string().trim().min(1, "Name is required."),
   alias: z.string().trim(),
@@ -278,15 +269,6 @@ function TenantSelectField({
   const { selection } = useTenant();
   const isTenantScoped = selection.id !== "" && selection.id !== GLOBAL_TENANT;
 
-  const { data } = useQuery({
-    queryKey: ["entity-create-tenants"],
-    queryFn: ({ signal }) =>
-      graphqlClient<TenantsData>({ query: TENANTS_QUERY, signal }),
-    staleTime: 60_000,
-    enabled: !isTenantScoped,
-  });
-  const tenants = data?.tenants.items ?? [];
-
   React.useEffect(() => {
     if (isTenantScoped) form.setValue("tenantId", selection.id);
   }, [isTenantScoped, selection.id, form]);
@@ -307,28 +289,15 @@ function TenantSelectField({
       render={({ field }) => (
         <FormItem>
           <FormLabel>Tenant</FormLabel>
-          <Select
-            onValueChange={(value) =>
-              field.onChange(value === GLOBAL_TENANT_VALUE ? "" : value)
-            }
-            value={field.value || GLOBAL_TENANT_VALUE}
-          >
-            <FormControl>
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-            </FormControl>
-            <SelectContent>
-              <SelectGroup>
-                <SelectItem value={GLOBAL_TENANT_VALUE}>Global</SelectItem>
-                {tenants.map((tenant) => (
-                  <SelectItem key={tenant.id} value={tenant.id}>
-                    {tenant.name}
-                  </SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
+          <FormControl>
+            <TenantPicker
+              first={[GLOBAL_OPTION]}
+              onChange={(value) =>
+                field.onChange(value === GLOBAL_TENANT ? "" : value)
+              }
+              value={field.value || GLOBAL_TENANT}
+            />
+          </FormControl>
           <FormMessage />
         </FormItem>
       )}

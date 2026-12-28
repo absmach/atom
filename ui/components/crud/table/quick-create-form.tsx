@@ -4,13 +4,8 @@ import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
 import { Label } from "@atom/ui/label";
 import { Textarea } from "@atom/ui/textarea";
-import { useQuery } from "@tanstack/react-query";
 import * as React from "react";
-import { TENANTS_QUERY } from "@/components/crud/table/constants";
-import { graphqlClient } from "@/lib/graphql/client";
-
-type TenantOption = { id: string; name: string };
-type TenantsPickerData = { tenants: { items: TenantOption[] } };
+import { TenantPicker } from "@/components/tenants/tenant-picker";
 
 export function FallbackCreateForm({
   formAttributes,
@@ -94,32 +89,18 @@ function RequiredLabel({
 }
 
 function TenantPickerField() {
-  const { data } = useQuery({
-    queryKey: ["tenant-picker"],
-    queryFn: ({ signal }) =>
-      graphqlClient<TenantsPickerData>({ query: TENANTS_QUERY, signal }),
-    staleTime: 60_000,
-  });
-  const tenants = data?.tenants.items ?? [];
   const [value, setValue] = React.useState("");
 
   return (
     <div className="grid gap-2">
       <Label htmlFor="tenantId">Tenant</Label>
       <input name="tenantId" type="hidden" value={value} />
-      <select
-        className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      <TenantPicker
         id="tenantId"
-        onChange={(e) => setValue(e.target.value)}
+        onChange={setValue}
+        placeholder="Select a tenant"
         value={value}
-      >
-        <option value="">- select tenant -</option>
-        {tenants.map((t) => (
-          <option key={t.id} value={t.id}>
-            {t.name}
-          </option>
-        ))}
-      </select>
+      />
     </div>
   );
 }

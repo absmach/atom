@@ -1,11 +1,3 @@
-export const TENANTS_QUERY = `
-  query CrudTenants {
-    tenants(limit: 100, offset: 0) {
-      items { id name }
-    }
-  }
-`;
-
 export const TENANT_STATUS_MUTATIONS = {
   enable: `mutation EnableTenant($id: ID!) { enableTenant(id: $id) { id status updatedAt } }`,
   disable: `mutation DisableTenant($id: ID!) { disableTenant(id: $id) { id status updatedAt } }`,

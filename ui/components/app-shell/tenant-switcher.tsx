@@ -1,13 +1,5 @@
 "use client";
 
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@atom/ui/dropdown-menu";
 import { useNavigation } from "@atom/ui/navigation";
 import {
   SidebarMenu,
@@ -16,29 +8,24 @@ import {
   useSidebar,
 } from "@atom/ui/sidebar";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, Check, ChevronsUpDown, Globe2 } from "lucide-react";
+import { Building2, ChevronsUpDown, Globe2 } from "lucide-react";
 import * as React from "react";
 import { useTenant } from "@/components/app-shell/tenant-provider";
-import { graphqlClient } from "@/lib/graphql/client";
-import {
-  GLOBAL_TENANT,
-  type TenantSelection,
-  tenantLabel,
-} from "@/lib/tenant/context";
+import { TenantPicker, tenantOption } from "@/components/tenants/tenant-picker";
+import { GLOBAL_TENANT, tenantLabel } from "@/lib/tenant/context";
 
-const GLOBAL_OPTION: TenantSelection = { id: GLOBAL_TENANT, name: "Global" };
+const GLOBAL = { value: GLOBAL_TENANT, label: "Global" };
+const YOURS = "Your tenant";
 
-const TENANTS_QUERY = `
-  query TenantSwitcher {
-    tenants(limit: 100, offset: 0) {
-      items { id name alias }
-    }
-  }
-`;
-
-type TenantsData = {
-  tenants: { items: { id: string; name: string; alias: string | null }[] };
-};
+/** Undefined until Atom has said, and null for one it does not show. */
+function useTenantOption(id: string | null) {
+  return useQuery({
+    queryKey: ["tenant-picker", "selected", id],
+    queryFn: ({ signal }) => (id ? tenantOption(id, signal) : null),
+    enabled: id !== null,
+    staleTime: 60_000,
+  }).data;
+}
 
 export function TenantSwitcher({
   own,
@@ -49,43 +36,38 @@ export function TenantSwitcher({
   const { isMobile } = useSidebar();
   const { selection, setTenant } = useTenant();
   const { pathname, navigate } = useNavigation();
+  const picked = selection.id === GLOBAL_TENANT ? null : selection.id;
 
-  const { data } = useQuery({
-    queryKey: ["tenant-switcher"],
-    queryFn: ({ signal }) =>
-      graphqlClient<TenantsData>({ query: TENANTS_QUERY, signal }),
-    staleTime: 60_000,
-  });
-
-  const tenantOptions = React.useMemo<TenantSelection[]>(() => {
-    const all = data?.tenants.items ?? [];
-    const listed = all.map((t) => ({ id: t.id, name: t.name }));
-    // The app's rules may not let its members read the tenant itself.
-    return data && own && !listed.some((t) => t.id === own)
-      ? [...listed, { id: own, name: "Your tenant" }]
-      : listed;
-  }, [data, own]);
-  const options = React.useMemo(
-    () => [GLOBAL_OPTION, ...tenantOptions],
-    [tenantOptions],
+  // The one picked last time is known by its id until this gives its name.
+  const named = useTenantOption(picked);
+  // The app's rules may not let its members read the tenant itself.
+  const hidden = useTenantOption(own) === null ? own : null;
+  const first = React.useMemo(
+    () => [GLOBAL, ...(hidden ? [{ value: hidden, label: YOURS }] : [])],
+    [hidden],
   );
-
-  // Resolve the display name for the ID seeded from the cookie once tenants load.
+  const name = named?.label ?? (picked && picked === hidden ? YOURS : null);
   React.useEffect(() => {
-    if (!data || selection.id === GLOBAL_TENANT) return;
-    const match = options.find((o) => o.id === selection.id);
-    if (match && match.name !== selection.name) setTenant(match);
-  }, [data, selection.id, selection.name, options, setTenant]);
+    if (picked && name && name !== selection.name)
+      setTenant({ id: picked, name });
+  }, [picked, name, selection.name, setTenant]);
 
-  const Icon = selection.id === GLOBAL_TENANT ? Globe2 : Building2;
+  const Icon = picked ? Building2 : Globe2;
   const label = tenantLabel(selection);
-  const scope = selection.id === GLOBAL_TENANT ? "Every tenant" : "Tenant";
 
   return (
     <SidebarMenu>
       <SidebarMenuItem>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
+        <TenantPicker
+          value={selection.id}
+          first={first}
+          content={{ side: isMobile ? "bottom" : "right", className: "w-64" }}
+          onChange={(id, { label }) => {
+            setTenant({ id, name: label });
+            // App data asks for a tenant: stay there once it has one.
+            if (pathname !== "/data") navigate("/dashboard");
+          }}
+          trigger={
             <SidebarMenuButton
               size="lg"
               tooltip={label}
@@ -98,36 +80,14 @@ export function TenantSwitcher({
                 <span className="truncate font-semibold text-foreground">
                   {label}
                 </span>
-                <span className="text-xs text-muted-foreground">{scope}</span>
+                <span className="text-xs text-muted-foreground">
+                  {picked ? "Tenant" : "Every tenant"}
+                </span>
               </span>
               <ChevronsUpDown className="ml-auto shrink-0 text-muted-foreground group-data-[collapsible=icon]:hidden" />
             </SidebarMenuButton>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            className="w-56"
-            side={isMobile ? "bottom" : "right"}
-            align="start"
-            sideOffset={4}
-          >
-            <DropdownMenuLabel>Tenant context</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {options.map((option) => (
-              <DropdownMenuItem
-                key={option.id}
-                onClick={() => {
-                  setTenant(option);
-                  // App data asks for a tenant: stay there once it has one.
-                  if (pathname !== "/data") navigate("/dashboard");
-                }}
-              >
-                <span className="flex-1">{option.name}</span>
-                {selection.id === option.id ? (
-                  <Check className="size-4" />
-                ) : null}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+          }
+        />
       </SidebarMenuItem>
     </SidebarMenu>
   );

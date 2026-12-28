@@ -11,11 +11,8 @@ export type CrudFilter = {
   type: "text" | "select";
   placeholder?: string;
   options?: Array<{ label: string; value: string }>;
-  optionsQuery?: string;
-  optionsQueryName?: string;
-  optionValueKey?: string;
-  optionLabelKey?: string;
-  scopeOptionsByTenant?: boolean;
+  /** Picks one of the tenants, of which there may be any number. */
+  tenants?: true;
 };
 
 export type CrudSortOption = {
@@ -90,10 +87,7 @@ const tenantSelectFilter: CrudFilter = {
   label: "Tenant",
   allLabel: "All Tenants",
   type: "select",
-  optionsQuery: `query CrudTenantFilterTenants { tenants(limit: 200, offset: 0) { items { id name alias } } }`,
-  optionsQueryName: "tenants",
-  optionValueKey: "id",
-  optionLabelKey: "name",
+  tenants: true,
 };
 
 export const crudResources: CrudResource[] = [

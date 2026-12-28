@@ -29,7 +29,7 @@ export type ComboPage = {
 
 type AsyncComboboxProps = {
   value: string;
-  onChange: (value: string) => void;
+  onChange: (value: string, option: ComboOption) => void;
   /** Fetches one page of options. `search` is empty in client mode. */
   fetchPage: (args: {
     search: string;
@@ -56,6 +56,16 @@ type AsyncComboboxProps = {
   disabled?: boolean;
   className?: string;
   id?: string;
+  "aria-labelledby"?: string;
+  /** Stand before the others while nothing is searched: "Any", "All". */
+  first?: ComboOption[];
+  /** What opens it, in place of a button like a select's. */
+  trigger?: React.ReactNode;
+  /** Where the list opens, and how wide. */
+  content?: Pick<
+    React.ComponentProps<typeof PopoverContent>,
+    "side" | "className"
+  >;
 };
 
 function useDebounced<T>(value: T, delay = 250): T {
@@ -81,9 +91,14 @@ export function AsyncCombobox({
   disabled,
   className,
   id,
+  "aria-labelledby": labelledBy,
+  first,
+  trigger,
+  content,
 }: AsyncComboboxProps) {
   const [open, setOpen] = React.useState(false);
   const [search, setSearch] = React.useState("");
+  const [active, setActive] = React.useState("");
   const debouncedSearch = useDebounced(search);
   const serverSearch = mode === "server" ? debouncedSearch : "";
   // Remembers the option the user picked so its label survives cache eviction.
@@ -100,12 +115,13 @@ export function AsyncCombobox({
     staleTime: 60_000,
   });
 
-  const options = React.useMemo(
-    () => query.data?.pages.flatMap((page) => page.items) ?? [],
-    [query.data],
-  );
+  const options = React.useMemo(() => {
+    const found = query.data?.pages.flatMap((page) => page.items) ?? [];
+    return first && !serverSearch ? [...first, ...found] : found;
+  }, [query.data, first, serverSearch]);
 
-  const selectedFromList = options.find((option) => option.value === value);
+  const isSelected = (option: ComboOption) => option.value === value;
+  const selectedFromList = first?.find(isSelected) ?? options.find(isSelected);
   const selectedQ = useQuery({
     queryKey: [...queryKey, "selected", value],
     enabled: Boolean(value) && !selectedFromList && Boolean(fetchSelected),
@@ -125,7 +141,7 @@ export function AsyncCombobox({
 
   function choose(option: ComboOption) {
     setPicked(option);
-    onChange(option.value);
+    onChange(option.value, option);
     setOpen(false);
   }
 
@@ -143,35 +159,51 @@ export function AsyncCombobox({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button
-          id={id}
-          type="button"
-          variant="outline"
-          role="combobox"
-          aria-expanded={open}
-          disabled={disabled}
-          className={cn(
-            "w-full justify-between font-normal",
-            !value && "text-muted-foreground",
-            className,
-          )}
-        >
-          <span className="truncate">
-            {value ? (selected?.label ?? value) : placeholder}
-            {selected?.detail ? (
-              <span className="ml-1.5 text-xs text-muted-foreground">
-                {selected.detail}
-              </span>
-            ) : null}
-          </span>
-          <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
-        </Button>
+        {trigger ?? (
+          <Button
+            id={id}
+            type="button"
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            aria-labelledby={labelledBy}
+            disabled={disabled}
+            className={cn(
+              "w-full justify-between font-normal",
+              !value && "text-muted-foreground",
+              className,
+            )}
+          >
+            <span className="truncate">
+              {value ? (selected?.label ?? value) : placeholder}
+              {selected?.detail ? (
+                <span className="ml-1.5 text-xs text-muted-foreground">
+                  {selected.detail}
+                </span>
+              ) : null}
+            </span>
+            <ChevronsUpDown className="size-4 shrink-0 opacity-50" />
+          </Button>
+        )}
       </PopoverTrigger>
       <PopoverContent
-        className="w-[var(--radix-popover-trigger-width)] p-0"
+        side={content?.side}
+        className={cn(
+          "w-[var(--radix-popover-trigger-width)] p-0",
+          content?.className,
+        )}
         align="start"
       >
-        <Command shouldFilter={mode === "client"}>
+        <Command
+          shouldFilter={mode === "client"}
+          // What Enter picks: the first of what was found, until another is.
+          {...(mode === "server" && {
+            value: options.some((option) => option.value === active)
+              ? active
+              : (options[0]?.value ?? ""),
+            onValueChange: setActive,
+          })}
+        >
           <CommandInput
             placeholder={searchPlaceholder}
             value={search}

@@ -58,6 +58,14 @@ import {
 } from "./table";
 
 export const PAGE_SIZES = [10, 20, 50] as const;
+/** Gives "all" where none is picked. */
+export type FilterPicker = (props: {
+  value: string;
+  onChange: (value: string) => void;
+  all: string;
+  labelId: string;
+}) => React.ReactNode;
+
 const EMPTY_FILTERS: NonNullable<DataTableProps<unknown, unknown>["filters"]> =
   [];
 const NO_SERVER_FILTERS: NonNullable<
@@ -89,6 +97,8 @@ export type DataTableProps<TData, TValue> = {
     type: "text" | "select";
     placeholder?: string;
     options?: Array<{ label: string; value: string }>;
+    /** Picks the value in place of a list of options too long to hold. */
+    picker?: FilterPicker;
   }>;
   /**
    * Filters the backend already applied when it produced `data` and `total`,
@@ -752,12 +762,20 @@ function SelectFilter({
     label: string;
     allLabel?: string;
     options?: Array<{ label: string; value: string }>;
+    picker?: FilterPicker;
   };
   onChange: (value: string) => void;
   value: string;
 }) {
   const labelId = React.useId();
+  const all = filter.allLabel ?? `All ${filter.label}`;
 
+  if (filter.picker)
+    return (
+      <FilterField label={filter.label} labelId={labelId}>
+        {filter.picker({ value: value || "all", onChange, all, labelId })}
+      </FilterField>
+    );
   return (
     <FilterField label={filter.label} labelId={labelId}>
       <Select onValueChange={onChange} value={value || "all"}>
@@ -766,9 +784,7 @@ function SelectFilter({
         </SelectTrigger>
         <SelectContent>
           <SelectGroup>
-            <SelectItem value="all">
-              {filter.allLabel ?? `All ${filter.label}`}
-            </SelectItem>
+            <SelectItem value="all">{all}</SelectItem>
             {(filter.options ?? []).map((option) => (
               <SelectItem key={option.value} value={option.value}>
                 {option.label}

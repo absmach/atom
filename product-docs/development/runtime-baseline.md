@@ -97,6 +97,31 @@ after each step. No data was lost: a killed migration leaves nothing behind.
 SQLite copies the table to change a check. That took 19.0 s before migrations had a 64 MB page
 cache: the random ids are written all over their index.
 
+## Studio and the console, on a large app
+
+Measured in headless Chrome against release builds: a project of 60 models with two rules each, on
+SQLite with 1,000,000 orders, 100,000 people and 2,000 tenants.
+
+| Studio | Time |
+| --- | ---: |
+| Open Data, Access, UI or Review | 155 to 315 ms |
+| Open Design, with 60 models on the diagram | 700 ms |
+| Zoom and drag the diagram | 60 frames a second |
+| Open the table of 1,000,000, or its next page | 70 to 90 ms |
+| Sort that table; find text in it | 0.4 s; 0.3 s |
+| A field added in a file, to it being shown | 360 ms |
+| A rule changed, to all 846 checks proved again | 0.2 s, was 7.1 s |
+
+`proton prove` on this project went from 4.4 s to 0.5 s: models with alike rules ask the solver the
+same (2,464 questions, 87 of them different), and Cedar was set up again for each example.
+
+| Console | Time |
+| --- | ---: |
+| Sign in, to the dashboard | 370 ms |
+| Open any page | 120 to 380 ms |
+| Pick one tenant of 2,000, to its first records of 500,000 | 50 ms |
+| The total of those, which the page does not wait for | 2.0 s |
+
 ## What the figures say
 
 - **Requests run at once.** With 16 clients both databases answer 4 to 5 times as many reads as with
