@@ -144,11 +144,14 @@ async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
     if stock < input.quantity {
         return Err(Fault::invalid(format!("only {stock} left")));
     }
+    // Rust does not refuse a number that grew too large: ask for it.
+    let total = item.int("price")?.checked_mul(input.quantity)
+        .ok_or_else(|| Fault::invalid("that is too much"))?;
     let less = json!({ "stock": { "add": -input.quantity } });
     ctx.update("Item", ctx.target(), &less, item.revision()).await?;
     let reservation = json!({
         "item": ctx.target(), "owner": ctx.caller(),
-        "quantity": input.quantity, "total": item.int("price")? * input.quantity,
+        "quantity": input.quantity, "total": total,
     });
     ctx.create("Reservation", &reservation).await
 }
@@ -232,6 +235,8 @@ have a typed call for each.
   A limit over several records, such as three loans for each member, needs a
   counter on one record: two calls at once would both count the same list, and
   both pass.
+- **A panic is a 500**, as an error of a script is. The log has its words, and
+  nothing lasts.
 - **Limits.** 5 seconds, 1000 reads and writes of which 100 writes, 32 operations
   at once. A script also has 64 MB of memory. A Rust program can change the first
   and the third with `time_limit` and `at_once`.

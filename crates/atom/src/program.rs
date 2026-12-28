@@ -11,6 +11,9 @@
 //! }
 //!
 //! async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
+//!     if input.quantity <= 0 {
+//!         return Err(Fault::invalid("quantity must be more than 0"));
+//!     }
 //!     let item = ctx.get("Item", ctx.target()).await?;
 //!     let left = serde_json::json!({ "stock": { "add": -input.quantity } });
 //!     ctx.update("Item", ctx.target(), &left, item.revision()).await?;

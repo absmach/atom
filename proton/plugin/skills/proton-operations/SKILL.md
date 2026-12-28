@@ -182,6 +182,9 @@ use atom::program::{Atom, Context, Fault};
 struct Reserve { quantity: i64, note: Option<String> }
 
 async fn reserve(ctx: Context, input: Reserve) -> Result<uuid::Uuid, Fault> {
+    if input.quantity <= 0 {
+        return Err(Fault::invalid("quantity must be more than 0"));
+    }
     let item = ctx.get("Item", ctx.target()).await?;
     if item.int("stock")? < input.quantity {
         return Err(Fault::invalid("not enough left"));
