@@ -20,6 +20,7 @@ pub mod theme;
 
 use crate::clients::{self, Language};
 use crate::operations;
+use crate::CLI;
 use anyhow::{bail, Context as _, Result};
 use proton_core::schema::Schema;
 use proton_core::screens::{self, Finding, Level, Rules, Screens};
@@ -50,7 +51,7 @@ pub fn screens(dir: &Path) -> Result<Screens> {
     let file = dir.join(screens::FILE);
     let text = fs::read_to_string(&file).with_context(|| {
         format!(
-            "reading {} (`proton ui plan` writes a first one)",
+            "reading {} (`{CLI} ui plan` writes a first one)",
             file.display()
         )
     })?;
@@ -72,7 +73,7 @@ pub fn prepare(dir: &Path, schema: &Schema, matrix: &Matrix) -> Result<Vec<PathB
     let found = found(dir, &plan, schema, &rules);
     if let Some(f) = found.iter().find(|f| f.level == Level::Problem) {
         bail!(
-            "the rules do not allow the screens as planned: {}: {} (`proton ui check` lists all)",
+            "the rules do not allow the screens as planned: {}: {} (`{CLI} ui check` lists all)",
             f.screen.as_deref().unwrap_or(screens::FILE),
             f.message
         );
@@ -173,7 +174,7 @@ pub fn found(dir: &Path, plan: &Screens, schema: &Schema, rules: &Rules) -> Vec<
         add(
             Level::Note,
             format!(
-                "the models or screens changed since {SHAPE} was written: run `proton ui prepare`"
+                "the models or screens changed since {SHAPE} was written: run `{CLI} ui prepare`"
             ),
         );
     }

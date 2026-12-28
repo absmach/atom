@@ -298,17 +298,17 @@ jobs:
       # difference names the one that repeats it.
       - name: Prove the shipped apps, and fuzz them on SQLite and PostgreSQL
         run: |
-          cargo build --locked -p proton-cli
+          cargo build --locked -p studio-cli
           for app in ../crates/atom-app/project ../examples/magistrala ../examples/proton-app ../examples/first-app ../examples/shop ../examples/lending \
             examples/device-fleets examples/fleet examples/grants examples/projects examples/projects-fixed; do
             echo "== $app"
-            target/debug/proton fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"
-            target/debug/proton fuzz "$app" --worlds 4 --lists 0 --seed "$GITHUB_RUN_NUMBER" --pg
+            target/debug/studio fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"
+            target/debug/studio fuzz "$app" --worlds 4 --lists 0 --seed "$GITHUB_RUN_NUMBER" --pg
             # Its rules, for every record and caller. `projects` is there to show
             # proofs that fail.
-            if [ "$app" != examples/projects ]; then target/debug/proton prove "$app"; fi
+            if [ "$app" != examples/projects ]; then target/debug/studio prove "$app"; fi
             # Its own test records, also through row-level security.
-            if [ -f "$app/access.tests.toml" ]; then target/debug/proton test "$app" --pg; fi
+            if [ -f "$app/access.tests.toml" ]; then target/debug/studio test "$app" --pg; fi
           done
 
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
@@ -389,7 +389,7 @@ jobs:
         run: |
           docker build --target release --build-arg CARGO_BUILD_JOBS="$(nproc)" -t atom:first-hour . &
           image=$!
-          (cd proton && cargo build --locked -p proton-cli -p proton-server)
+          (cd proton && cargo build --locked -p studio-cli -p proton-server)
           wait "$image"
 
       - name: Deploy, sign in, share a record
@@ -402,7 +402,7 @@ jobs:
         env:
           ATOM_IMAGE: atom:first-hour
         run: |
-          proton/target/debug/proton client examples/shop --check
+          proton/target/debug/studio client examples/shop --check
           (cd examples/shop/clients/go && go vet ./...)
           node scripts/clients.mjs
 
@@ -425,10 +425,10 @@ jobs:
           pnpm install --frozen-lockfile
           proton/apps/studio/node_modules/.bin/tsc -p examples/shop/clients/typescript --typeRoots "$PWD/ui/node_modules/@types"
           pnpm --fail-if-no-match --filter atom-studio-web build
-          (cd proton && cargo build --locked -p proton-cli -p proton-server)
+          (cd proton && cargo build --locked -p studio-cli -p proton-server)
           (cd proton/apps/studio && pnpm exec playwright-core install --with-deps chromium-headless-shell)
           E2E_SHOTS="$RUNNER_TEMP" pnpm --filter atom-studio-web e2e \
-            "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
+            "$PWD/proton/target/debug/studio" "$PWD/examples/proton-app"
 
       - name: Keep the page where Studio's test stopped
         if: failure()
@@ -445,7 +445,7 @@ jobs:
           ATOM_IMAGE: atom:first-hour
         run: |
           BENCH_OUT="$RUNNER_TEMP/studio-bench.json" pnpm --filter atom-studio-web bench \
-            "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
+            "$PWD/proton/target/debug/studio" "$PWD/examples/proton-app"
 
       - name: Keep Studio's numbers
         if: always()

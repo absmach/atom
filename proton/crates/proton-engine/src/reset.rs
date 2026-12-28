@@ -7,6 +7,7 @@
 
 use crate::db::{self, Conn};
 use crate::docker_pg;
+use crate::CLI;
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::migrate;
 use proton_core::sql::Dialect;
@@ -133,7 +134,7 @@ impl Scripts {
         let seeds = crate::seeds::sql(dir, d)?;
         ensure!(
             !migrations.is_empty(),
-            "no migrations in migrations/{name}: write one first (`proton migrate --dialect {name}`), \
+            "no migrations in migrations/{name}: write one first (`{CLI} migrate --dialect {name}`), \
              or name another `database` in proton.toml"
         );
         for (file, text) in &migrations {
@@ -543,7 +544,7 @@ mod tests {
         }
     }
 
-    /// Needs Docker: `cargo test -p proton-cli -- --ignored docker`. Leaves
+    /// Needs Docker: `cargo test -p studio-cli -- --ignored docker`. Leaves
     /// nothing in Docker.
     #[test]
     #[ignore]

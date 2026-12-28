@@ -16,6 +16,7 @@ mod web;
 
 use crate::db;
 use crate::stack::{self, Service};
+use crate::CLI;
 use crate::{docker_pg, draft, migrations, operations, reset};
 use anyhow::{bail, ensure, Context as _, Result};
 use database::Person;
@@ -228,7 +229,7 @@ fn only(dir: &Path) -> Result<std::fs::File> {
     let file = std::fs::File::create(folder.join("lock"))?;
     ensure!(
         file.try_lock().is_ok(),
-        "this app runs already, from another Studio or `proton run`: stop it there first"
+        "this app runs already, from another Studio or `{CLI} run`: stop it there first"
     );
     Ok(file)
 }
@@ -283,7 +284,7 @@ fn check(dir: &Path) -> Result<(Dialect, String)> {
     }
     ensure!(
         m.up_to_date(),
-        "the model changed: write a migration for it (`proton migrate --dialect {folder}`)"
+        "the model changed: write a migration for it (`{CLI} migrate --dialect {folder}`)"
     );
     let mut runs = serde_json::to_string(schema)?;
     runs.push_str(&std::fs::read_to_string(dir.join("proton.toml")).unwrap_or_default());
@@ -573,7 +574,7 @@ fn keep_out_of_git(local: &Path) -> Result<()> {
     if !file.exists() {
         std::fs::write(
             file,
-            "# Written once by `proton run`: what stays on this machine.\n\
+            "# Written once: what stays on this machine.\n\
              /*\n!/studio.json\n!/new-app.md\n!/spec/\n!/accepted/\n",
         )?;
     }

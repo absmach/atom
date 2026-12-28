@@ -1,4 +1,4 @@
-//! `proton serve`: `proton-server <dir> <port>`, or with `--embedded` after
+//! `studio serve`: `proton-server <dir> <port>`, or with `--embedded` after
 //! them for a program that shows Studio in a page of its own.
 
 use anyhow::Result;

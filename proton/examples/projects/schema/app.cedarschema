@@ -1,6 +1,6 @@
 // Projects inside workspaces. Written the way an agent would write it first:
 // it compiles, the tests pass, and it still has a privilege escalation that
-// `proton prove` finds (see access.props.cedar and README.md).
+// `studio prove` finds (see access.props.cedar and README.md).
 
 // The tenant. Its Role attributes are the roles; @includes nests them.
 @tenant

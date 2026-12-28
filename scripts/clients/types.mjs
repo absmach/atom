@@ -3,7 +3,7 @@
 // Compiles types.ts and types.go on clients written for examples/lending, and
 // the programs of examples/shop.
 //
-//   node scripts/clients/types.mjs [path of proton]
+//   node scripts/clients/types.mjs [path of studio]
 //
 // Needs Go, and `pnpm install`. It works on a copy, and leaves nothing behind.
 
@@ -24,7 +24,7 @@ import { join, resolve } from "node:path";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../..");
-const proton = resolve(process.argv[2] ?? join(root, "proton/target/debug/proton"));
+const studio = resolve(process.argv[2] ?? join(root, "proton/target/debug/studio"));
 const project = mkdtempSync(join(tmpdir(), "clients-types-"));
 
 function run(program, args, cwd) {
@@ -40,7 +40,7 @@ try {
     '\n[clients]\ntypescript = "ts/atom.ts"\ngo = "go/atom/atom.go"\n',
   );
   mkdirSync(join(project, "go/types"), { recursive: true });
-  execFileSync(proton, ["client", project], { stdio: ["ignore", "ignore", "inherit"] });
+  execFileSync(studio, ["client", project], { stdio: ["ignore", "ignore", "inherit"] });
 
   copyFileSync(join(here, "types.ts"), join(project, "ts/types.ts"));
   cpSync(join(root, "examples/shop/clients/typescript"), join(project, "ts/shop"), {

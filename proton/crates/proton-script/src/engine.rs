@@ -1,6 +1,6 @@
 //! The scripts in QuickJS, under the limits that Atom runs them with.
 //!
-//! What can run is what loads here: [`Code::load`] is asked by `proton check`,
+//! What can run is what loads here: [`Code::load`] is asked by `check`,
 //! by a release and by Atom as it starts, so none of them finds a script fine
 //! that another refuses. A script has no files and no network, and of
 //! the environment only what the project declares.

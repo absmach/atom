@@ -77,7 +77,7 @@ fn keep(dir: &Path, schema: &Schema, p: &Project) -> std::io::Result<()> {
 }
 
 /// The operations the project in `dir` declares, for its models; none while
-/// something is wrong with them, which `proton check` says.
+/// something is wrong with them, which `studio check` says.
 pub fn of(dir: &Path, schema: &Schema) -> Vec<Operation> {
     let settings = fs::read_to_string(dir.join("proton.toml")).unwrap_or_default();
     operations::parse(schema, &settings).unwrap_or_default()

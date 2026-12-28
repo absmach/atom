@@ -12,10 +12,10 @@ typescript = "ui/src/atom.ts"
 go = "server/atom/atom.go"
 ```
 
-`proton check`, `proton run` and Studio write the files again when the models
-change. `proton client` does only that. Commit them, and do not edit them.
+`studio check`, `studio run` and Studio write the files again when the models
+change. `studio client` does only that. Commit them, and do not edit them.
 
-For another language, use the API's own description: `proton openapi`.
+For another language, use the API's own description: `studio openapi`.
 
 ## Read
 
@@ -113,8 +113,8 @@ method of its own goes through `atom.call("GET", "/entities")`.
 
 ## In CI
 
-`proton client --check` writes nothing, and fails when a file is older than the
-models. `proton release` checks the same.
+`studio client --check` writes nothing, and fails when a file is older than the
+models. `studio release` checks the same.
 
 A whole program in each language is in
 [`examples/shop/clients`](https://github.com/absmach/atom/tree/v2/examples/shop/clients).

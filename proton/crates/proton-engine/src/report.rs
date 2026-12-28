@@ -1,5 +1,6 @@
 //! Terminal output.
 
+use crate::CLI;
 use proton_core::cases::{CaseResult, ListResult};
 use proton_core::eval::{Val, World};
 use proton_core::schema::Scope;
@@ -337,7 +338,7 @@ pub fn waiting(r: &crate::waiting::Report) {
     println!();
     if r.files.iter().any(|f| !f.indexes.is_empty()) {
         println!(
-            "`proton migrate --concurrent-indexes` writes such indexes to a file of their own."
+            "`{CLI} migrate --concurrent-indexes` writes such indexes to a file of their own."
         );
     }
     let all: f64 = r.files.iter().map(|f| f.seconds).sum();
@@ -524,8 +525,7 @@ pub fn agent(e: &proton_harness::event::Event) {
                 Outcome::Failing => "\x1b[31mchecks still fail\x1b[0m",
                 Outcome::Failed => "\x1b[31mthe agent failed\x1b[0m",
                 Outcome::OutOfTime => "\x1b[31mit took too long\x1b[0m",
-                Outcome::Waiting =>
-                    "\x1b[33mwaits for you\x1b[0m: `proton agent accept` or `proton agent undo`",
+                Outcome::Waiting => "\x1b[33mwaits for you\x1b[0m: `agent accept` or `agent undo`",
                 Outcome::Stopped => "stopped",
             }
         ),

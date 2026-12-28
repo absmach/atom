@@ -19,7 +19,7 @@ transaction, under the same rules.
 curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
 ```
 
-It downloads `proton` and `atom-studio` into `~/.local/bin`, which has to be on
+It downloads `studio` and `atom-studio` into `~/.local/bin`, which has to be on
 your PATH, and the Docker images that run an app. There is nothing to build. It
 asks before it installs what the system lacks: Docker, Node.js and WebKitGTK,
 for Studio's window. The download is for Linux x86_64 with glibc 2.39 or
@@ -30,8 +30,8 @@ newer (Ubuntu 24.04, Debian 13, Fedora 40 and later). [More about the installer]
 This one works from the start: a team, its notes, two people and a plain UI.
 
 ```bash
-proton new my-app && cd my-app
-proton run          # prints the address, and who can sign in
+studio new my-app && cd my-app
+studio run          # prints the address, and who can sign in
 ```
 
 ### Go on with your coding agent
@@ -54,7 +54,7 @@ Atom's [plugin](#coding-agents) gives the agent the same as tools and skills, in
 any folder. To see the app and change it by hand, open Studio:
 
 ```bash
-atom-studio .       # or in a browser: proton serve .
+atom-studio .       # or in a browser: studio serve .
 ```
 
 To go on with the same agent there, choose **My own terminal** in Studio's
@@ -74,7 +74,7 @@ somebody, or their coding agent, adds one action to the rule for members:
 ```
 
 All 7 access tests still pass, and so do all 131 proofs: none of them is about who
-deletes an item. `proton release --base HEAD` compares the rules themselves:
+deletes an item. `studio release --base HEAD` compares the rules themselves:
 
 ```text
 ~ Item gained: some requests gained `delete` access  [diff.Item.delete.gained]
@@ -202,7 +202,7 @@ from a sentence), **proton-cedar** (writes and fixes models and access rules),
 **proton-backend** (connects a server of your own), and two MCP servers:
 
 - **proton** works on the project in the current folder: it checks, proves
-  and tests it. It runs the `proton` command, so [install it](#install) first and
+  and tests it. It runs the `studio` command, so [install it](#install) first and
   have `~/.local/bin` on your PATH.
 - **atom** works on a running Atom, as the owner of the token in
   `ATOM_TOKEN`. [Mint one](docs/content/docs/operations/mcp.mdx#1-mint-a-token-for-the-agent)
@@ -232,7 +232,7 @@ claude mcp add --scope user --transport http atom http://localhost:8080/mcp \
 ```bash
 codex plugin marketplace add absmach/atom
 codex plugin add atom@absmach           # the skills
-codex mcp add proton -- proton mcp .
+codex mcp add proton -- studio mcp .
 codex mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKEN
 ```
 
@@ -241,7 +241,7 @@ codex mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_T
 ```bash
 mkdir -p ~/.config/opencode/skills
 ln -sfn ~/.local/share/proton/plugin/skills/* ~/.config/opencode/skills/
-opencode mcp add --global proton -- proton mcp .
+opencode mcp add --global proton -- studio mcp .
 opencode mcp add --global atom --url http://localhost:8080/mcp \
   --header 'Authorization=Bearer {env:ATOM_TOKEN}'
 ```
@@ -250,7 +250,7 @@ opencode mcp add --global atom --url http://localhost:8080/mcp \
 
 ```bash
 pi install ~/.local/share/proton/plugin # the skills
-pi mcp add proton -- proton mcp .
+pi mcp add proton -- studio mcp .
 pi mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKEN
 ```
 

@@ -1,7 +1,7 @@
 // Compares Atom's explorer with Studio's on the example app and its database:
 // starts both, asks both, and stops them.
 //
-//   node conformance/run.mjs [path of proton]
+//   node conformance/run.mjs [path of studio]
 //
 // Needs Docker. Runs the Atom image in ATOM_IMAGE.
 
@@ -11,18 +11,18 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
-const proton = resolve(process.argv[2] ?? join(root, "proton/target/debug/proton"));
+const studio = resolve(process.argv[2] ?? join(root, "proton/target/debug/studio"));
 const project = mkdtempSync(join(tmpdir(), "conformance-"));
 const left = [];
 
-/** Starts `proton <command>`, and waits for the address it prints. */
+/** Starts `studio <command>`, and waits for the address it prints. */
 function start(command, address) {
-  const child = spawn(proton, [command, project], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(studio, [command, project], { stdio: ["ignore", "pipe", "inherit"] });
   left.push(child);
   return new Promise((found, failed) => {
     let said = "";
-    const late = setTimeout(() => failed(new Error(`proton ${command}: ${said}`)), 180_000);
-    child.on("exit", () => failed(new Error(`proton ${command} ended: ${said}`)));
+    const late = setTimeout(() => failed(new Error(`studio ${command}: ${said}`)), 180_000);
+    child.on("exit", () => failed(new Error(`studio ${command} ended: ${said}`)));
     child.stdout.on("data", (text) => {
       said += text;
       const [, at] = address.exec(said) ?? [];

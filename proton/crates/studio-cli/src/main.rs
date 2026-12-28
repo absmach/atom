@@ -1,4 +1,5 @@
 use proton_core::sql::Dialect;
+use proton_engine::CLI;
 use proton_engine::{
     clients, draft, drift, explain, mcp, migrations, new, on_database, report, reset, run as app,
     sandbox, seeds, ui, waiting,
@@ -14,10 +15,10 @@ use proton_z3::Z3;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// Proton: compile Cedar schemas and policies, and prove what the
-/// policies allow.
+/// Start an app on Atom, check and prove its access rules, run it and
+/// release it.
 #[derive(Parser)]
-#[command(name = "proton", version)]
+#[command(name = CLI, version)]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -123,7 +124,7 @@ enum Cmd {
         #[arg(long)]
         squash: bool,
         /// Write a draft: a last migration that follows the model at each
-        /// `migrate` (and in Studio and `proton run`) until --finish.
+        /// `migrate` (and in Studio and `run`) until --finish.
         #[arg(long, conflicts_with_all = ["squash", "check", "concurrent_indexes"])]
         draft: bool,
         /// Make the draft a migration like the others.
@@ -464,7 +465,7 @@ enum UiCmd {
 #[derive(Subcommand)]
 enum DbCmd {
     /// Wipe the project's development database, apply every migration and load
-    /// every seed file: the one `proton run` and Studio use, in Studio's
+    /// every seed file: the one `run` and Studio use, in Studio's
     /// Postgres container, or .proton/atom.sqlite when proton.toml has
     /// `database = "sqlite"`. When a file fails, the old database stays.
     Reset {
@@ -489,7 +490,7 @@ fn main() -> ExitCode {
             say(info);
         }
     }));
-    // `proton sql app | head`: it ends there, and still cleans up behind it,
+    // `sql app | head`: it ends there, and still cleans up behind it,
     // such as the database a test started.
     let done = std::panic::catch_unwind(|| run(Cli::parse())).unwrap_or_else(|panic| {
         if closed_pipe(&*panic) {
@@ -776,7 +777,7 @@ fn agreed(dir: &Path, accept: bool) -> Result<bool> {
     let Some(now) = review::review(dir)? else {
         println!(
             "who may do what was not compared: nobody accepted a state of this project on this \
-             machine, in Studio or with `proton agent accept`"
+             machine, in Studio or with `{CLI} agent accept`"
         );
         return Ok(true);
     };
@@ -925,7 +926,7 @@ fn print_production(schema: &proton_core::Schema) {
         .collect();
     if !optional.is_empty() {
         println!(
-            "  what is optional can be left out on purpose: proton deploy --without {}",
+            "  what is optional can be left out on purpose: {CLI} deploy --without {}",
             optional.join(",")
         );
     }
@@ -942,7 +943,7 @@ fn load(dir: &Path) -> Result<Project> {
         .with_context(|| format!("reading {}", dir.display()))?;
     for (_, path, _) in clients::stale(&p) {
         eprintln!(
-            "note: {} is not as the models are: `proton check` writes it",
+            "note: {} is not as the models are: `{CLI} check` writes it",
             path.display()
         );
     }
@@ -964,7 +965,7 @@ fn client(dir: &Path, check: bool) -> Result<bool> {
         let stale = clients::stale(&p);
         for (_, path, _) in &stale {
             println!(
-                "{} is not as the models are: run `proton client`",
+                "{} is not as the models are: run `{CLI} client`",
                 path.display()
             );
         }
@@ -1026,11 +1027,14 @@ fn kept(
         println!("{}", serde_json::to_string_pretty(&k)?);
     } else {
         println!(
-            "kept in {}: {} may {}{} {}#{}: expect {}\nit fails until the rules say so: proton test",
+            "kept in {}: {} may {}{} {}#{}: expect {}\nit fails until the rules say so: {CLI} test",
             k.file,
             c.caller,
             c.custom.as_deref().unwrap_or(c.action.as_str()),
-            c.field.as_ref().map(|f| format!(" .{f} of")).unwrap_or_default(),
+            c.field
+                .as_ref()
+                .map(|f| format!(" .{f} of"))
+                .unwrap_or_default(),
             c.model,
             c.id,
             c.expect
@@ -1152,7 +1156,7 @@ fn run(cli: Cli) -> Result<bool> {
             for f in ui::prepare(&dir, schema, &ui::plan::matrix(schema))? {
                 println!("wrote {}", f.display());
             }
-            println!("`proton run` shows the UI; ui/AGENTS.md says how to make it the app's own");
+            println!("`{CLI} run` shows the UI; ui/AGENTS.md says how to make it the app's own");
             Ok(true)
         }
         Cmd::Ui {
@@ -1437,7 +1441,7 @@ fn run(cli: Cli) -> Result<bool> {
                 println!(
                     "one rule can say it, for them and for those to come:\n  {}\n\
                      add to its `unless` whoever keeps access without it, then take it out of \
-                     the permits; `proton diff` says whether anyone gained or lost access",
+                     the permits; `{CLI} diff` says whether anyone gained or lost access",
                     r.forbid
                 );
             }
@@ -1736,13 +1740,13 @@ fn run(cli: Cli) -> Result<bool> {
             let at = dir.display();
             if tenant.is_some() {
                 println!(
-                    "{at} has what every app needs. Its models come next: `proton guide new-app`"
+                    "{at} has what every app needs. Its models come next: `{CLI} guide new-app`"
                 );
             } else {
                 println!("a team's notes, with rules, tests and sample data, in {at}\n");
-                println!("  proton run      start it, and sign in as Ana or Ben");
+                println!("  {CLI} run      start it, and sign in as Ana or Ben");
                 println!("  claude          or another agent: say what you want instead");
-                println!("  proton serve    look at it in Atom Studio");
+                println!("  {CLI} serve    look at it in Atom Studio");
             }
             Ok(true)
         }

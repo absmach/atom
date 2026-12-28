@@ -174,7 +174,7 @@ export function Source({
 
 /**
  * What Atom in production refuses the app for. A run lets it pass, so it is
- * no problem yet: `proton deploy` refuses it, unless the optional ones are
+ * no problem yet: `studio deploy` refuses it, unless the optional ones are
  * left out by name.
  */
 export function Production({ missing }: { missing: Requirement[] }) {
@@ -204,7 +204,7 @@ export function Production({ missing }: { missing: Requirement[] }) {
       <p className="mt-1 text-muted-foreground">
         A run lets them pass.
         {optional.length > 0
-          ? ` What is optional can be left out on purpose: proton deploy --without ${optional.join(",")}.`
+          ? ` What is optional can be left out on purpose: studio deploy --without ${optional.join(",")}.`
           : ""}
       </p>
     </div>

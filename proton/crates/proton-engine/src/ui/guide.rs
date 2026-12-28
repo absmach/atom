@@ -9,12 +9,15 @@ use proton_core::screens::{
 };
 use std::fmt::Write as _;
 
-const BEGIN: &str = "<!-- proton: begin. `proton ui prepare` writes this part again. -->";
+const BEGIN: &str = "<!-- proton: begin";
 const END: &str = "<!-- proton: end -->";
 
 /// The guide in its file: Proton's part is replaced, the rest stays.
 pub fn into_file(before: &str, guide: &str) -> String {
-    let part = format!("{BEGIN}\n{guide}{END}\n");
+    let part = format!(
+        "{BEGIN}. This part is written again when the models or the screens change. -->\n\
+         {guide}{END}\n"
+    );
     match (before.find(BEGIN), before.find(END)) {
         (Some(a), Some(b)) if a < b => {
             let rest = before[b + END.len()..].trim_start_matches('\n');

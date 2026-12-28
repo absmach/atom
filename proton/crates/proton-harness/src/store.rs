@@ -291,7 +291,7 @@ impl Store {
         // turn's, and be lost.
         let after: Snapshot = self.read(id, "after.json").map_err(|e| {
             anyhow!(
-                "turn {id} has no record of what it left ({e}). `proton agent recover {id}` \
+                "turn {id} has no record of what it left ({e}). `agent recover {id}` \
                  shows what differs and who changed it, and puts back what you choose"
             )
         })?;

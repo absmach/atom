@@ -20,7 +20,7 @@ name=proton-$version-$os-$arch
 
 rm -rf "dist/$name" "dist/$name.tar.gz" target/release/bundle
 mkdir -p "dist/$name/bin"
-install -m755 target/release/proton target/release/proton-server target/release/atom-studio "dist/$name/bin"
+install -m755 target/release/studio target/release/proton-server target/release/atom-studio "dist/$name/bin"
 cp -R plugin install.sh atom-studio.svg atom-studio.png "dist/$name/"
 cat >"dist/$name/README" <<README
 Proton $version

@@ -1,4 +1,4 @@
-//! `proton ui test`: open each screen as a person of each role, in a browser,
+//! `studio ui test`: open each screen as a person of each role, in a browser,
 //! and compare what they see with the plan and with what Atom allows them.
 
 pub(crate) mod api;
@@ -12,6 +12,7 @@ use crate::kept;
 use crate::run::compose::{self, Said};
 use crate::run::services::State;
 use crate::run::{self, database, Event, Runner};
+use crate::CLI;
 use anyhow::{bail, ensure, Context as _, Result};
 use proton_core::project;
 use proton_core::screens::{Rules, Screens};
@@ -203,7 +204,7 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
         }
         bail!(
             "no page was opened, so nothing was checked: {}. Seeds load only into a new \
-             database: `proton run --fresh`, or Reset and reseed in Studio's App tab",
+             database: `{CLI} run --fresh`, or Reset and reseed in Studio's App tab",
             why.join("; ")
         );
     }
@@ -264,7 +265,7 @@ fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
     }
 }
 
-/// `proton ui test` in a shell.
+/// `studio ui test` in a shell.
 pub fn print(report: &Report) {
     for v in &report.visits {
         let mark = match (v.problems.is_empty(), v.path.is_empty()) {

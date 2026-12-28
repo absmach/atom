@@ -7,16 +7,16 @@ A rule can compile and still be wrong. Each command answers another question.
 
 | Question | Command | Based on |
 |---|---|---|
-| Does it make sense? | `proton check` | The files |
-| Does it answer as we agreed? | `proton test --sql` | Your test records |
-| Can anyone ever break it? | `proton prove` | Every possible request |
-| Who may do what? | `proton matrix` | Every possible request |
-| What did my change do? | `proton diff old new` | Both versions |
-| Why this answer? | `proton explain` | One test record |
-| Does the SQL say what the rules say? | `proton prove` | Every possible request |
-| Does Cedar's own engine say so too, and do the writes keep to it? | `proton fuzz` | Random records |
-| Do the tables fit the model? | `proton check --migrations` | An empty database |
-| Do the tables of a running database still fit it? | `proton check --database "$DATABASE_URL"` | That database, only read |
+| Does it make sense? | `studio check` | The files |
+| Does it answer as we agreed? | `studio test --sql` | Your test records |
+| Can anyone ever break it? | `studio prove` | Every possible request |
+| Who may do what? | `studio matrix` | Every possible request |
+| What did my change do? | `studio diff old new` | Both versions |
+| Why this answer? | `studio explain` | One test record |
+| Does the SQL say what the rules say? | `studio prove` | Every possible request |
+| Does Cedar's own engine say so too, and do the writes keep to it? | `studio fuzz` | Random records |
+| Do the tables fit the model? | `studio check --migrations` | An empty database |
+| Do the tables of a running database still fit it? | `studio check --database "$DATABASE_URL"` | That database, only read |
 
 ## Write a test
 
@@ -68,25 +68,25 @@ expect = [1]
 
 ### Keep a counterexample as a test
 
-When `proton prove` finds a request that breaks a property, it prints the name
+When `studio prove` finds a request that breaks a property, it prints the name
 of the check in brackets. Keep that request as a test:
 
 ```bash
-proton prove --keep "property.nobody changes a note that somebody else wrote"
+studio prove --keep "property.nobody changes a note that somebody else wrote"
 ```
 
 Its records go to the fixtures of `access.tests.toml` under new ids, and its
 request becomes a `[[case]]` that expects the right answer. The test fails until
 you fix the rule. Nothing is written when the request would not run on real
 tables, or when it takes more than one decision to tell, as with
-`no_self_grant`: `proton prove` tries those at each run anyway.
+`no_self_grant`: `studio prove` tries those at each run anyway.
 
 ## Run everything
 
 ```bash
-proton check --migrations
-proton test --sql
-proton prove
+studio check --migrations
+studio test --sql
+studio prove
 ```
 
 ```text
@@ -108,23 +108,23 @@ most take `--json`.
 ```yaml
 - uses: actions/checkout@v4
   with: { fetch-depth: 0 }
-- run: proton release --base origin/main
-- run: proton test --pg
+- run: studio release --base origin/main
+- run: studio test --pg
 ```
 
-`proton release` runs the proofs, the tests and the checks of the migrations.
+`studio release` runs the proofs, the tests and the checks of the migrations.
 [More about it below](#before-a-release).
 
 </details>
 
 ## Compare two versions
 
-`proton diff` says who gains and who loses access. Run it before every change
+`studio diff` says who gains and who loses access. Run it before every change
 of a rule goes out.
 
 ```bash
 git worktree add ../before main
-proton diff ../before .
+studio diff ../before .
 ```
 
 ```text
@@ -141,17 +141,17 @@ proton diff ../before .
 | Nothing printed | The same answers, however different the rules look |
 
 The example is made up by the solver, and is the smallest that shows the
-change. `proton diff ../before . --keep "diff.Booking.read .contactEmail.gained"`
+change. `studio diff ../before . --keep "diff.Booking.read .contactEmail.gained"`
 keeps it as a test that expects the old answer. If you meant the change, turn its
 `expect` around.
 
 ## Before a release
 
-`proton release` compares the project with a Git revision, the one that is out,
+`studio release` compares the project with a Git revision, the one that is out,
 and says whether the change may follow it:
 
 ```bash
-proton release --base v1.4.0
+studio release --base v1.4.0
 ```
 
 | It looks at | In the way |

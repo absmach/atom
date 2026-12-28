@@ -1,4 +1,4 @@
-//! `proton test` on a database: the cases and lists through the generated SQL.
+//! `studio test` on a database: the cases and lists through the generated SQL.
 
 use crate::{drift, migrations, pg, sandbox};
 use anyhow::Result;

@@ -1,4 +1,4 @@
-// Written by `proton client`: do not edit it.
+// Written from the app's models: do not edit it.
 // The client of this app's API, from its models: change those.
 //
 //   const atom = connect({ url: "http://localhost:8080", token })

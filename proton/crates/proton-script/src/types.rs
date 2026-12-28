@@ -11,7 +11,7 @@ use proton_core::settings::Setting;
 pub const TYPES_FILE: &str = "operations/atom.d.ts";
 
 const HEAD: &str = r#"// What Atom gives the operations of this app. Written from the schema and
-// proton.toml by `proton check`: do not edit it.
+// proton.toml: do not edit it.
 //
 //   import type { Operation } from "./atom"
 //   export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, fail }, input) => { … }

@@ -17,7 +17,7 @@ pub const AGENTS: [(&str, &str); 4] = [
     ("Pi", "pi"),
 ];
 
-/// Set for the agents that Proton starts, and so for the `proton mcp` of
+/// Set for the agents that Proton starts, and so for the `mcp` of
 /// each: one without it is the person's own.
 pub const INSIDE: &str = "PROTON_INSIDE";
 

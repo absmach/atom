@@ -1,4 +1,4 @@
-// What must hold whatever the rules become: `proton prove` tries every case.
+// What must hold whatever the rules become: `studio prove` tries every case.
 
 @never("a customer changes an item outside of reserving")
 permit (principal, action == Action::"update", resource is Item)

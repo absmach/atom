@@ -57,7 +57,7 @@ for in Studio.
    # Codex
    codex plugin marketplace add absmach/atom
    codex plugin add atom@absmach
-   codex mcp add proton -- proton mcp .
+   codex mcp add proton -- studio mcp .
    ```
 
 2. At the top of **Agents**, choose **My own terminal** in place of the agent. What you
@@ -83,12 +83,12 @@ Once the agent stops, Studio compares who may do what with what you last
 accepted. Anything wider waits for you under
 [Changes](/guide/studio-access#changes).
 
-On the command line, `proton agent run` adds checks around each turn.
+On the command line, `studio agent run` adds checks around each turn.
 
 ```bash
-proton agent run "Let support staff see every order" --agent claude
-proton agent turns        # what was done, the newest first
-proton agent undo         # take the last turn back, every file
+studio agent run "Let support staff see every order" --agent claude
+studio agent turns        # what was done, the newest first
+studio agent undo         # take the last turn back, every file
 ```
 
 Proton checks the project before and after. Only what the turn broke goes back
@@ -110,14 +110,14 @@ to the agent, up to three times.
 | 5 | Waits for a person |
 | 130 | Stopped |
 
-`proton agent recover` lists what an interrupted turn left behind and puts
+`studio agent recover` lists what an interrupted turn left behind and puts
 files back when told. Rows in a database are never undone.
 
 </details>
 
 ## Your agent without Studio
 
-`proton mcp .` gives the same tools to any MCP client: `check`, `prove`,
+`studio mcp .` gives the same tools to any MCP client: `check`, `prove`,
 `diff`, `matrix`, `explain`, `test`, `list`, `advise`, `migrate`, `rls`,
 `materialize`, `cedar`, `ui_check`, `ui_prepare` and `ui_test`, and `tasks` and
 `task_done` for what was asked for in Studio.

@@ -47,8 +47,8 @@ roles = ["member", "provider"]
 fields = ["startsAt", "service", "status", "contactName"]
 ```
 
-`proton ui prepare` writes them. It never writes over a UI that is there, so you
-can put one of your own in `ui/`, made with anything. `proton ui check` says
+`studio ui prepare` writes them. It never writes over a UI that is there, so you
+can put one of your own in `ui/`, made with anything. `studio ui check` says
 whether the plan can work under the rules.
 
 </details>
@@ -136,6 +136,6 @@ with a problem first. Open one for the details and a picture.
 - A sign-in token kept where scripts can read it.
 
 It does not send the app's forms. Test those in the UI's own tests.
-`proton ui test` runs the same check from the command line.
+`studio ui test` runs the same check from the command line.
 
 </details>

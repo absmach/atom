@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Proton into PREFIX (default ~/.local): bin/proton, bin/proton-server,
+# Install Proton into PREFIX (default ~/.local): bin/studio, bin/proton-server,
 # bin/atom-studio, the Claude Code plugin in share/proton, and, on Linux,
 # Studio's icon and menu entry. Studio's pages are built into the programs.
 #
@@ -277,27 +277,28 @@ remove_studio() {
 }
 
 uninstall() {
-	rm -f "$prefix/bin/proton" "$prefix/bin/proton-server"
+	# `proton` is the command's name up to 2.0.0-rc.3.
+	rm -f "$prefix/bin/studio" "$prefix/bin/proton-server" "$prefix/bin/proton"
 	remove_studio atom-studio
 	# Its name up to 2.0.0-rc.1.
 	remove_studio proton-studio
 	rm -rf "$prefix/share/proton"
 	refresh
-	say "removed proton and atom-studio from $prefix"
+	say "removed studio and atom-studio from $prefix"
 }
 
 install_proton() {
 	local_bin || fail "no atom-studio in ${here:-.}/bin or ${here:-.}/target/release: build it, or use --download"
 	mkdir -p "$prefix/bin" "$prefix/share/proton"
-	for b in proton proton-server atom-studio; do
+	for b in studio proton-server atom-studio; do
 		[ -x "$bin/$b" ] || fail "no $b in $bin"
 		install -m 755 "$bin/$b" "$prefix/bin/$b"
 	done
 	rm -rf "$prefix/share/proton/plugin"
 	cp -R "$here/plugin" "$prefix/share/proton/plugin"
-	# What an older Proton installed: pages beside its programs, and Studio
-	# under its name up to 2.0.0-rc.1.
-	rm -rf "$prefix/share/proton/studio"
+	# What an older one installed: pages beside its programs, the command as
+	# `proton`, and Studio under its name up to 2.0.0-rc.1.
+	rm -rf "$prefix/share/proton/studio" "$prefix/bin/proton"
 	remove_studio proton-studio
 	if [ "$os" = linux ]; then
 		mkdir -p "$icons/scalable/apps" "$icons/512x512/apps" "$(dirname "$desktop")"
@@ -316,7 +317,7 @@ Terminal=false
 ENTRY
 		refresh
 	fi
-	say "installed proton and atom-studio into $prefix/bin"
+	say "installed studio and atom-studio into $prefix/bin"
 	case ":$PATH:" in *":$prefix/bin:"*) ;; *) say "note: $prefix/bin is not on PATH" ;; esac
 }
 

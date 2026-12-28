@@ -71,11 +71,11 @@ APP_CURRENCY = "String"          # no default: Atom does not start without it
   `Bool` (`true` or `false`). An empty variable is one that is not set.
 - Give a default wherever one makes sense, and tell the person which settings
   have none: they have to set those.
-- For `proton run`, put `APP_CURRENCY=EUR` in `.env` beside `proton.toml`; Atom
-  starts again when it changes. For `proton deploy`, it is in `deploy/.env`. Do
+- For `studio run`, put `APP_CURRENCY=EUR` in `.env` beside `proton.toml`; Atom
+  starts again when it changes. For `studio deploy`, it is in `deploy/.env`. Do
   not write a person's `.env` over: add your line.
 - The rules cannot read a setting. What a rule needs is a field of a record.
-- The `check` tool lists them as `settings`. If it does not, this `proton` is too old for
+- The `check` tool lists them as `settings`. If it does not, this `studio` is too old for
   them: say so, and have the person update it with the plugin and Atom's image.
 
 ## 3. The rules
@@ -178,7 +178,7 @@ seconds, 1000 reads and writes, of which 100 writes.
    that the types were not checked.
 3. `test` and `prove`.
 4. Try the code; nothing above ran it. Write the migration first (`migrate`).
-   Then `proton run .` starts the app with its seeds and says its address. Everyone signs in with `atom-development`:
+   Then `studio run .` starts the app with its seeds and says its address. Everyone signs in with `atom-development`:
 
    ```bash
    token=$(curl -fsS "$base/auth/login" -H 'Content-Type: application/json' \
@@ -191,7 +191,7 @@ seconds, 1000 reads and writes, of which 100 writes.
    Try: that it works, each `fail`, somebody who may not, the same write through
    `/app/update` (must be 403), and the same `retry_key` twice (once made). Read
    the records after each. A 500 has its reason, with the line of the script, in
-   the output of `proton run`.
+   the output of `studio run`.
 5. Report which of these you ran. If the app could not be started, say that the
    code has not run.
 
@@ -244,6 +244,6 @@ fn main() -> anyhow::Result<()> {
 }
 ```
 
-Use checked arithmetic (`checked_mul`) for money. To run it with `proton run` or
-`proton deploy`, build an image of the program and name it in `ATOM_IMAGE`. The
+Use checked arithmetic (`checked_mul`) for money. To run it with `studio run` or
+`studio deploy`, build an image of the program and name it in `ATOM_IMAGE`. The
 person then builds and upgrades it: say so before you choose Rust.

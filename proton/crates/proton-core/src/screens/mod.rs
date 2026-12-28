@@ -71,8 +71,7 @@ impl Screens {
     pub fn to_toml(&self) -> String {
         let mut out = String::from(
             "# The app's screens: who opens each, what it shows and what it offers.\n\
-             # Change them as you like; `proton ui check` compares them with the\n\
-             # access rules.\n",
+             # Change them as you like: they are checked against the access rules.\n",
         );
         for s in &self.screens {
             let _ = write!(

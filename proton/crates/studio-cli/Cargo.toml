@@ -1,13 +1,13 @@
 [package]
-name = "proton-cli"
-description = "The proton command line"
+name = "studio-cli"
+description = "The command line of Atom Studio"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "proton"
+name = "studio"
 path = "src/main.rs"
 
 [features]

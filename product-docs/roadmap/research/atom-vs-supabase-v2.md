@@ -23,7 +23,7 @@ as a regression test. This should work equally well for a hand-written change.
 28 December 2026, at Atom `d87c2bbc`. What the text below says of Atom predates this. The Supabase
 side was not checked again.
 
-- **The opportunity above exists.** `proton release` compares a project with what is out, and blocks
+- **The opportunity above exists.** `studio release` compares a project with what is out, and blocks
   wider access until a person approves it. It is in the CLI, in Studio and for agents. Keeping its example
   as a test is still done by hand.
 - **Several writes together** have `/app/write`, retry keys and amounts to add. A shop can take the
@@ -40,7 +40,7 @@ admins could now read a guest's contact email. The existing 60 policy cases
 and 50 SQLite list comparisons still passed. They checked the cases in the
 fixture, including an unrelated guest who still could not see the email.
 
-`proton diff` found one changed decision among 108 checks. It produced an
+`studio diff` found one changed decision among 108 checks. It produced an
 example of a caller with the admin role who could already see the booking
 and gained access to its email field. Both the evaluator and Cedar replayed
 the before and after decisions as deny and allow. The verifier generated
@@ -56,8 +56,8 @@ cat >> "$work/proposed/schema/access.cedar" <<'CEDAR'
 permit (principal, action == Action::"read.contactEmail", resource is Booking)
 when { principal in resource.marketplace.admin };
 CEDAR
-proton test "$work/proposed" --sql
-proton diff examples/proton-app "$work/proposed" --json
+studio test "$work/proposed" --sql
+studio diff examples/proton-app "$work/proposed" --json
 ```
 
 This is a useful starting point for a release review. The
@@ -133,8 +133,8 @@ These are proposals. They do not change the M72–M77 sequence.
 
 1. **Make the first useful app easier during M72.** Extract a headless
    contract generator from [the UI generator](../../../proton/crates/proton-engine/src/ui/contract.rs).
-   In a temporary copy of the booking project, `proton ui plan` followed by
-   `proton ui prepare` produced 11 API paths and 22 schemas. Today that
+   In a temporary copy of the booking project, `studio ui plan` followed by
+   `studio ui prepare` produced 11 API paths and 22 schemas. Today that
    process selects models through screens. Try a typed TypeScript client for
    reading a masked booking and handling a stale edit without creating a UI
    project first. Feed the result into M75.

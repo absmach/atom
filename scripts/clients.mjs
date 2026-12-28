@@ -2,7 +2,7 @@
 // TypeScript and in Go, get done with them, one after the other, and that
 // nothing is changed or left out on the way (scripts/clients).
 //
-//   node scripts/clients.mjs [path of proton]
+//   node scripts/clients.mjs [path of studio]
 //
 // Needs Docker and Go. Runs the image in ATOM_IMAGE, or the one of Proton's
 // version. It works on a copy, and leaves nothing behind.
@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
-const proton = resolve(process.argv[2] ?? join(root, "proton/target/debug/proton"));
+const studio = resolve(process.argv[2] ?? join(root, "proton/target/debug/studio"));
 
 const project = mkdtempSync(join(tmpdir(), "clients-"));
 cpSync(join(root, "examples/shop"), project, {
@@ -44,7 +44,7 @@ Shop = [${more.map((id) => `{ id = ${id}, name = "Shop ${id}" }`).join(", ")}]
 Membership = [${more.map((id) => `{ id = ${id}, shop = ${id}, principal = "human:10", roles = ["admin"] }`).join(", ")}]
 `,
 );
-const app = spawn(proton, ["run", project], { stdio: ["ignore", "pipe", "inherit"] });
+const app = spawn(studio, ["run", project], { stdio: ["ignore", "pipe", "inherit"] });
 const ended = new Promise((done) => app.once("exit", done));
 
 /** Where Atom answers, once it does. */
@@ -60,7 +60,7 @@ const address = () =>
         found(at[1]);
       }
     });
-    ended.then(() => failed(new Error(`proton run ended:\n${said}`)));
+    ended.then(() => failed(new Error(`studio run ended:\n${said}`)));
   });
 
 try {

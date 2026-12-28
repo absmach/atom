@@ -16,6 +16,7 @@
 use super::database::PASSWORD;
 use super::http;
 use super::process::Port;
+use crate::CLI;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 use bytes::Bytes;
@@ -215,6 +216,11 @@ fn full(bytes: impl Into<Bytes>) -> Body {
     Full::new(bytes.into()).map_err(|n| match n {}).boxed()
 }
 
+fn down() -> Response<Body> {
+    let why = format!("The app is not up yet. Studio's App tab, or `{CLI} run`, says why.");
+    say(StatusCode::BAD_GATEWAY, why)
+}
+
 fn say(status: StatusCode, text: impl Into<String>) -> Response<Body> {
     let mut out = Response::new(full(text.into()));
     *out.status_mut() = status;
@@ -315,8 +321,7 @@ async fn answer(mut req: Request<Incoming>, ports: &Ports) -> Response<Body> {
     req.headers_mut().remove(header::CONNECTION);
     let get = req.method() == hyper::Method::GET;
     let Ok(mut out) = send(ports, req).await else {
-        let says = "The app is not up yet. Studio's App tab, or `proton run`, says why.";
-        return say(StatusCode::BAD_GATEWAY, says);
+        return down();
     };
     if let Some(c) = canvas {
         rename(out.headers_mut());
@@ -443,22 +448,21 @@ async fn upgrade(
     path: &str,
     canvas: bool,
 ) -> Response<Body> {
-    let down = "The app is not up yet. Studio's App tab, or `proton run`, says why.";
     let Ok(path) = path.parse() else {
         return say(StatusCode::BAD_REQUEST, "not an address");
     };
     *req.uri_mut() = path;
     let Ok(server) = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await else {
-        return say(StatusCode::BAD_GATEWAY, down);
+        return down();
     };
     let Ok((mut send, conn)) = hyper::client::conn::http1::handshake(TokioIo::new(server)).await
     else {
-        return say(StatusCode::BAD_GATEWAY, down);
+        return down();
     };
     tokio::spawn(conn.with_upgrades());
     let client_side = hyper::upgrade::on(&mut req);
     let Ok(mut out) = send.send_request(req).await else {
-        return say(StatusCode::BAD_GATEWAY, down);
+        return down();
     };
     if canvas {
         rename(out.headers_mut());

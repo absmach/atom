@@ -39,11 +39,11 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
-| 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | Done, 28 December 2026: `proton client` writes typed clients in TypeScript and Go, `proton openapi` describes the API for the rest |
-| 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `proton migrate --database` says what an upgrade will block |
+| 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | Done, 28 December 2026: `studio client` writes typed clients in TypeScript and Go, `studio openapi` describes the API for the rest |
+| 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `studio migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
-| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `proton release` does, and `--keep` turns a counterexample into a test |
-| Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `proton new` writes `examples/first-app` with a UI that works, and the guide goes through it. Trying it with someone new is left |
+| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `studio release` does, and `--keep` turns a counterexample into a test |
+| Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `studio new` writes `examples/first-app` with a UI that works, and the guide goes through it. Trying it with someone new is left |
 | After First app | [Browser playground](#browser-playground-with-webassembly) | A visitor changes a rule and sees which records each person can read without installing Atom | Proton compiled the shop example and generated SQL in Wasm. Browser execution of SQL and the playground are planned |
 
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
@@ -109,7 +109,7 @@ took the place of a check that its rules could not make. It held for refused cal
    the record's `@check`.
 4. **Named operations** (done). Each is an action of the policies: a rule says who may call it, and
    `context.operation`, which only Atom sets, what it may do beyond its caller. The code never holds the
-   database connection. Proofs, tests and `proton fuzz` know the new fact.
+   database connection. Proofs, tests and `studio fuzz` know the new fact.
 5. **Required delivery** (done). With `requires_events`, an operation refuses to run while events are off.
    Consumers recognize repeats by the event ID.
 6. **Settings** (done). `[settings]` in `proton.toml` declares the environment variables an operation's
@@ -138,7 +138,7 @@ and revoked access separately. Compare ordinary writes with the M78 baseline.
 ## M74 · One query model
 
 1. **Shared query semantics** (done for summaries). They use the list builder: the same filters,
-   search, visibility and paths to the records. `proton fuzz` compares the groups of each list with
+   search, visibility and paths to the records. `studio fuzz` compares the groups of each list with
    its records. Plans are not cached: compiling one takes at most 0.16 ms.
 2. **Field selection** (done). `fields` in a list and in `/app/get`. What is not asked for is not read,
    and its rule not checked.
@@ -176,12 +176,12 @@ wire types. A wrong field fails while developing. CI finds a client that is out 
 
 ## M79 · Release gate
 
-`proton release --base <revision>` compares access, checks, tables, migrations and the API with a Git
+`studio release --base <revision>` compares access, checks, tables, migrations and the API with a Git
 revision, and runs every test and proof. One `proton-engine` report serves the command, CI, Studio and
 MCP. It has no lenient mode. Wider access and weakened checks wait for `access.approved.toml`, which
 covers one change against one baseline. What does not hold, nobody can approve.
 
-- `proton prove --keep` and `proton diff --keep` write a counterexample as a test (done).
+- `studio prove --keep` and `studio diff --keep` write a counterexample as a test (done).
 - It only reads: a client that is out of date is reported, not written (done).
 - It runs the migrations of each database that has them, PostgreSQL's in Docker, and compares the tables
   with the model (done).
@@ -189,7 +189,7 @@ covers one change against one baseline. What does not hold, nobody can approve.
   the operations whose code changed, and the settings that changed (done). A new default waits for a
   person where a rule trusts code that may use it.
 - Left: replay a counterexample against a running Atom.
-- Left: tell a check that is left out on purpose, such as SQL that only `proton fuzz` compares, from one
+- Left: tell a check that is left out on purpose, such as SQL that only `studio fuzz` compares, from one
   that could not run.
 - Left: call an operation in a test. Until then the report says of each that its code loads and that
   nothing calls it. The design:
@@ -199,10 +199,10 @@ covers one change against one baseline. What does not hold, nobody can approve.
     `test` mode that calls `App::execute` on a prepared SQLite database, looks at the records in the
     transaction it gets back, and drops it. A Rust program with Atom inside tests its operations the same
     way.
-  - Without Docker the calls are reported as not run, and `proton release` is blocked while some were not.
+  - Without Docker the calls are reported as not run, and `studio release` is blocked while some were not.
   - Later: calls at once and repeated retry keys, so that a limit kept with `hold` can be tested. They need
     commits, and mean something only on PostgreSQL.
-- `proton deploy` still runs no tests or proofs. The guide puts `proton release` before it.
+- `studio deploy` still runs no tests or proofs. The guide puts `studio release` before it.
 
 **Exit tests on a clean CI worker**
 
@@ -216,7 +216,7 @@ covers one change against one baseline. What does not hold, nobody can approve.
 ## First app without an agent
 
 A small SQLite example with one app model, sample records, two people with different permissions and
-passing tests (done). `proton new` writes it, with a plain UI and an `AGENTS.md`, so that any coding agent
+passing tests (done). `studio new` writes it, with a plain UI and an `AGENTS.md`, so that any coding agent
 goes on from it without a plugin (done).
 
 **Exit test.** Within five minutes, a developer new to Atom can start the example, see different
@@ -246,7 +246,7 @@ diagnostic and clears stale results. Reset restores the original example.
 - Rehearse upgrades on populated databases, SQLite rebuilds included (done by hand at 1M records, see
   the [baseline](../development/runtime-baseline.md)).
 - Say before a migration runs what it will block and for about how long (done,
-  `proton migrate --database`).
+  `studio migrate --database`).
 - Document one way to deploy per supported target, and a restore of database, files and keys together
   (done, in the deployment guide).
 
@@ -297,7 +297,7 @@ Run it through MCP with each agent's own credentials.
   device or service in a tenant asks for `update` on the tenant. Whoever adds devices can then also
   change or disable any caller in it. The record, its app fields, membership and first key are separate requests,
   so a failure between them leaves a caller half made. Proton accepts a `create` rule on these models
-  and `proton diff` reports it, but Atom never asks it. Proposed: Atom asks that rule about the values
+  and `studio diff` reports it, but Atom never asks it. Proposed: Atom asks that rule about the values
   given, and one request makes the record, its fields, links, membership and key, or nothing. Open:
   - Whether this is `/app/write` taking callers too, or a larger `createEntity`.
   - What an app without such a rule does after an upgrade: who holds `update` on the tenant could no
@@ -335,7 +335,7 @@ of its own. Found on 22 December 2026, and left until one needs it:
 
 - **A model for questions.** `proton_harness::question::ask` takes none, and
   `fast` picks a small one for Claude Code alone. A turn takes one
-  (`proton agent run --model`).
+  (`studio agent run --model`).
 - **Going on when an agent stops.** Making the database and starting the app is
   in `proton-server/src/made.rs`, and looks at Studio's own terminals.
 - **Several people on one new app.** Its state is one file in the project,

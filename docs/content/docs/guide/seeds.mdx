@@ -24,11 +24,11 @@ Business = [
 ```
 
 ```bash
-proton seeds        # check the files against the model, load nothing
-proton db reset     # build the database anew, with them
+studio seeds        # check the files against the model, load nothing
+studio db reset     # build the database anew, with them
 ```
 
-`proton seeds` also says what they leave untried: a role nobody has, or an
+`studio seeds` also says what they leave untried: a role nobody has, or an
 action that no seeded person is both allowed and refused.
 
 ## Ids
@@ -128,7 +128,7 @@ Write `seeds = true` at the top of `access.tests.toml` to use the records in
 
 ## Reset
 
-**Reset and reseed** in Studio, `proton db reset` and `proton run --fresh` all
+**Reset and reseed** in Studio, `studio db reset` and `studio run --fresh` all
 build the development database anew. The new one takes the place of the old only
 when every file worked. After you change a seed that was already loaded, reset
 to see it.

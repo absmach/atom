@@ -32,7 +32,7 @@ pub(super) fn verify(
     Ok(())
 }
 
-/// Every change `proton migrate` left to a person is made in the files about
+/// Every change `migrate` left to a person is made in the files about
 /// to run. Without it the app would run on tables its model does not match.
 pub(super) fn reviewed(pending: &[(String, String)]) -> Result<(), sqlx::Error> {
     for (name, sql) in pending {

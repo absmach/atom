@@ -94,7 +94,7 @@ function Found({ report: r }: { report: Report }) {
       {r.review.length && !r.approved ? (
         <p className="text-muted-foreground">
           To agree, run{" "}
-          <code>proton release --base {r.base?.slice(0, 12)} --approve</code>{" "}
+          <code>studio release --base {r.base?.slice(0, 12)} --approve</code>{" "}
           and commit <code>access.approved.toml</code>.
         </p>
       ) : null}

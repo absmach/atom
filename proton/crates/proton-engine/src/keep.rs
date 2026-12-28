@@ -2,6 +2,7 @@
 //! `access.tests.toml`, and its request becomes a case that expects the
 //! opposite of what the rules now say. The case fails until they are fixed.
 
+use crate::CLI;
 use crate::{checks, kept};
 use anyhow::{bail, Context, Result};
 use proton_core::cases::{Case, Suite};
@@ -129,7 +130,7 @@ fn asked(f: &Finding) -> Result<(&Replay, &Request, &World)> {
         [s] if !s.after && !s.made && !s.subset => Ok((s, &cx.decoded.req, &cx.decoded.world)),
         _ => bail!(
             "the example of `{}` is about more than one decision, which no single case says; \
-             `proton prove` tries it at each run",
+             `{CLI} prove` tries it at each run",
             f.id
         ),
     }

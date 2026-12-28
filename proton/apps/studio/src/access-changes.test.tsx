@@ -76,6 +76,6 @@ it("says what is in the way of a release, once asked", async () => {
   expect(screen.getByText(/may break a client/)).toBeTruthy();
   expect(screen.getByText(/`APP_MOST` is 50/)).toBeTruthy();
   expect(
-    screen.getByText("proton release --base 0123456789ab --approve"),
+    screen.getByText("studio release --base 0123456789ab --approve"),
   ).toBeTruthy();
 });

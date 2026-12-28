@@ -66,7 +66,7 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       # Z3 is compiled in, so the archive runs without a Z3 install. Beside it,
-      # a .deb and an AppImage of Studio, with proton and proton-server inside.
+      # a .deb and an AppImage of Studio, with studio and proton-server inside.
       - name: Build the archive and packages
         run: make dist FEATURES=bundled VERSION=${{ steps.version.outputs.version }}
 
@@ -76,13 +76,13 @@ jobs:
           set -euo pipefail
           dir=dist/proton-${{ steps.version.outputs.version }}-linux-x86_64
           if ldd "$dir/bin/atom-studio" | grep -q libz3; then echo "Z3 is not bundled" >&2; exit 1; fi
-          "$dir/bin/proton" --version
-          "$dir/bin/proton" check examples/projects
+          "$dir/bin/studio" --version
+          "$dir/bin/studio" check examples/projects
           "$dir/install.sh" "$RUNNER_TEMP/prefix"
           test -x "$RUNNER_TEMP/prefix/bin/atom-studio"
           test -x "$RUNNER_TEMP/prefix/bin/proton-server"
           # Studio's pages are in the program: served with no folder beside it.
-          "$RUNNER_TEMP/prefix/bin/proton" serve examples/projects > "$RUNNER_TEMP/serve.log" 2>&1 &
+          "$RUNNER_TEMP/prefix/bin/studio" serve examples/projects > "$RUNNER_TEMP/serve.log" 2>&1 &
           serve=$!
           for _ in $(seq 50); do grep -q http "$RUNNER_TEMP/serve.log" && break; sleep 0.2; done
           url=$(grep -o 'http://[^#]*' "$RUNNER_TEMP/serve.log" | head -1)
@@ -98,13 +98,13 @@ jobs:
           deb=$(ls dist/*.deb)
           dpkg-deb -f "$deb" Depends | grep -q libwebkit2gtk-4.1
           dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
-          for b in proton proton-server atom-studio; do test -x "$RUNNER_TEMP/deb/usr/bin/$b"; done
+          for b in studio proton-server atom-studio; do test -x "$RUNNER_TEMP/deb/usr/bin/$b"; done
           test -f "$RUNNER_TEMP/deb/usr/share/proton/plugin/.mcp.json"
-          "$RUNNER_TEMP/deb/usr/bin/proton" check examples/projects
+          "$RUNNER_TEMP/deb/usr/bin/studio" check examples/projects
           image=$(ls dist/*.AppImage)
           chmod +x "$image"
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/proton/$image" --appimage-extract >/dev/null)
-          for b in proton proton-server atom-studio; do test -x "$RUNNER_TEMP/squashfs-root/usr/bin/$b"; done
+          for b in studio proton-server atom-studio; do test -x "$RUNNER_TEMP/squashfs-root/usr/bin/$b"; done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -151,7 +151,7 @@ jobs:
 
       # Z3 is compiled in, as on Linux; WebKit is the system's. Beside it, a .dmg
       # of Studio's app, signed for this machine only (no Apple identity), with
-      # proton, proton-server and the plugin inside.
+      # studio, proton-server and the plugin inside.
       - name: Build the archive and packages
         run: make dist FEATURES=bundled VERSION=${{ steps.version.outputs.version }}
 
@@ -161,12 +161,12 @@ jobs:
           set -euo pipefail
           dir=dist/proton-${{ steps.version.outputs.version }}-macos-aarch64
           if otool -L "$dir/bin/atom-studio" | grep -q z3; then echo "Z3 is not bundled" >&2; exit 1; fi
-          "$dir/bin/proton" --version
-          "$dir/bin/proton" check examples/projects
+          "$dir/bin/studio" --version
+          "$dir/bin/studio" check examples/projects
           "$dir/install.sh" "$RUNNER_TEMP/prefix"
           test -x "$RUNNER_TEMP/prefix/bin/atom-studio"
           test -x "$RUNNER_TEMP/prefix/bin/proton-server"
-          "$RUNNER_TEMP/prefix/bin/proton" serve examples/projects > "$RUNNER_TEMP/serve.log" 2>&1 &
+          "$RUNNER_TEMP/prefix/bin/studio" serve examples/projects > "$RUNNER_TEMP/serve.log" 2>&1 &
           serve=$!
           for _ in $(seq 50); do grep -q http "$RUNNER_TEMP/serve.log" && break; sleep 0.2; done
           url=$(grep -o 'http://[^#]*' "$RUNNER_TEMP/serve.log" | head -1)
@@ -180,10 +180,10 @@ jobs:
         run: |
           set -euo pipefail
           app="target/release/bundle/macos/Atom Studio.app"
-          for b in proton proton-server atom-studio; do test -x "$app/Contents/MacOS/$b"; done
+          for b in studio proton-server atom-studio; do test -x "$app/Contents/MacOS/$b"; done
           test -f "$app/Contents/share/proton/plugin/.mcp.json"
           codesign --verify --deep --strict "$app"
-          "$app/Contents/MacOS/proton" check examples/projects
+          "$app/Contents/MacOS/studio" check examples/projects
           ls dist/*.dmg
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -216,4 +216,4 @@ jobs:
         run: |
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "Proton ${TAG#proton-v}" \
-            --notes "Proton for Linux x86_64: the \`proton\` CLI and Atom Studio. Install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`); it needs glibc 2.39 or newer and WebKitGTK 4.1. \`install.sh --setup\` also installs Docker and Node.js and pulls Atom's image."
+            --notes "Proton for Linux x86_64: the \`studio\` command and Atom Studio. Install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`); it needs glibc 2.39 or newer and WebKitGTK 4.1. \`install.sh --setup\` also installs Docker and Node.js and pulls Atom's image."

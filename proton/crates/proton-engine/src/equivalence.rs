@@ -814,7 +814,7 @@ mod tests {
                 "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)
                  INSERT INTO project (id, workspace_id, name, owner_id, status)
                  SELECT i, 1, 'p' || i, 11, 'active' FROM n;
-                 -- What `proton advise` asks of the owner rule.
+                 -- What the advice on indexes asks of the owner rule.
                  CREATE INDEX project_owner ON project (owner_id);",
             )
             .unwrap();

@@ -107,7 +107,7 @@ fn undescribed(field: &Value) -> Value {
 pub fn for_server(schema: &Schema, rules: &Rules, operations: &[Operation], url: &str) -> String {
     let mut d = document(schema, rules, operations);
     d["info"]["description"] = json!(
-        "Written by `proton openapi` from the app's models. `The person` is whoever's token is \
+        "Written from the app's models. `The person` is whoever's token is \
          sent: their rules decide. With a service account's token, the rules for that account do."
     );
     d["servers"] = json!([{ "url": url }]);
@@ -514,7 +514,7 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
     let mut d = json!({
         "openapi": "3.1.0",
         "info": { "title": "The app's API", "version": "1",
-            "description": "Written by `proton ui prepare` from the app's models: change those, not this file." },
+            "description": "Written from the app's models: change those, not this file." },
         "servers": [{ "url": "/atom" }],
         "security": [{ "cookie": [] }],
         "paths": {

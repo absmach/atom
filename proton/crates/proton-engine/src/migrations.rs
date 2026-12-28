@@ -3,6 +3,7 @@
 //! (see `proton_core::migrate`).
 
 use crate::draft::Draft;
+use crate::CLI;
 use anyhow::{Context, Result};
 use proton_core::migrate::{self, Change, Snapshot};
 use proton_core::sql::{self, Dialect};
@@ -308,7 +309,7 @@ pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, S
     // say so instead.
     if m.ddl().is_some() && !m.up_to_date() {
         anyhow::bail!(
-            "{} is behind the model ({} pending changes): write a migration first (`proton migrate`, or Write migration in Studio's SQL view)",
+            "{} is behind the model ({} pending changes): write a migration first (`{CLI} migrate`, or Write migration in Studio's SQL view)",
             m.dir,
             m.pending.len() + usize::from(m.view_change.is_some())
         );

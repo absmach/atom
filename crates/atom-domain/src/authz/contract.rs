@@ -12,7 +12,7 @@ use atom_app::App;
 pub use atom::{covers, Requirement, FEATURES, FILE_MODEL};
 
 /// Every model and action Atom's APIs check in `app`: Proton's list, which
-/// `proton check` and `proton deploy` read too.
+/// `check` and `deploy` read too.
 pub fn requirements(app: &App) -> Vec<Requirement> {
     atom::requirements(app.schema())
 }

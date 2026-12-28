@@ -17,16 +17,16 @@ policy needs none: row filters are made anew for every query.
 ## The usual way
 
 ```bash
-proton check
-proton migrate --name add_notes
-proton check --migrations
+studio check
+studio migrate --name add_notes
+studio check --migrations
 ```
 
-1. `proton check` compiles the model.
-2. `proton migrate` writes `migrations/postgres/0009_add_notes.sql`, and
+1. `studio check` compiles the model.
+2. `studio migrate` writes `migrations/postgres/0009_add_notes.sql`, and
    updates `schema.json` beside it, a snapshot of what it made.
 3. Read the file.
-4. `proton check --migrations` runs the files on an empty database and compares
+4. `studio check --migrations` runs the files on an empty database and compares
    the tables with the model.
 
 Commit the files and the snapshot. They are for the database in `proton.toml`. If
@@ -71,9 +71,9 @@ migration that follows them, so one feature becomes one file.
 
 | To | Command | In Studio |
 |---|---|---|
-| Start one | `proton migrate --draft --name add_notes` | **Write the migration** |
-| Make it final | `proton migrate --finish` | **Finish it** |
-| Drop it | `proton migrate --discard` | **Discard** |
+| Start one | `studio migrate --draft --name add_notes` | **Write the migration** |
+| Make it final | `studio migrate --finish` | **Finish it** |
+| Drop it | `studio migrate --discard` | **Discard** |
 
 Your development database follows the draft and keeps its rows. When a change
 would lose data, it asks for a reset instead. Finish the draft before you
@@ -93,7 +93,7 @@ CREATE INDEX note_title_lower ON note (lower(title));
 <details>
 <summary>What has to match the model, and what is free</summary>
 
-`proton check --migrations` compares the tables.
+`studio check --migrations` compares the tables.
 
 | Must match | Free |
 |---|---|
@@ -110,7 +110,7 @@ names the file that brought it in.
 ## A running database
 
 ```bash
-proton check --database "$DATABASE_URL"
+studio check --database "$DATABASE_URL"
 ```
 
 This compares the tables of that database with the model in the same way, so it
@@ -125,7 +125,7 @@ Proton connects without TLS. Reach a remote database through a tunnel, such as
 ## Before you deploy
 
 ```bash
-proton migrate --database "$DATABASE_URL"
+studio migrate --database "$DATABASE_URL"
 ```
 
 This says which migrations that database lacks, which tables each keeps others
@@ -148,7 +148,7 @@ app is away until all files are done.
 ## Large tables
 
 ```bash
-proton migrate --dialect postgres --concurrent-indexes --name note_indexes
+studio migrate --dialect postgres --concurrent-indexes --name note_indexes
 ```
 
 This puts indexes on existing tables into a file of their own and builds them
@@ -158,7 +158,7 @@ because an interrupted one runs again from the start.
 
 ## Squash
 
-Once the model has settled, `proton migrate --squash` replaces all files with
+Once the model has settled, `studio migrate --squash` replaces all files with
 one `0001_init.sql`. Blocks between `keep` and `end` go along. It refuses when
 other edits would be lost, unless you add `--force`.
 
@@ -175,6 +175,6 @@ migration.
 |---|---|
 | A migration changed after it ran | Put the file back as it was, and add another |
 | An open `-- review:` | Decide, then clear the marker |
-| The model has changes with no migration | Run `proton migrate`, with that `--dialect` |
+| The model has changes with no migration | Run `studio migrate`, with that `--dialect` |
 
 For rows, see [Seeds](/guide/seeds).

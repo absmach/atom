@@ -1,4 +1,4 @@
-//! `proton mcp`: the Model Context Protocol over stdio, so coding agents
+//! `studio mcp`: the Model Context Protocol over stdio, so coding agents
 //! check, prove, diff and explain a project while they edit it. Messages are
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.
@@ -121,7 +121,7 @@ fn tools() -> Value {
           "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" }, "keep": { "type": "string", "description": "The id of a refuted check" } } } },
         { "name": "diff", "description": "Semantic diff: which requests gain or lose access between an older version of the project and this one. Each change comes with an example request.",
           "inputSchema": { "type": "object", "properties": { "old": { "type": "string", "description": "Folder of the older version" }, "dir": dir, "keep": { "type": "string", "description": "The id of a change to keep as a test in access.tests.toml: it expects the old answer" } }, "required": ["old"] } },
-        { "name": "release", "description": "Whether the project may go out, compared with the Git revision that is out: who gained and lost access, changes to tables and to the app's API, every test and proof, and what was not run. `blocked` says what is in the way, `review` what waits for a person: show it to them. Only they agree, with `proton release --base <revision> --approve`; never run that yourself.",
+        { "name": "release", "description": "Whether the project may go out, compared with the Git revision that is out: who gained and lost access, changes to tables and to the app's API, every test and proof, and what was not run. `blocked` says what is in the way, `review` what waits for a person: show it to them. Only they agree, with `release --base <revision> --approve`; never run that yourself.",
           "inputSchema": { "type": "object", "properties": { "base": { "type": "string", "description": "A tag, branch or commit" }, "dir": dir }, "required": ["base"] } },
         { "name": "matrix", "description": "Who can do what: for each model, action and field, whether each role is always, never or conditionally allowed.", "inputSchema": only_dir },
         { "name": "explain", "description": "Decide one request against the fixtures in access.tests.toml, with the evaluator's trace and the deciding Cedar policies.",

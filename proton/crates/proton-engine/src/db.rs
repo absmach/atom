@@ -277,7 +277,7 @@ pub fn memory() -> Result<Conn> {
     Ok(Conn::Sqlite(c, PathBuf::from(":memory:")))
 }
 
-/// A fresh schema in the local Postgres container (the one `proton test
+/// A fresh schema in the local Postgres container (the one `studio test
 /// --pg` uses), started when needed; drop it with [`Conn::drop_scratch`].
 pub fn scratch_pg() -> Result<Conn> {
     let url = crate::pg::local_url().context("starting the local Postgres container")?;
@@ -540,7 +540,7 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// Needs Docker: `cargo test -p proton-cli -- --ignored`.
+    /// Needs Docker: `cargo test -p studio-cli -- --ignored`.
     #[test]
     #[ignore]
     fn reads_the_shape_of_a_postgres_schema() {

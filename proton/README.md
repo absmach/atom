@@ -34,16 +34,16 @@ make install
 atom-studio proton/examples/projects
 ```
 
-`make install` builds in release mode and puts `proton` (the CLI),
-`proton-server` (behind `proton serve`) and `atom-studio` (the desktop app)
+`make install` builds in release mode and puts `studio` (the CLI),
+`proton-server` (behind `studio serve`) and `atom-studio` (the desktop app)
 in `~/.local/bin`, with Studio's pages built in, the coding agents' plugin in
 `~/.local/share/proton`, Studio's icon and an entry in the desktop's menu
 that opens the project you had open last; it says so if `~/.local/bin` is
 not on your PATH. `make dist` packs the release archive, and a `.deb` and an
-AppImage of Studio with `proton` and `proton-server` inside, into `proton/dist`. A
+AppImage of Studio with `studio` and `proton-server` inside, into `proton/dist`. A
 Studio built without `make` reads its pages from
 `apps/studio/dist`, or from the folder `ATOM_STUDIO_DIR` names, and says so
-when they are missing or of another Proton. `proton prove proton/examples/projects` runs
+when they are missing or of another Proton. `studio prove proton/examples/projects` runs
 the same proofs from the command line.
 
 ### Prebuilt, for Linux
@@ -80,7 +80,7 @@ Releases are for Linux only for now, and CI does not test macOS. The last with
 files for macOS 11 or newer on Apple silicon is `2.0.0-rc.2`: an archive,
 `proton-2.0.0-rc.2-macos-aarch64.tar.gz`, which `install.sh` installs as on Linux
 (its `--setup` installs Node.js with Homebrew and says where to get Docker
-Desktop), and a `.dmg` of Atom Studio's app with `proton` and
+Desktop), and a `.dmg` of Atom Studio's app with `studio` and
 `proton-server` inside. The app is signed for no Apple identity: the first
 time, open it with **Open** in its menu in Finder. From source, `brew install
 z3 pkgconf` and then `make install`, as above; `make dist` makes the
@@ -179,7 +179,7 @@ permit (principal, action == Action::"read.budget", resource is Project)
 when { principal in resource.workspace.admin };
 ```
 
-`proton prove` on this finds that an editor can set `owner` to themselves
+`studio prove` on this finds that an editor can set `owner` to themselves
 and keep updating the project after losing the editor role:
 
 ```text
@@ -251,39 +251,39 @@ caller's role (`"member"` for a member with none).
 
 | Command | What it does |
 |---|---|
-| `proton new <dir>` | a small app that runs as it is, with a plain UI and an `AGENTS.md` for whichever coding agent goes on with it; `--tenant Library` writes only what every app needs |
-| `proton guide <name>` | print a guide: `new-app`, `cedar`, `operations` or `backend`, the plugin's skills |
-| `proton check [dir]` | compile the schema, report problems with codes and hints; `--migrations` also checks the migration files for drift from Cedar |
-| `proton prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
-| `proton matrix [dir]` | who can do what, per role, decided by the solver |
-| `proton diff old new` | which requests gain or lose access between two versions |
-| `proton test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite, and check every model's list query against the evaluator, and the `[[list]]` cases (the ids a caller finds, with search words and filters) against the list query; `--pg` on Postgres, alone or beside `--sql`, list cases included (a local Docker container, or `--pg-url`), also through row-level security and the materialized access tables. Tables come from the migration files when there are any |
-| `proton explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
-| `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set, for another Cedar engine: it refuses everything until `context.admitted` says the tenant was checked |
-| `proton sql [dir] --as editor` | tables and row filters, for the database in `proton.toml` or the one `--dialect` names |
-| `proton migrate [dir] --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--draft` writes one that follows the model until `--finish` or `--discard`; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
-| `proton run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |
-| `proton deploy [dir]` | write `deploy/`: Docker Compose with PostgreSQL, Atom on the project and the UI behind Caddy ([Deploy the app](#deploy-the-app)) |
-| `proton ui plan [dir]` | suggest the screens of the app's UI from the models and the access rules, and write them to `ui/screens.toml` for you to change |
-| `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
-| `proton ui prepare [dir]` | write a plain UI that works to an empty `ui/`, and what an agent needs to go on from it ([Build the UI](#build-the-ui)) |
-| `proton client [dir] [--check]` | write the app's typed clients in TypeScript and Go to the files `[clients]` in `proton.toml` names; `check` and `run` do it too. `--check` fails when one is out of date |
-| `proton openapi [dir] [--server <url>]` | that API as JSON, with what a server of your own asks about others, for an app without a UI here |
-| `proton ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
-| `proton seeds [dir]` | check the sample data in `seeds/NNNN_name.toml` (fixtures, as a tests file has them) against the schema, and count the records; `--sql <dialect>` prints the SQL that loads it |
-| `proton db reset [dir]` | wipe the project's development database, which the app runs on, apply every migration and load every seed file; the old one stays when a file fails |
-| `proton list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
-| `proton advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already; conditions that many `permit`s of a model repeat, with the one `forbid` that says each |
-| `proton rls [dir] [--to <login>]` | the Postgres row-level security script; on Atom, what that login may read |
-| `proton materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |
-| `proton ir [dir]` | the compiled Schema IR as JSON |
-| `proton mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
+| `studio new <dir>` | a small app that runs as it is, with a plain UI and an `AGENTS.md` for whichever coding agent goes on with it; `--tenant Library` writes only what every app needs |
+| `studio guide <name>` | print a guide: `new-app`, `cedar`, `operations` or `backend`, the plugin's skills |
+| `studio check [dir]` | compile the schema, report problems with codes and hints; `--migrations` also checks the migration files for drift from Cedar |
+| `studio prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
+| `studio matrix [dir]` | who can do what, per role, decided by the solver |
+| `studio diff old new` | which requests gain or lose access between two versions |
+| `studio test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite, and check every model's list query against the evaluator, and the `[[list]]` cases (the ids a caller finds, with search words and filters) against the list query; `--pg` on Postgres, alone or beside `--sql`, list cases included (a local Docker container, or `--pg-url`), also through row-level security and the materialized access tables. Tables come from the migration files when there are any |
+| `studio explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
+| `studio cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set, for another Cedar engine: it refuses everything until `context.admitted` says the tenant was checked |
+| `studio sql [dir] --as editor` | tables and row filters, for the database in `proton.toml` or the one `--dialect` names |
+| `studio migrate [dir] --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--draft` writes one that follows the model until `--finish` or `--discard`; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
+| `studio run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |
+| `studio deploy [dir]` | write `deploy/`: Docker Compose with PostgreSQL, Atom on the project and the UI behind Caddy ([Deploy the app](#deploy-the-app)) |
+| `studio ui plan [dir]` | suggest the screens of the app's UI from the models and the access rules, and write them to `ui/screens.toml` for you to change |
+| `studio ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
+| `studio ui prepare [dir]` | write a plain UI that works to an empty `ui/`, and what an agent needs to go on from it ([Build the UI](#build-the-ui)) |
+| `studio client [dir] [--check]` | write the app's typed clients in TypeScript and Go to the files `[clients]` in `proton.toml` names; `check` and `run` do it too. `--check` fails when one is out of date |
+| `studio openapi [dir] [--server <url>]` | that API as JSON, with what a server of your own asks about others, for an app without a UI here |
+| `studio ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
+| `studio seeds [dir]` | check the sample data in `seeds/NNNN_name.toml` (fixtures, as a tests file has them) against the schema, and count the records; `--sql <dialect>` prints the SQL that loads it |
+| `studio db reset [dir]` | wipe the project's development database, which the app runs on, apply every migration and load every seed file; the old one stays when a file fails |
+| `studio list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
+| `studio advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already; conditions that many `permit`s of a model repeat, with the one `forbid` that says each |
+| `studio rls [dir] [--to <login>]` | the Postgres row-level security script; on Atom, what that login may read |
+| `studio materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |
+| `studio ir [dir]` | the compiled Schema IR as JSON |
+| `studio mcp [dir]` | the tools below for coding agents, over MCP (stdio) |
 
 Most commands take `--json`.
 
 ## Screens
 
-`proton ui plan` works out which screens an app needs: a list and a page per
+`studio ui plan` works out which screens an app needs: a list and a page per
 model, forms for whoever may create or change it, and "My orders" for a role
 that reads only its own. Records kept on another one's page, such as an
 order's lines, get no screens of their own. It writes the screens to
@@ -318,21 +318,21 @@ such as a project's `members`.
 
 `only` names the roles that see a field others do not
 (`only = { "budget" = ["admin"] }`), and `parts` the models listed on a
-record's page. Change the file as you like and run `proton ui check`: it fails
+record's page. Change the file as you like and run `studio ui check`: it fails
 when a screen cannot work under the rules. Who may do an app's own actions
 (`publish`) is not checked yet.
 
 ## Build the UI
 
-`proton ui prepare` writes a plain UI that works: React, Vite and Tailwind, with
+`studio ui prepare` writes a plain UI that works: React, Vite and Tailwind, with
 sign-in, a menu, the tenants, and one general screen that shows any planned list,
 page or form. It is the same code in every app, and reads the app's screens and
 models from `ui/src/plan.json`. An agent, or you, replaces screens one by one. The
 result is checked in a browser:
 
-1. `proton ui plan`, then change `ui/screens.toml`. Without a plan, `prepare`
+1. `studio ui plan`, then change `ui/screens.toml`. Without a plan, `prepare`
    makes one.
-2. `proton ui prepare`. Run it again when the models or the screens change: it
+2. `studio ui prepare`. Run it again when the models or the screens change: it
    rewrites `plan.json`, the typed client `ui/src/atom.ts` and its part of
    `ui/AGENTS.md`, and nothing else. A UI that is there already stays, whatever it
    is made with.
@@ -355,7 +355,7 @@ result is checked in a browser:
    `--look-radius` and so on), so that Studio can change them.
 4. Have the agent make it the app's own. `ui/AGENTS.md` tells it what you asked
    for, the screens and what each role reaches, and what good design means here.
-5. `proton ui test` opens every screen, without a window, as a seeded person
+5. `studio ui test` opens every screen, without a window, as a seeded person
    of each role, and as one it is not for. It finds missing and surplus fields
    and actions, buttons Atom would refuse, errors on the page, inputs without
    a label, pages too wide for a phone, and a sign-in token kept where scripts
@@ -369,10 +369,10 @@ The check knows a page by marks on its elements, whatever it is made with:
 `data-screen`, `data-field`, `data-action` and `data-part`. A UI needs a rule
 that lets people read their tenant, to learn where they are and their roles.
 
-`proton run` serves the UI and Atom at one address, with Atom under `/atom/`,
+`studio run` serves the UI and Atom at one address, with Atom under `/atom/`,
 so signing in is Atom's own HttpOnly cookies: one for the session, and one that
 renews it (`POST /atom/auth/refresh`, with `ATOM_REFRESH_TOKENS_ENABLED=true`, as
-`proton run` sets it; set it in production too). In production any web server does
+`studio run` sets it; set it in production too). In production any web server does
 the same, and `ATOM_PUBLIC_BASE_URL` (or `ATOM_CORS_ALLOWED_ORIGINS`) is that
 address:
 
@@ -385,7 +385,7 @@ The UI only hides what Atom would refuse anyway: Atom checks every request.
 
 ### The canvas
 
-While `proton run` serves the UI, Studio's **App** tab shows every screen
+While `studio run` serves the UI, Studio's **App** tab shows every screen
 of a role on one board, signed in as a seeded person with that role, each on a
 record of their own. The board pans and zooms like a drawing tool: the wheel or
 a drag moves it, a pinch or Ctrl and the wheel zooms, space and a drag moves it
@@ -411,21 +411,21 @@ The canvas finds elements by marks React's development build gives each one,
 so the app needs no change for it. Its frames come from a second address on
 `127.0.0.1` with Atom's cookies renamed, so that signing in there signs nobody
 out of the console. At most a dozen screens are live at once; the others show
-what the last `proton ui test` saw of them.
+what the last `studio ui test` saw of them.
 
 ## Agent turns
 
-`proton agent` has a coding agent work on the project without a window, checks
+`studio agent` has a coding agent work on the project without a window, checks
 what it did and can undo it. It drives OpenCode, Pi, Claude Code or Codex,
 each with Proton's tools where the agent takes them.
 
 ```sh
-proton agent run "Let support staff see every order" --agent opencode --json
-proton agent run --continue "And close coupons again"    # the same conversation
-proton agent turns                                       # the newest first
-proton agent undo                                        # the last turn, every file
-proton agent accept                                      # agree to a turn that waits
-proton agent recover                                     # what an interrupted turn left
+studio agent run "Let support staff see every order" --agent opencode --json
+studio agent run --continue "And close coupons again"    # the same conversation
+studio agent turns                                       # the newest first
+studio agent undo                                        # the last turn, every file
+studio agent accept                                      # agree to a turn that waits
+studio agent recover                                     # what an interrupted turn left
 ```
 
 A turn first checks the project as it is. When the agent is done, Proton checks
@@ -442,7 +442,7 @@ wider than before.
 Studio compares in the same way for agents in its terminals and for changes by
 hand, with what a person last accepted: a copy in `.proton/accepted/`, made when
 Studio first opens the project and moved by **Accept** in Access under Changes,
-by `proton agent accept` and by `proton deploy --accept-wider`.
+by `studio agent accept` and by `studio deploy --accept-wider`.
 
 Before the agent starts, every file of the project is kept, apart from `.git`,
 `.proton`, `node_modules`, `target` and other folders that tools fill. `undo`
@@ -463,12 +463,12 @@ With `--json` each event is a line: `started`, `conversation`, `text`, `tool`,
 `tool_end`, `question`, `usage`, `failure`, `file`, `checking`, `checked`,
 `repair` and `end`, by its `event` field. The exit code says how it ended: 0
 done, 1 checks still fail, 2 it could not begin, 3 the agent failed, 4 out of
-time, 5 waits for a person, 130 stopped. `proton serve` offers the same turns
+time, 5 waits for a person, 130 stopped. `studio serve` offers the same turns
 over HTTP, which is what Studio uses, with no time limit: a person can stop them.
 
 ## Agents (MCP)
 
-`proton mcp [dir]` serves the project to a coding agent over the Model
+`studio mcp [dir]` serves the project to a coding agent over the Model
 Context Protocol: `check`, `prove`, `diff`, `matrix`, `explain`, `test`,
 `list`, `advise`, `migrate`, `rls`, `materialize` and `cedar`, and `ui_check`,
 `ui_prepare` and `ui_test` for the app's UI. `notes`, `model_change`, `theme`,
@@ -480,7 +480,7 @@ so the agent sees its own edits.
 `prove` returns only what did not prove, each with its counterexample.
 
 [Coding agents](../README.md#coding-agents) has the command that adds it to
-each agent. `proton mcp .` serves the folder the agent runs in.
+each agent. `studio mcp .` serves the folder the agent runs in.
 
 ### The plugin
 
@@ -491,20 +491,20 @@ runs), the **proton-operations** skill (code of
 the app that runs in Atom, in TypeScript or Rust), the **proton-backend** skill (how a server
 of your own asks Atom, and what each of the two keeps) and the MCP server above. Claude Code and
 Codex install it from the marketplace at the root of the repository. In Claude
-Code it runs `proton` from PATH, or what `PROTON_BIN` names; the others are
+Code it runs `studio` from PATH, or what `PROTON_BIN` names; the others are
 given the MCP server by a command of their own.
 
 ## Desktop app
 
 Atom Studio is a desktop app on [Tauri](https://tauri.app), made of the same
 React pages as Atom's console: `atom-studio [dir]`, or
-`make studio PROJECT=proton/examples/fleet`. `proton serve [dir]` opens the same Studio
+`make studio PROJECT=proton/examples/fleet`. `studio serve [dir]` opens the same Studio
 in a browser on this machine. Either way the pages talk to `proton-server`,
 which reads the project with Proton's own crates and tells every window
 whenever a file in the folder changes, whoever changed it. It listens on
 `127.0.0.1` only, makes a new token at each start, and refuses calls without
 it, from another host or origin, or for files outside the project. In a
-browser, the address `proton serve` prints carries the token; a page opened
+browser, the address `studio serve` prints carries the token; a page opened
 without it, or with an earlier run's, says how to get one and takes the
 address pasted, and other tabs of the same address have it too. A window
 opened again goes back to where the last was left on the project: its tab, the
@@ -559,7 +559,7 @@ the pane and goes to it once it is done. The next request goes on with the
 conversation, unless **New conversation** is pressed. With **My own terminal**
 chosen in place of an agent, what is asked anywhere in Studio is left in
 `.proton/tasks.json` for an agent that you run yourself, which takes it with the
-`tasks` tool. The pane names the agents that are connected: each `proton mcp`
+`tasks` tool. The pane names the agents that are connected: each `studio mcp`
 holds a lock in `.proton/` while it runs. Claude Code loads Proton's plugin for that run only;
 Codex has no such option, so Studio links Proton's skills into the
 project's `.agents/skills` (with a `.gitignore` that keeps the links out of
@@ -581,7 +581,7 @@ the logo's violet and coral. The project's name in the header is a menu:
 **Open a folder…**, and the projects opened lately. One takes the place of this
 project, whose app and agents stop, after a question when one is at work; with
 Ctrl or ⌘ held it opens in a window of its own, and this one goes on. Agents reach
-Proton's MCP server through the `proton` installed beside Studio.
+Proton's MCP server through the `studio` installed beside Studio.
 
 `make install` and `make studio` are described in
 [Getting started](#getting-started).
@@ -592,10 +592,10 @@ Proton's MCP server through the `proton` installed beside Studio.
 --workspace` in `proton/` the server's. `cargo test --workspace -- --ignored
 --skip bench_` adds those that start PostgreSQL in Docker. Studio in a
 browser, against a copy of an example project, after `pnpm --filter
-atom-studio-web build` and building `proton` and `proton-server`:
+atom-studio-web build` and building `studio` and `proton-server`:
 
 ```sh
-pnpm --filter atom-studio-web e2e "$PWD/proton/target/debug/proton" "$PWD/examples/proton-app"
+pnpm --filter atom-studio-web e2e "$PWD/proton/target/debug/studio" "$PWD/examples/proton-app"
 ```
 
 `pnpm --filter atom-studio-web budget` fails when the first script of the
@@ -631,7 +631,7 @@ zooms by itself with `?bench=<address>` and posts its frame times there.
 
 ## Migrations
 
-The tables are yours to adjust; the row filters are not. `proton migrate`
+The tables are yours to adjust; the row filters are not. `studio migrate`
 (or **Write the migration** in Studio's Data tab, as a draft) writes the table changes
 since the last migration as a numbered file in `migrations/postgres/` or
 `migrations/sqlite/`, beside `schema.json`, a snapshot of what it generated.
@@ -643,15 +643,15 @@ each marker is removed or renamed to `-- reviewed:` after resolving the
 change. Adding SQL alone does not clear a marker in newly generated files.
 Edit the files by hand or let an agent do it: Proton
 marks files changed since it wrote them, the next migration still contains
-only what the schema changed, and `proton test --sql` / `--pg` build their
+only what the schema changed, and `studio test --sql` / `--pg` build their
 tables from these files, so your edits run against the test cases. Row
 filters are generated from the policies on every query and never written to
 a migration: they are what the proofs are about.
 
 **Drafts.** One change to the model often takes several edits. A draft is a
-last migration that follows them: `proton migrate --draft` (what **Generate
+last migration that follows them: `studio migrate --draft` (what **Generate
 migration** in Studio does, and the `migrate` MCP tool with `draft`) writes
-it, and from then on Studio, `proton run` and `proton migrate` write it anew
+it, and from then on Studio, `studio run` and `studio migrate` write it anew
 at each change of the model. **Finish** (`--finish`) makes it a migration like
 the others, and the next change starts another; **Discard** (`--discard`)
 deletes the file, and its changes wait for a migration again. `schema.json`
@@ -669,7 +669,7 @@ the draft no longer follows the model, and waits to be finished.
 (`task_workspace_id_status_ix`), so the order in `@indexes` does not matter.
 One that only changes its name is renamed on Postgres, and built again on
 SQLite, which cannot rename one. `CREATE INDEX` blocks writes to its table
-while it builds. For a large Postgres table, `proton migrate
+while it builds. For a large Postgres table, `studio migrate
 --concurrent-indexes` puts the indexes on existing tables in a migration of
 their own, built with `CREATE INDEX CONCURRENTLY`. That file starts with
 `-- proton: no transaction`: Atom runs it one statement at a time, and again
@@ -678,7 +678,7 @@ with a `;` at the end of a line and must bear repeating. Partial, GIN or
 expression indexes are yours to write in the migration files; they do not
 count as drift.
 
-**Squash.** Once the model has settled, `proton migrate --squash` (or
+**Squash.** Once the model has settled, `studio migrate --squash` (or
 **Squash** in Studio's Data tab, or the `migrate` MCP tool) replaces the
 files with one `0001_init.sql` that creates the tables as they stand. SQL
 you wrote by hand that must outlive a squash (triggers, partial or
@@ -698,7 +698,7 @@ one-off change needs no marker: it has done its work once the data is
 there. A database that applied the old files needs to start fresh.
 
 **Drift.** Edited migrations must still give the tables Cedar describes.
-`proton check --migrations` (and `proton test --sql` / `--pg` for their
+`studio check --migrations` (and `studio test --sql` / `--pg` for their
 dialect, the `check` MCP tool with `migrations`, and the Drift section of
 Studio's Data tab) runs the generated tables and the migration files in a
 scratch database each (SQLite in memory, Postgres in the local Docker
@@ -710,12 +710,12 @@ check constraints. Optimizations are free: indexes, extra tables, extra
 columns that may be NULL or have a default. A constraint Cedar does not have
 is stricter than the rules and is a warning. Each difference names the
 migration that brought it in, so an agent's edits keep the guarantees the
-proofs give. `proton check --database <url>` compares a running database the
+proofs give. `studio check --database <url>` compares a running database the
 same way, without changing it.
 
 ## Development database
 
-**Reset and reseed** in Studio, or `proton db reset [dir]`, wipes the
+**Reset and reseed** in Studio, or `studio db reset [dir]`, wipes the
 project's development database, applies every migration, loads every seed
 file and says what it holds. Use it after editing a migration
 that was already applied, or to get the seed rows back.
@@ -724,10 +724,10 @@ Seeds are written as fixtures, the way a tests file has them, and fill any
 database: `seeds/0001_demo.toml` holds `[fixtures]` and `[[grant]]`, with
 small ids. On Atom an id `n` becomes the UUID
 `00000000-0000-4000-8000-<n in hex>`. A file may point at the records of an
-earlier one. `proton seeds [dir]` checks each file against the schema and
+earlier one. `studio seeds [dir]` checks each file against the schema and
 refuses a reference to a record no seed holds and a record that leaves out a
-required field; `proton check` does so too, and nothing is loaded while one
-is wrong. The SQL is made when a database is filled; `proton seeds --sql
+required field; `studio check` does so too, and nothing is loaded while one
+is wrong. The SQL is made when a database is filled; `studio seeds --sql
 postgres` prints it. Seeds that fixtures cannot say may be SQL, in
 `seeds/postgres/` or `seeds/sqlite/`, and load into that database alone, in
 the order of their names. `seeds = true` at the top of `access.tests.toml`
@@ -778,11 +778,11 @@ hold `{n}` (the number of the record), `{i}` (its number within `each`),
 `{hex}`, with a capital for a capital. With `each`, a record with no room for
 another is passed over, and `only_new = true` keeps to the records of the same
 file. The same file makes the same records each time, up to
-a million in a project; `proton seeds` says how many. `seeds = true` leaves
+a million in a project; `studio seeds` says how many. `seeds = true` leaves
 them out of the tests.
 
 Seeds go into the tables directly, past the API: `created_at` may lie in the
-past, and thousands of rows take seconds. So when `proton run` or Studio has
+past, and thousands of rows take seconds. So when `studio run` or Studio has
 filled a new database, one person of each role signs in and lists every model
 through Atom's API. The App tab and the terminal say what each sees, what
 failed, and which models none of them sees any record of.
@@ -800,7 +800,7 @@ after its folder and a checksum of where that is. SQLite is a file in the
 project, `.proton/atom.sqlite`, and needs no Docker.
 
 ```sh
-proton db reset
+studio db reset
 ```
 
 The new database is built beside the old one and takes its place only when
@@ -814,15 +814,15 @@ applying again.
 
 ## Run the app
 
-**Run the app** in Studio's header, or `proton run [dir]`, starts Atom on a
+**Run the app** in Studio's header, or `studio run [dir]`, starts Atom on a
 project with `runtime = "atom"`, and Atom's console beside it. It runs on the
 project's [development database](#development-database), made from the
 migrations and seeds when there is none yet.
 
 ```sh
-proton run                # Ctrl-C stops everything it started
-proton run --fresh        # with the database built anew
-proton run --built        # the UI as it is built for production, not live
+studio run                # Ctrl-C stops everything it started
+studio run --fresh        # with the database built anew
+studio run --built        # the UI as it is built for production, not live
 ```
 
 When the schema, the policies, `proton.toml` or a migration changes,
@@ -867,24 +867,24 @@ do there.
 
 A container can be given any part of the machine, and an agent may edit the
 file. So nothing of it runs before a person agreed to exactly what Compose read
-from it: **Run them** in the App tab, or `proton run --accept-services`. The
+from it: **Run them** in the App tab, or `studio run --accept-services`. The
 checksum of that is kept in `~/.config/proton/run-services/`, outside the
 project. Until they agree to a change, what runs stays as it was.
 
-`proton deploy` takes the same services into `deploy/compose.yml` with
+`studio deploy` takes the same services into `deploy/compose.yml` with
 `extends`, so `compose.yaml` stays the one place that says what they are.
 
 ## Deploy the app
 
-`proton deploy [dir]` writes what runs the app in production with Docker
+`studio deploy [dir]` writes what runs the app in production with Docker
 Compose to `deploy/`: PostgreSQL, Atom on the project's folder, which applies
 its migrations as it starts, and the app's UI, built in a container with the
 `install` and `build` commands of `ui/ui.toml` and served by Caddy, which
-forwards `/atom/` to Atom without the prefix, as `proton run` does.
+forwards `/atom/` to Atom without the prefix, as `studio run` does.
 
 ```sh
-proton deploy                      # deploy/compose.yml, Caddyfile, web.Dockerfile, .env
-proton deploy --ui-out build       # the UI's build is in ui/build, not ui/dist
+studio deploy                      # deploy/compose.yml, Caddyfile, web.Dockerfile, .env
+studio deploy --ui-out build       # the UI's build is in ui/build, not ui/dist
 cd deploy && docker compose up -d --build
 ```
 
@@ -904,12 +904,12 @@ from its release tag and publishes it;
 apps. In production Atom starts only when the app declares what Atom needs of it,
 such as who may make a tenant or manage its members, and leaves out the
 optional parts (files, certificate authorities, endpoints, the check API)
-only by name; `proton run` lets them be left out. `proton check` and Studio's
-Problems list what the app leaves out, and `proton deploy` writes nothing
+only by name; `studio run` lets them be left out. `studio check` and Studio's
+Problems list what the app leaves out, and `studio deploy` writes nothing
 while Atom would refuse it: declare them, as a new app does in
 `schema/core.cedar`, or leave out what is optional on purpose with
-`proton deploy --without files,pki`, which writes `ATOM_APP_WITHOUT`.
-`proton check` also warns, and Atom starts all the same, when no rule permits
+`studio deploy --without files,pki`, which writes `ATOM_APP_WITHOUT`.
+`studio check` also warns, and Atom starts all the same, when no rule permits
 `delete` on a kind of caller, so nobody can delete one, and when a rule for
 `create` is on a caller or the tenant model, where Atom asks for something
 else. The UI's build is served as
@@ -922,7 +922,7 @@ A row filter decides one record. An API also lists, filters, sorts and
 joins, and each of those can leak what the rules hide or be slow without
 the right indexes. Proton covers them from the same rules.
 
-**List queries** (`proton list`, the `list` tool, the Data tab). The
+**List queries** (`studio list`, the `list` tool, the Data tab). The
 records of a model a caller may read, as the read rule decides for one
 record. A field with a read rule of its own (`read.budget`) comes back NULL
 where the caller may not read it, and filters and sorts on it only see the
@@ -933,7 +933,7 @@ migration gives each such field a trigram index (the `pg_trgm` extension),
 which serves words of three characters or more; SQLite reads every record the
 caller may. Joined records come along only where their own read rule
 allows. Pages follow a keyset cursor (the last row's sort value and id).
-`proton test --sql` lists every model for each caller and tenant of the
+`studio test --sql` lists every model for each caller and tenant of the
 test cases and checks the records, and the hidden fields, against the
 evaluator.
 
@@ -941,7 +941,7 @@ evaluator.
 whether they can read the record, or listing the records reveals it. The
 `no_hidden_read` property proves it for every field with a read rule.
 
-**Index advice** (`proton advise`, the `advise` tool, the Data tab). The
+**Index advice** (`studio advise`, the `advise` tool, the Data tab). The
 indexes the row filters and lists lean on, read off the rules: a compared
 field after the tenant column, both columns of a join table a rule checks
 membership in (the caller's first when lists use it), and each reference column a list comes back through when a
@@ -955,7 +955,7 @@ PostgreSQL then reads every record, even where other `@search` fields have an
 index. `@search name: String` in the entity adds one. On a connected database, **Explain lists** runs
 every list query through the planner and flags whole-table scans.
 
-**Row-level security on Atom** (`proton rls --to <login>`, Postgres). Lets one
+**Row-level security on Atom** (`studio rls --to <login>`, Postgres). Lets one
 other database login, such as a reporting tool's, read what the caller it names
 in `atom.caller` and `atom.tenant` may read; membership, roles, platform roles
 and whether the caller is active come from Atom's tables. Everything is in the
@@ -964,7 +964,7 @@ there, with the hidden fields NULL. It is for reading only. The script refuses a
 login that has rights to those tables from elsewhere, and a database has one such
 login.
 
-**Row-level security on Proton alone** (`proton rls`, Postgres). The same rules enforced by
+**Row-level security on Proton alone** (`studio rls`, Postgres). The same rules enforced by
 the database on every query, including joins and reports Proton did not
 write: a `SECURITY DEFINER` check function per model and action, a policy
 per table and action, field update rules as a trigger and field read rules
@@ -972,7 +972,7 @@ as a `<table>_visible` view. The application only sets `proton.caller`,
 `proton.caller_kind`, `proton.tenant` (and optionally `proton.now`);
 membership and roles, with inheritance, are read from the membership table,
 so a client cannot claim a role. Apply it as the tables' owner and connect
-the application as another role. `proton test --pg` runs the test cases
+the application as another role. `studio test --pg` runs the test cases
 and a sweep of every caller over every record through it, against the
 evaluator.
 
@@ -1006,7 +1006,7 @@ entity Project in [Workspace] { ... };
 
 - `examples/projects`: the schema above, with fourteen findings.
 - `examples/projects-fixed`: the same after the fixes; everything proves.
-  `proton diff examples/projects examples/projects-fixed` lists what changed.
+  `studio diff examples/projects examples/projects-fixed` lists what changed.
 - `examples/fleet`: devices as callers, extending the built-in `Device`.
 
 ## Layout
@@ -1016,8 +1016,8 @@ entity Project in [Workspace] { ... };
 | `crates/proton-core` | Cedar front end, schema resolver, Cedar validation and translation, Policy IR, evaluator, SQL, list queries, index advice, row-level security and materialized access, SMT generation, verification |
 | `crates/proton-z3` | Z3 as the solver (the system libz3, or compiled in with `bundled`) |
 | `crates/proton-engine` | what Proton does with a project: the checks, the MCP server, the SQLite and Postgres sandboxes, the database, migrations and seeds, the app's run and its gateways, the canvas; and in `studio`, what Studio does on top: the project and its changes on disk, starting the agents and what they are asked. It knows of no UI toolkit |
-| `crates/proton-cli` | the `proton` binary: its commands, over `proton-engine` |
-| `crates/proton-server` | `proton serve`: the same over HTTP, for a Studio in a browser or a web view on this machine |
+| `crates/studio-cli` | the `studio` binary: its commands, over `proton-engine` |
+| `crates/proton-server` | `studio serve`: the same over HTTP, for a Studio in a browser or a web view on this machine |
 | `crates/proton-harness` | agent turns: running Claude Code, Codex, Pi or OpenCode, snapshots, checks, undo |
 | `apps/studio` | Studio's pages (React, Vite), built on the shared `packages/` |
 | `apps/desktop` | Atom Studio, the desktop app (Tauri): a window on `proton-server`, in process |

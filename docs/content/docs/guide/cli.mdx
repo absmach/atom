@@ -7,10 +7,10 @@ Studio and the command line use the same files and give the same answers. A
 command works on the project in the current folder, or on the one you name:
 
 ```bash
-proton check examples/proton-app
+studio check examples/proton-app
 ```
 
-`proton <command> --help` lists every option. Most commands take `--json`.
+`studio <command> --help` lists every option. Most commands take `--json`.
 
 A command that writes SQL writes it for the database in `proton.toml`.
 `--dialect postgres` or `--dialect sqlite` names the other one.
@@ -19,37 +19,37 @@ A command that writes SQL writes it for the database in `proton.toml`.
 
 | Command | Does |
 |---|---|
-| `proton new my-app` | Writes a small app that runs as it is, with an `AGENTS.md` for your coding agent |
-| `proton new my-app --tenant Library` | Writes only what every app needs, around a tenant of that name |
-| `proton guide cedar` | Prints a guide: `new-app`, `cedar`, `operations` or `backend`. It is for coding agents, and for you |
+| `studio new my-app` | Writes a small app that runs as it is, with an `AGENTS.md` for your coding agent |
+| `studio new my-app --tenant Library` | Writes only what every app needs, around a tenant of that name |
+| `studio guide cedar` | Prints a guide: `new-app`, `cedar`, `operations` or `backend`. It is for coding agents, and for you |
 
 ## Check
 
 | Command | Does |
 |---|---|
-| `proton check` | Compiles the schema and the policies. Checks the code of [operations](/guide/code), and writes the types for it |
-| `proton check --migrations` | Also compares the migrations with the model |
-| `proton migrate --database <url>` | Which migrations a running database lacks, what each blocks, and for about how long. Only reads it |
-| `proton check --database <url>` | Also compares the tables of a running database with the model. Only reads it |
-| `proton test` | Runs `access.tests.toml` |
-| `proton test --sql`, `--pg` | Also on SQLite, on PostgreSQL in Docker, or on both |
-| `proton prove` | Proves the built-in and your own properties. `--keep <check>` keeps a counterexample as a test |
-| `proton fuzz --worlds 50 --seed 7` | Compares Cedar's own engine, the compiled rules and the SQL on random records, runs the statements that write on them, and every list in the first of the 50 worlds. `--lists 5` compares them in five |
-| `proton seeds` | Checks the seed files |
-| `proton release --base v1.4.0` | All of the above but `test --pg` and `fuzz`, the migrations of each database, and what changed since a Git revision. [Says what is in the way of a release](/guide/verification#before-a-release) |
+| `studio check` | Compiles the schema and the policies. Checks the code of [operations](/guide/code), and writes the types for it |
+| `studio check --migrations` | Also compares the migrations with the model |
+| `studio migrate --database <url>` | Which migrations a running database lacks, what each blocks, and for about how long. Only reads it |
+| `studio check --database <url>` | Also compares the tables of a running database with the model. Only reads it |
+| `studio test` | Runs `access.tests.toml` |
+| `studio test --sql`, `--pg` | Also on SQLite, on PostgreSQL in Docker, or on both |
+| `studio prove` | Proves the built-in and your own properties. `--keep <check>` keeps a counterexample as a test |
+| `studio fuzz --worlds 50 --seed 7` | Compares Cedar's own engine, the compiled rules and the SQL on random records, runs the statements that write on them, and every list in the first of the 50 worlds. `--lists 5` compares them in five |
+| `studio seeds` | Checks the seed files |
+| `studio release --base v1.4.0` | All of the above but `test --pg` and `fuzz`, the migrations of each database, and what changed since a Git revision. [Says what is in the way of a release](/guide/verification#before-a-release) |
 
 ## Understand
 
 | Command | Does |
 |---|---|
-| `proton matrix` | What each role may do with each model |
-| `proton explain` | Why one decision is as it is |
-| `proton diff old new` | Who gains and who loses access. `--keep <change>` keeps an example as a test |
-| `proton cedar` | The whole Cedar schema and policies, with what Proton adds, for [another Cedar engine](/guide/studio-model#cedar) |
-| `proton ir` | The compiled model, as JSON |
+| `studio matrix` | What each role may do with each model |
+| `studio explain` | Why one decision is as it is |
+| `studio diff old new` | Who gains and who loses access. `--keep <change>` keeps an example as a test |
+| `studio cedar` | The whole Cedar schema and policies, with what Proton adds, for [another Cedar engine](/guide/studio-model#cedar) |
+| `studio ir` | The compiled model, as JSON |
 
 ```bash
-proton explain . --caller human:13 --tenant 1 \
+studio explain . --caller human:13 --tenant 1 \
   --model Booking --id 300 --action read --field contactEmail
 ```
 
@@ -57,52 +57,52 @@ proton explain . --caller human:13 --tenant 1 \
 
 | Command | Does |
 |---|---|
-| `proton migrate --name add_notes` | Writes the next migration |
-| `proton migrate --check` | Says what waits, and writes nothing |
-| `proton migrate --draft`, `--finish`, `--discard` | Works with a [draft](/guide/migrations) |
-| `proton migrate --squash` | Replaces all files with one |
-| `proton db reset` | Builds the development database anew |
-| `proton sql --as member` | The tables, and the filter for each action |
-| `proton list --model Booking --as member` | One list query |
-| `proton advise` | Indexes the rules and searches lack, and conditions that many rules repeat |
-| `proton client` | Writes the app's [typed clients](/guide/clients). `--check` fails when one is out of date |
-| `proton openapi` | The app's API with its own models, for a client in any language |
-| `proton rls --to <login>` | Let another PostgreSQL login read by the same rules |
-| `proton materialize` | Tables of the `@materialize` models. Not for Atom apps yet |
+| `studio migrate --name add_notes` | Writes the next migration |
+| `studio migrate --check` | Says what waits, and writes nothing |
+| `studio migrate --draft`, `--finish`, `--discard` | Works with a [draft](/guide/migrations) |
+| `studio migrate --squash` | Replaces all files with one |
+| `studio db reset` | Builds the development database anew |
+| `studio sql --as member` | The tables, and the filter for each action |
+| `studio list --model Booking --as member` | One list query |
+| `studio advise` | Indexes the rules and searches lack, and conditions that many rules repeat |
+| `studio client` | Writes the app's [typed clients](/guide/clients). `--check` fails when one is out of date |
+| `studio openapi` | The app's API with its own models, for a client in any language |
+| `studio rls --to <login>` | Let another PostgreSQL login read by the same rules |
+| `studio materialize` | Tables of the `@materialize` models. Not for Atom apps yet |
 
-> **Important** `proton db reset` deletes the rows of the development database.
+> **Important** `studio db reset` deletes the rows of the development database.
 > It never touches a deployed one.
 
 ## Run and deploy
 
 | Command | Does |
 |---|---|
-| `proton run` | Runs Atom on the project, with a development database |
-| `proton run --fresh` | The same, on a new database |
-| `proton run --accept-services` | The same, and you agree to the [other services](/guide/studio-run#other-services) in `compose.yaml` |
-| `proton serve` | Atom Studio in a browser on this machine |
+| `studio run` | Runs Atom on the project, with a development database |
+| `studio run --fresh` | The same, on a new database |
+| `studio run --accept-services` | The same, and you agree to the [other services](/guide/studio-run#other-services) in `compose.yaml` |
+| `studio serve` | Atom Studio in a browser on this machine |
 | `atom-studio .` | Atom Studio as a desktop app |
-| `proton deploy` | Writes `deploy/`, to run it with Docker Compose |
+| `studio deploy` | Writes `deploy/`, to run it with Docker Compose |
 
 ## UI
 
 | Command | Does |
 |---|---|
-| `proton ui plan` | Suggests screens, in `ui/screens.toml` |
-| `proton ui check` | Compares them with the rules |
-| `proton ui prepare` | Writes a plain UI that works, and what an agent needs to go on from it |
-| `proton ui test` | Opens each screen in a browser, as each role |
+| `studio ui plan` | Suggests screens, in `ui/screens.toml` |
+| `studio ui check` | Compares them with the rules |
+| `studio ui prepare` | Writes a plain UI that works, and what an agent needs to go on from it |
+| `studio ui test` | Opens each screen in a browser, as each role |
 
 ## Agents
 
 | Command | Does |
 |---|---|
-| `proton agent run "Add notes to a booking"` | One turn: the agent works, Proton checks |
-| `proton agent turns` | The turns so far |
-| `proton agent undo` | Puts the files back as they were before the last turn |
-| `proton agent accept` | Agrees to a turn that waits for it |
-| `proton agent recover` | What an interrupted turn left |
-| `proton mcp` | Offers the project's tools to a coding agent |
+| `studio agent run "Add notes to a booking"` | One turn: the agent works, Proton checks |
+| `studio agent turns` | The turns so far |
+| `studio agent undo` | Puts the files back as they were before the last turn |
+| `studio agent accept` | Agrees to a turn that waits for it |
+| `studio agent recover` | What an interrupted turn left |
+| `studio mcp` | Offers the project's tools to a coding agent |
 
 ## Exit codes
 
@@ -113,7 +113,7 @@ proton explain . --caller human:13 --tenant 1 \
 | 2 | It could not begin |
 
 <details>
-<summary>More codes of proton agent run</summary>
+<summary>More codes of studio agent run</summary>
 
 | Code | Means |
 |---|---|

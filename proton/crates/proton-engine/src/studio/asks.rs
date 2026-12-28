@@ -24,7 +24,7 @@ pub const SEED: &str = "Write sample data for this project in seeds/0001_demo.to
      each grant, to a person and to a group, in a parent the caller reaches and in one they do not, optional \
      fields set and unset. Write in [fixtures] the people to sign in as, named after what they are for, and the \
      records that show one rule each; make the rest with [[generate]] blocks. Use names and texts a person would \
-     recognise. Then call the seeds tool (or run `proton seeds`), and fix what it reports: `problems` are wrong, \
+     recognise. Then call the seeds tool, and fix what it reports: `problems` are wrong, \
      and `untried` is what the data leaves out, so add it unless the rules make it impossible, and say which. Do not change the schema, \
      policies, properties or migrations. When it passes, say what the data holds and that Reset and reseed \
      loads it.";

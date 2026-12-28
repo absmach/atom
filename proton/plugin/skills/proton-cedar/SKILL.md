@@ -25,15 +25,15 @@ operations/*.ts       their code (optional): see the proton-operations skill
 ## The loop
 
 1. Write or change the schema and policies.
-2. `check` (MCP tool, or `proton check .`). Fix every problem; each has a
+2. `check` (MCP tool, or `studio check .`). Fix every problem; each has a
    code, a file and line, and usually a hint. On Atom, read its warnings too:
    a kind of caller nobody can delete, or a `create` rule Atom never asks.
-3. `prove` (or `proton prove .`). A refuted check comes with a
+3. `prove` (or `studio prove .`). A refuted check comes with a
    counterexample: the caller, their roles, the records, and for self-grants
    the write. Read it, change the **policy**, prove again.
-4. `test` (or `proton test . --sql`) when there is an `access.tests.toml`.
+4. `test` (or `studio test . --sql`) when there is an `access.tests.toml`.
 5. Before finishing a change to existing policies, `diff` against the
-   previous version (`proton diff old new`) and report any access gained.
+   previous version (`studio diff old new`) and report any access gained.
    In a Git repository, `release` with the revision that is out does this and
    all of the above, and says what is in the way. What waits there for a person
    is theirs to agree to: show it, and never run `--approve` yourself.
@@ -284,7 +284,7 @@ counterexample as a case, which fails until the rule is right. Do the same with
 `diff` for access that should not have changed.
 
 Sample data is written the same way, in `seeds/NNNN_name.toml` (`[fixtures]`
-and `[[grant]]`), for any database. Call `seeds` (or `proton seeds`) after a
+and `[[grant]]`), for any database. Call `seeds` (or `studio seeds`) after a
 change: it checks the files. When asked for data, add or change a seed file; do not write
 SQL or a script that fills a database, whose rows the next reset wipes. The
 person loads seeds with **Reset and reseed**. `seeds = true` at
@@ -335,18 +335,18 @@ why = "members find their projects by name"
 
 Tables reach the database through `migrations/<dialect>/NNNN_*.sql`. After a
 schema change, call `migrate` with `write: true` and `draft: true` (or
-`proton migrate . --draft --name "..."`). An open draft is brought up to date
+`studio migrate . --draft --name "..."`). An open draft is brought up to date
 instead of adding a file, so do this after each change; leave `finish` to the
 person, or ask them when the change is done. Then read the file: `-- review:` lines are
 changes Proton will not make on its own (dropping data, rebuilding a table);
 decide them with the user. Remove each marker or rename it to `-- reviewed:`
 after resolving it. You may edit migration files (indexes, column
-types, data backfills); `proton test . --sql` (or `--pg`) runs the cases on the
+types, data backfills); `studio test . --sql` (or `--pg`) runs the cases on the
 tables they create. Put SQL that must outlive a squash (triggers, partial or
 expression indexes) between `-- proton: keep` and `-- proton: end` lines; a
 squash and a draft carry those blocks; a squash refuses other edits, and a
 draft with others stops following the model. After editing migrations, call `check` with
-`migrations: true` (or `proton check . --migrations`): the files must still
+`migrations: true` (or `studio check . --migrations`): the files must still
 give the tables Cedar describes (columns, types, NULL, defaults, foreign keys,
 unique and check constraints; indexes and extra nullable columns are free).
 Fix drift with a new migration, not by editing one that may have run, and not

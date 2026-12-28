@@ -66,7 +66,7 @@ cross-tenant operation. Exercise MCP with each agent's own credentials.
 
 Provide an AI-assisted Atom project helper in Atom Studio
 (`proton/apps/studio`, in a window from `proton/apps/desktop`). Proton is the
-compiler, the prover and the `proton` command under it. Keep authoring separate
+compiler, the prover under it; `studio` is its command line. Keep authoring separate
 from the running Atom console and reuse the compiler and test tooling.
 
 Studio is for one person on their own machine, with the agents they have. A
@@ -191,7 +191,7 @@ crates/
      contract_tests.rs  cross-crate contract tests (wire formats, schemas, enums)
      tests/it/         all integration tests, one binary (`cargo test --test it`)
 migrations/          — Atom kernel migrations for PostgreSQL and migrations/sqlite/
-proton/              — crates/proton-core, crates/proton-script (checks an app's TypeScript and makes it JavaScript, writes its types), crates/proton-z3, crates/proton-engine (what Proton and Studio do with a project, no UI code), crates/proton-cli (the `proton` command), crates/proton-server (its local HTTP API), crates/proton-harness (agent turns), apps/studio (its pages, React), apps/desktop (its window, Tauri)
+proton/              — crates/proton-core, crates/proton-script (checks an app's TypeScript and makes it JavaScript, writes its types), crates/proton-z3, crates/proton-engine (what Proton and Studio do with a project, no UI code), crates/studio-cli (the `proton` command), crates/proton-server (its local HTTP API), crates/proton-harness (agent turns), apps/studio (its pages, React), apps/desktop (its window, Tauri)
 ui/                  — Atom web console, a static app Atom serves at /console/ (also read ui/AGENTS.md)
 packages/            — React components the console and Atom Studio share; one pnpm workspace with ui/
 ```
@@ -274,7 +274,7 @@ packages/            — React components the console and Atom Studio share; one
   `scripts/check-db-boundary.sh` for changes to repository boundaries.
   Keep authorized query generation in Proton.
 - Add forward-only Atom migrations in `migrations/` and `migrations/sqlite/`
-  with matching names. For app schema changes use `proton migrate` for both
+  with matching names. For app schema changes use `studio migrate` for both
   dialects and track snapshots. Update embedded migration lists in
   `crates/atom-app/src/lib.rs` for the default app. Check fresh and upgraded DBs.
 - SQLite uses one process and serializes writers with `BEGIN IMMEDIATE`.

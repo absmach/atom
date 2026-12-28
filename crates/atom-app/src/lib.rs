@@ -54,7 +54,7 @@ const ATOM_PROJECT: [(&str, &str); 2] = [
     ),
 ];
 
-/// The default app's data-model migrations, as `proton migrate` wrote them
+/// The default app's data-model migrations, as `migrate` wrote them
 /// into `project/migrations/`. A test keeps this list in step with the files.
 const ATOM_MIGRATIONS_POSTGRES: [(&str, &str); 8] = [
     (
@@ -124,7 +124,7 @@ const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 8] = [
         include_str!("../project/migrations/sqlite/0008_portable_checks.sql"),
     ),
 ];
-/// What the default app's migrations give, as `proton migrate` recorded it.
+/// What the default app's migrations give, as `migrate` recorded it.
 const ATOM_SNAPSHOT_POSTGRES: &str = include_str!("../project/migrations/postgres/schema.json");
 const ATOM_SNAPSHOT_SQLITE: &str = include_str!("../project/migrations/sqlite/schema.json");
 
@@ -239,7 +239,7 @@ pub enum MigrateError {
     Snapshot { folder: &'static str, error: String },
     #[error(
         "the app's migrations/{folder} are behind its model ({count} changes, the first: {first}); \
-         write the next migration with `proton migrate --dialect {folder}` and start again"
+         write the next one and start again"
     )]
     Behind {
         folder: &'static str,
@@ -285,7 +285,7 @@ pub mod testing {
     }
 
     /// Write Atom's own project to `dir` with `models` and `rules` added, and
-    /// the migrations for them, as `proton migrate` would.
+    /// the migrations for them, as `migrate` would.
     pub fn project_with(dir: &std::path::Path, models: &str, rules: &str) -> std::io::Result<()> {
         use std::fs;
         let at = |name: &str| dir.join(name);
@@ -417,7 +417,7 @@ impl App {
     }
 
     /// The project's data-model migrations for `db`, in order: the files
-    /// `proton migrate` wrote into its `migrations/<database>/` folder.
+    /// `migrate` wrote into its `migrations/<database>/` folder.
     pub fn migrations(&self, db: DatabaseKind) -> std::io::Result<Vec<(String, String)>> {
         let Some(dir) = &self.dir else {
             let built_in: &[(&str, &str)] = match db {

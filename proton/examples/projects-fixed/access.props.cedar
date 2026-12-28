@@ -1,4 +1,4 @@
-// Properties the access policies must satisfy. `proton prove` checks each
+// Properties the access policies must satisfy. `studio prove` checks each
 // one for every possible record and caller, not just for test fixtures.
 //
 // @never("..."):  no allowed request matches the policy.

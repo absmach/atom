@@ -162,7 +162,7 @@ pub fn script_for(schema: &Schema, to: Option<&str>) -> Result<String, String> {
     match (schema.runtime, to) {
         (Runtime::Atom, Some(to)) => Ok(atom::script(schema, to)),
         (Runtime::Atom, None) => {
-            Err("name the database login that reads: proton rls --to <login>".into())
+            Err("name the database login that reads, with --to <login>".into())
         }
         (Runtime::Proton, None) => Ok(script(schema)),
         (Runtime::Proton, Some(_)) => {

@@ -274,7 +274,7 @@ fn recovery() {
     assert!(next.to_string().contains("interrupted"), "{next}");
     assert_eq!(c.store.turn(1).unwrap().status, Status::Interrupted);
     let undo = c.store.undo(1, false).unwrap_err().to_string();
-    assert!(undo.contains("proton agent recover 1"), "{undo}");
+    assert!(undo.contains("agent recover 1"), "{undo}");
     assert!(c.path("notes.md").exists(), "undo touched nothing");
 
     let plan = c.store.recovery(1).unwrap();

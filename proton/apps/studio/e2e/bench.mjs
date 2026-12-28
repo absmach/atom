@@ -4,7 +4,7 @@
 // footprint and answers once the app runs. Each number is held to the
 // budget in e2e/bench-budget.json.
 //
-//   node e2e/bench.mjs <proton> <project> [chromium]
+//   node e2e/bench.mjs <studio> <project> [chromium]
 //
 // BENCH_OUT=file.json keeps the numbers; BENCH_ROUNDS (5) how often each
 // is taken. Memory and threads are read from /proc, on Linux only.
@@ -23,9 +23,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-const [proton, example, executablePath] = process.argv.slice(2);
-if (!proton || !example) {
-  console.error("usage: node e2e/bench.mjs <proton> <project> [chromium]");
+const [studio, example, executablePath] = process.argv.slice(2);
+if (!studio || !example) {
+  console.error("usage: node e2e/bench.mjs <studio> <project> [chromium]");
   process.exit(2);
 }
 const here = dirname(fileURLToPath(import.meta.url));
@@ -142,7 +142,7 @@ function untilShown(source) {
 
 function serve() {
   return new Promise((ok, fail) => {
-    const p = spawn(resolve(proton), ["serve", "."], { cwd: dir, env });
+    const p = spawn(resolve(studio), ["serve", "."], { cwd: dir, env });
     let said = "";
     const take = (d) => {
       said += d;
@@ -152,12 +152,12 @@ function serve() {
     p.stdout.on("data", take);
     p.stderr.on("data", take);
     p.on("exit", (code) =>
-      fail(new Error(`proton serve ended (${code}): ${said}`)),
+      fail(new Error(`studio serve ended (${code}): ${said}`)),
     );
   });
 }
 
-execFileSync(resolve(proton), ["db", "reset", "."], {
+execFileSync(resolve(studio), ["db", "reset", "."], {
   cwd: dir,
   env,
   stdio: "ignore",

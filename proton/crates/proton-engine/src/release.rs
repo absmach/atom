@@ -1,4 +1,4 @@
-//! `proton release`: whether the project may go out, compared with what is
+//! `studio release`: whether the project may go out, compared with what is
 //! out: a Git revision. One report for the command, a build pipeline, Studio
 //! and coding agents.
 //!
@@ -10,6 +10,7 @@ use crate::agent::{self, Held};
 use crate::operations::Code;
 use crate::review::Files;
 use crate::ui::contract;
+use crate::CLI;
 use crate::{checks, drift, migrations, operations, sandbox};
 use anyhow::{bail, Context as _, Result};
 use proton_core::migrate;
@@ -292,7 +293,7 @@ fn compare(
                 agreed,
             })?;
             let text = format!(
-                "# Written by `proton release --approve`. A person agreed to these changes, and\n\
+                "# Written by `{CLI} release --approve`. A person agreed to these changes, and\n\
                  # to no other: when the rules, tests, properties or seeds change again, they\n\
                  # are to be looked at again.\n{said}"
             );
@@ -366,7 +367,7 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
         let stale = crate::clients::stale(p);
         let wrong = stale.first().map(|(_, path, _)| {
             let path = path.display();
-            format!("{path} is not as the models are: `proton client`")
+            format!("{path} is not as the models are: `{CLI} client`")
         });
         say("clients", wrong, "as the models are".into());
     }
@@ -379,24 +380,23 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
                     Dialect::Sqlite => "sqlite",
                 };
                 let none = format!(
-                    "there are none, and proton.toml names this database: `proton migrate --dialect {of}`"
+                    "there are none, and proton.toml names this database: `{CLI} migrate --dialect {of}`"
                 );
                 say(&m.dir, Some(none), String::new());
             } else if d == Dialect::Postgres {
                 not_run.push(
-                    "PostgreSQL, on which `proton deploy` runs the app: there are no migrations for it"
-                        .into(),
+                    format!("PostgreSQL, on which `{CLI} deploy` runs the app: there are no migrations for it"),
                 );
             }
             continue;
         }
         let wrong = m.left_to_review().or_else(|| {
             if !m.up_to_date() {
-                return Some("the model has changes they lack: `proton migrate`".into());
+                return Some(format!("the model has changes they lack: `{CLI} migrate`"));
             }
             let draft = m.draft.as_ref()?;
             Some(format!(
-                "{} is a draft: `proton migrate --finish`",
+                "{} is a draft: `{CLI} migrate --finish`",
                 draft.file
             ))
         });
@@ -412,7 +412,7 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
             format!("{} files, up to date", m.files.len()),
         );
         if d == Dialect::Postgres {
-            not_run.push("the access tests on PostgreSQL: `proton test --pg`".into());
+            not_run.push(format!("the access tests on PostgreSQL: `{CLI} test --pg`"));
         }
     }
     let (_, mut found) = checks::prove(schema, &p.props);
@@ -470,9 +470,9 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
             "what the environment gives the settings: a release compares their defaults".into(),
         );
     }
-    not_run.push("random data against the rules: `proton fuzz`".into());
+    not_run.push(format!("random data against the rules: `{CLI} fuzz`"));
     if dir.join("ui").is_dir() {
-        not_run.push("the app's own pages in a browser: `proton ui test`".into());
+        not_run.push(format!("the app's own pages in a browser: `{CLI} ui test`"));
     }
     Ok((all, not_run))
 }
@@ -640,7 +640,7 @@ mod tests {
         let shop = Shop::new("database");
         let ready = shop.ask(false);
         assert!(ready.ready, "{:?}", ready.blocked);
-        let left = |r: &Report| r.not_run.iter().any(|n| n.contains("proton deploy"));
+        let left = |r: &Report| r.not_run.iter().any(|n| n.contains("deploy`"));
         assert!(left(&ready), "{:?}", ready.not_run);
         shop.write(
             "proton.toml",

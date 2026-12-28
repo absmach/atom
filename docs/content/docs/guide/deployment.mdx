@@ -6,8 +6,8 @@ description: Select the app, configure storage, protect keys and diagnose startu
 ## With Docker Compose
 
 ```bash
-proton check --migrations
-proton deploy
+studio check --migrations
+studio deploy
 docker compose -f deploy/compose.yml up -d --build
 ```
 
@@ -18,7 +18,7 @@ docker compose -f deploy/compose.yml up -d --build
 | `.env` | The secrets, made once. Keep it out of Git and keep a copy |
 
 The UI is on port 8000. The console and the API are on `127.0.0.1:8080`, for
-this machine only. `proton deploy` refuses while a migration is missing or is
+this machine only. `studio deploy` refuses while a migration is missing or is
 still a draft, and while someone may do more than you last accepted in
 [Studio](/guide/studio-access#changes): `--accept-wider` accepts it. Where nobody
 accepted anything, as in CI, it says so and goes on.
@@ -35,7 +35,7 @@ in your own `compose.yaml`. Without it, Docker Compose refuses to start and name
 the setting.
 
 The [settings](/guide/code#settings) of the app's own code go in `deploy/.env` too.
-`proton deploy` names those without a default that are not there yet, and Docker
+`studio deploy` names those without a default that are not there yet, and Docker
 Compose does not start without them. One that your own `compose.yaml` sets for
 `atom` is taken from there.
 
@@ -71,8 +71,8 @@ Changing `DATABASE_URL` does not move any records.
 
 ## Before you go live
 
-- [ ] `proton release --base <what is out>` and `proton test --pg` pass.
-- [ ] `proton check --database "$DATABASE_URL"` finds the tables the model describes, once Atom has started.
+- [ ] `studio release --base <what is out>` and `studio test --pg` pass.
+- [ ] `studio check --database "$DATABASE_URL"` finds the tables the model describes, once Atom has started.
 - [ ] The keys are stored somewhere safe, apart from the database.
 - [ ] A restored backup starts, and someone can sign in to it.
 - [ ] HTTPS is on, and the console is not public.
@@ -86,8 +86,8 @@ Changing `DATABASE_URL` does not move any records.
 | "A migration changed after it ran" | Put the file back, and write another |
 | It starts, but is not ready | `GET /health/ready` names the part that fails |
 | A change has no effect | Is the new project in the image, and was Atom started again? |
-| A list ends with 408 | It took too long. `proton advise` names the indexes that are missing |
-| PostgreSQL says "No space left on device" about shared memory | Give its container `shm_size: 1gb`. Run `proton deploy` again if it wrote the file before it did so itself |
+| A list ends with 408 | It took too long. `studio advise` names the indexes that are missing |
+| PostgreSQL says "No space left on device" about shared memory | Give its container `shm_size: 1gb`. Run `studio deploy` again if it wrote the file before it did so itself |
 | Everyone gets 403 | The tenant and the memberships. Then `POST /app/explain` |
 | Nobody can sign in after a restore | Is it the same `ATOM_KEY_ENCRYPTION_KEY`? |
 
@@ -123,6 +123,6 @@ Atom applies new migrations as it starts, and answers when they are done. Each
 runs in one transaction with its entry in the list of applied ones. If Atom is
 killed in between, the database is as it was, and the next start tries again.
 
-`proton migrate --database "$DATABASE_URL"` says beforehand
+`studio migrate --database "$DATABASE_URL"` says beforehand
 [what it will block](/guide/migrations#before-you-deploy) and for about how long.
 Before a large upgrade, try it on a restored copy.

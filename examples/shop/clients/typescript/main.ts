@@ -1,4 +1,4 @@
-// A morning in the shop, from a program of its own. With `proton run
+// A morning in the shop, from a program of its own. With `studio run
 // examples/shop` going, and the address it prints:
 //
 //   node main.ts http://localhost:8080

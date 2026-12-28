@@ -72,10 +72,10 @@ run: db web-deps ## Run Atom and its console from source, on :8090 and :3000
 	(cd ui && ATOM_URL=http://127.0.0.1:$(HTTP_PORT) pnpm dev --port $(UI_PORT)) & \
 	wait
 
-# Agents started from Studio reach Proton through the `proton` beside it.
+# Agents started from Studio reach Proton through the `studio` beside it.
 studio: web-deps ## Run Studio from source on PROJECT
 	pnpm --fail-if-no-match --filter atom-studio-web build
-	cd proton && cargo build -p proton-cli
+	cd proton && cargo build -p studio-cli
 	cd proton && cargo run -p proton-desktop $(if $(FEATURES),--features $(FEATURES)) -- "$(abspath $(PROJECT))"
 
 test: test-atom test-proton test-web ## Run the tests that need no database
@@ -99,7 +99,7 @@ dist: studio-build ## Pack Studio's release archive and installers into proton/d
 
 studio-build: web-deps
 	pnpm --fail-if-no-match --filter atom-studio-web build
-	cd proton && cargo build --release -p proton-cli -p proton-server -p proton-desktop \
+	cd proton && cargo build --release -p studio-cli -p proton-server -p proton-desktop \
 		--features proton-server/embed$(if $(FEATURES),$(comma)proton-desktop/$(FEATURES))
 
 web-deps:

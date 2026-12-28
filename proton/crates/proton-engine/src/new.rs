@@ -1,4 +1,4 @@
-//! `proton new`: a project to start from. Without a tenant it is the example
+//! `studio new`: a project to start from. Without a tenant it is the example
 //! `first-app` with a UI, which runs as it is; with one, only what every app
 //! needs.
 
@@ -99,6 +99,7 @@ pub const GUIDES: [(&str, &str); 4] = [
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CLI;
     use std::path::PathBuf;
 
     struct Folder(PathBuf);
@@ -152,7 +153,7 @@ mod tests {
     #[test]
     fn agents_are_told_of_guides_that_are_there() {
         for (name, _) in GUIDES {
-            assert!(AGENTS.contains(&format!("`proton guide {name}`")), "{name}");
+            assert!(AGENTS.contains(&format!("`{CLI} guide {name}`")), "{name}");
         }
     }
 }

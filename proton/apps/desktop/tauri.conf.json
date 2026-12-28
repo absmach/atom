@@ -26,25 +26,25 @@
     "linux": {
       "deb": {
         "files": {
-          "/usr/bin/proton": "../../target/release/proton",
+          "/usr/bin/studio": "../../target/release/studio",
           "/usr/bin/proton-server": "../../target/release/proton-server",
           "/usr/share/proton/plugin": "../../plugin"
         }
       },
       "appimage": {
         "files": {
-          "/usr/bin/proton": "../../target/release/proton",
+          "/usr/bin/studio": "../../target/release/studio",
           "/usr/bin/proton-server": "../../target/release/proton-server",
           "/usr/share/proton/plugin": "../../plugin"
         }
       }
     },
-    "longDescription": "Atom Studio designs an app's data model and access rules with you and your coding agent, proves the rules, and runs the app on Atom. The package also installs the proton command and proton-server.",
+    "longDescription": "Atom Studio designs an app's data model and access rules with you and your coding agent, proves the rules, and runs the app on Atom. The package also installs the studio command and proton-server.",
     "macOS": {
       "minimumSystemVersion": "11.0",
       "signingIdentity": "-",
       "files": {
-        "MacOS/proton": "../../target/release/proton",
+        "MacOS/studio": "../../target/release/studio",
         "MacOS/proton-server": "../../target/release/proton-server",
         "share/proton/plugin": "../../plugin"
       }

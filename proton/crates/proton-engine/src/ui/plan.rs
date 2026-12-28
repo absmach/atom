@@ -2,6 +2,7 @@
 //! and checked against them.
 
 use crate::operations;
+use crate::CLI;
 use anyhow::{bail, Context, Result};
 use proton_core::operations::Operation;
 use proton_core::schema::Schema;
@@ -21,7 +22,7 @@ pub fn plan(dir: &Path, schema: &Schema, force: bool, json: bool) -> Result<bool
     let file = dir.join(screens::FILE);
     if file.exists() && !force {
         bail!(
-            "{} is there already; `proton ui check` checks it, --force replaces it",
+            "{} is there already; `{CLI} ui check` checks it, --force replaces it",
             file.display()
         );
     }

@@ -11,6 +11,7 @@
 //! lookups, and the faster ways to run a list.
 
 use crate::sql_read::read;
+use crate::CLI;
 use proton_core::policy::{context_key, platform_key, Action, FieldAction, Pred, Target};
 use proton_core::schema::{Model, Scope};
 use proton_core::smt::{target_label, Encoder, Roles, SatResult, SmtVal};
@@ -72,7 +73,7 @@ impl Check<'_, '_> {
         tests
     }
 
-    /// Why this rule is left to `proton fuzz`, if it is.
+    /// Why this rule is left to `studio fuzz`, if it is.
     fn only_tested(&self) -> Option<String> {
         let tests = self.tests();
         let like = |p: &Pred| matches!(p, Pred::Context { like: true, .. });
@@ -270,7 +271,7 @@ pub fn findings(v: &Verifier) -> Vec<Finding> {
             if !tested.is_empty() {
                 finding.status = Status::Skipped;
                 finding.message += &format!(
-                    " proved; left to the tests of `proton fuzz`: {}",
+                    " proved; left to the tests of `{CLI} fuzz`: {}",
                     tested.join("; ")
                 );
             }
@@ -423,7 +424,7 @@ mod tests {
     fn what_is_only_tested_is_skipped() {
         let f = publishing(r#"context.topic like "x/*" && resource.a"#);
         assert_eq!(f.status, Status::Skipped, "{}", f.message);
-        assert!(f.message.contains("proton fuzz"), "{}", f.message);
+        assert!(f.message.contains("fuzz`"), "{}", f.message);
     }
 
     /// What a mistake in the generator would write is found, and whether it

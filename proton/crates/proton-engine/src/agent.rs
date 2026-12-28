@@ -3,6 +3,7 @@
 
 use crate::checks;
 use crate::operations::{self, Code};
+use crate::CLI;
 use anyhow::Result;
 use proton_core::cases::{self, Suite};
 use proton_core::eval::{parse_principal, Ent, Record, Val, World};
@@ -16,11 +17,11 @@ use proton_z3::Z3;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Proton's MCP server and skills. The server is the `proton` beside this
+/// Proton's MCP server and skills. The server is the command line beside this
 /// program, or this one, which is it too.
 pub fn tools() -> Result<Tools> {
     let own = std::env::current_exe()?;
-    let name = format!("proton{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("{CLI}{}", std::env::consts::EXE_SUFFIX);
     let server = Some(own.with_file_name(name))
         .filter(|p| p.is_file())
         .unwrap_or(own);

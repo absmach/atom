@@ -18,7 +18,7 @@ ATOM_URL=http://127.0.0.1:8080 pnpm dev
 Open <http://127.0.0.1:3000/console/>. The development server passes every
 other address on to the Atom at `ATOM_URL`.
 
-`proton run` prints the address of a console on a development database. It
+`studio run` prints the address of a console on a development database. It
 serves what `pnpm build` last made of this folder.
 
 ## Validation
@@ -41,7 +41,7 @@ ATOM_CONSOLE_URL=http://127.0.0.1:8080/console ATOM_ADMIN_SECRET=... pnpm e2e
 # that port, ATOM_SMTP_HOST=127.0.0.1 and ATOM_SMTP_TLS=none.
 ```
 
-Without `ATOM_ADMIN_SECRET` they use the password of a `proton run`.
+Without `ATOM_ADMIN_SECRET` they use the password of a `studio run`.
 
 Its components and styles are in [`packages/`](../packages), shared with Proton
 Studio.

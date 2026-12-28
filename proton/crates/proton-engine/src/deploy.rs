@@ -1,8 +1,8 @@
-//! `proton deploy`: the files that run the app in production with Docker
+//! `studio deploy`: the files that run the app in production with Docker
 //! Compose. PostgreSQL, Atom on the project's folder, which applies the
 //! migrations as it starts, and the app's UI, built with the commands of
 //! `ui/ui.toml` and served by Caddy, which forwards `/atom/` to Atom as
-//! `proton run` does, with the services of the project's own `compose.yaml`,
+//! `studio run` does, with the services of the project's own `compose.yaml`,
 //! which stays where they are written. Nothing is started: the files are written for a person
 //! to read, keep and run.
 
@@ -11,6 +11,7 @@ use crate::migrations;
 use crate::run::compose as beside;
 use crate::stack::NODE;
 use crate::ui::settings::Settings;
+use crate::CLI;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 use proton_core::atom;
@@ -54,23 +55,21 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
     let schema = p
         .schema
         .as_ref()
-        .context("the sources do not compile: `proton check` says what is wrong")?;
+        .with_context(|| format!("the sources do not compile: `{CLI} check` says what is wrong"))?;
     refuse_incomplete(schema, without)?;
     let m = migrations::load(dir, schema, Dialect::Postgres)?;
     if m.files.is_empty() {
-        bail!(
-            "there are no PostgreSQL migrations: `proton migrate --dialect postgres` writes them"
-        );
+        bail!("there are no PostgreSQL migrations: `{CLI} migrate --dialect postgres` writes them");
     }
     if let Some(why) = m.left_to_review() {
         bail!("{why}: Atom would not start with it");
     }
     if !m.up_to_date() {
-        bail!("the PostgreSQL migrations are behind the model: `proton migrate --dialect postgres` writes what is missing");
+        bail!("the PostgreSQL migrations are behind the model: `{CLI} migrate --dialect postgres` writes what is missing");
     }
     if let Some(d) = &m.draft {
         bail!(
-            "{} is a draft that still follows the model: `proton migrate --dialect postgres --finish` keeps it as it is",
+            "{} is a draft that still follows the model: `{CLI} migrate --dialect postgres --finish` keeps it as it is",
             d.file
         );
     }
@@ -216,7 +215,7 @@ fn refuse_incomplete(schema: &proton_core::Schema, without: &[String]) -> Result
     };
     bail!(
         "Atom in production would refuse this app: it does not declare{list}\n\
-         Declare them in the rules{leave}. `proton check` lists them too."
+         Declare them in the rules{leave}. `{CLI} check` lists them too."
     )
 }
 
@@ -300,7 +299,7 @@ fn own(all: &Value, dir: &Path, project: &str) -> Result<Own> {
         }
     }
     let here = format!("{}/", dir.canonicalize()?.display());
-    // Without the name it has beside `proton run`, and with its files where
+    // Without the name it has beside `studio run`, and with its files where
     // the deployment finds them.
     let plain = |said: &Value| {
         let mut said = said.as_object().cloned().unwrap_or_else(Map::new);
@@ -356,14 +355,14 @@ fn compose(
         ""
     };
     format!(
-        "# The app in production, made by `proton deploy`: PostgreSQL, and Atom on\n\
+        "# The app in production, made by `{CLI} deploy`: PostgreSQL, and Atom on\n\
          # the project, which applies its migrations as it starts.{about} The\n\
          # secrets are in .env, kept out of git.\n\
          #\n\
          #   docker compose up -d --build\n\
          #\n\
          # Atom refuses to start while the app leaves out what it needs, such as who\n\
-         # may make a tenant: `docker compose logs atom` says what. Run `proton deploy`\n\
+         # may make a tenant: `docker compose logs atom` says what. Run `{CLI} deploy`\n\
          # again after the migrations change; .env stays as it is.\n\
          name: {name}\n\
          services:\n\
@@ -431,7 +430,7 @@ fn compose(
             String::new()
         } else {
             format!(
-                "\x20     # Left out on purpose: `proton deploy --without`.\n\
+                "\x20     # Left out on purpose: `{CLI} deploy --without`.\n\
                  \x20     ATOM_APP_WITHOUT: {}\n",
                 without.join(",")
             )
@@ -439,9 +438,8 @@ fn compose(
     )
 }
 
-const CADDYFILE: &str =
-    "# The UI's files, and Atom under /atom/ without the prefix, as `proton run`\n\
-# serves them. For HTTPS, name the site's domain instead of :80, publish\n\
+const CADDYFILE: &str = "# The UI's files, and Atom under /atom/ without the prefix, as they are\n\
+# served in development. For HTTPS, name the site's domain instead of :80, publish\n\
 # 443 too, and set ATOM_AUTH_COOKIE_SECURE=true in .env.\n\
 :80 {\n\
 \tencode zstd gzip\n\
@@ -494,7 +492,7 @@ fn secrets() -> Result<String> {
     let hex = |b: Vec<u8>| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
     let key = |b: Vec<u8>| base64::engine::general_purpose::STANDARD.encode(b);
     Ok(format!(
-        "# The secrets of this deployment, made by `proton deploy`. Keep this file\n\
+        "# The secrets of this deployment, made by `{CLI} deploy`. Keep this file\n\
          # out of git, and keep it: Atom's keys encrypt what it keeps.\n\
          POSTGRES_PASSWORD={}\n\
          # The admin's password the first time Atom starts.\n\

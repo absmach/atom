@@ -8,6 +8,7 @@
 use crate::db;
 use crate::generate::Generator;
 use crate::sandbox::{inserts, Insert, V};
+use crate::CLI;
 use anyhow::{Context, Result};
 use proton_core::cases::{self, Suite};
 use proton_core::eval::Val;
@@ -436,10 +437,9 @@ pub fn sql(dir: &Path, d: Dialect) -> Result<Vec<Script>> {
     if !texts.is_empty() {
         let p = proton_core::project::load(dir)
             .with_context(|| format!("reading {}", dir.display()))?;
-        let schema = p
-            .schema
-            .as_ref()
-            .context("the seeds wait for the schema: `proton check` says what is wrong")?;
+        let schema = p.schema.as_ref().with_context(|| {
+            format!("the seeds wait for the schema: `{CLI} check` says what is wrong")
+        })?;
         let suites = suites(&texts, schema).map_err(|errors| anyhow::anyhow!(errors.join("\n")))?;
         for (Text { name, text, .. }, suite) in texts.into_iter().zip(suites) {
             let parts = render(schema, &suite, d).with_context(|| format!("in seeds/{name}"))?;
@@ -701,7 +701,7 @@ mod tests {
     }
 
     /// The SQL loads into the tables Proton makes. Needs Docker:
-    /// `cargo test -p proton-cli -- --ignored`.
+    /// `cargo test -p studio-cli -- --ignored`.
     #[test]
     #[ignore]
     fn postgres_takes_the_sql() {

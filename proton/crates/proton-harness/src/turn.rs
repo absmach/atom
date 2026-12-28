@@ -73,7 +73,7 @@ pub fn run(
         if t.status == Status::Interrupted {
             bail!(
                 "turn {} was interrupted, so what it left is not known. Recover it \
-                 (`proton agent recover {}`), undo it, or accept what it left first",
+                 (`agent recover {}`), undo it, or accept what it left first",
                 t.id,
                 t.id
             );

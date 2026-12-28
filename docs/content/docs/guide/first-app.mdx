@@ -6,16 +6,16 @@ description: Run a small app with two people in it, then let one of them see mor
 A team keeps notes. A note is a draft until its author shares it. Ana is the
 team's admin and Ben is a member.
 
-You need the `proton` command and Docker. See [Install](/quickstart). The
+You need the `studio` command and Docker. See [Install](/quickstart). The
 requests below also use `jq`.
 
 ## 1. Run it
 
 ```bash
-proton new notes
+studio new notes
 cd notes
 cp -R . ../before   # to compare with later
-proton run
+studio run
 ```
 
 The first run downloads Atom. Then it says who can sign in, and what each of
@@ -112,11 +112,11 @@ Ana sees Ben's draft now. Nothing changed for Ben.
 
 ## 5. See what else it changed
 
-Two people and four notes show little. `proton diff` compares the two versions
+Two people and four notes show little. `studio diff` compares the two versions
 for every caller and every note there could be:
 
 ```bash
-proton diff ../before .
+studio diff ../before .
 ```
 
 ```text
@@ -129,7 +129,7 @@ It found an admin and somebody else's draft without looking at your records.
 Only `read` is named, so nobody may write or delete more than before.
 
 ```bash
-proton test
+studio test
 ```
 
 One case fails: *a draft is hidden from an admin too*. The app promised that,
@@ -144,7 +144,7 @@ and you changed your mind. If you mean it, set `expect = true` for that case in
 | `schema/access.cedar` | Who may do what with a note |
 | `schema/core.cedar`, `core.cedarschema` | Who may do what in Atom itself, such as adding members |
 | `access.tests.toml` | Questions with the answer you expect |
-| `access.props.cedar` | What must hold for everyone, which `proton prove` tries to break |
+| `access.props.cedar` | What must hold for everyone, which `studio prove` tries to break |
 | `seeds/` | Ana, Ben and their notes |
 | `migrations/` | The SQL that makes the tables |
 | `ui/` | A plain UI for it, to go on from. [Make and edit the UI](/guide/studio-ui) |

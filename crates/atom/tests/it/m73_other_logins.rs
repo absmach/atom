@@ -1,5 +1,5 @@
 //! A database login that is not Atom's, such as a reporting tool's, reads what
-//! the caller it names may read through Atom: `proton rls`, on Atom's own
+//! the caller it names may read through Atom: `rls`, on Atom's own
 //! tables and an app of these tests' own. On PostgreSQL only.
 
 use atom::db::Database;

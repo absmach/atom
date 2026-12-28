@@ -1,9 +1,9 @@
-// Atom and `proton serve` answer the same about the same database.
+// Atom and `studio serve` answer the same about the same database.
 //
-//   node conformance/explorer.mjs <Atom's address> <address proton serve printed>
+//   node conformance/explorer.mjs <Atom's address> <address studio serve printed>
 //
-// Both must be on one project's database: `proton run <dir>`, then
-// `proton serve <dir>`. Nothing is left changed.
+// Both must be on one project's database: `studio run <dir>`, then
+// `studio serve <dir>`. Nothing is left changed.
 
 const [atom, studio] = process.argv.slice(2);
 if (!studio) {

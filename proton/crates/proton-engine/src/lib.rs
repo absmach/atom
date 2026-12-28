@@ -1,8 +1,12 @@
 //! What Proton does with a project, for every program that shows it: the
 //! checks and proofs, the MCP server, the SQLite and Postgres sandboxes, the
 //! database with its migrations and seeds, the app's run and its gateways, the
-//! canvas, and in [`studio`] what Studio does on top of them. The `proton`
-//! command, `proton-server` and Studio's window are programs over it.
+//! canvas, and in [`studio`] what Studio does on top of them. The command
+//! line, `proton-server` and Studio's window are programs over it.
+
+/// The name of the command line, whose crate is `studio-cli`: messages take it
+/// from here.
+pub const CLI: &str = "studio";
 
 pub mod agent;
 pub mod catalog;

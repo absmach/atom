@@ -38,7 +38,7 @@ function shots(): Plugin {
   };
 }
 
-// `proton serve` and the desktop app serve what this builds. There is no
+// `studio serve` and the desktop app serve what this builds. There is no
 // proxy for development: the server answers only pages it served itself, so
 // build with `--watch` and reload.
 export default defineConfig({
