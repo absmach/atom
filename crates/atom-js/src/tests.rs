@@ -31,7 +31,9 @@ async fn a_script_that_cannot_run_stops_atom_from_starting() {
     let refused = |name: &'static str, script: &'static str| async move {
         says(name, script).await.map(drop).expect_err("refused")
     };
-    let e = refused("value", "export const close = 1").await;
+    // One that only running tells: the others are refused before.
+    let value = "const all = { close: 1 }\nexport const close = all.close";
+    let e = refused("value", value).await;
     assert!(e.contains("`close` is no function"), "{e}");
     // The place is the one in the file, not in what runs.
     let thrown = "interface A {\n  a: string\n}\ntype B = A\nconst of: B | undefined = undefined\nexport const close = (of as any).a.b\n";
