@@ -272,6 +272,7 @@ async fn deliver_batch(
         record_unparseable_failure(&mut tx, claim, &unparseable, cfg.outbox_max_attempts).await?;
     }
     let mut delivered = Vec::with_capacity(ids.len());
+    let mut why = None;
     match results {
         Ok(results) => {
             for (id, result) in ids.iter().zip(results) {
@@ -281,20 +282,31 @@ async fn deliver_batch(
                     // aside for a while.
                     Err(err) => {
                         repository::refused(&mut tx, claim, *id, &err.0, MAX_BACKOFF_SECS as i64)
-                            .await?
+                            .await?;
+                        why.get_or_insert(err.0);
                     }
                 }
             }
             repository::mark_delivered(&mut tx, claim, &delivered).await?;
         }
         // The broker is away: the batch keeps its place, and the worker waits.
-        Err(err) => repository::release(&mut tx, claim, &ids, &err.0).await?,
+        Err(err) => {
+            repository::release(&mut tx, claim, &ids, &err.0).await?;
+            why = Some(err.0);
+        }
     }
     tx.commit().await.map_err(db_err)?;
 
     let failed = ids.len() - delivered.len();
     if failed > 0 {
         crate::metrics::record_outbox_publish_failure(failed as u64);
+    }
+    if let Some(why) = why {
+        tracing::warn!(
+            events.failed = failed,
+            events.delivered = delivered.len(),
+            "events were not delivered and are kept, to be sent again: {why}"
+        );
     }
     Ok(Pass {
         claimed,

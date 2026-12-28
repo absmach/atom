@@ -43,7 +43,8 @@ fn returned_payload(data: &[u8]) -> std::borrow::Cow<'_, str> {
 
 fn log_returned_message(event_id: Uuid, confirmation: &'static str, returned: &BasicReturnMessage) {
     let payload = returned_payload(&returned.data);
-    tracing::warn!(
+    // The worker says once for a batch that events were refused.
+    tracing::debug!(
         %event_id,
         %confirmation,
         exchange = %returned.exchange,
@@ -433,6 +434,7 @@ mod tests {
         let writer_output = Arc::clone(&output);
         let subscriber = tracing_subscriber::fmt()
             .without_time()
+            .with_max_level(tracing::Level::DEBUG)
             .with_ansi(false)
             .with_writer(move || SharedWriter(Arc::clone(&writer_output)))
             .finish();
