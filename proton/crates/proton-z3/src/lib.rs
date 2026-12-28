@@ -2,7 +2,19 @@
 //! with the `bundled` feature.
 
 use proton_core::smt::{SatResult, SmtVal, Solver};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Mutex, OnceLock, PoisonError};
+
+/// Scripts and their answers. Models with the same rules ask the same, on
+/// large projects tens of times, and a change to one rule leaves what is asked
+/// of the others as it was.
+fn answers() -> &'static Mutex<HashMap<String, SatResult>> {
+    static ANSWERS: OnceLock<Mutex<HashMap<String, SatResult>>> = OnceLock::new();
+    ANSWERS.get_or_init(Mutex::default)
+}
+
+/// How many answers are kept, a few MB of them.
+const KEPT: usize = 4096;
 
 pub struct Z3 {
     /// Per-query time limit in milliseconds.
@@ -21,6 +33,25 @@ impl Solver for Z3 {
     }
 
     fn check(&self, script: &str) -> SatResult {
+        let kept = || answers().lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = kept().get(script) {
+            return known.clone();
+        }
+        let answer = self.solve(script);
+        // More time might tell what is unknown.
+        if !matches!(answer, SatResult::Unknown(_)) {
+            let mut kept = kept();
+            if kept.len() >= KEPT {
+                kept.clear();
+            }
+            kept.insert(script.to_string(), answer.clone());
+        }
+        answer
+    }
+}
+
+impl Z3 {
+    fn solve(&self, script: &str) -> SatResult {
         let solver = z3::Solver::new();
         let mut params = z3::Params::new();
         params.set_u32("timeout", self.timeout_ms);

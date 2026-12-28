@@ -13,6 +13,7 @@ use crate::smt::{
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -135,11 +136,17 @@ struct Query {
 pub struct Verifier<'a> {
     pub schema: &'a Schema,
     pub solver: &'a dyn Solver,
+    /// Cedar on the schema, which takes longer to set up than to ask.
+    cedar: OnceLock<Option<Engine>>,
 }
 
 impl<'a> Verifier<'a> {
     pub fn new(schema: &'a Schema, solver: &'a dyn Solver) -> Self {
-        Verifier { schema, solver }
+        Verifier {
+            schema,
+            solver,
+            cedar: OnceLock::new(),
+        }
     }
 
     /// Each query through the solver, a few at once, in their order; a
@@ -224,9 +231,15 @@ impl<'a> Verifier<'a> {
             }
             let ev = Evaluator::new(schema, world, req);
             let decision = ev.decide_target(&rec.model, &c.target, rec.id);
-            let cedar = Engine::new(schema)
-                .ok()
-                .map(|e| e.decide(schema, world, req, rec, &c.target));
+            let older;
+            let engine = match c.schema_old {
+                true => {
+                    older = Engine::new(schema).ok();
+                    &older
+                }
+                false => self.cedar.get_or_init(|| Engine::new(schema).ok()),
+            };
+            let cedar = (engine.as_ref()).map(|e| e.decide(schema, world, req, rec, &c.target));
             steps.push(Replay {
                 label: c.label.clone(),
                 expected: c.expect,
