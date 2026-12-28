@@ -220,8 +220,6 @@ Run it through MCP with each agent's own credentials.
 
 ## Small leftovers
 
-- The script that takes the guide's pictures stops at `design-problem`: it waits for a Source button
-  that does not come.
 - `m28_amqp_mtls_local_principal` runs only by hand: it needs a broker with certificates.
 - One app template end to end on v2, built through `proton agent run`.
 

@@ -11,6 +11,10 @@ const right = (of) => ({ of, side: "right" });
 const top = (of) => ({ of, side: "top" });
 
 async function open(page, path) {
+  // Studio first goes back to the page it showed last.
+  await link(page, /^Design\b/)
+    .first()
+    .waitFor();
   await page.evaluate((p) => {
     history.pushState(null, "", p);
     dispatchEvent(new PopStateEvent("popstate"));

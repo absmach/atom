@@ -470,6 +470,8 @@ pub fn loose_ddl(schema: &Schema, d: Dialect) -> String {
 /// (`diff`) is left out, and one about a record before it is made, which no
 /// table has.
 pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
+    // Its tables are made once; what an example puts in them is taken back.
+    let sb = Sandbox::loose(schema)?;
     for f in findings {
         let Some(cx) = &mut f.counterexample else {
             continue;
@@ -485,7 +487,7 @@ pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
             } else {
                 &cx.decoded.req
             };
-            let sb = Sandbox::loose(schema)?;
+            let example = sb.conn.unchecked_transaction()?;
             sb.load(
                 schema,
                 &Suite {
@@ -496,6 +498,7 @@ pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
                 },
             )?;
             let allowed = sb.allows(schema, req, &s.record, &s.target)?;
+            example.rollback()?;
             s.sql = Some(allowed);
             agrees = Some(agrees.unwrap_or(true) && allowed == s.expected);
         }
