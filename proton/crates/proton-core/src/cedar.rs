@@ -21,7 +21,9 @@
 
 use crate::diag::{closest, Diagnostic};
 use crate::eval::{Ent, Request, Val, World};
-use crate::policy::{Access, Action, FieldAction, Op, Path, Pred, RawRule, Rule, Target, Term};
+use crate::policy::{
+    Access, Action, FieldAction, Op, Path, Pred, RawRule, Rule, Target, Term, OPERATION,
+};
 use crate::schema::{FieldType, Lit, Model, Scalar, Schema, Scope};
 use cedar_policy as cp;
 use serde::Serialize;
@@ -149,9 +151,10 @@ pub fn schema_text(schema: &Schema, raw: &[(String, RawRule)]) -> String {
         }
     }
     let all: Vec<&str> = schema.models.keys().map(String::as_str).collect();
-    // On Atom a request also carries the caller's platform roles.
+    // On Atom a request also carries the caller's platform roles, and the
+    // operation it runs in.
     let ctx = if schema.runtime == crate::Runtime::Atom {
-        "context: { \"now\": Long, \"weekday\": Long, \"hour\": Long, \"minute\": Long, \"platform_roles\": Set<String> }"
+        "context: { \"now\": Long, \"weekday\": Long, \"hour\": Long, \"minute\": Long, \"platform_roles\": Set<String>, \"operation\": String }"
     } else {
         "context: { \"now\": Long, \"weekday\": Long, \"hour\": Long, \"minute\": Long }"
     };
@@ -882,6 +885,12 @@ impl Tr<'_> {
                 Some(Place::PlatformRoles)
             }
             None if dot["left"].get("Var").and_then(Value::as_str) == Some("context")
+                && attr == OPERATION
+                && self.schema.runtime == crate::Runtime::Atom =>
+            {
+                Some(Place::Context(attr))
+            }
+            None if dot["left"].get("Var").and_then(Value::as_str) == Some("context")
                 && self
                     .schema
                     .context
@@ -1268,8 +1277,9 @@ impl Tr<'_> {
 // Deciding with Cedar's authorizer
 
 /// Cedar's schema and policies, ready to authorize requests.
-/// A request's Cedar context: the time, on Atom the caller's platform roles,
-/// and the attributes `action` declares (an absent one is empty).
+/// A request's Cedar context: the time, on Atom the caller's platform roles
+/// and the operation it runs in, and the attributes `action` declares (an
+/// absent one is empty).
 fn context_json(schema: &Schema, req: &Request, action: &str) -> Value {
     let mut ctx = json!({
         "now": req.now,
@@ -1279,6 +1289,7 @@ fn context_json(schema: &Schema, req: &Request, action: &str) -> Value {
     });
     if schema.runtime == crate::Runtime::Atom {
         ctx["platform_roles"] = json!(req.platform_roles);
+        ctx[OPERATION] = json!(req.context.get(OPERATION).cloned().unwrap_or_default());
     }
     for a in schema.context.get(action).into_iter().flatten() {
         ctx[a] = json!(req.context.get(a).cloned().unwrap_or_default());

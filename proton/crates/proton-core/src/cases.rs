@@ -893,6 +893,59 @@ mod tests {
     use super::*;
     use crate::schema::{compile, Source};
 
+    /// A rule for one operation holds inside it alone, on a built-in action,
+    /// and the name is the runtime's: an action cannot declare it.
+    #[test]
+    fn a_rule_can_ask_which_operation_runs() {
+        let source = |name: &str, text: &str| Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let model = r#"
+            @tenant entity Shop { name: String, admin: Role, customer: Role };
+            entity Item in [Shop] { shop: Shop, stock: Long };
+        "#;
+        let policies = r#"
+            permit (principal, action == Action::"update", resource is Item)
+            when { context.operation == "Item.reserve" && principal in resource.shop.customer };
+        "#;
+        let compile = |model: &str| {
+            let sources = [source("a.cedarschema", model), source("a.cedar", policies)];
+            crate::schema::compile_for(&sources, crate::Runtime::Atom)
+        };
+        let compiled = compile(model);
+        let schema = compiled
+            .schema
+            .unwrap_or_else(|| panic!("{:?}", compiled.diagnostics));
+        let case = |context: &str, expect: &str| {
+            format!(
+                "[[case]]\ncaller = \"human:7\"\ntenant = 1\nmodel = \"Item\"\nid = 3\naction = \"update\"\nexpect = {expect}\n{context}\n"
+            )
+        };
+        let tests = format!(
+            r#"
+            now = 100
+            [fixtures]
+            Shop = [{{ id = 1, name = "Acme" }}]
+            Human = [{{ id = 7 }}]
+            Membership = [{{ id = 1, shop = 1, principal = "human:7", roles = ["customer"] }}]
+            Item = [{{ id = 3, shop = 1, stock = 1 }}]
+            {}{}{}"#,
+            case("", "false"),
+            case("context = { operation = \"Item.reserve\" }", "true"),
+            case("context = { operation = \"Item.other\" }", "false"),
+        );
+        let suite = parse(&schema, "t", &tests).expect("cases");
+        for r in run(&schema, &suite) {
+            assert!(r.passed, "{:?}: {:?}", r.case.context, r.cedar);
+        }
+        let declared = format!(
+            "{model} action \"publish\" appliesTo {{ principal: [Human], resource: [Item], context: {{ operation: String }} }};"
+        );
+        let codes = compile(&declared).diagnostics;
+        assert!(codes.iter().any(|d| d.code == "P0119"), "{codes:?}");
+    }
+
     /// Grants are rows; the template that gives them meaning is code. Cedar
     /// (with each grant linked into its template) and the evaluator agree.
     #[test]

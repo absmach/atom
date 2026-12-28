@@ -447,6 +447,11 @@ pub fn platform_key(role: &str) -> String {
     format!("platform:{role}")
 }
 
+/// The request attribute that names the operation a request runs in
+/// (`Item.reserve`), empty outside one: `context.operation == "Item.reserve"`.
+/// The runtime sets it, on every action. It never comes from a client.
+pub const OPERATION: &str = "operation";
+
 /// How a request attribute rides in a set of roles a plan is folded with.
 pub fn context_key(name: &str, value: &str) -> String {
     format!("context:{name}={value}")
