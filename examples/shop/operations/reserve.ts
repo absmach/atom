@@ -1,8 +1,10 @@
 import type { Operation } from "./atom"
 
 /** Take `quantity` of the item from the stock, at the price of today. */
-export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, fail }, input) => {
+export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, settings, fail }, input) => {
   if (input.quantity <= 0n) fail("quantity must be more than 0")
+  const most = settings.APP_MAX_PER_RESERVATION
+  if (input.quantity > most) fail(`at most ${most} at a time`)
   const item = await db.Item.get(target)
   if (item.stock < input.quantity) fail(`only ${item.stock} left`)
 

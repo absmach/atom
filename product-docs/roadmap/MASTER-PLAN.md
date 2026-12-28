@@ -79,7 +79,7 @@ publishers, verify that a late result from the first cannot overwrite the second
 
 `/app/write` already makes up to 100 authorized writes in one transaction.
 
-All five steps are built. An app declares its operations in `proton.toml` and supplies their code: scripts
+All six steps are built. An app declares its operations in `proton.toml` and supplies their code: scripts
 that the standard image runs, or functions of a Rust program with Atom inside. Both register in one way.
 [Your own code](../../docs/content/docs/guide/code.mdx) is the guide, `examples/shop` the example. Left to
 do: show an app's operations in Studio.
@@ -110,6 +110,9 @@ took the place of a check that its rules could not make. It held for refused cal
    database connection. Proofs, tests and `proton fuzz` know the new fact.
 5. **Required delivery** (done). With `requires_events`, an operation refuses to run while events are off.
    Consumers recognize repeats by the event ID.
+6. **Settings** (done). `[settings]` in `proton.toml` declares the environment variables an operation's
+   code gets, in both runtimes. Atom checks them as it starts. Left out until an app needs them: a page
+   in Studio, and secrets for scripts.
 
 **Exit tests.** Exercise the same operation interface across unrelated schemas. Run each case on
 both databases.

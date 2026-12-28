@@ -47,6 +47,9 @@ fn main() -> anyhow::Result<()> {
   Proton proves what follows from it.
 - **All or nothing.** The writes, the events and the answer to a repeated request
   are kept together, or not at all. When someone else was first, Atom runs it again.
+- **Its own settings.** `[settings]` in `proton.toml` names the environment
+  variables the code gets, with their types. It sees no others, and Atom does not
+  start while one is missing.
 - **One call, everywhere.** `/app/execute`, GraphQL, MCP and the generated OpenAPI
   have it from the moment it is declared, with typed input.
 

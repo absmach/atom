@@ -15,6 +15,14 @@ The same operation is here twice, and `proton.toml` says which one runs:
 Everyone signs in with `atom-development` in `proton run`: Ana keeps the shop,
 Ben and Cleo buy.
 
+Nobody reserves more than 5 at a time. That number is a *setting*: `proton.toml`
+declares it, and both versions of the code read it. To run with another, write
+it in `examples/shop/.env` and `proton run` starts Atom again:
+
+```sh
+APP_MAX_PER_RESERVATION=2
+```
+
 ```text
 schema/access.cedar       who may reserve, and what only reserving may change
 access.tests.toml         the same as questions, with their answers

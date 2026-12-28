@@ -34,6 +34,11 @@ knows where events go. Set `ATOM_EVENTS_AMQP_URL` in `deploy/.env`, or for `atom
 in your own `compose.yaml`. Without it, Docker Compose refuses to start and names
 the setting.
 
+The [settings](/guide/code#settings) of the app's own code go in `deploy/.env` too.
+`proton deploy` names those without a default that are not there yet, and Docker
+Compose does not start without them. One that your own `compose.yaml` sets for
+`atom` is taken from there.
+
 <details>
 <summary>Behind HTTPS</summary>
 

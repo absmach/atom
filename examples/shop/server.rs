@@ -19,9 +19,19 @@ struct Reserve {
     note: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct Settings {
+    #[serde(rename = "APP_MAX_PER_RESERVATION")]
+    max_per_reservation: i64,
+}
+
 async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
     if input.quantity <= 0 {
         return Err(Fault::invalid("quantity must be more than 0"));
+    }
+    let most = ctx.settings::<Settings>()?.max_per_reservation;
+    if input.quantity > most {
+        return Err(Fault::invalid(format!("at most {most} at a time")));
     }
     let item = ctx.get("Item", ctx.target()).await?;
     let stock = item.int("stock")?;

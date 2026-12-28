@@ -113,6 +113,7 @@ npx -p typescript tsc -p operations
 | `target` | The id of the record it was called on |
 | `caller.id`, `tenant` | Who called, and where |
 | `now` | The time, in seconds since 1970 |
+| `settings` | The [settings](#settings) that `proton.toml` declares |
 | `fail(why)` | Says no. The caller reads `why`, with 400 |
 | `console.log` | Atom's log |
 
@@ -126,7 +127,8 @@ npx -p typescript tsc -p operations
   callers who may read them all. Where somebody else may make one at the same
   moment, let both change the same record: the second of them then runs again.
 - **Wait for each read and write** with `await`.
-- **There is nothing else**: no files, network, packages or environment. Files of
+- **There is nothing else**: no files, network, packages or other variables of the
+  environment, which holds Atom's own keys. Files of
   `operations/` may import each other.
 
 ## Write it in Rust
@@ -192,6 +194,53 @@ LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS
 ```
 
 Atom does not start when an operation has no code, or code has no operation.
+
+## Settings
+
+A value that differs from one installation to another, such as a limit or a
+currency, is a setting. Declare it in `proton.toml`:
+
+```toml
+[settings]
+APP_MAX_PER_RESERVATION = { type = "Long", default = 5 }
+APP_CURRENCY = "String"
+```
+
+Each is an environment variable of that name, which has to begin with `APP_`. The
+types are `Long`, `String` and `Bool` (`true` or `false`). The code gets these and
+no other:
+
+```ts
+export const reserve: Operation<"Item.reserve"> = async ({ settings, fail }, input) => {
+  if (input.quantity > settings.APP_MAX_PER_RESERVATION) fail("too many at a time")
+```
+
+```rust
+#[derive(Deserialize)]
+struct Settings {
+    #[serde(rename = "APP_MAX_PER_RESERVATION")]
+    max_per_reservation: i64,
+}
+
+let settings: Settings = ctx.settings()?;
+```
+
+| Where Atom runs | Set it in |
+|---|---|
+| `proton run`, Studio | `.env` beside `proton.toml`, or the shell. Atom starts again when the file changes |
+| `proton deploy` | `deploy/.env`. The command names those that are missing |
+| Your own setup | The environment of the process |
+
+Atom reads them once, as it starts. An empty variable counts as not set. While one
+without a default is not set, or one is not of its type, Atom does not start: it
+says which, and not what it held.
+
+- **No secrets.** A script has no network to use one with, and could write it to
+  the log. In Rust, read a key of another service with `std::env::var`, inside the
+  operation: Atom reads `.env` in `run()`, so `main` does not have it before.
+- **Not for what people change in the app**, or what differs by tenant. That is a
+  field of a record.
+- **Rules cannot read a setting.**
 
 ## Move from one to the other
 

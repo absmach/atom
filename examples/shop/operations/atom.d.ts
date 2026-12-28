@@ -79,6 +79,8 @@ export interface Context {
   operation: string
   /** The time of this run, in seconds since 1970. */
   now: bigint
+  /** What the environment says of `[settings]` in proton.toml. No secrets. */
+  settings: Settings
   /** Say no: the caller reads why, and nothing of the operation lasts. */
   fail(why: string): never
 }
@@ -100,6 +102,11 @@ export interface Operations {
     note?: string | null
     quantity: bigint
   }
+}
+
+/** The settings proton.toml declares. */
+export interface Settings {
+  readonly APP_MAX_PER_RESERVATION: bigint
 }
 
 export interface Db {
