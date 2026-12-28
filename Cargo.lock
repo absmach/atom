@@ -723,6 +723,7 @@ name = "atom-platform"
 version = "1.0.0"
 dependencies = [
  "anyhow",
+ "atom-app",
  "atom-callout",
  "atom-core",
  "atom-storage",

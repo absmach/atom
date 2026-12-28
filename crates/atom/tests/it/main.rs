@@ -75,5 +75,6 @@ mod m74_paged_lists;
 mod m74_queries;
 mod m78_statement_counts;
 mod m7_audit;
+mod m80_operations;
 mod sqlite_operations;
 mod stateless_runtime;

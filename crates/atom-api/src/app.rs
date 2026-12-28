@@ -3,6 +3,7 @@
 //! names unchanged. Caller identity and token scopes come from Atom.
 
 use crate::operation::callout;
+use atom_app::operations::{Call, Fault};
 use atom_app::{
     GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Summary, Unmade, Write,
 };
@@ -136,16 +137,25 @@ fn grant_error(e: GrantError) -> AppError {
     }
 }
 
+/// An operation as its callers know it. Where its code is, is not theirs.
+fn described(of: &atom_app::operations::Operation) -> Value {
+    json!({ "name": of.name, "model": of.model, "input": of.input, "result": of.result })
+}
+
 /// `GET /app/models`: the app's models and their fields, for a client that
 /// shows any app. It is the app's shape, the same for every caller, and says
 /// nothing of any record.
 pub async fn models(state: &AppState, auth: &AuthContext) -> Result<Value, AppError> {
     callout(state, auth, "appModels", || json!({})).await?;
     let app = app()?;
-    Ok(json!({
+    let mut out = json!({
         "tenant_model": app.tenant_model(),
         "items": app.models(),
-    }))
+    });
+    if !app.operations().is_empty() {
+        out["operations"] = app.operations().iter().map(described).collect();
+    }
+    Ok(out)
 }
 
 pub async fn list(
@@ -758,6 +768,133 @@ async fn make(
         })
         .collect();
     Ok(items)
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecuteRequest {
+    /// One of the app's own: `Item.reserve`.
+    operation: String,
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    /// The record it is called on.
+    id: Uuid,
+    #[serde(default)]
+    input: serde_json::Map<String, Value>,
+    /// See [`WriteRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry_key: Option<String>,
+}
+
+/// The event of a call of an operation.
+const EXECUTE: &str = "app.operation.execute";
+
+/// What stands in the way of running the app's operations as Atom is set up.
+/// Their code reads and writes inside a transaction, where no other service
+/// can be asked: a callout on such a read or write would be left out.
+pub fn unready(state: &AppState) -> Result<(), String> {
+    let all = app().map_err(|e| e.to_string())?.operations();
+    if all.is_empty() {
+        return Ok(());
+    }
+    const INSIDE: [&str; 6] = [
+        "appGet",
+        "appList",
+        "appCreate",
+        "appUpdate",
+        "appDelete",
+        "appMembers",
+    ];
+    if let Some(name) = (INSIDE.iter()).find(|n| state.callouts.operation(n).is_some()) {
+        return Err(format!(
+            "the app's operations do not run with a callout on {name}: put it on appExecute"
+        ));
+    }
+    let needs = all.iter().find(|of| of.requires_events);
+    match needs.filter(|_| !state.config.events.enabled()) {
+        Some(of) => Err(format!(
+            "`{}` requires events: set ATOM_EVENTS_AMQP_URL",
+            of.name
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `POST /app/execute`: run one of the app's operations on a record, where the
+/// caller's rules allow its action. All that its code writes lasts, or none.
+pub async fn execute(
+    state: &AppState,
+    auth: &AuthContext,
+    req: ExecuteRequest,
+) -> Result<Value, AppError> {
+    callout(state, auth, "appExecute", || json!({"input": &req})).await?;
+    unready(state).map_err(AppError::ServiceUnavailable)?;
+    let model = req.operation.split('.').next();
+    let tenant = tenant_of(auth, req.tenant_id, model)?;
+    let (db, enabled) = (state.pool(), state.config.events.enabled());
+    let event = |event, target_kind, target_id, outcome, details| audit::AuditEvent {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: tenant,
+        target_kind: Some(target_kind),
+        target_id: Some(target_id),
+        event,
+        outcome,
+        details,
+    };
+    let call = Call {
+        operation: &req.operation,
+        tenant,
+        target: req.id,
+        input: &req.input,
+        retry_key: req.retry_key.as_deref(),
+    };
+    let done = app()?
+        .execute(db, &state.operations, who(auth)?, call)
+        .await;
+    let done = match done {
+        Ok(done) => done,
+        Err(e) => {
+            if matches!(e, Fault::Forbidden) {
+                let details = json!({ "operation": req.operation });
+                let deny = AuditOutcome::Deny;
+                let event = event(EXECUTE, "app_record", req.id, deny, details);
+                audit::write(db, enabled, event).await;
+            }
+            return Err(fault(&req.operation, e));
+        }
+    };
+    // Ran before under its key: with its events, then.
+    if let Some(tx) = done.tx {
+        let records: Vec<_> = (done.writes.iter())
+            .map(|(write, id)| json!({ "event": alone(write).1, "model": write.model(), "id": id }))
+            .collect();
+        let details = json!({ "operation": req.operation, "result": done.id, "records": records });
+        let of = |name, id, details| event(name, "app_record", id, AuditOutcome::Allow, details);
+        let call = of(EXECUTE, req.id, details);
+        let mut events = vec![(call, true)];
+        events.extend(done.writes.iter().map(|(write, id)| {
+            let (name, mut details) = (alone(write).1, alone(write).2);
+            details["operation"] = json!(req.operation);
+            (of(name, *id, details), !write.is_create())
+        }));
+        audit::commit_all(db, tx, enabled, &events).await?;
+    }
+    Ok(json!({ "id": done.id }))
+}
+
+fn fault(operation: &str, e: Fault) -> AppError {
+    match e {
+        Fault::Invalid(m) | Fault::Refused(m) => AppError::BadRequest(m),
+        Fault::Forbidden => AppError::Forbidden,
+        Fault::NotFound | Fault::Unknown(_) => AppError::not_found(e.to_string()),
+        Fault::Conflict(m) => AppError::Conflict(m),
+        Fault::TimedOut => AppError::ServiceUnavailable(e.to_string()),
+        Fault::App(e) => list_error(e),
+        // For the developer, in the log.
+        Fault::Broken(_) | Fault::Database => {
+            AppError::Internal(anyhow::anyhow!("the operation `{operation}`: {e}"))
+        }
+    }
 }
 
 /// `e`, saying which write of the group it is of.

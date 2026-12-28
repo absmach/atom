@@ -1,0 +1,740 @@
+//! An app's own code: the operations its `proton.toml` declares, run by Atom.
+//!
+//! An operation is a function that gets a [`Context`] and its input, reads and
+//! writes the app's records through that context, and answers with the id of
+//! one. Atom calls it inside one transaction, as the caller, after the rules
+//! allowed the call. Each read and write asks the rules again, which know what
+//! runs as `context.operation`. All of it lasts, or none.
+//!
+//! [`Operations::operation`] is the one way in. A Rust program registers its
+//! functions with it, and so does the engine that runs a project's scripts.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use atom_core::db::{Database, DbTransaction};
+use atom_core::error::is_write_conflict;
+use proton_core::contract::{AccessContext, Reach};
+pub use proton_core::operations::Operation;
+use proton_core::policy::{Target, OPERATION};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use serde_json::{Map, Value as Json};
+use tokio::sync::{Mutex, Semaphore};
+use uuid::Uuid;
+
+use crate::writes::{keys, retried, Made, Named, Write, MAX_WRITES};
+use crate::{only, App, ListError, ListQuery, Who};
+
+/// The most reads and writes one run makes.
+pub const MAX_CALLS: usize = 1000;
+
+/// How long an operation may take, its waiting and its retries with it.
+const TIME: Duration = Duration::from_secs(5);
+
+/// How many operations run at once. More wait, before they take a connection.
+const AT_ONCE: usize = 32;
+
+/// Why an operation, or a read or write of one, was not done.
+#[derive(Debug, thiserror::Error)]
+pub enum Fault {
+    /// The operation says no, in words for its caller: [`Fault::invalid`].
+    #[error("{0}")]
+    Invalid(String),
+    /// A read or write asks for what cannot be, such as a field the model
+    /// does not have or a value its checks refuse.
+    #[error("{0}")]
+    Refused(String),
+    #[error("not allowed, or no such record")]
+    Forbidden,
+    #[error("no such record")]
+    NotFound,
+    /// Someone else came first.
+    #[error("{0}")]
+    Conflict(String),
+    /// The database failed, or undid the run for another's.
+    #[error("the database did not do it")]
+    Database,
+    #[error("there is no operation `{0}`")]
+    Unknown(String),
+    #[error("the operation took too long: nothing of it lasts")]
+    TimedOut,
+    /// The code is wrong. Its caller is not told how.
+    #[error("{0}")]
+    Broken(String),
+    /// What the app answered, as every other request has it.
+    #[error(transparent)]
+    App(#[from] ListError),
+}
+
+impl Fault {
+    /// The operation says no: its caller reads `why`.
+    pub fn invalid(why: impl Into<String>) -> Self {
+        Self::Invalid(why.into())
+    }
+
+    pub fn broken(why: impl Into<String>) -> Self {
+        Self::Broken(why.into())
+    }
+
+    /// What the code of an operation is told of `self`.
+    fn told(&self) -> Self {
+        match self {
+            Self::App(e) => match e {
+                ListError::UnknownCaller | ListError::Inactive | ListError::Outsider => {
+                    Self::Forbidden
+                }
+                ListError::Plan(_) | ListError::NotAnId(_) => Self::Refused(e.to_string()),
+                ListError::Member
+                | ListError::Moved(_)
+                | ListError::Set(_)
+                | ListError::Taken
+                | ListError::KeyUsed => Self::Conflict(e.to_string()),
+                ListError::Database(_) => Self::Database,
+            },
+            Self::Invalid(m) => Self::Invalid(m.clone()),
+            Self::Refused(m) => Self::Refused(m.clone()),
+            Self::Forbidden => Self::Forbidden,
+            Self::NotFound => Self::NotFound,
+            Self::Conflict(m) => Self::Conflict(m.clone()),
+            Self::Database => Self::Database,
+            Self::Unknown(m) => Self::Unknown(m.clone()),
+            Self::TimedOut => Self::TimedOut,
+            Self::Broken(m) => Self::Broken(m.clone()),
+        }
+    }
+
+    /// Whether another run may go through.
+    fn undone(&self) -> bool {
+        matches!(self, Self::App(ListError::Database(e)) if is_write_conflict(e))
+    }
+}
+
+/// A record as the caller may read it: a hidden field is not there, or null.
+#[derive(Clone, Debug, Default)]
+pub struct Record(pub Map<String, Json>);
+
+impl Record {
+    pub fn get(&self, field: &str) -> Option<&Json> {
+        self.0.get(field).filter(|v| !v.is_null())
+    }
+
+    fn typed<T>(&self, field: &str, of: impl Fn(&Json) -> Option<T>) -> Result<T, Fault> {
+        let value = self.get(field).and_then(of);
+        value.ok_or_else(|| {
+            Fault::broken(format!(
+                "`{field}` has no value of that type that the caller may read"
+            ))
+        })
+    }
+
+    pub fn id(&self) -> Result<Uuid, Fault> {
+        self.reference("id")
+    }
+
+    /// The revision it was read at, for a model that keeps one.
+    pub fn revision(&self) -> Option<i64> {
+        self.get("revision").and_then(Json::as_i64)
+    }
+
+    pub fn int(&self, field: &str) -> Result<i64, Fault> {
+        self.typed(field, Json::as_i64)
+    }
+
+    pub fn text(&self, field: &str) -> Result<&str, Fault> {
+        let value = self.get(field).and_then(Json::as_str);
+        value
+            .ok_or_else(|| Fault::broken(format!("`{field}` has no text that the caller may read")))
+    }
+
+    pub fn bool(&self, field: &str) -> Result<bool, Fault> {
+        self.typed(field, Json::as_bool)
+    }
+
+    /// The id of the record that `field` refers to.
+    pub fn reference(&self, field: &str) -> Result<Uuid, Fault> {
+        self.typed(field, |v| v.as_str()?.parse().ok())
+    }
+
+    /// The record as a type of the operation's own.
+    pub fn read<T: DeserializeOwned>(self) -> Result<T, Fault> {
+        serde_json::from_value(Json::Object(self.0)).map_err(|e| Fault::broken(e.to_string()))
+    }
+}
+
+/// What a run of an operation has: its caller, its target, and the app's
+/// records as the caller may read and write them. It is good for that run
+/// alone; kept longer, it answers nothing.
+#[derive(Clone)]
+pub struct Context(Arc<Running>);
+
+struct Running {
+    app: &'static App,
+    operation: String,
+    target: Uuid,
+    tenant: Option<Uuid>,
+    caller: Uuid,
+    now: i64,
+    /// The operation has answered, or was given up.
+    over: AtomicBool,
+    run: Mutex<Option<Run>>,
+}
+
+/// Ends a run, however that comes: with an answer, or given up half way. Code
+/// that kept its context has nothing then, and holds no connection.
+struct Ends<'a>(&'a Running);
+
+impl Drop for Ends<'_> {
+    fn drop(&mut self) {
+        self.0.over.store(true, Ordering::Release);
+        // Under way still: it ends the run when it is done.
+        if let Ok(mut run) = self.0.run.try_lock() {
+            run.take();
+        }
+    }
+}
+
+/// One transaction, and what was done in it.
+struct Run {
+    tx: DbTransaction<'static>,
+    access: AccessContext,
+    /// The first read or write that failed. Nothing lasts then, whatever the
+    /// code makes of it.
+    failed: Option<Fault>,
+    /// The records read, and those written with how.
+    seen: BTreeSet<(String, Uuid)>,
+    writes: Vec<(Write, Uuid)>,
+    calls: usize,
+}
+
+/// A read or write under way.
+type Doing<'a, T> = Pin<Box<dyn Future<Output = Result<T, Fault>> + Send + 'a>>;
+
+impl Context {
+    /// The operation that runs: `Item.reserve`.
+    pub fn operation(&self) -> &str {
+        &self.0.operation
+    }
+
+    /// The record the operation was called on.
+    pub fn target(&self) -> Uuid {
+        self.0.target
+    }
+
+    pub fn tenant(&self) -> Option<Uuid> {
+        self.0.tenant
+    }
+
+    /// Who called.
+    pub fn caller(&self) -> Uuid {
+        self.0.caller
+    }
+
+    /// The time of this run, in seconds since 1970: what the rules go by.
+    pub fn now(&self) -> i64 {
+        self.0.now
+    }
+
+    /// Do `what` in the transaction, one at a time, and note if it fails.
+    async fn in_run<T>(
+        &self,
+        what: impl for<'a> FnOnce(&'static App, &'a mut Run) -> Doing<'a, T>,
+    ) -> Result<T, Fault> {
+        let mut held = self.0.run.lock().await;
+        let done = self.held(&mut held, what).await;
+        if self.0.over.load(Ordering::Acquire) {
+            held.take();
+        }
+        done
+    }
+
+    async fn held<T>(
+        &self,
+        held: &mut Option<Run>,
+        what: impl for<'a> FnOnce(&'static App, &'a mut Run) -> Doing<'a, T>,
+    ) -> Result<T, Fault> {
+        if self.0.over.load(Ordering::Acquire) {
+            held.take();
+        }
+        let run = held
+            .as_mut()
+            .ok_or_else(|| Fault::broken("the operation is over: its context answers nothing"))?;
+        if let Some(e) = &run.failed {
+            return Err(e.told());
+        }
+        run.calls += 1;
+        let done = match run.calls > MAX_CALLS {
+            true => Err(Fault::broken(format!(
+                "an operation makes at most {MAX_CALLS} reads and writes"
+            ))),
+            false => {
+                // Until it ends: code that drops it leaves half of it behind.
+                let dropped = "a read or write was dropped before it ended";
+                run.failed = Some(Fault::broken(dropped));
+                let done = what(self.0.app, run).await;
+                run.failed = None;
+                done
+            }
+        };
+        done.map_err(|e| {
+            let told = e.told();
+            // What is not there is an answer, not a failure.
+            if !matches!(e, Fault::NotFound) {
+                run.failed = Some(e);
+            }
+            told
+        })
+    }
+
+    /// Record `id` of `model`. One the caller may not read is
+    /// [`Fault::NotFound`], as one that is not there.
+    pub async fn get(&self, model: &str, id: Uuid) -> Result<Record, Fault> {
+        let q = only(
+            id,
+            ListQuery {
+                model: model.into(),
+                ..ListQuery::default()
+            },
+        );
+        let found = self.read(q).await?.pop();
+        found.ok_or(Fault::NotFound)
+    }
+
+    /// The records of `model` the caller may read, as `/app/list` has them:
+    /// `of` is its request, such as `json!({ "filters": [...], "limit": 50 })`.
+    pub async fn list(&self, model: &str, of: impl Serialize) -> Result<Vec<Record>, Fault> {
+        let mut q = object(of)?;
+        q.insert("model".into(), model.into());
+        let q = serde_json::from_value(Json::Object(q));
+        let q = q.map_err(|e| Fault::broken(format!("the list of {model}: {e}")))?;
+        self.read(q).await
+    }
+
+    async fn read(&self, q: ListQuery) -> Result<Vec<Record>, Fault> {
+        self.in_run(|app, run| {
+            Box::pin(async move {
+                let (items, _) = app.page_in(&mut run.tx, &run.access, &q, false).await?;
+                let ids = items
+                    .iter()
+                    .filter_map(|r| r.get("id")?.as_str()?.parse().ok());
+                run.seen.extend(ids.map(|id| (q.model.clone(), id)));
+                Ok(items.into_iter().map(Record).collect())
+            })
+        })
+        .await
+    }
+
+    /// Create a record of `model`; its id.
+    pub async fn create(&self, model: &str, values: impl Serialize) -> Result<Uuid, Fault> {
+        self.write(Write::Create {
+            model: model.into(),
+            values: object(values)?,
+        })
+        .await
+    }
+
+    /// Update a record. `revision` is the one it was read at, for a model that
+    /// keeps one, or `None`. A value `{"add": -1}` adds to the number it holds.
+    pub async fn update(
+        &self,
+        model: &str,
+        id: Uuid,
+        values: impl Serialize,
+        revision: impl Into<Option<i64>>,
+    ) -> Result<(), Fault> {
+        let write = Write::Update {
+            model: model.into(),
+            id: Named::Id(id),
+            expected_revision: revision.into(),
+            values: object(values)?,
+        };
+        self.write(write).await.map(drop)
+    }
+
+    pub async fn delete(
+        &self,
+        model: &str,
+        id: Uuid,
+        revision: impl Into<Option<i64>>,
+    ) -> Result<(), Fault> {
+        let write = Write::Delete {
+            model: model.into(),
+            id: Named::Id(id),
+            expected_revision: revision.into(),
+        };
+        self.write(write).await.map(drop)
+    }
+
+    /// Add `member` to the set `field` of a record.
+    pub async fn add_member(
+        &self,
+        model: &str,
+        id: Uuid,
+        field: &str,
+        member: Uuid,
+    ) -> Result<(), Fault> {
+        self.members(model, id, field, member, false).await
+    }
+
+    /// Take `member` out of the set `field` of a record.
+    pub async fn remove_member(
+        &self,
+        model: &str,
+        id: Uuid,
+        field: &str,
+        member: Uuid,
+    ) -> Result<(), Fault> {
+        self.members(model, id, field, member, true).await
+    }
+
+    async fn members(
+        &self,
+        model: &str,
+        id: Uuid,
+        field: &str,
+        member: Uuid,
+        remove: bool,
+    ) -> Result<(), Fault> {
+        let write = Write::Members {
+            model: model.into(),
+            id: Named::Id(id),
+            expected_revision: None,
+            field: field.into(),
+            member: Named::Id(member),
+            remove,
+        };
+        self.write(write).await.map(drop)
+    }
+
+    async fn write(&self, write: Write) -> Result<Uuid, Fault> {
+        self.in_run(|app, run| {
+            Box::pin(async move {
+                if run.writes.len() == MAX_WRITES {
+                    let says = format!("an operation makes at most {MAX_WRITES} writes");
+                    return Err(Fault::broken(says));
+                }
+                let made = app
+                    .one(&mut run.tx, &run.access, &Made::default(), &write)
+                    .await?;
+                let id = made.ok_or(Fault::Forbidden)?;
+                run.writes.push((write, id));
+                Ok(id)
+            })
+        })
+        .await
+    }
+}
+
+/// `values` as a JSON object.
+fn object(values: impl Serialize) -> Result<Map<String, Json>, Fault> {
+    match serde_json::to_value(values) {
+        Ok(Json::Object(values)) => Ok(values),
+        Ok(Json::Null) => Ok(Map::new()),
+        Ok(_) => Err(Fault::broken("give the values as an object")),
+        Err(e) => Err(Fault::broken(e.to_string())),
+    }
+}
+
+/// The input of a call, by name.
+pub type Input = Map<String, Json>;
+
+type Answer = Pin<Box<dyn Future<Output = Result<Uuid, Fault>> + Send>>;
+
+/// The code of one operation, whatever it is written in.
+struct Code {
+    run: Box<dyn Fn(Context, Input) -> Answer + Send + Sync>,
+    /// Whether its input type takes this input.
+    takes: Box<dyn Fn(Input) -> Result<(), String> + Send + Sync>,
+}
+
+/// The code of the operations of an app, by what `handler` calls it.
+pub struct Operations {
+    code: BTreeMap<String, Code>,
+    /// Registered more than once.
+    twice: BTreeSet<String>,
+    time: Duration,
+    slots: Semaphore,
+}
+
+impl Default for Operations {
+    fn default() -> Self {
+        Self {
+            code: BTreeMap::new(),
+            twice: BTreeSet::new(),
+            time: TIME,
+            slots: Semaphore::new(AT_ONCE),
+        }
+    }
+}
+
+impl std::fmt::Debug for Operations {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_set().entries(self.code.keys()).finish()
+    }
+}
+
+/// `name` as `handler` in `proton.toml` has it: a function named
+/// `Item.reserve` is `native:Item.reserve`, a script names itself.
+fn handler(name: &str) -> String {
+    match name.contains('#') {
+        true => name.into(),
+        false => format!("native:{name}"),
+    }
+}
+
+impl Operations {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Run `code` for the operation whose `handler` is `native:<name>`:
+    ///
+    /// ```ignore
+    /// async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> { … }
+    /// Operations::new().operation("Item.reserve", reserve)
+    /// ```
+    ///
+    /// Atom calls it again from its start when another's write came first, so
+    /// it does nothing that a rollback does not undo.
+    pub fn operation<I, F, Fut>(mut self, name: &str, code: F) -> Self
+    where
+        I: DeserializeOwned,
+        F: Fn(Context, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Uuid, Fault>> + Send + 'static,
+    {
+        let read = |input| serde_json::from_value::<I>(Json::Object(input));
+        let code = Code {
+            run: Box::new(move |ctx, input| match read(input) {
+                Ok(input) => Box::pin(code(ctx, input)),
+                Err(e) => {
+                    let why = Fault::broken(format!("its input type does not take the input: {e}"));
+                    Box::pin(std::future::ready(Err(why)))
+                }
+            }),
+            takes: Box::new(move |input| read(input).map(drop).map_err(|e| e.to_string())),
+        };
+        let name = handler(name);
+        if self.code.insert(name.clone(), code).is_some() {
+            self.twice.insert(name);
+        }
+        self
+    }
+
+    /// How long one call may take, with its waiting and its retries.
+    pub fn time_limit(mut self, time: Duration) -> Self {
+        self.time = time;
+        self
+    }
+
+    /// How many run at once.
+    pub fn at_once(mut self, count: usize) -> Self {
+        self.slots = Semaphore::new(count.max(1));
+        self
+    }
+
+    /// Why these are not the operations `app` declares, if they are not. Atom
+    /// asks before it serves.
+    pub fn check(&self, app: &App) -> Result<(), String> {
+        if let Some(name) = self.twice.first() {
+            return Err(format!("`{name}` is registered twice"));
+        }
+        for of in &app.operations {
+            let name = of.handler.to_string();
+            let Some(code) = self.code.get(&name) else {
+                return Err(match name.contains('#') {
+                    true => format!("`{}` runs {name}, and this Atom runs no scripts", of.name),
+                    false => format!(
+                        "`{}` runs `{name}`, which this program does not register: \
+                         .operation({:?}, …)",
+                        of.name,
+                        name.trim_start_matches("native:")
+                    ),
+                });
+            };
+            for all in [false, true] {
+                if let Err(e) = (code.takes)(of.sample(all)) {
+                    // Of the type; what it says of a value is the sample's.
+                    let wrong = ["missing field", "unknown field", "invalid type"];
+                    if wrong.iter().any(|w| e.starts_with(w)) {
+                        return Err(format!(
+                            "the code of `{}` does not take the input proton.toml declares: {e}",
+                            of.name
+                        ));
+                    }
+                }
+            }
+        }
+        let used =
+            |name: &String| (app.operations.iter()).any(|of| of.handler.to_string() == *name);
+        match self.code.keys().find(|name| !used(name)) {
+            Some(name) => Err(format!(
+                "`{name}` is registered, but no operation in proton.toml has it as its handler"
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// A call of an operation, as a client sends it.
+pub struct Call<'a> {
+    pub operation: &'a str,
+    pub tenant: Option<Uuid>,
+    /// The record it is called on.
+    pub target: Uuid,
+    pub input: &'a Map<String, Json>,
+    /// The caller's own name for the call. Sent again under it, it is not run
+    /// again.
+    pub retry_key: Option<&'a str>,
+}
+
+/// What a call did: the record it answers with, and the writes it made with
+/// the transaction they are in, for the caller to commit. No transaction when
+/// it ran before, under its key.
+pub struct Executed {
+    pub id: Uuid,
+    pub writes: Vec<(Write, Uuid)>,
+    pub tx: Option<DbTransaction<'static>>,
+}
+
+/// The digest of a call, however its fields are ordered. What runs it is no
+/// part of it: a call is the same after its code moved to another language.
+fn digest(call: &Call<'_>) -> String {
+    let mut input = call.input.clone();
+    input.retain(|_, v| !v.is_null());
+    keys::digest(serde_json::json!([
+        "operation",
+        call.operation,
+        call.tenant,
+        call.target,
+        input
+    ]))
+}
+
+impl App {
+    /// The operations the project declares.
+    pub fn operations(&self) -> &[Operation] {
+        &self.operations
+    }
+
+    /// Run the operation `call` names, as `caller`. When others changed the
+    /// same records first, it runs again.
+    pub async fn execute(
+        &'static self,
+        db: &Database,
+        code: &Operations,
+        caller: impl Into<Who>,
+        call: Call<'_>,
+    ) -> Result<Executed, Fault> {
+        let of = (self.operations.iter())
+            .find(|of| of.name == call.operation)
+            .ok_or_else(|| Fault::Unknown(call.operation.into()))?;
+        of.check(call.input).map_err(Fault::Invalid)?;
+        let run = code.code.get(&of.handler.to_string());
+        let run = run.ok_or_else(|| Fault::broken(format!("no code for `{}`", of.handler)))?;
+        let (caller, request) = (caller.into(), digest(&call));
+        let all = async {
+            // Before a connection: who waits for a turn holds none.
+            let _slot = code.slots.acquire().await;
+            let one = || async {
+                match self.run(db, of, run, caller, &call, &request).await {
+                    Err(Fault::App(e @ ListError::Database(_))) => Err(e),
+                    done => Ok(done),
+                }
+            };
+            retried(one).await?
+        };
+        let done = tokio::time::timeout(code.time, all).await;
+        done.unwrap_or(Err(Fault::TimedOut))
+    }
+
+    /// One run, in a transaction of its own.
+    async fn run(
+        &'static self,
+        db: &Database,
+        of: &Operation,
+        code: &Code,
+        caller: Who,
+        call: &Call<'_>,
+        request: &str,
+    ) -> Result<Executed, Fault> {
+        let target = Target::Custom(of.action.clone());
+        let mut tx = db.write_snapshot().await.map_err(ListError::from)?;
+        let mut access = crate::context(&mut tx, self.schema(), caller, call.tenant).await?;
+        if let Some(key) = call.retry_key {
+            if let Some(ids) = keys::begin(&mut tx, caller.caller, key, request).await? {
+                // As for a write asked again: the state it changed is not
+                // asked about, the tenant and the token are.
+                let may = self.admit(&access, &of.model).is_ok()
+                    && access.reach(&of.model, &target) != Reach::Nothing;
+                return match ids.first() {
+                    Some(id) if may => Ok(Executed {
+                        id: *id,
+                        writes: Vec::new(),
+                        tx: None,
+                    }),
+                    _ => Err(Fault::Forbidden),
+                };
+            }
+        }
+        if !(self.holds(&mut tx, &access, &of.model, call.target, &target)).await? {
+            return Err(Fault::Forbidden);
+        }
+        // From here on the rules know what runs.
+        access.context = BTreeMap::from([(OPERATION.into(), of.name.clone())]);
+        let ctx = Context(Arc::new(Running {
+            app: self,
+            operation: of.name.clone(),
+            target: call.target,
+            tenant: call.tenant,
+            caller: caller.caller,
+            now: access.now,
+            over: AtomicBool::new(false),
+            run: Mutex::new(Some(Run {
+                tx,
+                access,
+                failed: None,
+                seen: BTreeSet::new(),
+                writes: Vec::new(),
+                calls: 0,
+            })),
+        }));
+        let _ends = Ends(&ctx.0);
+        let answer = (code.run)(ctx.clone(), call.input.clone()).await;
+        // Taken back: whoever still has the context has nothing.
+        let left = ctx.0.run.try_lock().ok().and_then(|mut held| held.take());
+        let Some(mut run) = left else {
+            return Err(Fault::broken(
+                "it answered while a read or write was still under way: wait for each",
+            ));
+        };
+        let id = match (answer, run.failed.take()) {
+            (Ok(id), None) => id,
+            // Its own words stand, but not over a run that can be made again.
+            (Err(e @ (Fault::Invalid(_) | Fault::Broken(_))), Some(failed)) if !failed.undone() => {
+                return Err(e)
+            }
+            (_, Some(failed)) => return Err(failed),
+            (Err(e), None) => return Err(e),
+        };
+        let known = run.seen.contains(&(of.result.clone(), id))
+            || (run.writes.iter()).any(|(w, wrote)| *wrote == id && w.model() == of.result);
+        if !known {
+            return Err(Fault::broken(format!(
+                "it answered with {id}, which is no {} it read or wrote",
+                of.result
+            )));
+        }
+        if let Some(key) = call.retry_key {
+            keys::keep(&mut run.tx, caller.caller, key, &[id]).await?;
+        }
+        Ok(Executed {
+            id,
+            writes: run.writes,
+            tx: Some(run.tx),
+        })
+    }
+}

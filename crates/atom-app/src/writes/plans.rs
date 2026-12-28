@@ -10,7 +10,7 @@ use std::future::Future;
 use atom_core::{db::DbTransaction, error::is_write_conflict};
 use proton_core::contract::AccessContext;
 use proton_core::list::Value;
-use proton_core::policy::Target;
+use proton_core::policy::{Target, OPERATION};
 use proton_core::write::{Changing, Values};
 use uuid::Uuid;
 
@@ -27,7 +27,7 @@ static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// are read again on what the other write left. When one of many who wait for
 /// a row goes on, PostgreSQL undoes all the others: they try again one at a
 /// time, or most would be undone until they give up.
-pub(super) async fn retried<T, F>(write: impl Fn() -> F) -> Result<T, ListError>
+pub(crate) async fn retried<T, F>(write: impl Fn() -> F) -> Result<T, ListError>
 where
     F: Future<Output = Result<T, ListError>>,
 {
@@ -64,6 +64,17 @@ pub struct Question<'a> {
     pub id: Uuid,
     pub action: &'a str,
     pub context: BTreeMap<String, String>,
+}
+
+/// Refuse request attributes that name an operation: Atom alone says which one
+/// runs, and it asks no check of a client's while one does.
+pub fn client_context(context: &BTreeMap<String, String>) -> Result<(), ListError> {
+    match context.contains_key(OPERATION) {
+        true => Err(ListError::Plan(format!(
+            "`context.{OPERATION}` is Atom's: leave it out"
+        ))),
+        false => Ok(()),
+    }
 }
 
 impl App {
@@ -166,6 +177,7 @@ impl App {
         context: BTreeMap<String, String>,
     ) -> Result<bool, ListError> {
         let target = self.target(model, action)?;
+        client_context(&context)?;
         let mut ctx = crate::context(tx, self.schema(), caller, tenant).await?;
         ctx.context = context;
         self.holds(tx, &ctx, model, id, &target).await
@@ -184,6 +196,7 @@ impl App {
         let mut answers = Vec::with_capacity(asked.len());
         for of in asked {
             let target = self.target(of.model, of.action)?;
+            client_context(&of.context)?;
             let ctx = match contexts.entry((of.who, of.tenant)) {
                 Entry::Occupied(known) => known.into_mut(),
                 Entry::Vacant(new) => {
@@ -206,7 +219,7 @@ impl App {
     }
 
     /// Whether the rule for `target` holds on record `id` of `model`.
-    async fn holds(
+    pub(crate) async fn holds(
         &self,
         tx: &mut DbTransaction<'_>,
         ctx: &AccessContext,
@@ -412,6 +425,7 @@ impl App {
     ) -> Result<serde_json::Value, ListError> {
         let caller: crate::Who = caller.into();
         let target = self.target(model, action)?;
+        client_context(&context)?;
         let mut tx = db.read_snapshot().await?;
         let mut ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
         ctx.context = context;

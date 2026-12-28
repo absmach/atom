@@ -98,8 +98,9 @@ pub struct Written {
     pub tx: Option<DbTransaction<'static>>,
 }
 
-/// The records written so far: `Some` for one that was created.
-struct Made(Vec<(Uuid, bool)>);
+/// The records written so far, and whether each was created.
+#[derive(Default)]
+pub(crate) struct Made(Vec<(Uuid, bool)>);
 
 impl Made {
     fn id(&self, named: Named) -> Result<Uuid, ListError> {
@@ -178,7 +179,7 @@ impl App {
     }
 
     /// The id of the record of `write`, when it was made.
-    async fn one(
+    pub(crate) async fn one(
         &self,
         tx: &mut DbTransaction<'_>,
         ctx: &proton_core::contract::AccessContext,

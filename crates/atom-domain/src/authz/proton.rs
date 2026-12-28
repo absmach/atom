@@ -332,6 +332,17 @@ pub fn known(model: &str, action: &str) -> Result<(), AppError> {
         .map_err(|e| AppError::bad_request(e.to_string()))
 }
 
+/// Refused, as a bad request, unless the app has `model` and `action` on it,
+/// and `context` is what a client may say of its request.
+pub fn askable(
+    model: &str,
+    action: &str,
+    context: &std::collections::BTreeMap<String, String>,
+) -> Result<(), AppError> {
+    known(model, action)?;
+    atom_app::client_context(context).map_err(|e| AppError::bad_request(e.to_string()))
+}
+
 /// Refused, as a bad request, unless a scoped token may have `action` on
 /// `model`: an action of its records that is not one of Atom's own.
 pub fn scopable(model: &str, action: &str) -> Result<(), AppError> {
@@ -422,7 +433,7 @@ pub async fn explain(
     check: Check<'_>,
     context: std::collections::BTreeMap<String, String>,
 ) -> Result<serde_json::Value, AppError> {
-    known(check.model, check.action)?;
+    askable(check.model, check.action, &context)?;
     let refused = |kind: &str, rule: &str| {
         serde_json::json!({
             "allowed": false,

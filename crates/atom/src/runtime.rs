@@ -6,6 +6,7 @@
 mod storage;
 
 use anyhow::Context;
+use atom_app::operations::Operations;
 use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -19,6 +20,14 @@ use crate::{
 
 /// Initializes persisted state; callers own logging and the process runtime.
 pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
+    initialize_with(cfg, Operations::new()).await
+}
+
+/// [`initialize`], with the code of the app's operations.
+pub async fn initialize_with(
+    cfg: config::Config,
+    operations: Operations,
+) -> anyhow::Result<AppState> {
     metrics::init(cfg.metrics.enabled);
     match std::env::var(atom_app::APP_DIR) {
         Ok(dir) => tracing::info!(dir, "running the Proton app"),
@@ -30,6 +39,9 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
         .await
         .context("load Atom's Proton app")?
         .map_err(|err| atom_app::StartError::Load(err.to_string()))?;
+    operations
+        .check(app)
+        .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;
     let missing = crate::authz::contract::verify(app, cfg.app_strict, &cfg.app_without)?;
     let database = db::Database::connect(&cfg.database_url, &cfg.db_pool).await?;
     match db::location(&cfg.database_url) {
@@ -100,8 +112,10 @@ pub async fn initialize(cfg: config::Config) -> anyhow::Result<AppState> {
         .context("file storage is not reachable and writable")?;
     let mut state = state::AppState::new(database, cfg.clone(), active_keys, cache)
         .with_callouts(callout_service)
+        .with_operations(operations)
         .with_storage(storage);
     state.missing_app_requirements = missing;
+    atom_api::app::unready(&state).map_err(|e| anyhow::anyhow!(e))?;
     if cfg.events.enabled() {
         // Atom starts without the broker: the first delivery tick connects,
         // and events wait in the outbox until it is reachable. Only a
@@ -128,10 +142,20 @@ pub async fn run(
     shutdown: CancellationToken,
     drain_timeout: Duration,
 ) -> anyhow::Result<()> {
+    run_with(cfg, Operations::new(), shutdown, drain_timeout).await
+}
+
+/// [`run`], with the code of the app's operations.
+pub async fn run_with(
+    cfg: config::Config,
+    operations: Operations,
+    shutdown: CancellationToken,
+    drain_timeout: Duration,
+) -> anyhow::Result<()> {
     if drain_timeout.is_zero() {
         anyhow::bail!("Atom drain timeout must be positive");
     }
-    let state = initialize(cfg).await?;
+    let state = initialize_with(cfg, operations).await?;
     serve(state, shutdown, drain_timeout).await
 }
 

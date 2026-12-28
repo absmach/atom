@@ -12,6 +12,7 @@ pub mod explore;
 mod grants;
 mod history;
 mod models;
+pub mod operations;
 mod postgres;
 mod readable;
 mod scopes;
@@ -20,7 +21,9 @@ mod sqlite;
 mod writes;
 
 pub use proton_core::access;
-pub use writes::{Group, Named, Question, Unmade, Write, Written, MAX_WRITES, REFUSED};
+pub use writes::{
+    client_context, Group, Named, Question, Unmade, Write, Written, MAX_WRITES, REFUSED,
+};
 
 pub use grants::{GrantError, NewGrant, RecordRef, MANAGE_ACCESS};
 pub use models::{FieldInfo, ModelInfo};
@@ -129,6 +132,8 @@ const ATOM_SNAPSHOT_SQLITE: &str = include_str!("../project/migrations/sqlite/sc
 #[derive(Clone, Debug)]
 pub struct App {
     schema: Schema,
+    /// The operations its `proton.toml` declares.
+    operations: Vec<proton_core::operations::Operation>,
     /// The project's folder; `None` for Atom's default app.
     dir: Option<PathBuf>,
     /// How lists find the caller's records: [`LISTS`].
@@ -350,19 +355,28 @@ impl App {
                 text: (*text).into(),
             })
             .collect::<Vec<_>>();
-        Self::compile(&sources, None)
+        Self::compile(&sources, "", None)
     }
 
     /// Compile the project in `dir` (its `schema/` folder of Cedar schema and
-    /// policies) for Atom.
+    /// policies, and the operations of its `proton.toml`) for Atom.
     pub fn load(dir: &Path) -> Result<Self, LoadError> {
+        let settings = match std::fs::read_to_string(dir.join("proton.toml")) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            text => text?,
+        };
         Self::compile(
             &proton_core::project::read_sources(dir)?,
+            &settings,
             Some(dir.to_path_buf()),
         )
     }
 
-    fn compile(sources: &[Source], dir: Option<PathBuf>) -> Result<Self, LoadError> {
+    fn compile(
+        sources: &[Source],
+        settings: &str,
+        dir: Option<PathBuf>,
+    ) -> Result<Self, LoadError> {
         if !sources.iter().any(|s| s.name.ends_with(".cedarschema")) {
             return Err(LoadError::Invalid(vec![Diagnostic::new(
                 "P0003",
@@ -383,12 +397,19 @@ impl App {
         }
         match compiled.schema {
             Some(schema) => Ok(Self {
+                operations: proton_core::operations::parse(&schema, settings)
+                    .map_err(LoadError::Invalid)?,
                 schema,
                 dir,
                 lists: lists(std::env::var(LISTS).ok().as_deref()),
             }),
             None => Err(LoadError::Invalid(compiled.diagnostics)),
         }
+    }
+
+    /// The project's folder; `None` for Atom's default app.
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
     }
 
     /// The project's data-model migrations for `db`, in order: the files
@@ -516,13 +537,24 @@ impl App {
     ) -> Result<(Vec<serde_json::Map<String, serde_json::Value>>, Option<i64>), ListError> {
         let mut tx = db.read_snapshot().await?;
         let ctx = context(&mut tx, self.schema(), caller, tenant).await?;
-        self.admit(&ctx, &q.model)?;
-        let plan = AppTimer::start(db.kind(), "list_plan")
-            .finish(self.list_plan(q, &ctx, db.kind()))
+        self.page_in(&mut tx, &ctx, q, total).await
+    }
+
+    /// [`App::page`] in a transaction, for the caller in `ctx`.
+    async fn page_in(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        ctx: &AccessContext,
+        q: &ListQuery,
+        total: bool,
+    ) -> Result<(Vec<serde_json::Map<String, serde_json::Value>>, Option<i64>), ListError> {
+        self.admit(ctx, &q.model)?;
+        let plan = AppTimer::start(tx.kind(), "list_plan")
+            .finish(self.list_plan(q, ctx, tx.kind()))
             .map_err(ListError::Plan)?;
-        let items = run(&mut tx, &plan, "list_sql").await?;
+        let items = run(tx, &plan, "list_sql").await?;
         let count = if total {
-            Some(self.count_in(&mut tx, q, &ctx).await?)
+            Some(self.count_in(tx, q, ctx).await?)
         } else {
             None
         };
@@ -540,17 +572,7 @@ impl App {
         id: uuid::Uuid,
         q: ListQuery,
     ) -> Result<Option<serde_json::Map<String, serde_json::Value>>, ListError> {
-        let q = ListQuery {
-            filters: vec![Filter {
-                field: "id".into(),
-                op: Op::Eq,
-                value: Some(Value::Text(id.to_string())),
-                values: Vec::new(),
-            }],
-            limit: Some(1),
-            ..q
-        };
-        Ok(self.list(db, caller, tenant, &q).await?.pop())
+        Ok(self.list(db, caller, tenant, &only(id, q)).await?.pop())
     }
 
     /// The records the caller may read in `tenant`, in groups and added up:
@@ -660,6 +682,20 @@ impl App {
         db: DatabaseKind,
     ) -> Result<Plan, String> {
         contract::list_plan_using(&self.schema, q, ctx, dialect(db), self.lists)
+    }
+}
+
+/// `q` for record `id` alone.
+fn only(id: uuid::Uuid, q: ListQuery) -> ListQuery {
+    ListQuery {
+        filters: vec![Filter {
+            field: "id".into(),
+            op: Op::Eq,
+            value: Some(Value::Text(id.to_string())),
+            values: Vec::new(),
+        }],
+        limit: Some(1),
+        ..q
     }
 }
 

@@ -18,6 +18,7 @@
 
 pub mod app;
 pub mod db;
+pub mod operations;
 pub mod pki;
 
 // PKI enums sit above the crates that also mount `db`, so they bind here.
@@ -44,11 +45,28 @@ pub async fn pool() -> Database {
 /// migrations, and one more with `models`, one of which is `model`. The app is
 /// the process's: such a module runs in one of its own, as `main.rs` says.
 pub async fn pool_with(model: &str, models: &str, rules: &str) -> Database {
+    pool_for(model, models, rules, "", &[]).await
+}
+
+/// [`pool_with`], with `settings` as the app's `proton.toml` and other `files`
+/// of its own, by name.
+pub async fn pool_for(
+    model: &str,
+    models: &str,
+    rules: &str,
+    settings: &str,
+    files: &[(&str, &str)],
+) -> Database {
     static APP: std::sync::Once = std::sync::Once::new();
     APP.call_once(|| {
         let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        for (name, text) in files.iter().chain([&("proton.toml", settings)]) {
+            let at = dir.join(name);
+            std::fs::create_dir_all(at.parent().expect("a folder")).expect("folder");
+            std::fs::write(at, text).expect("file");
+        }
         atom_app::testing::project_with(&dir, models, rules).unwrap_or_else(|e| panic!("{e}"));
         std::env::set_var(atom_app::APP_DIR, &dir);
         let app = atom_app::atom_project().unwrap_or_else(|e| panic!("{e}"));

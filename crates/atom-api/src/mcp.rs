@@ -645,6 +645,26 @@ const TOOLS: &[Tool] = &[
         wrap_input: true,
     },
     Tool {
+        name: "app_execute",
+        title: "App execute",
+        description: "Run one of the app's own operations on a record, such as Item.reserve: its code reads and writes several records, all of it or none. app_models lists the operations, with what each takes. Answers with the id of a record: read it with app_get.",
+        input_schema: || {
+            app_schema(
+                json!({
+                "operation": {"type":"string","description":"Its name from app_models: Item.reserve."},
+                "id": uuid("The record it is called on."),
+                "input": {"type":"object","description":"What the operation takes, by name."},
+                "retry_key": retry_key()
+                }),
+                &["operation", "id"],
+            )
+        },
+        access: Access::Write,
+        query: "mutation McpAppExecute($input: JSON!) { appExecute(input: $input) }",
+        field: "appExecute",
+        wrap_input: true,
+    },
+    Tool {
         name: "app_list_members",
         title: "App list members",
         description: "List the ids in a set field of a record, a page at a time. For what they are, call app_list on the set's target with an id filter with op in.",

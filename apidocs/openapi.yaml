@@ -693,6 +693,53 @@ paths:
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
+  /app/execute:
+    post:
+      tags: [Apps]
+      operationId: appExecute
+      summary: Run one of the app's own operations on a record
+      description: >
+        An operation, such as `Item.reserve`, is code of the app that Atom runs
+        in one transaction, as the caller: all that it writes lasts, or none.
+        The app declares it in `proton.toml`, and `GET /app/models` lists them
+        under `operations` with the input each takes. The caller needs the
+        operation's action on the record, and the app's rules hold for each
+        read and write inside it. A scoped token needs the scopes for those
+        too. A callout on it is asked before it runs.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [operation, id]
+              properties:
+                operation: { type: string, example: Item.reserve }
+                tenant_id: { type: string, format: uuid }
+                id: { type: string, format: uuid, description: The record it is called on }
+                input: { type: object, additionalProperties: true, description: What the operation takes }
+                retry_key: { type: string, minLength: 1, maxLength: 200, description: "The caller's own name for the request. Sent again under it within a day, it is answered as before and made once; another request under it is a 409" }
+      responses:
+        "200":
+          description: Done. The record it answers with, to read with `/app/get`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+        "400": { description: "An input it does not take, or the operation says no, in `error`" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller's rules do not allow it, or something it does" }
+        "404": { description: "The app has no such operation, or it looked for a record that is not there" }
+        "409": { description: "Someone else changed a record first" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "503": { description: "It took too long, and nothing of it lasts: send it again" }
+
   /app/members:
     get:
       tags: [Apps]

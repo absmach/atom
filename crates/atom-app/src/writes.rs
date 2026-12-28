@@ -13,10 +13,12 @@ use proton_core::write::Values;
 use crate::{App, ListError};
 
 mod group;
-mod keys;
+pub(crate) mod keys;
 mod plans;
+pub(crate) use group::Made;
 pub use group::{Group, Named, Unmade, Write, Written, MAX_WRITES};
-pub use plans::Question;
+pub(crate) use plans::retried;
+pub use plans::{client_context, Question};
 
 /// A write the rules refused, or that found nothing to write.
 pub const REFUSED: &str = "not allowed, or no such record";

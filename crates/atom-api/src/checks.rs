@@ -220,7 +220,7 @@ pub async fn bulk_check(
         if asked.insert((subject, tenant)) {
             access::require_authz_check_access(state.pool(), auth, subject, tenant).await?;
         }
-        proton::known(&request.model, &request.action)?;
+        proton::askable(&request.model, &request.action, &request.context())?;
     }
     let checks = requests.iter().map(|r| (r.check(), r.context())).collect();
     let answers = proton::allowed_each(state.pool(), auth, checks).await?;
@@ -258,8 +258,8 @@ pub async fn decide(
 ) -> Result<Decision, AppError> {
     let (subject, tenant) = (request.subject_id, request.tenant_id);
     access::require_authz_check_access(state.pool(), auth, subject, tenant).await?;
-    proton::known(&request.model, &request.action)?;
     let context = request.context();
+    proton::askable(&request.model, &request.action, &context)?;
     let allowed = proton::allowed_in_context(state.pool(), auth, request.check(), context).await?;
     Ok(decided(state, auth, request, allowed, transport).await)
 }

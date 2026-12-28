@@ -15,7 +15,7 @@ const LONGEST: usize = 200;
 /// Name the group `request` of `caller` by `key`, in the transaction that
 /// makes it: `None` to go on and make it, or the ids of the records of the
 /// same group, made before. Another one under way with this key is waited for.
-pub(super) async fn begin(
+pub(crate) async fn begin(
     tx: &mut DbTransaction<'_>,
     caller: Uuid,
     key: &str,
@@ -52,7 +52,7 @@ pub(super) async fn begin(
 }
 
 /// Keep the ids of the records the group wrote, for who asks again.
-pub(super) async fn keep(
+pub(crate) async fn keep(
     tx: &mut DbTransaction<'_>,
     caller: Uuid,
     key: &str,
@@ -73,7 +73,11 @@ pub(super) async fn keep(
 
 /// The digest of what is asked, however its fields are ordered.
 pub(super) fn request(tenant: Option<Uuid>, writes: &[Write]) -> String {
-    let mut asked = serde_json::json!([tenant, writes]);
+    digest(serde_json::json!([tenant, writes]))
+}
+
+/// The digest of `asked`, however its fields are ordered.
+pub(crate) fn digest(mut asked: serde_json::Value) -> String {
     asked.sort_all_objects();
     let digest = ring::digest::digest(&ring::digest::SHA256, asked.to_string().as_bytes());
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()

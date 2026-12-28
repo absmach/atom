@@ -446,6 +446,7 @@ mod tests {
             "/mcp",
             "/app/list",
             "/app/write",
+            "/app/execute",
             "/database/query",
             "/authz/check",
             "/tenants",

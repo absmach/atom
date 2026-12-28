@@ -161,6 +161,14 @@ pub async fn write(
     Ok(axum::Json(app::write(&state, &auth, req).await?))
 }
 
+pub async fn execute(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<app::ExecuteRequest>,
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(app::execute(&state, &auth, req).await?))
+}
+
 pub async fn list_members(
     State(state): State<AppState>,
     auth: AuthContext,

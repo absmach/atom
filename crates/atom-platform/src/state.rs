@@ -74,6 +74,8 @@ pub struct AppState {
     /// policy endpoints. When callouts are disabled or unconfigured, this is
     /// a cheap no-op ([`CalloutService::disabled`]).
     pub callouts: CalloutService,
+    /// The code of the app's operations, registered before Atom serves.
+    pub operations: Arc<atom_app::operations::Operations>,
     /// `None` when caching is disabled or unconfigured — every call site
     /// checks this and falls through to Postgres, so the service runs
     /// cache-free with zero behavior change (this is what keeps `cargo test`
@@ -102,6 +104,7 @@ impl AppState {
             rate_limiter: Arc::new(RateLimiter::default()),
             event_publisher: None,
             callouts: CalloutService::disabled(),
+            operations: Arc::default(),
             cache: cache.map(Arc::new),
             storage: StorageResolver::disabled(),
             grpc_status: Arc::new(RwLock::new(grpc_status)),
@@ -146,6 +149,12 @@ impl AppState {
     /// [`CalloutService::disabled`] when unset.
     pub fn with_callouts(mut self, callouts: CalloutService) -> Self {
         self.callouts = callouts;
+        self
+    }
+
+    /// Installs the code of the app's operations.
+    pub fn with_operations(mut self, operations: atom_app::operations::Operations) -> Self {
+        self.operations = Arc::new(operations);
         self
     }
 

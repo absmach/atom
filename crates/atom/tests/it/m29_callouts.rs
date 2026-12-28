@@ -1394,6 +1394,13 @@ async fn shared_operations_ask_their_callout_once() {
             json!({"tenant_id":id,"writes":[{"op":"create","model":"Project","values":{"my_field":"a"}}]}),
         ),
         (
+            "appExecute",
+            "app_execute",
+            Method::POST,
+            "/app/execute".into(),
+            json!({"operation":"Project.close","tenant_id":id,"id":id,"input":{"my_field":"a"}}),
+        ),
+        (
             "appListMembers",
             "app_list_members",
             Method::GET,

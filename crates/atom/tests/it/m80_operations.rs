@@ -1,0 +1,188 @@
+//! An app's named operations, as functions of Rust registered with Atom. What
+//! must hold of them is in `common::operations`. On PostgreSQL and SQLite.
+
+use atom_app::operations::{Context, Fault, Operations};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::common::{
+    app::World,
+    operations::{self as shared, Shop},
+};
+
+#[derive(Deserialize)]
+struct Reserve {
+    quantity: i64,
+    note: Option<String>,
+}
+
+async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
+    if input.quantity <= 0 {
+        return Err(Fault::invalid("quantity must be more than 0"));
+    }
+    let item = ctx.get("Item", ctx.target()).await?;
+    let total = item.int("price")?.checked_mul(input.quantity);
+    let total = total.ok_or_else(|| Fault::invalid("the total is too large"))?;
+    let take = json!({ "stock": { "add": -input.quantity } });
+    ctx.update("Item", ctx.target(), take, item.int("version")?)
+        .await?;
+    let made = json!({
+        "item": ctx.target(), "owner": ctx.caller(), "quantity": input.quantity,
+        "total": total, "note": input.note,
+    });
+    ctx.create("Reservation", made).await
+}
+
+#[derive(Deserialize)]
+struct Approve {
+    revision: i64,
+}
+
+async fn approve(ctx: Context, input: Approve) -> Result<Uuid, Fault> {
+    let approved = json!({ "state": "approved" });
+    ctx.update("Draft", ctx.target(), approved, input.revision)
+        .await?;
+    Ok(ctx.target())
+}
+
+#[derive(Deserialize)]
+struct Misbehave {
+    how: String,
+}
+
+async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
+    let item = ctx.target();
+    let made = json!({ "item": item, "owner": ctx.caller(), "quantity": 1, "total": 1 });
+    let made = ctx.create("Reservation", made).await?;
+    let read = ctx.get("Item", item).await?;
+    let version = read.int("version")?;
+    match input.how.as_str() {
+        "swallow" => {
+            let free = ctx.update("Item", item, json!({ "price": 0 }), version);
+            assert!(matches!(free.await, Err(Fault::Forbidden)));
+            // Nor does anything after it.
+            assert!(ctx.get("Item", item).await.is_err());
+            Ok(made)
+        }
+        "second_fails" => {
+            let take = json!({ "stock": { "add": -1000 } });
+            ctx.update("Item", item, take, version).await?;
+            Ok(made)
+        }
+        "stranger" => Ok(Uuid::new_v4()),
+        "broken" => Err(Fault::broken("a secret of the code")),
+        "hidden" if read.get("cost").is_none() => Err(Fault::invalid("hidden")),
+        "missing" => ctx.get("Item", Uuid::new_v4()).await?.id(),
+        "endless" => loop {
+            ctx.list("Item", json!({ "limit": 1 })).await?;
+        },
+        "stall" => std::future::pending().await,
+        how => Err(Fault::invalid(format!("no way to {how}"))),
+    }
+}
+
+async fn shop(stock: i64) -> Shop {
+    let settings = shared::settings(|name| match name {
+        "approve" => "native:Draft.approve".into(),
+        name => format!("native:Item.{name}"),
+    });
+    let db = crate::common::pool_for("Item", shared::MODELS, shared::RULES, &settings, &[]).await;
+    let code = Operations::new()
+        .operation("Item.reserve", reserve)
+        .operation("Draft.approve", approve)
+        .operation("Item.misbehave", misbehave)
+        .time_limit(shared::TIME);
+    Shop::new(World::start(db).await, code, stock).await
+}
+
+macro_rules! holds {
+    ($($what:ident),* $(,)?) => {$(
+        #[tokio::test]
+        #[ignore]
+        async fn $what() {
+            shared::$what(shop(5).await).await;
+        }
+    )*};
+}
+
+holds!(
+    only_the_operation_changes_the_stock,
+    input_is_what_the_contract_says,
+    many_race_for_the_last_ones,
+    a_call_sent_again_is_made_once,
+    nothing_lasts_of_what_failed,
+    a_draft_is_approved_as_it_was_read,
+    a_token_gains_nothing_from_an_operation,
+    every_interface_runs_it,
+);
+
+/// Atom does not start with code that is not what the project declares.
+#[tokio::test]
+#[ignore]
+async fn code_and_contract_agree_before_it_serves() {
+    let shop = shop(0).await;
+    let app = atom_app::atom_project().expect("app");
+    let all = |ops: Operations| {
+        ops.operation("Draft.approve", approve)
+            .operation("Item.misbehave", misbehave)
+    };
+    let why = |ops: Operations| ops.check(app).expect_err("refused");
+    let says = why(all(Operations::new()));
+    assert!(says.contains("does not register"), "{says}");
+    let good = || all(Operations::new().operation("Item.reserve", reserve));
+    let says = why(good().operation("Item.reserve", reserve));
+    assert!(says.contains("twice"), "{says}");
+    let says = why(good().operation("Item.resrve", reserve));
+    assert!(says.contains("no operation"), "{says}");
+    let says = why(all(Operations::new().operation("Item.reserve", approve)));
+    assert!(says.contains("missing field `revision`"), "{says}");
+    // An operation that needs its event sent does not run where none is.
+    let mut state = shop.w.state.clone();
+    state.config.events.amqp_url = None;
+    let says = atom_api::app::unready(&state).expect_err("no events");
+    assert!(says.contains("Draft.approve"), "{says}");
+}
+
+/// A context kept after the operation answers nothing, and a read left under
+/// way when it answers fails it: on one connection, which nobody else has.
+#[tokio::test]
+#[ignore]
+async fn a_context_is_good_for_one_run() {
+    let kept: std::sync::Arc<std::sync::Mutex<Option<Context>>> = Default::default();
+    let mut shop = shop(5).await;
+    let one = shop.w.state.pool().clone();
+    let config = atom::db::testing::pool_config();
+    shop.w.state.db = one.with_max_connections(1, &config).await.expect("one");
+    let keep = kept.clone();
+    let code = Operations::new()
+        .operation("Draft.approve", approve)
+        .operation("Item.misbehave", misbehave)
+        .operation("Item.reserve", move |ctx: Context, input: Reserve| {
+            *keep.lock().unwrap() = Some(ctx.clone());
+            async move {
+                if input.quantity == 2 {
+                    let late = ctx.clone();
+                    tokio::spawn(
+                        async move { while late.list("Item", json!({})).await.is_ok() {} },
+                    );
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                reserve(ctx, input).await
+            }
+        });
+    shop.w.state = shop.w.state.clone().with_operations(code);
+    assert_eq!(shop.reserve(1, None).await.0, 200);
+    let late = kept.lock().unwrap().take().expect("kept");
+    let told = late.get("Item", shop.item).await;
+    assert!(matches!(told, Err(Fault::Broken(_))), "{told:?}");
+    // It lasts or not, whole; what must not be is a connection lost.
+    let (status, _) = shop.reserve(2, None).await;
+    let left = shop.now().await;
+    let whole = match status.is_success() {
+        true => (2, 2),
+        false => (4, 1),
+    };
+    assert_eq!((left.0, left.1), whole);
+    assert_eq!(shop.reserve(1, None).await.0, 200);
+}
