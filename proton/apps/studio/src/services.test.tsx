@@ -53,6 +53,16 @@ it("runs only the file the person was shown", async () => {
   expect(asked).toEqual([["/run/services", { id: "a1" }]]);
 });
 
+it("offers a changed file after a failed start", () => {
+  show({
+    state: { failed: "Atom does not start" },
+    compose: { waits: { id: "a1", changed: true, services: [], text: "" } },
+  });
+  screen.getByText("compose.yaml changed");
+  screen.getByText(/started without this change/);
+  screen.getByRole("button", { name: "Start with it" });
+});
+
 it("says how each is and starts them again", async () => {
   show({
     services: [

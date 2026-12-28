@@ -4,7 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
 import { RotateCcw } from "lucide-react";
-import type { Offer, Run, Service } from "./running";
+import { type Offer, type Run, type Service, said } from "./running";
 import { ask } from "./server";
 import { useWork } from "./work";
 
@@ -17,7 +17,11 @@ export function Services({ heard }: { heard: Run["heard"] }) {
   return (
     <>
       {typeof compose === "object" && "waits" in compose ? (
-        <Agree offer={compose.waits} runs={services.length > 0} />
+        <Agree
+          offer={compose.waits}
+          runs={services.length > 0}
+          failed={said(heard.state, "failed") !== undefined}
+        />
       ) : null}
       {wrong ? (
         <Alert variant="destructive">
@@ -91,7 +95,16 @@ function State({ of }: { of: Service["state"] }) {
 
 /** Nothing of the file runs before the person agrees: an agent may have
  * written it, and a container can be given all there is on this machine. */
-function Agree({ offer, runs }: { offer: Offer; runs: boolean }) {
+function Agree({
+  offer,
+  runs,
+  failed,
+}: {
+  offer: Offer;
+  runs: boolean;
+  /** Atom did not start, maybe for what this mends. */
+  failed: boolean;
+}) {
   const agree = useWork(() => ask("/run/services", { body: { id: offer.id } }));
   return (
     <Alert>
@@ -100,9 +113,13 @@ function Agree({ offer, runs }: { offer: Offer; runs: boolean }) {
       </AlertTitle>
       <AlertDescription>
         <p>
-          {runs ? "What you agreed to before still runs. " : null}A service can
-          reach any file and program of this machine that it asks for, so look
-          at what each is given.
+          {failed
+            ? "Atom was started without this change. "
+            : runs
+              ? "What you agreed to before still runs. "
+              : null}
+          A service can reach any file and program of this machine that it asks
+          for, so look at what each is given.
         </p>
         <ul className="w-full">
           {offer.services.map(([name, of]) => (
@@ -124,7 +141,7 @@ function Agree({ offer, runs }: { offer: Offer; runs: boolean }) {
           disabled={agree.isPending}
           onClick={() => agree.mutate()}
         >
-          Run them
+          {failed ? "Start with it" : "Run them"}
         </Button>
       </AlertDescription>
     </Alert>

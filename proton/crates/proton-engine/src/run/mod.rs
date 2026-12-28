@@ -159,7 +159,13 @@ impl Runner {
                             run.launch(false);
                         }
                     }
-                    Ok(Order::Services) => run.services.stop(),
+                    Ok(Order::Services) => {
+                        run.services.stop();
+                        // They follow Atom, which may have failed for want of them.
+                        if run.server.is_none() {
+                            run.launch(false);
+                        }
+                    }
                     Ok(Order::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         let now = inputs(&run.dir);
@@ -342,7 +348,7 @@ impl Run {
 
     /// Take in the project's `compose.yaml`, if a person agreed to it as it
     /// is, or does so now; what runs stays as it is until then. Whether Atom
-    /// is to start again with it.
+    /// is to start with it: it is another for Atom, or Atom does not run.
     fn adopt(&mut self, agrees: impl Fn(&str) -> bool) -> bool {
         let taken = compose::read(&self.dir).and_then(|c| {
             let offer = (!c.accepted(&self.dir)).then(|| c.offer(&self.dir));
@@ -365,7 +371,7 @@ impl Run {
         }
         let atom = new.atom != self.compose.atom;
         self.compose = new;
-        atom
+        atom || self.server.is_none()
     }
 
     /// Run the project as it is now, if it would work.
