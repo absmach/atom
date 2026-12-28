@@ -118,6 +118,12 @@ export const misbehave: Operation<"Item.misbehave"> = async (context: Context, {
     case "second_fails":
       await db.Item.update(target, { stock: { add: -1000n } }, item.version)
       return made
+    case "settings": {
+      const { settings } = context
+      const more = Object.keys(settings).length !== 3 || !Object.isFrozen(settings)
+      if (more || "ATOM_KEY_ENCRYPTION_KEY" in settings) throw new Error("more than was declared")
+      return fail(`${settings.APP_GREETING} ${settings.APP_MOST + 0n} ${settings.APP_OPEN}`)
+    }
     case "stranger":
       return "6f0ed02c-3f49-4b6f-a3a6-94b8a6b6f2a1"
     case "half_a_word":
@@ -205,6 +211,7 @@ holds!(
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,
+    the_code_reads_its_settings,
 );
 
 /// A script that runs away is stopped, one that reaches for more than it is

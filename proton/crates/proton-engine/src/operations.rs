@@ -54,14 +54,14 @@ pub fn open(dir: &Path) -> Result<Project> {
     let p = load(dir).with_context(|| format!("reading {}", dir.display()))?;
     let scripts = |of: &Operation| matches!(of.handler, Handler::Script { .. });
     if let (Some(schema), true) = (&p.schema, p.operations.iter().any(scripts)) {
-        keep(dir, schema, &p.operations).context("writing the types of the operations")?;
+        keep(dir, schema, &p).context("writing the types of the operations")?;
     }
     clients::keep(&p)?;
     Ok(p)
 }
 
-fn keep(dir: &Path, schema: &Schema, operations: &[Operation]) -> std::io::Result<()> {
-    let types = proton_script::types(schema, operations);
+fn keep(dir: &Path, schema: &Schema, p: &Project) -> std::io::Result<()> {
+    let types = proton_script::types(schema, &p.operations, &p.settings);
     let at = dir.join(proton_script::TYPES_FILE);
     // Studio watches the folder: only what changed is written.
     if fs::read_to_string(&at).is_ok_and(|was| was == types) {

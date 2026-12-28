@@ -100,6 +100,7 @@ export default (call, log, about, input) => {
     tenant: about.tenant,
     operation: about.operation,
     now: about.now,
+    settings: Object.freeze(about.settings),
     fail: (why) => {
       refused ??= new Refusal(String(why).toWellFormed())
       throw refused

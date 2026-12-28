@@ -5,6 +5,7 @@ use std::fmt::Write;
 use proton_core::api::{shapes, Kind, Value};
 use proton_core::operations::{InputType, Operation};
 use proton_core::schema::Schema;
+use proton_core::settings::Setting;
 
 /// Where [`types`] go in the project.
 pub const TYPES_FILE: &str = "operations/atom.d.ts";
@@ -90,6 +91,8 @@ export interface Context {
   operation: string
   /** The time of this run, in seconds since 1970. */
   now: bigint
+  /** What the environment says of `[settings]` in proton.toml. No secrets. */
+  settings: Settings
   /** Say no: the caller reads why, and nothing of the operation lasts. */
   fail(why: string): never
 }
@@ -106,26 +109,24 @@ declare global {
 }
 "#;
 
-/// The types of the operations of an app, as `operations/atom.d.ts`.
-pub fn types(schema: &Schema, operations: &[Operation]) -> String {
+/// The types of the operations of an app and of their settings, as `operations/atom.d.ts`.
+pub fn types(schema: &Schema, operations: &[Operation], settings: &[Setting]) -> String {
     let mut out = String::from(HEAD);
     out.push_str("\n/** What each operation takes. */\nexport interface Operations {\n");
     for of in operations {
         let _ = writeln!(out, "  {:?}: {{", of.name);
         for (name, input) in &of.input {
-            let ty = match &input.ty {
-                InputType::Long => "bigint".into(),
-                InputType::String => "string".into(),
-                InputType::Bool => "boolean".into(),
-                InputType::Enum { values, .. } => one_of(values),
-                InputType::Record { .. } => "Id".into(),
-            };
+            let ty = written(&input.ty);
             let _ = match input.optional {
                 true => writeln!(out, "    {name}?: {ty} | null"),
                 false => writeln!(out, "    {name}: {ty}"),
             };
         }
         out.push_str("  }\n");
+    }
+    out.push_str("}\n\n/** The settings proton.toml declares. */\nexport interface Settings {\n");
+    for of in settings {
+        let _ = writeln!(out, "  readonly {}: {}", of.name, written(&of.ty));
     }
     out.push_str("}\n\nexport interface Db {\n");
     let shapes = shapes(schema);
@@ -171,6 +172,16 @@ pub fn types(schema: &Schema, operations: &[Operation]) -> String {
         interface(&mut out, &format!("{name}Values"), "", &s.update);
     }
     out
+}
+
+fn written(ty: &InputType) -> String {
+    match ty {
+        InputType::Long => "bigint".into(),
+        InputType::String => "string".into(),
+        InputType::Bool => "boolean".into(),
+        InputType::Enum { values, .. } => one_of(values),
+        InputType::Record { .. } => "Id".into(),
+    }
 }
 
 fn one_of(values: &[String]) -> String {

@@ -3,7 +3,7 @@
 //! This registers each script with [`Operations::operation`], as a program
 //! registers its functions of Rust: Atom knows no difference. A script gets
 //! what its [`Context`] offers and nothing else: no files, no network, no
-//! packages, no environment.
+//! packages, and of the environment only the settings the project declares.
 //!
 //! Every call has an engine of its own, so nothing of one is left to the next.
 //! It runs on a thread of its own, not on one that serves requests, and stops
@@ -290,6 +290,7 @@ async fn outcome<'js>(
     let about = json!({
         "models": models, "operation": app.operation(), "target": app.target(),
         "caller": app.caller(), "tenant": app.tenant(), "now": app.now(),
+        "settings": app.settings::<Json>().unwrap_or_default(),
     });
     let operation = app.operation().to_string();
     let log = Func::from(move |error: bool, text: String| match error {
