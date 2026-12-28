@@ -249,9 +249,10 @@ fn inputs(dir: &Path) -> Vec<(String, String)> {
 /// Whether Atom would run the project: it compiles for Atom, and its
 /// migrations give its tables. The database it runs on, and what Atom would
 /// run: the compiled schema, the settings and the migrations, the same after
-/// a change to a comment or to the layout of the sources.
+/// a change to a comment or to the layout of the sources. The types and the
+/// clients of the app follow it.
 fn check(dir: &Path) -> Result<(Dialect, String)> {
-    let p = operations::load(dir)?;
+    let p = operations::open(dir)?;
     if let Some(d) = operations::stops(&p) {
         bail!("{d}");
     }

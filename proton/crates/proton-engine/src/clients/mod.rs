@@ -107,8 +107,9 @@ pub fn text(schema: &Schema, operations: &[Operation], language: Language, at: &
 /// The files of `p`'s clients that say something else than its models do, and
 /// what they would say.
 pub fn stale(p: &Project) -> Vec<(Language, PathBuf, String)> {
-    // The clients of a project that does not hold stay as they were.
-    let Some(schema) = p.schema.as_ref().filter(|_| p.diagnostics.is_empty()) else {
+    // The clients of a project that Atom would not run stay as they were.
+    let holds = crate::operations::stops(p).is_none();
+    let Some(schema) = p.schema.as_ref().filter(|_| holds) else {
         return Vec::new();
     };
     let all = declared(&p.root).unwrap_or_default().into_iter();
@@ -200,11 +201,12 @@ mod tests {
         assert!(go.contains("\npackage shopapi\n"), "{go}");
 
         // A model that does not hold leaves them, and they are not up to date
-        // with one that changed.
+        // with one that changed, whatever its tests say.
         dir.write("schema/a.cedarschema", "entity");
         operations::open(&dir.0).unwrap();
         assert_eq!(dir.read("web/atom.ts"), ts);
         dir.write("schema/a.cedarschema", &MODELS.replace("title", "heading"));
+        dir.write("access.tests.toml", "[fixtures]\nNone = [{ id = 1 }]\n");
         assert_eq!(stale(&operations::load(&dir.0).unwrap()).len(), 2);
         operations::open(&dir.0).unwrap();
         assert!(dir.read("web/atom.ts").contains("heading: string"));
