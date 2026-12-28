@@ -83,6 +83,7 @@ fn wheel(x: f64, y: f64, by: f64) -> String {
 mod tests {
     use super::*;
     use gtk::gdk;
+    use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
     use std::time::{Duration, Instant};
 
     const PAGE: &str =
@@ -134,23 +135,34 @@ mod tests {
             }
             event.set_device(Some(&pointer));
             gtk::main_do_event(&mut event);
-            turn_for(20);
+            // WebKit asks the page how large it is as a pinch begins, and
+            // makes nothing of one that ends before the answer.
+            sees(view, "it answers", |_, _, _| true);
         }
-        turn_for(300);
     }
 
-    /// How large the whole page is, how near its board, and where it heard so.
-    fn seen(view: &WebView) -> (f64, f64, String) {
-        let say = "document.title = [visualViewport.scale, near, at].join('|')";
-        view.evaluate_javascript(say, None, None, Cancellable::NONE, |_| {});
-        turn_for(300);
-        let title = view.title().unwrap();
-        let said: Vec<&str> = title.split('|').collect();
-        (
-            said[0].parse().unwrap(),
-            said[1].parse().unwrap(),
-            said[2].into(),
-        )
+    /// Wait for the page to be so large, its board so near, and to have heard
+    /// so there. A busy machine takes its time.
+    fn sees(view: &WebView, what: &str, so: impl Fn(f64, f64, &str) -> bool) {
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        let first = ASKED.load(Relaxed) + 1;
+        let end = Instant::now() + Duration::from_secs(30);
+        loop {
+            let n = ASKED.fetch_add(1, Relaxed) + 1;
+            let say = format!("document.title = [{n}, visualViewport.scale, near, at].join('|')");
+            view.evaluate_javascript(&say, None, None, Cancellable::NONE, |_| {});
+            turn_for(20);
+            let title = view.title().unwrap_or_default();
+            let said: Vec<&str> = title.split('|').collect();
+            if let [n, page, near, at] = said[..] {
+                // Not what it said before this was asked.
+                let new = n.parse::<u32>().unwrap() >= first;
+                if new && so(page.parse().unwrap(), near.parse().unwrap(), at) {
+                    return;
+                }
+            }
+            assert!(Instant::now() < end, "{what}: {title}");
+        }
     }
 
     #[test]
@@ -163,24 +175,29 @@ mod tests {
         window.add(&view);
         window.show_all();
         view.load_html(PAGE, None);
-        turn_for(1500);
+        sees(&view, "it is there", |page, near, _| {
+            page == 1. && near == 1.
+        });
 
         // As WebKit has it: this is what goes wrong.
         pinch(&view, 100., 200., &[1., 1.2, 1.5, 2., 2.]);
-        let (page, near, _) = seen(&view);
-        assert!(page > 1.5 && near == 1., "{page} {near}");
+        sees(&view, "the page grows", |page, near, _| {
+            page > 1.5 && near == 1.
+        });
         pinch(&view, 100., 200., &[1., 0.6, 0.3, 0.3]);
-        assert_eq!(seen(&view).0, 1.);
+        sees(&view, "and shrinks", |page, _, _| page == 1.);
 
         to_page(&view);
         for _ in 0..2 {
             pinch(&view, 100., 200., &[1., 1.2, 1.5, 2., 2.]);
         }
-        let (page, near, at) = seen(&view);
-        assert_eq!((page, at.as_str()), (1., "100,200 in div"));
-        assert!((near - 4.).abs() < 0.01, "twice as near, twice: {near}");
+        let board = |page: f64, near: f64, at: &str| {
+            page == 1. && (near - 4.).abs() < 0.01 && at == "100,200 in div"
+        };
+        sees(&view, "the board is twice as near, twice", board);
         // Beside the board nothing comes of it.
         pinch(&view, 600., 200., &[1., 2., 2.]);
-        assert_eq!(seen(&view), (page, near, at));
+        turn_for(300);
+        sees(&view, "and stays so", board);
     }
 }
