@@ -27,11 +27,6 @@
   --color-tint: var(--tint);
   --color-success: var(--success);
   --color-warning: var(--warning);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -55,6 +50,18 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  /* Quick, and slowing down as it arrives. */
+  --default-transition-duration: 140ms;
+  --default-transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  --shadow-card:
+    0 1px 2px rgb(23 22 42 / 0.04), 0 6px 20px -8px rgb(23 22 42 / 0.08);
+  --animate-arrive: arrive 160ms cubic-bezier(0.2, 0, 0, 1);
+  @keyframes arrive {
+    from {
+      opacity: 0;
+      translate: 0 6px;
+    }
+  }
 }
 
 /* The palette of Atom Studio, from the violet and coral of its logo: the
@@ -81,11 +88,6 @@
   --border: #e6e4f2;
   --input: #d6d3ea;
   --ring: #8071ff;
-  --chart-1: #4530d4;
-  --chart-2: #e0664a;
-  --chart-3: #0284c7;
-  --chart-4: #b8336a;
-  --chart-5: #16a34a;
   --sidebar: #ffffff;
   --sidebar-foreground: #4b4863;
   --sidebar-primary: #4530d4;
@@ -125,11 +127,6 @@
   --border: #25233a;
   --input: #2f2c48;
   --ring: #8071ff;
-  --chart-1: #8071ff;
-  --chart-2: #d9694f;
-  --chart-3: #2a8fd0;
-  --chart-4: #b8437f;
-  --chart-5: #34a866;
   --sidebar: #100f19;
   --sidebar-foreground: #b9b6cf;
   --sidebar-primary: #6d5ef5;
@@ -166,6 +163,17 @@
   }
   html {
     @apply font-sans;
+  }
+  /* Not none: what waits for the end of a motion still hears of it. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      /* biome-ignore lint/complexity/noImportantStyles: a class would win */
+      animation-duration: 0.01ms !important;
+      /* biome-ignore lint/complexity/noImportantStyles: a class would win */
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
