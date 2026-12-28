@@ -6,7 +6,7 @@
     {
       "name": "proton",
       "source": "./proton/plugin",
-      "description": "A skill for writing Proton's Cedar schema, policies, properties and tests, and Proton's MCP tools to check and prove them"
+      "description": "Skills for Atom apps: Cedar schema, policies, properties and tests, operations in TypeScript or Rust, and a server beside Atom; and Proton's MCP tools to check and prove them"
     }
   ]
 }

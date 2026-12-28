@@ -485,7 +485,8 @@ each agent. `proton mcp .` serves the folder the agent runs in.
 `plugin/` holds the **proton-cedar** skill (how to write and annotate the
 Cedar schema, policies, properties and tests, and how to fix what the proofs
 refute), the **proton-new-app** skill (the questions that start a new Atom
-app, and the rules every one needs), the **proton-backend** skill (how a server
+app, and the rules every one needs), the **proton-operations** skill (code of
+the app that runs in Atom, in TypeScript or Rust), the **proton-backend** skill (how a server
 of your own asks Atom, and what each of the two keeps) and the MCP server above. Claude Code and
 Codex install it from the marketplace at the root of the repository. In Claude
 Code it runs `proton` from PATH, or what `PROTON_BIN` names; the others are

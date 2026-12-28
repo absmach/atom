@@ -10,6 +10,11 @@ what**, the server does the work. The models and rules are a Proton project
 like any other (see `proton-cedar`). `check`, `prove` and `test` say nothing
 about the server's own code. This skill is about that code.
 
+**First: is a server needed?** A step on Atom's own records that has to be all or
+nothing, or that sets a value the client may not choose, runs in Atom itself, as
+an operation: read the `proton-operations` skill (`../proton-operations/SKILL.md`).
+A server is for other systems, work of minutes, files, and data of its own.
+
 ## 1. What Atom keeps
 
 Keep a record in Atom when its rules decide something about it for the people

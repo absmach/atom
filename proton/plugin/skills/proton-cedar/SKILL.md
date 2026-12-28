@@ -17,6 +17,8 @@ schema/*.cedarschema  models, the tenant and its roles
 schema/*.cedar        access policies
 access.props.cedar    properties to prove (optional)
 access.tests.toml     fixtures and expected decisions (optional)
+proton.toml           settings, and the app's operations (optional)
+operations/*.ts       their code (optional): see the proton-operations skill
 ```
 
 ## The loop
@@ -42,7 +44,8 @@ and give the real reason.
 ## Schema: models
 
 Plain Cedar schema syntax, **no namespaces, no `type` aliases, no `action`
-declarations** (Proton generates the actions). Each `entity` is a model and
+declarations** for read, create, update and delete (Proton generates those; on
+Atom an app may declare actions of its own, `action "publish" appliesTo …`). Each `entity` is a model and
 becomes a table.
 
 ```cedar
@@ -174,6 +177,8 @@ when { principal == resource.device };
   `context.minute` (0–59). Working hours:
   `context.weekday <= 5 && context.hour >= 9 && context.hour < 17`.
   Tests give a tenant fixture a `time_zone` to check them at the suite's `now`.
+- `context.operation == "Item.reserve"`: only while that operation of the app runs
+  (the `proton-operations` skill). Never in place of who the caller is.
 - `forbid` always wins over `permit`. With no matching `permit`, the answer is deny.
 
 ## What the proofs check
