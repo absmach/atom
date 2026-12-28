@@ -227,8 +227,8 @@ fn the_types_are_those_of_the_app() {
     let text = types(&schema, &operations);
     for line in [
         "  \"Item.reserve\": {\n    quantity: bigint\n    size?: \"small\" | \"large\" | null\n  }",
-        "  Item: Records<Item, NewItem, ItemValues, \"fans\">",
-        "  Shop: Records<Shop, never, ShopValues, never>",
+        "  Item: Records<Item, NewItem, ItemValues, Counted, \"fans\">",
+        "  Shop: Records<Shop, never, ShopValues, Uncounted, never>",
         "  version: bigint\n",
         "  cost: bigint | null\n",
         "  stock?: Change\n",

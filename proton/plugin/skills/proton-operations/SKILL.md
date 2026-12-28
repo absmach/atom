@@ -78,7 +78,11 @@ when { principal in resource.shop.admin };
   `prove` finds a caller you forgot here ("can set it so that they keep …"),
   also from one operation to another. Fix the rules, not the proof.
 - The code reads as the caller. A field they may not read comes as `null`, and a
-  record they may not read is "not found".
+  record they may not read is "not found". A `list` leaves it out and says
+  nothing: an operation that has to know there is none ("has it links?") is only
+  for callers who may read them all, or it passes when it should not. And if
+  somebody may make one at the same moment, make it in an operation too, and let
+  both change the same record: then the second of the two runs again.
 - Writes need rules too: a `create` rule for each model it creates, with
   `context.operation` where nothing else may create it.
 
@@ -122,7 +126,7 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
 |---|---|
 | Write numbers as `1n`, and compare with `1n` | Every number is a `bigint`. `1` beside one is a type error, or throws |
 | `await` every call of `db`, one after another | They share one transaction. One left open fails the operation |
-| Pass the `@revision` you read as the last argument of `update`, `delete`, `addMember` and `removeMember`, and read again before the next change | On PostgreSQL a record you only read may change before you commit. A model with a revision refuses a change without it |
+| Pass the `@revision` you read as the last argument of `update`, `delete`, `addMember` and `removeMember`, and read again before the next change | On PostgreSQL a record you only read may change before you commit. A model with a revision refuses a change without it. A caller's own `revision` is Atom's, and takes no part |
 | Take with `{ add: -n }`, and hold the limit with `@check` in the model | Two at once then both count, and nobody takes what is not there |
 | Hold a limit over several records ("3 loans at a time") as a number on one record, with `@check`, and add to it | Two calls at once both count the same list, and both pass |
 | `if (!card) return fail("…")` before you use what may be missing | TypeScript does not see that `fail` ends the function without `return` |

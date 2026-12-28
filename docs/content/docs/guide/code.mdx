@@ -121,6 +121,10 @@ npx -p typescript tsc -p operations
 - **Give the revision** you read as the last argument of `update`, `delete`,
   `addMember` and `removeMember`, for a model with `@revision`. Each of them
   counts one: read the record again before you change it once more.
+- **A `list` leaves out** what the caller may not read, and does not say so. An
+  operation that has to know that there is none, as "is it linked?", is only for
+  callers who may read them all. Where somebody else may make one at the same
+  moment, let both change the same record: the second of them then runs again.
 - **Wait for each read and write** with `await`.
 - **There is nothing else**: no files, network, packages or environment. Files of
   `operations/` may import each other.

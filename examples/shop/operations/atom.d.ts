@@ -39,23 +39,34 @@ export interface List<F, Json = never> {
   after?: { sort?: string | bigint | boolean | null; id: Id }
 }
 
+/** A model that counts its writes takes the revision you read with each change. */
+export type Counted = [revision: bigint]
+/** A model without a `@revision` takes none. A caller's `revision` is Atom's own. */
+export type Uncounted = []
+
 /**
  * The records of a model, as the caller may read and write them. `Json` names
  * its fields of JSON, and `Kinds` those that only say what kind of caller
  * another field names: neither is sorted on.
  */
-export interface Records<M, New, Values, Sets extends string, Json = never, Kinds = never> {
+export interface Records<
+  M,
+  New,
+  Values,
+  Revision extends Counted | Uncounted,
+  Sets extends string,
+  Json = never,
+  Kinds = never,
+> {
   /** The record. One that is not there, or not the caller's to read, ends the operation. */
   get(id: Id): Promise<M>
   list(of?: List<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<M[]>
   /** Its id. */
   create(values: New): Promise<Id>
-  /** With the revision it was read at, for a model that keeps one. */
-  update(id: Id, values: Values, revision?: bigint): Promise<void>
-  delete(id: Id, revision?: bigint): Promise<void>
-  /** With the revision it was read at, as `update`. */
-  addMember(id: Id, field: Sets, member: Id, revision?: bigint): Promise<void>
-  removeMember(id: Id, field: Sets, member: Id, revision?: bigint): Promise<void>
+  update(id: Id, values: Values, ...revision: Revision): Promise<void>
+  delete(id: Id, ...revision: Revision): Promise<void>
+  addMember(id: Id, field: Sets, member: Id, ...revision: Revision): Promise<void>
+  removeMember(id: Id, field: Sets, member: Id, ...revision: Revision): Promise<void>
 }
 
 export interface Context {
@@ -92,16 +103,16 @@ export interface Operations {
 }
 
 export interface Db {
-  Human: Records<Human, never, HumanValues, never>
-  Device: Records<Device, never, DeviceValues, never>
-  ServiceAccount: Records<ServiceAccount, never, ServiceAccountValues, never>
-  Workload: Records<Workload, never, WorkloadValues, never>
-  Application: Records<Application, never, ApplicationValues, never>
-  Agent: Records<Agent, never, AgentValues, never>
-  Item: Records<Item, NewItem, ItemValues, never>
-  Reservation: Records<Reservation, NewReservation, ReservationValues, never>
-  Shop: Records<Shop, never, ShopValues, never>
-  File: Records<File, NewFile, FileValues, never>
+  Human: Records<Human, never, HumanValues, Uncounted, never>
+  Device: Records<Device, never, DeviceValues, Uncounted, never>
+  ServiceAccount: Records<ServiceAccount, never, ServiceAccountValues, Uncounted, never>
+  Workload: Records<Workload, never, WorkloadValues, Uncounted, never>
+  Application: Records<Application, never, ApplicationValues, Uncounted, never>
+  Agent: Records<Agent, never, AgentValues, Uncounted, never>
+  Item: Records<Item, NewItem, ItemValues, Counted, never>
+  Reservation: Records<Reservation, NewReservation, ReservationValues, Uncounted, never>
+  Shop: Records<Shop, never, ShopValues, Uncounted, never>
+  File: Records<File, NewFile, FileValues, Uncounted, never>
 }
 
 export interface Human {
