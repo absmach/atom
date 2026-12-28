@@ -68,7 +68,8 @@ request that sends it is refused. So a customer cannot change the stock with
 
 > **Important** That rule opens the whole record: while the operation runs, every
 > field without a rule of its own may be changed. Give the others one, so that a
-> mistake in the code cannot set a price.
+> mistake in the code cannot set a price. `proton prove` says when a caller could
+> give themselves access this way, also from one operation to the next.
 
 ```cedar
 permit (principal, action in [Action::"update.name", Action::"update.price"], resource is Item)
@@ -165,6 +166,14 @@ would start `atom`: it reads the same environment, and serves the same APIs. It
 needs the project in `ATOM_APP_DIR`. For `proton run` and `proton deploy`, build
 an image of it and name that in `ATOM_IMAGE`.
 
+On SQLite, give your build the flags that Atom's own has, in
+`.cargo/config.toml`. Without them many requests at once read slower:
+
+```toml
+[env]
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_MEMORY_MANAGEMENT -DSQLITE_DEFAULT_MEMSTATUS=0 -USQLITE_ENABLE_STAT4"
+```
+
 Atom does not start when an operation has no code, or code has no operation.
 
 ## Move from one to the other
@@ -213,6 +222,8 @@ have a typed call for each.
 - **Guard what you read.** On PostgreSQL, a record you only read may change
   before your write is committed. Give `update` the revision you read, take with
   `{ add: -1n }` and hold the limit with `@check`, or both.
+  A limit over several records, as three loans at a time, needs a number on one
+  record: two calls at once would both count the same list, and both pass.
 - **Limits.** 5 seconds, 1000 reads and writes of which 100 writes, 32 operations
   at once. A script also has 64 MB of memory. A Rust program can change the first
   and the third with `time_limit` and `at_once`.

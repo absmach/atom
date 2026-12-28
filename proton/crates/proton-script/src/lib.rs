@@ -71,14 +71,18 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
             Err(e) => {
                 let says = format!("{from} names {file}, which cannot be read: {e}");
                 let mut d = Diagnostic::new("P0194", says).in_file(&file);
-                let of = operations.iter().find_map(|of| match &of.handler {
-                    Handler::Script { file: f, export } if *f == file => Some((export, &of.name)),
-                    Handler::Script { .. } | Handler::Native(_) => None,
-                });
-                if let Some((export, name)) = of {
+                let named: Vec<String> = (operations.iter())
+                    .filter_map(|of| match &of.handler {
+                        Handler::Script { file: f, export } if *f == file => {
+                            Some(format!("export const {export}: Operation<{:?}>", of.name))
+                        }
+                        Handler::Script { .. } | Handler::Native(_) => None,
+                    })
+                    .collect();
+                if !named.is_empty() {
                     d = d.help(format!(
-                        "write it, against the types in {TYPES_FILE}: export const {export}: \
-                         Operation<{name:?}> = async ({{ db, target, caller, fail }}, input) => {{ … }}"
+                        "write it, against the types in {TYPES_FILE}: {} = async ({{ db, target, caller, fail }}, input) => {{ … }}",
+                        named.join(", and ")
                     ));
                 }
                 diags.push(d);

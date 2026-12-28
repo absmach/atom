@@ -73,6 +73,10 @@ when { principal in resource.shop.admin };
   beside it: it says *what* runs, not *who* calls.
 - **Without rule 3, rule 2 opens every field of the record.** List the fields of
   the model and give each that the operation does not change a rule of its own.
+  One that nobody ever changes, as who a loan is for, gets a `forbid`:
+  `forbid (principal, action == Action::"update.reader", resource is Loan);`.
+  `prove` finds a caller you forgot here ("can set it so that they keep …"),
+  also from one operation to another. Fix the rules, not the proof.
 - The code reads as the caller. A field they may not read comes as `null`, and a
   record they may not read is "not found".
 - Writes need rules too: a `create` rule for each model it creates, with
@@ -120,6 +124,8 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
 | `await` every call of `db`, one after another | They share one transaction. One left open fails the operation |
 | Pass the `@revision` you read as the third argument of `update` | On PostgreSQL a record you only read may change before you commit |
 | Take with `{ add: -n }`, and hold the limit with `@check` in the model | Two at once then both count, and nobody takes what is not there |
+| Hold a limit over several records ("3 loans at a time") as a number on one record, with `@check`, and add to it | Two calls at once both count the same list, and both pass |
+| `if (!card) return fail("…")` before you use what may be missing | TypeScript does not see that `fail` ends the function without `return` |
 | Say no with `fail("why")`, in words for the person | They read it, with 400. A thrown `Error` is a 500 that says nothing |
 | Keep nothing outside the function | It runs again from its start when another write came first |
 | Page a `list`: at most 1000 records, 50 without `limit` | It says nothing when there are more |
@@ -135,8 +141,8 @@ seconds, 1000 reads and writes, of which 100 writes.
 2. The types: `npx -y -p typescript tsc -p operations`. `check` does not do this:
    a wrong field or a `1` for `1n` shows only here.
 3. `test` and `prove`.
-4. Try the code; nothing above ran it. `proton run .` starts the app with its
-   seeds and says its address. Everyone signs in with `atom-development`:
+4. Try the code; nothing above ran it. Write the migration first (`migrate`).
+   Then `proton run .` starts the app with its seeds and says its address. Everyone signs in with `atom-development`:
 
    ```bash
    token=$(curl -fsS "$base/auth/login" -H 'Content-Type: application/json' \
