@@ -864,12 +864,21 @@ fn build(
         if outsider(n) {
             read = format!("1 = 0 AND ({read})");
         }
+        // Hidden, a reference leads nowhere: else the record would say it.
+        let hidden = sql::field_guard(schema, &m.name, j, roles, d, "t");
+        if let Some(g) = &hidden {
+            read = format!("({g}) AND ({read})");
+        }
         joins.push_str(&format!(
             "\nLEFT JOIN {} {a} ON {a}.id = t.{} AND ({read})",
             ident(&n.table),
             ident(&f.column)
         ));
+        let own = cols.len();
         columns(schema, n, roles, d, &a, &format!("{j}."), &mut cols);
+        for (_, c) in &mut cols[own..] {
+            c.masked |= hidden.is_some();
+        }
     }
 
     if !q.fields.is_empty() {
@@ -1580,6 +1589,44 @@ mod tests {
             Dialect::Sqlite
         )
         .is_err());
+    }
+
+    /// A reference with a read rule of its own is asked for it before the
+    /// record it leads to comes along.
+    #[test]
+    fn a_hidden_reference_brings_nothing() {
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let sources = [
+            source(
+                "a.cedarschema",
+                r#"@tenant entity Shop { name: String, admin: Role, member: Role };
+                entity Room in [Shop] { shop: Shop, name: String };
+                entity Stay in [Shop] { shop: Shop, guest: Human, room: Room, cleaner?: Room };"#,
+            ),
+            source(
+                "a.cedar",
+                r#"permit (principal, action == Action::"read", resource is Room) when { principal in resource.shop.member };
+                permit (principal, action == Action::"read", resource is Stay) when { principal in resource.shop.member };
+                permit (principal, action == Action::"read.cleaner", resource is Stay) when { resource.guest == principal };"#,
+            ),
+        ];
+        let made = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        let s = made
+            .schema
+            .unwrap_or_else(|| panic!("{:?}", made.diagnostics));
+        let of = |ask: &str| list(&s, &q(ask), None, Dialect::Sqlite);
+        for (field, hidden) in [("cleaner", true), ("room", false)] {
+            let l = of(&format!(r#"{{"model":"Stay","joins":["{field}"]}}"#)).unwrap();
+            let (_, on) = l.sql.split_once("LEFT JOIN").expect("a join");
+            let on = on.lines().next().unwrap();
+            assert_eq!(on.contains("t.\"guest_id\" = "), hidden, "{on}");
+            let name = format!("{field}.name");
+            let name = l.columns.iter().find(|c| c.name == name).unwrap();
+            assert_eq!(name.masked, hidden, "{field}");
+        }
     }
 
     /// Where a caller's records are looked for, and counted for the probe,

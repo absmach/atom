@@ -17,10 +17,11 @@ entity Stay in [Tenant] {
   nights?: Long,
   price: Long,
   shared: Bool,
+  cleaner?: Room,
 };
 "#;
 
-// The price is for the guest alone, and a closed room for nobody.
+// The price and who cleans are for the guest alone, and a closed room for nobody.
 const RULES: &str = r#"
 permit (principal, action in [Action::"read", Action::"create"], resource is Room)
 when { principal in resource.tenant.member && resource.open };
@@ -28,7 +29,7 @@ permit (principal, action == Action::"create", resource is Room)
 when { principal in resource.tenant.member };
 permit (principal, action in [Action::"read", Action::"create"], resource is Stay)
 when { principal in resource.tenant.member && (resource.shared || resource.guest == principal) };
-permit (principal, action == Action::"read.price", resource is Stay)
+permit (principal, action in [Action::"read.price", Action::"read.cleaner"], resource is Stay)
 when { resource.guest == principal };
 "#;
 
@@ -36,6 +37,7 @@ struct Inn {
     w: World,
     id: Uuid,
     tokens: Vec<String>,
+    guests: Vec<Uuid>,
 }
 
 impl Inn {
@@ -47,13 +49,13 @@ impl Inn {
             w,
             id,
             tokens: Vec::new(),
+            guests: Vec::new(),
         };
-        let mut guests = Vec::new();
         for name in ["ana", "ben"] {
             let (guest, token) = inn.w.person(name).await;
             inn.w.join(id, guest, "member").await;
             inn.tokens.push(token);
-            guests.push(guest);
+            inn.guests.push(guest);
         }
         let mut rooms = Vec::new();
         for (name, open) in [("blue", true), ("cellar", false)] {
@@ -69,7 +71,7 @@ impl Inn {
             (0, 1, "b", Some(5), 800, true),
             (1, 1, "a", Some(1), 1600, false),
         ] {
-            let stay = json!({ "room": rooms[room], "guest": guests[guest], "count": count,
+            let stay = json!({ "room": rooms[room], "guest": inn.guests[guest], "count": count,
                 "nights": nights, "price": price, "shared": shared });
             inn.make("Stay", guest, stay).await;
         }
@@ -224,4 +226,42 @@ async fn a_list_returns_only_the_fields_asked_for() {
     );
     let (status, _) = (inn.ask(0, "list", json!({ "model": "Stay", "fields": ["nothing"] }))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// A record comes along by a reference the caller reads, and not by one that
+/// is hidden from them, though they may read the record itself.
+#[tokio::test]
+async fn a_hidden_reference_is_not_followed() {
+    let inn = Inn::new().await;
+    let rooms = json!({ "model": "Room", "fields": ["name"] });
+    let blue = inn.items(0, "list", rooms).await[0]["id"].clone();
+    let stay = json!({ "room": blue, "guest": inn.guests[1], "count": "c", "price": 5, "shared": true, "cleaner": blue });
+    let stay = inn.make("Stay", 1, stay).await;
+    let this = json!([{ "field": "id", "op": "eq", "value": stay }]);
+
+    for (by, name, id) in [(1, json!("blue"), &blue), (0, Value::Null, &Value::Null)] {
+        for how in [
+            json!({ "joins": ["cleaner"] }),
+            json!({ "fields": ["cleaner", "cleaner.id", "cleaner.name"] }),
+        ] {
+            let mut list = how.clone();
+            list["model"] = json!("Stay");
+            let mut get = list.clone();
+            list["filters"] = this.clone();
+            get["id"] = stay.clone();
+            let (status, one) = inn.ask(by, "get", get).await;
+            assert_eq!(status, StatusCode::OK, "{one}");
+            for got in [&inn.items(by, "list", list).await[0], &one] {
+                assert_eq!(&got["cleaner"], id, "{got}");
+                assert_eq!(&got["cleaner.id"], id, "{got}");
+                assert_eq!(got["cleaner.name"], name, "{got}");
+            }
+        }
+        let groups = json!({ "model": "Stay", "by": ["cleaner.name"], "filters": this });
+        let groups = inn.items(by, "summary", groups).await;
+        assert_eq!(
+            groups,
+            [json!({ "by": { "cleaner.name": name }, "count": 1 })]
+        );
+    }
 }
