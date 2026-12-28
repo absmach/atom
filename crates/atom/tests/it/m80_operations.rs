@@ -99,6 +99,11 @@ async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
                 .await?;
             Ok(made)
         }
+        "bar" => {
+            let me = ctx.caller();
+            ctx.add_member("Item", item, "barred", me, version).await?;
+            Ok(made)
+        }
         "second_fails" => {
             let take = json!({ "stock": { "add": -1000 } });
             ctx.update("Item", item, take, version).await?;

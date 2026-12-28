@@ -112,6 +112,9 @@ export const misbehave: Operation<"Item.misbehave"> = async (context: Context, {
     case "watch_late":
       await db.Item.addMember(target, "watchers", caller.id, item.version - 1n)
       return made
+    case "bar":
+      await db.Item.addMember(target, "barred", caller.id, item.version)
+      return made
     case "second_fails":
       await db.Item.update(target, { stock: { add: -1000n } }, item.version)
       return made

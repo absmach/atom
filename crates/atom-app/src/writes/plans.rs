@@ -379,7 +379,7 @@ impl App {
         member: Uuid,
         add: bool,
     ) -> Result<bool, ListError> {
-        use proton_core::write::{count_plan, member_plan};
+        use proton_core::write::{count_plan, member_plan, member_result_plan};
         let (s, d) = (self.schema(), crate::dialect(tx.kind()));
         let id = Value::Text(of.id.to_string());
         let member = Value::Text(member.to_string());
@@ -394,7 +394,9 @@ impl App {
         }
         let change = plan(add).map_err(ListError::Plan)?;
         if !crate::run(tx, &change, "member_sql").await?.is_empty() {
-            return Ok(true);
+            // The transaction, dropped, undoes a change that is refused here.
+            let left = member_result_plan(s, of.model, &id, field, ctx, d);
+            return Self::written("member_result_sql", tx, left).await;
         }
         // Not added: refused, or a member already. Removing it says which,
         // by the same rule; the transaction, dropped, undoes that.

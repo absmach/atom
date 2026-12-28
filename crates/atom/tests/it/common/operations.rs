@@ -20,7 +20,7 @@ pub const MODELS: &str = r#"
 @check("stock >= 0")
 entity Item in [Tenant] {
   tenant: Tenant, @revision version: Long, name: String, price: Long, stock: Long, cost?: Long,
-  watchers: Set<Human>,
+  watchers: Set<Human>, barred: Set<Human>,
 };
 entity Reservation in [Tenant] { tenant: Tenant, item: Item, owner: Human, quantity: Long, total: Long, note?: String, @type("json") about?: String };
 entity Draft in [Tenant] {
@@ -41,6 +41,9 @@ permit (principal, action in [Action::"read.cost", Action::"update.cost", Action
 when { principal in resource.tenant.admin };
 permit (principal, action == Action::"update", resource is Item)
 when { (context.operation == "Item.reserve" || context.operation == "Item.misbehave") && principal in resource.tenant.member };
+
+forbid (principal, action == Action::"update", resource is Item)
+when { principal is Human && resource.barred.contains(principal) };
 
 permit (principal, action == Action::"read", resource is Reservation)
 when { resource.owner == principal };
@@ -381,10 +384,12 @@ pub async fn a_set_changes_at_the_revision_read(shop: Shop) {
 
 /// Whatever goes wrong, and whatever the code makes of it, nothing lasts.
 pub async fn nothing_lasts_of_what_failed(shop: Shop) {
-    let before = shop.now().await;
+    let mut before = shop.now().await;
     for (how, status) in [
         // The rules refuse the second write, and it carries on.
         ("swallow", StatusCode::FORBIDDEN),
+        // They refuse the record that a change to its set leaves.
+        ("bar", StatusCode::FORBIDDEN),
         // The database refuses the second write.
         ("second_fails", StatusCode::BAD_REQUEST),
         // It answers with a record it never saw.
@@ -413,12 +418,13 @@ pub async fn nothing_lasts_of_what_failed(shop: Shop) {
         }
         let now = shop.now().await;
         // A refusal is told, as every other.
-        let told = i64::from(how == "swallow");
+        let told = i64::from(["swallow", "bar"].contains(&how));
         assert_eq!((now.0, now.1), (before.0, before.1), "{how}");
         assert!(
             now.2 - before.2 <= 1 && now.2 >= before.2 + told,
             "{how}: {now:?}"
         );
+        before = now;
     }
     // The next one runs.
     assert_eq!(shop.reserve(1, None).await.0, StatusCode::OK);

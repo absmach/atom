@@ -792,6 +792,23 @@ pub(crate) mod tests {
         ));
     }
 
+    /// A change to a set is refused where the rule on it, which reads it, does
+    /// not hold on what the change leaves.
+    #[test]
+    fn a_rule_may_read_the_set_it_guards() {
+        agrees(&app(
+            r#"@tenant entity Org { name: String };
+               entity User;
+               entity Membership;
+               entity Note in [Org] { org: Org, author: User, readers: Set<User>, barred: Set<User> };"#,
+            r#"permit (principal, action in [Action::"read", Action::"create", Action::"update", Action::"update.readers"], resource is Note);
+               forbid (principal, action == Action::"update", resource is Note)
+               when { resource.barred.contains(principal) };
+               forbid (principal, action == Action::"update.readers", resource is Note)
+               when { resource.readers.contains(resource.author) };"#,
+        ));
+    }
+
     /// A write counts the revision on, and the rules hold on what it leaves.
     #[test]
     fn a_rule_may_read_the_revision() {

@@ -540,13 +540,8 @@ impl<'a> Verifier<'a> {
             let r2 = enc.overridden_at(&r, path.clone());
             let upd = Target::Field(f.clone(), FieldAction::Update);
             let leaves = enc.allowed(self.schema, &moved, &upd, Roles::Held);
-            // The write is checked on the record as it is left, too. Not a
-            // change to a set: that is checked on the record as it was.
-            let twice = !matches!(m.fields[f].ty, FieldType::Many { .. });
-            let lands = match twice {
-                true => enc.allowed(self.schema, &put, &upd, Roles::Held),
-                false => "true".into(),
-            };
+            // The write is checked on the record as it is left, too.
+            let lands = enc.allowed(self.schema, &put, &upd, Roles::Held);
             let trusted = match m.access.field(f, FieldAction::Update).cloned() {
                 Some(own) if !people => enc.rule(self.schema, &moved, &own, Roles::None),
                 _ => "true".into(),
@@ -589,7 +584,7 @@ impl<'a> Verifier<'a> {
                     ),
                 ),
             };
-            let mut claims = vec![
+            let claims = vec![
                 Claim {
                     on: up.to_vec(),
                     ..claim(&format!("update {field} (held roles)"), upd.clone(), true)
@@ -621,9 +616,6 @@ impl<'a> Verifier<'a> {
                     )
                 },
             ];
-            if !twice {
-                claims.remove(1);
-            }
             out.push(Query {
                 id,
                 group: "builtin",
@@ -819,7 +811,7 @@ impl<'a> Verifier<'a> {
                         field: set.into(),
                         target: update(set),
                         was: None,
-                        left: None,
+                        left: Some(is_in(Term::Caller, &[set])),
                         had: vec![is_in(Term::Caller, &[set])],
                         group: g.name.clone(),
                         fix: format!(
@@ -900,23 +892,25 @@ impl<'a> Verifier<'a> {
                 true => enc.made(&m.name),
                 false => enc.root(&m.name, "r"),
             };
-            // Not a change to a set: that is checked on the record as it was.
-            let twice = !create && !matches!(m.fields[&j.field].ty, FieldType::Many { .. });
-            let left = match twice {
-                true => enc.overridden(&r, &j.field),
-                false => r.clone(),
+            // A change is checked on the record as it is left, too.
+            let left = match create {
+                true => r.clone(),
+                false => enc.overridden(&r, &j.field),
             };
             let mut goal = vec![enc.allowed(self.schema, &r, &j.target, Roles::Held)];
-            if twice {
+            if !create {
                 goal.push(enc.allowed(self.schema, &left, &j.target, Roles::Held));
             }
             for (at, p) in [(&r, &j.was), (&left, &j.left)] {
                 goal.extend(p.iter().map(|p| enc.pred(self.schema, at, p, Roles::Held)));
             }
+            // In a set that changes, they were before it did.
+            let set = matches!(m.fields[&j.field].ty, FieldType::Many { .. });
+            let had = if set { &r } else { &left };
             for p in &j.had {
                 goal.push(format!(
                     "(not {})",
-                    enc.pred(self.schema, &left, p, Roles::Held)
+                    enc.pred(self.schema, had, p, Roles::Held)
                 ));
             }
             let what = match create {
@@ -931,7 +925,7 @@ impl<'a> Verifier<'a> {
                 }],
                 false => vec![claim(&label, j.target.clone(), true)],
             };
-            if twice {
+            if !create {
                 claims.push(Claim {
                     after: true,
                     ..claim(&format!("{label} as it is left"), j.target.clone(), true)

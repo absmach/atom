@@ -19,6 +19,10 @@ entity Slot in [Tenant] { tenant: Tenant, startsAt: Long, endsAt: Long, seats: L
 entity Stay in [Tenant] {
   tenant: Tenant, room: String, startsAt: Long, endsAt: Long, @once cancelledAt?: Long,
 };
+entity Paper in [Tenant] {
+  tenant: Tenant, @revision version: Long, author: Human, reviewers: Set<Human>, barred: Set<Human>,
+};
+entity Circle in [Tenant] { tenant: Tenant, people: Set<Human> };
 "#;
 
 const RULES: &str = r#"
@@ -36,6 +40,16 @@ permit (principal, action in [Action::"read", Action::"create", Action::"update"
 when { principal in resource.tenant.member };
 permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Stay)
 when { principal in resource.tenant.member };
+permit (principal, action in [Action::"read", Action::"create", Action::"update", Action::"update.reviewers"], resource is Paper)
+when { principal in resource.tenant.member };
+forbid (principal, action == Action::"update", resource is Paper)
+when { principal is Human && resource.barred.contains(principal) };
+forbid (principal, action == Action::"update.reviewers", resource is Paper)
+when { resource.reviewers.contains(resource.author) };
+permit (principal, action in [Action::"read", Action::"create"], resource is Circle)
+when { principal in resource.tenant.member };
+permit (principal, action == Action::"update", resource is Circle)
+when { principal in resource.tenant.admin || (principal is Human && resource.people.contains(principal)) };
 "#;
 
 async fn pool() -> atom::db::Database {
@@ -622,4 +636,69 @@ async fn a_booking_waits_for_its_own_tenant_only() {
     busy.commit().await.expect("done");
     let (status, body) = post(&n.w, &n.ben, "/app/update", later).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// The rule of a set holds on the record that a change leaves, as that of a
+/// field does: else nothing of the change is kept.
+#[tokio::test]
+#[ignore]
+async fn a_set_is_left_as_its_rule_allows() {
+    let n = Notes::new(false).await;
+    let (eva_id, _) = n.w.person("eva").await;
+    let send = |token: &str, path: &str, mut body: Value| {
+        body["tenant_id"] = json!(n.acme);
+        let (w, token, path) = (&n.w, token.to_string(), path.to_string());
+        async move { post(w, &token, &path, body).await }
+    };
+    let paper = json!({ "model": "Paper", "values": { "author": eva_id } });
+    let paper = send(&n.ben, "/app/create", paper).await.1["id"].clone();
+    let left = || async {
+        let get = json!({ "model": "Paper", "id": paper });
+        let version = send(&n.ben, "/app/get", get).await.1["version"].clone();
+        let mut held = Vec::new();
+        for field in ["reviewers", "barred"] {
+            let (acme, id) = (n.acme, paper.as_str().unwrap());
+            let of = format!("/app/members?tenant_id={acme}&model=Paper&id={id}&field={field}");
+            held.push(n.w.send(Method::GET, &of, &n.ben, None).await.1["items"].clone());
+        }
+        (version, held)
+    };
+    let put = |field: &str, who: Uuid| json!({ "op": "members", "model": "Paper", "id": paper, "expected_revision": 1, "field": field, "member": who });
+    let before = left().await;
+    // Its author is not to review it, and who is barred does not change it.
+    for refused in [put("reviewers", eva_id), put("barred", n.ben_id)] {
+        let (status, says) = send(&n.ben, "/app/write", json!({ "writes": [refused] })).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{says}");
+        let mut one = refused;
+        one.as_object_mut().unwrap().remove("op");
+        let (status, says) = send(&n.ben, "/app/members", one).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{says}");
+        assert_eq!(left().await, before);
+    }
+    let (status, says) = send(
+        &n.ben,
+        "/app/write",
+        json!({ "writes": [put("reviewers", n.ben_id)] }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{says}");
+
+    // Whose right comes from being in it alone takes out others, not themselves.
+    let circle = send(
+        &n.ada,
+        "/app/create",
+        json!({ "model": "Circle", "values": {} }),
+    )
+    .await;
+    let of = |who: Uuid, remove: bool| json!({ "model": "Circle", "id": circle.1["id"], "field": "people", "member": who, "remove": remove });
+    for (token, who, remove, expected) in [
+        (&n.ada, n.ben_id, false, StatusCode::OK),
+        (&n.ben, eva_id, false, StatusCode::OK),
+        (&n.ben, eva_id, true, StatusCode::OK),
+        (&n.ben, n.ben_id, true, StatusCode::FORBIDDEN),
+        (&n.ada, n.ben_id, true, StatusCode::OK),
+    ] {
+        let (status, says) = send(token, "/app/members", of(who, remove)).await;
+        assert_eq!(status, expected, "{says}");
+    }
 }

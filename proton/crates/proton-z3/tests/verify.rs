@@ -672,6 +672,10 @@ fn naming_callers_cannot_grant_what_is_decided_by_them_elsewhere() {
         when { resource.keeper == principal };
         forbid (principal, action == Action::"update.keeper", resource is Circle);"#;
     assert_eq!(named(&format!("{members}{keeper}{theirs}"), ""), [""; 0]);
+    // Nor who may not be in what they change: the rule holds after it, too.
+    let others = r#"permit (principal, action == Action::"update.members", resource is Circle)
+        when { !resource.members.contains(principal) };"#;
+    assert_eq!(named(&format!("{members}{others}"), ""), [""; 0]);
     let skip = r#"@skip_no_self_grant("clerks look after the circles")"#;
     assert_eq!(named(members, skip), [""; 0]);
 }
@@ -780,6 +784,8 @@ fn nobody_puts_themselves_in_a_group_with_grants() {
         ["Team.members.update in Team"]
     );
     assert_eq!(team("resource.members.contains(principal)"), [""; 0]);
+    // Nor whoever may not be in one that they change.
+    assert_eq!(team("!resource.members.contains(principal)"), [""; 0]);
     // From the caller's.
     let own = r#"permit (principal, action in [Action::"read", Action::"update"], resource is User) when { principal == resource };"#;
     assert_eq!(of(own), ["User.teams.update in Team"]);

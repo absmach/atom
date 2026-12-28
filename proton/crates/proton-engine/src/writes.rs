@@ -61,7 +61,7 @@ struct Try {
     id: Option<i64>,
     plan: Result<Plan, String>,
     allowed: bool,
-    /// For an update that is allowed: the check of what it leaves, and whether
+    /// For an update or a change to a set that is allowed: the check of what it leaves, and whether
     /// the rules hold on that.
     then: Option<(Result<Plan, String>, bool)>,
 }
@@ -285,6 +285,22 @@ impl On<'_> {
             self.may_set(self.world, m, &f.name, id) && !self.managed(m, rec) && holds != add;
         let (record, whom) = (Value::Int(id), Value::Int(who.id));
         let (s, ctx, d) = (self.schema, &self.ctx, self.db.dialect());
+        let then = allowed.then(|| {
+            let mut after = self.world.clone();
+            let mut rec = rec.clone();
+            let mut all = match rec.remove(&f.name) {
+                Some(Val::List(all)) => all,
+                _ => Vec::new(),
+            };
+            all.retain(|e| *e != who);
+            if add {
+                all.push(who.clone());
+            }
+            rec.insert(f.name.clone(), Val::List(all));
+            after.insert(&m.name, id, rec);
+            let check = write::member_result_plan(s, &m.name, &record, &f.name, ctx, d);
+            (check, self.may_set(&after, m, &f.name, id))
+        });
         Some(Try {
             what: format!(
                 "{} {}#{} in {}#{id}.{}",
@@ -297,7 +313,7 @@ impl On<'_> {
             id: Some(id),
             plan: write::member_plan(s, &m.name, &record, &f.name, &whom, add, ctx, d),
             allowed,
-            then: None,
+            then,
         })
     }
 

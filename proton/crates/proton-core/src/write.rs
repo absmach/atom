@@ -856,6 +856,27 @@ pub fn delete_plan(
     finish(&text, &params, ctx, d)
 }
 
+/// Whether a change to set `field` left record `id` of `model` as the rules
+/// allow, which let the change in and hold on what it leaves too: a row when
+/// they do. To run after [`member_plan`], in its transaction, which is undone
+/// otherwise.
+pub fn member_result_plan(
+    schema: &Schema,
+    model_name: &str,
+    id: &Value,
+    field: &str,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let m = model(schema, model_name)?;
+    let text = format!(
+        "SELECT t.id FROM {} t WHERE t.id = :record AND ({})",
+        ident(&m.table),
+        may_change(schema, m, &Changing::Set(field), ctx, d)
+    );
+    finish(&text, &BTreeMap::from([record(id)]), ctx, d)
+}
+
 /// Add `member` to set field `field` of record `id` (or remove it), where
 /// the caller may update the record and that field. Returns the record's id.
 #[allow(clippy::too_many_arguments)]
