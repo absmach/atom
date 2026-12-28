@@ -16,7 +16,6 @@ import {
   appendFileSync,
   chmodSync,
   cpSync,
-  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -238,6 +237,17 @@ async function atRest(pid, ms = 5000) {
   return { ...after, idleCpuMs: after.cpuMs - before.cpuMs };
 }
 
+/** What runs as `pid`, unless it ended: a zombie has. */
+function named(pid) {
+  try {
+    const status = readFileSync(`/proc/${pid}/status`, "utf8");
+    if (/^State:\s+Z/m.test(status)) return null;
+    return `${/Name:\s+(\S+)/.exec(status)?.[1]} ${pid}`;
+  } catch {
+    return null;
+  }
+}
+
 /** The pid of the program the driver started. */
 function program() {
   const name = studio.split("/").pop().slice(0, 15);
@@ -308,7 +318,7 @@ try {
         `${name} to show`,
         (source) => {
           const main = document.querySelector("main");
-          return (main && new RegExp(source).test(main.innerText)) || null;
+          return (main && new RegExp(source, "i").test(main.innerText)) || null;
         },
         [says.source],
       ).then(
@@ -450,7 +460,7 @@ try {
   session = "";
   let left = [];
   for (let i = 0; i < 100; i++) {
-    left = started.filter((p) => existsSync(`/proc/${p}`));
+    left = started.map(named).filter(Boolean);
     if (left.length === 0) break;
     await sleep(100);
   }
