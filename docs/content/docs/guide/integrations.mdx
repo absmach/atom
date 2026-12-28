@@ -42,8 +42,17 @@ more. Test a no, a timeout and a service that is down.
 ## React after a write
 
 With events on, Atom writes the event in the same transaction as the change,
-and sends it to an AMQP exchange soon after. `ATOM_EVENTS_AMQP_URL` turns it
-on.
+and sends it to an AMQP broker soon after. `ATOM_EVENTS_AMQP_URL` turns it on.
+
+| To send to | `ATOM_EVENTS_AMQP_EXCHANGE` | `ATOM_EVENTS_AMQP_ROUTING_KEY` |
+|---|---|---|
+| One queue | Leave it out | The name of the queue. It has to be there |
+| An exchange, which Atom declares | Its name | What your queues are bound with |
+
+**Until a queue takes an event, Atom keeps it** and tries again, at most a minute
+later. The log then says `events were not delivered and are kept` with the
+reason, such as `no queue bound to routing key "atom.events"`. Look for it after
+you set this up: Atom itself runs on, and only the events are missing.
 
 | Happens | Event |
 |---|---|
