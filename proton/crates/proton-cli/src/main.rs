@@ -1,6 +1,6 @@
 use proton_core::sql::Dialect;
 use proton_engine::{
-    clients, draft, drift, explain, mcp, migrations, on_database, report, reset, run as app,
+    clients, draft, drift, explain, mcp, migrations, new, on_database, report, reset, run as app,
     sandbox, seeds, ui, waiting,
 };
 
@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use proton_core::project::Project;
 use proton_core::verify::{Status, Verifier};
 use proton_core::Schema;
+use proton_engine::new::GUIDES;
 use proton_z3::Z3;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,6 +25,21 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Start a project in a new folder: a small app that runs as it is, and
+    /// an AGENTS.md for whichever coding agent goes on with it.
+    New {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Only what every app needs, with this model as its tenant:
+        /// `Library`, `Clinic`.
+        #[arg(long)]
+        tenant: Option<String>,
+    },
+    /// Print a guide to writing a project, for you or a coding agent.
+    Guide {
+        #[arg(value_parser = GUIDES.map(|g| g.0))]
+        name: String,
+    },
     /// Check the sample data in seeds/NNNN_name.toml, which holds [fixtures]
     /// and [[grant]] as a tests file does, and [[generate]] blocks for many
     /// records: each file against the schema, and every reference must point
@@ -1713,6 +1729,28 @@ fn run(cli: Cli) -> Result<bool> {
             for f in written {
                 println!("wrote {f}");
             }
+            Ok(true)
+        }
+        Cmd::New { dir, tenant } => {
+            new::new(&dir, tenant.as_deref())?;
+            let at = dir.display();
+            if tenant.is_some() {
+                println!(
+                    "{at} has what every app needs. Its models come next: `proton guide new-app`"
+                );
+            } else {
+                println!("a team's notes, with rules, tests and sample data, in {at}\n");
+                println!("  proton run      start it, and sign in as Ana or Ben");
+                println!("  claude          or another agent: say what you want instead");
+                println!("  proton serve    look at it in Atom Studio");
+            }
+            Ok(true)
+        }
+        Cmd::Guide { name } => {
+            let of = GUIDES.iter().find(|g| g.0 == name).context("no guide")?.1;
+            // Its head is for the program that lists skills.
+            let text = of.splitn(3, "---\n").last().unwrap_or(of);
+            println!("{}", text.trim());
             Ok(true)
         }
         Cmd::Seeds { dir, sql } => {

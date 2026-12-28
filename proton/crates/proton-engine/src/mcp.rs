@@ -115,6 +115,8 @@ fn tools() -> Value {
     let mut all = json!([
         { "name": "check", "description": "Compile the Cedar schema and policies, and read the app's operations (proton.toml, operations/*.ts), whose types it writes to operations/atom.d.ts. Returns problems with codes, places and hints, or a summary of models, scopes, rules, operations and `settings` (environment variables the operations read; one without a default must be set, or Atom does not start), with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
+        { "name": "new", "description": "Begin an app in an empty folder: proton.toml and the core schema files every app needs, with the tenant's model named in them. The app's own models and rules come next, in schema/app.cedarschema and schema/app.cedar.",
+          "inputSchema": { "type": "object", "properties": { "dir": dir, "tenant": { "type": "string", "description": "The model whose data is kept apart: Library, Clinic" } }, "required": ["tenant"] } },
         { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample. With keep: write that counterexample to access.tests.toml as a test, which fails until the rules are fixed.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" }, "keep": { "type": "string", "description": "The id of a refuted check" } } } },
         { "name": "diff", "description": "Semantic diff: which requests gain or lose access between an older version of the project and this one. Each change comes with an example request.",
@@ -214,6 +216,12 @@ fn schema(p: &Project) -> Result<&Schema> {
 fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
     let z3 = Z3::default();
     match name {
+        "new" => {
+            let tenant = args["tenant"]
+                .as_str()
+                .context("`tenant` is a model's name")?;
+            Ok(json!({ "wrote": crate::new::new(&at(root, args, "dir"), Some(tenant))? }))
+        }
         "check" => {
             // It alone brings the clients up to date: the others only read.
             let p = crate::operations::open(&at(root, args, "dir"))?;
@@ -521,7 +529,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 25);
+        assert_eq!(tools.as_array().unwrap().len(), 26);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }
