@@ -140,6 +140,49 @@ fn what_cannot_run_says_where_and_why() {
     assert_eq!(ready("none", &[]).expect_err("no file")[0].code, "P0194");
 }
 
+/// `export *` adds another file's exports, and hides nothing of its own.
+#[test]
+fn what_a_script_exports_of_another_is_looked_at_too() {
+    let other = |text: &'static str| ("operations/other.ts", text);
+    let told = |text: &str, from: &'static str| {
+        let all = [("operations/reserve.ts", text), other(from)];
+        match ready("star", &all) {
+            Ok(_) => String::new(),
+            Err(mut d) => {
+                let d = d.remove(0);
+                assert_eq!(d.code, "P0195", "{d}");
+                format!("{}: {}", d.file.unwrap_or_default(), d.message)
+            }
+        }
+    };
+    let star = "export * from \"./other\"";
+    let handler = "export async function reserve() {}";
+    let own = format!("export const reserve = 42\n{star}");
+    let no_function = "`Item.reserve`: `reserve` is a number and no function";
+    for from in ["export const it = 1", handler, star] {
+        assert_eq!(
+            told(&own, from),
+            format!("operations/reserve.ts: {no_function}")
+        );
+    }
+    assert_eq!(told(star, handler), "");
+    assert_eq!(
+        told(&format!("{handler}\n{star}"), "export const reserve = 1"),
+        ""
+    );
+    let there = format!("operations/other.ts: {no_function}");
+    assert_eq!(told(star, "export const reserve = 42"), there);
+    let none = "operations/reserve.ts: `Item.reserve`: operations/reserve.ts exports no `reserve`";
+    assert_eq!(told(star, "export const it = 1"), none);
+    assert_eq!(
+        told(
+            &format!("{star} \nexport * as reserve2 from \"./other\""),
+            "export {}"
+        ),
+        none
+    );
+}
+
 /// What only running a script tells is not refused here.
 #[test]
 fn what_may_be_a_function_is_one() {

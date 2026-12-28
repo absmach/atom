@@ -135,9 +135,10 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
 pub const EVENTS: &str = "ATOM_EVENTS_AMQP_URL";
 
 /// Whether the project's own `compose.yaml` says where Atom sends events. A
-/// name without a value is not said there.
+/// name without a value, or with an empty one, is not said there.
 fn sends_events(all: &Value) -> bool {
-    all["services"]["atom"]["environment"][EVENTS].is_string()
+    let said = all["services"]["atom"]["environment"][EVENTS].as_str();
+    said.is_some_and(|url| !url.trim().is_empty())
 }
 
 /// Write what builds and serves the UI alone to `at`, a folder of the project:
@@ -762,6 +763,7 @@ mod tests {
         };
         assert!(of("amqp://broker:5672".into()));
         assert!(!of(Value::Null));
+        assert!(!of("".into()) && !of(" ".into()));
         assert!(!sends_events(&Value::Null));
     }
 

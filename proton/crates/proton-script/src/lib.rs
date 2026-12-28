@@ -4,7 +4,7 @@
 //! it imports, takes the types off and says what is wrong with them. Nothing of
 //! them runs here. [`types`] writes the types they are written against.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use oxc::allocator::Allocator;
@@ -95,7 +95,7 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
             Ok((module, exported)) => {
                 let imports = module.imports.values();
                 next.extend(imports.map(|to| (to.clone(), file.clone())));
-                exports.insert(file.clone(), exported);
+                exports.insert(file.clone(), Some(exported));
                 out.insert(file, module);
             }
             Err(d) => {
@@ -108,37 +108,31 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
         let Handler::Script { file, export } = &of.handler else {
             continue;
         };
-        if let Some(Some(known)) = exports.get(file) {
-            if let Some(Some((what, at))) = known.get(export) {
+        let write = format!(
+            "export const {export}: Operation<{:?}> = async (…) => …",
+            of.name
+        );
+        let (says, at, help) = match find(&exports, file, export) {
+            // What is wrong with the file is said already.
+            Found::Unread | Found::There(_, None) => continue,
+            Found::There(from, Some((what, at))) => {
                 let says = format!("`{}`: `{export}` is {what} and no function", of.name);
-                let help = format!(
-                    "export const {export}: Operation<{:?}> = async (…) => …",
-                    of.name
-                );
-                let d = Diagnostic::new("P0195", says);
-                diags.push(d.in_file(file).at(at.clone()).help(help));
+                (says, Some((from, at)), write)
             }
-            if !known.contains_key(export) {
+            Found::Not(known) => {
+                let says = format!("`{}`: {file} exports no `{export}`", of.name);
                 let help = match known.is_empty() {
-                    true => format!(
-                        "export const {export}: Operation<{:?}> = async (…) => …",
-                        of.name
-                    ),
-                    false => format!(
-                        "it exports {}",
-                        known.keys().cloned().collect::<Vec<_>>().join(", ")
-                    ),
+                    true => write,
+                    false => format!("it exports {}", known.join(", ")),
                 };
-                diags.push(
-                    Diagnostic::new(
-                        "P0195",
-                        format!("`{}`: {file} exports no `{export}`", of.name),
-                    )
-                    .in_file(file)
-                    .help(help),
-                );
+                (says, None, help)
             }
-        }
+        };
+        let d = Diagnostic::new("P0195", says).help(help);
+        diags.push(match at {
+            Some((from, at)) => d.in_file(from).at(at.clone()),
+            None => d.in_file(file),
+        });
     }
     match diags.is_empty() {
         true => Ok(out),
@@ -156,13 +150,59 @@ fn place(text: &str, at: u32) -> (usize, usize) {
     )
 }
 
-/// What a script exports by name, and of what clearly is no function, what it
-/// is and where. What only running it tells is left to the engine.
-type Exports = BTreeMap<String, Option<(&'static str, String)>>;
+/// What clearly is no function: what it is, and where.
+type NoFunction = (&'static str, String);
 
-/// A script as JavaScript, and what it exports; `None` when another file's
-/// exports are among them.
-type Made = (Module, Option<Exports>);
+/// What a script exports.
+struct Exports {
+    /// By name. What only running it tells is left to the engine.
+    own: BTreeMap<String, Option<NoFunction>>,
+    /// The files whose exports are its own too: `export * from "./other"`.
+    all_of: Vec<String>,
+}
+
+enum Found<'a> {
+    /// In this file.
+    There(&'a str, Option<&'a NoFunction>),
+    /// These are.
+    Not(Vec<&'a str>),
+    /// One of the files that may have it could not be read.
+    Unread,
+}
+
+/// `name` among the exports of `file`: its own first, as the engine takes them.
+fn find<'a>(
+    exports: &'a BTreeMap<String, Option<Exports>>,
+    file: &'a str,
+    name: &str,
+) -> Found<'a> {
+    let (mut next, mut seen) = (vec![file], BTreeSet::new());
+    let (mut known, mut unread) = (Vec::new(), false);
+    while let Some(file) = next.pop() {
+        if !seen.insert(file) {
+            continue;
+        }
+        let Some(Some(of)) = exports.get(file) else {
+            unread = true;
+            continue;
+        };
+        if let Some(is) = of.own.get(name) {
+            return Found::There(file, is.as_ref());
+        }
+        known.extend(of.own.keys().map(String::as_str));
+        // The default of another file is not among them.
+        if name != "default" {
+            next.extend(of.all_of.iter().map(String::as_str));
+        }
+    }
+    match unread {
+        true => Found::Unread,
+        false => Found::Not(known),
+    }
+}
+
+/// A script as JavaScript, and what it exports.
+type Made = (Module, Exports);
 
 /// What `e` is, when that is no function to call.
 fn no_function(e: &Expression) -> Option<&'static str> {
@@ -257,16 +297,20 @@ fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
     // The imports left are of values: those of types went with the types.
     let mut diags = Vec::new();
     let mut imports = BTreeMap::new();
+    let mut all_of = Vec::new();
     for of in &program.body {
-        let name = match of {
-            Statement::ImportDeclaration(i) => Some(&i.source),
-            Statement::ExportNamedDeclaration(e) => e.source.as_ref(),
-            Statement::ExportAllDeclaration(e) => Some(&e.source),
-            _ => None,
+        let (name, all) = match of {
+            Statement::ImportDeclaration(i) => (Some(&i.source), false),
+            Statement::ExportNamedDeclaration(e) => (e.source.as_ref(), false),
+            Statement::ExportAllDeclaration(e) => (Some(&e.source), e.exported.is_none()),
+            _ => (None, false),
         };
         let Some(name) = name else { continue };
         match resolve(dir, file, &name.value) {
             Ok(to) => {
+                if all {
+                    all_of.push(to.clone());
+                }
                 imports.insert(name.value.to_string(), to);
             }
             Err((says, help)) => diags.push(
@@ -289,21 +333,19 @@ fn module(dir: &Path, file: &str, text: &str) -> Result<Made, Vec<Diagnostic>> {
     if !diags.is_empty() {
         return Err(diags);
     }
-    let exports = record.star_export_entries.is_empty().then(|| {
-        let names = record.exported_bindings.keys();
-        let mut all: Exports = names.map(|name| (name.to_string(), None)).collect();
-        let values = no_functions(&program);
-        for e in &record.local_export_entries {
-            if let (ExportExportName::Name(name), ExportLocalName::Name(of)) =
-                (&e.export_name, &e.local_name)
-            {
-                if let Some((what, span)) = values.get(of.name.as_str()) {
-                    all.insert(name.name.to_string(), Some((what, at(*span))));
-                }
+    let names = record.exported_bindings.keys();
+    let mut own: BTreeMap<_, _> = names.map(|name| (name.to_string(), None)).collect();
+    let values = no_functions(&program);
+    for e in &record.local_export_entries {
+        if let (ExportExportName::Name(name), ExportLocalName::Name(of)) =
+            (&e.export_name, &e.local_name)
+        {
+            if let Some((what, span)) = values.get(of.name.as_str()) {
+                own.insert(name.name.to_string(), Some((*what, at(*span))));
             }
         }
-        all
-    });
+    }
+    let exports = Exports { own, all_of };
     let options = CodegenOptions {
         source_map_path: Some(file.into()),
         ..CodegenOptions::default()
