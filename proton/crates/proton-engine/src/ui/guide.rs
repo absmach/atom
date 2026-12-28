@@ -381,10 +381,21 @@ app's own.
 
 ## The API
 
-`app.openapi.json` describes it, with this app's models. Generate the client's
-types from it where the language has a generator, and put all calls in one
-module. Do not edit the file, and do not reach the database or Atom any other
-way.
+In TypeScript, use the client that Proton writes. Name its file in
+`../proton.toml`, and run the `check` tool:
+
+```toml
+[clients]
+typescript = \"ui/src/atom.ts\"
+```
+
+`connect({ url: \"/atom\", tenant })` has every call with this app's models as
+types, renews the session, and sends a write again without doing it twice. A
+wrong field does not compile. Do not edit it and do not wrap `fetch` beside it.
+
+In another language, generate the types from `app.openapi.json`, which describes
+the same API, and put all calls in one module. Do not edit that file, and do not
+reach the database or Atom any other way.
 
 - The UI and Atom have one address: Atom is under `/atom`, so a list is
   `POST /atom/app/list`. `proton run` sets this up; in production the web
@@ -404,7 +415,7 @@ way.
   or pass on the tokens in the answer. `GET /atom/auth/session` says who is
   signed in, `POST /atom/auth/logout` ends it.
 - **Staying signed in**: the session's token runs out after a while, often in
-  the middle of work. In the one module for all calls, on a 401 send
+  the middle of work. Proton's client does this. In a module of your own, on a 401 send
   `POST /atom/auth/refresh` with no body, then the request again, once. Only
   when the refresh answers 401 show the sign-in page. A refresh works once and
   a second at the same time ends the session, so requests that fail together

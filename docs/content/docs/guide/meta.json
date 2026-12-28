@@ -35,6 +35,7 @@
     "queries",
     "writes",
     "code",
+    "clients",
     "agents",
     "backend",
     "integrations",

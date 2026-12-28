@@ -74,8 +74,11 @@ A service needs an identity and rules of its own:
 | who may see this record: mentions, notices | `GET /app/holders` |
 | the same thing about several tenants or records | one GraphQL request with an alias for each |
 
-`proton openapi` writes the description of the app's API for a client in any
-language. An Atom that answers `/app/access` with a `subject_id` is newer than
+In TypeScript and Go, let Proton write the client: `[clients]` in `proton.toml`
+with `go = "server/atom/atom.go"` or `typescript = "server/src/atom.ts"`, then
+the `check` tool. It has this app's models as types, so a wrong field does not
+compile, and it is written again when they change. For another language,
+`proton openapi` writes the description of the app's API. An Atom that answers `/app/access` with a `subject_id` is newer than
 2.0.0-rc.2; before it, send the actions with `/authz/check/bulk`.
 
 - Aim at **one request for a page**, whatever the page holds. Ask when it
@@ -110,7 +113,8 @@ Three outcomes, never two:
 | no (403, or `allowed: false`) | "not allowed", or "not found" |
 | nothing: a timeout, 5xx, no connection | 503, "try again". Not "forbidden", not an empty list, not a missing member |
 
-- Make the third one an error that cannot be mistaken for a value: an exception
+- Proton's client has it as an error with the status 0. In code of your own, make
+  the third one an error that cannot be mistaken for a value: an exception
   or a type of its own. A function that returns `[]` or `nil` when Atom is down
   turns an outage into "you have no projects".
 - A 403 to the **service itself** means its rules are wrong, not the person's.
@@ -133,7 +137,8 @@ and write that down.
 - Delete in Atom first when access must end at once, and make both deletes
   repeatable.
 - Several writes to Atom that belong together go in one `POST /app/write`.
-- Send each write with a `retry_key` of your own (the id of your job or note),
+- Send each write with a `retry_key` of your own (the id of your job or note; in
+  Proton's client `retryKey` or `atom.RetryKey`),
   and send the same again when no answer came. Atom makes it once and answers
   as before, for a day. A server that calls Atom then needs no search for
   what it may have written twice.

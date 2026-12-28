@@ -2,7 +2,8 @@
 //! clients and its own code see it. The types of every language are written
 //! from this one description.
 
-use crate::policy::FieldAction;
+use crate::atom::templates_on;
+use crate::policy::{Action, FieldAction};
 use crate::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope};
 use crate::write::{atoms_own, kept};
 
@@ -46,6 +47,16 @@ pub struct Shape<'a> {
     pub update: Vec<Value<'a>>,
     /// Its sets, each with the model of its members.
     pub sets: Vec<(&'a str, &'a str)>,
+    /// What a record may be shared as.
+    pub shares: Vec<String>,
+}
+
+impl Shape<'_> {
+    /// Whether a rule lets anyone do `action`, whoever and whenever.
+    pub fn allows(&self, action: Action) -> bool {
+        let rule = self.model.access.action(action);
+        rule.is_some_and(|r| r.allow.is_some())
+    }
 }
 
 /// The app's models that have records of their own to read, with Atom's
@@ -102,6 +113,7 @@ fn shape<'a>(schema: &'a Schema, m: &'a Model) -> Shape<'a> {
         }),
         update: written().filter_map(|f| takes(f, true)).collect(),
         sets: sets.collect(),
+        shares: templates_on(schema, &m.name).into_iter().collect(),
     }
 }
 

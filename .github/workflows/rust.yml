@@ -299,7 +299,7 @@ jobs:
       - name: Prove the shipped apps, and fuzz them on SQLite and PostgreSQL
         run: |
           cargo build --locked -p proton-cli
-          for app in ../crates/atom-app/project ../examples/magistrala ../examples/proton-app ../examples/first-app ../examples/shop \
+          for app in ../crates/atom-app/project ../examples/magistrala ../examples/proton-app ../examples/first-app ../examples/shop ../examples/lending \
             examples/device-fleets examples/fleet examples/grants examples/projects examples/projects-fixed; do
             echo "== $app"
             target/debug/proton fuzz "$app" --worlds 8 --seed "$GITHUB_RUN_NUMBER"
@@ -392,6 +392,15 @@ jobs:
           ATOM_IMAGE: atom:first-hour
         run: node scripts/first-hour.mjs
 
+      # First that they are as the models are: other commands write them.
+      - name: Typed clients, in two languages
+        env:
+          ATOM_IMAGE: atom:first-hour
+        run: |
+          proton/target/debug/proton client examples/shop --check
+          (cd examples/shop/clients/go && go vet ./...)
+          node scripts/clients.mjs
+
       # Atom's explorer and Studio's are two programs on one database.
       - name: Studio and Atom answer the same
         env:
@@ -409,6 +418,7 @@ jobs:
           ATOM_IMAGE: atom:first-hour
         run: |
           pnpm install --frozen-lockfile
+          proton/apps/studio/node_modules/.bin/tsc -p examples/shop/clients/typescript --typeRoots "$PWD/ui/node_modules/@types"
           pnpm --fail-if-no-match --filter atom-studio-web build
           (cd proton && cargo build --locked -p proton-cli -p proton-server)
           (cd proton/apps/studio && pnpm exec playwright-core install --with-deps chromium-headless-shell)

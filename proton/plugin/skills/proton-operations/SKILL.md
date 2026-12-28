@@ -140,7 +140,8 @@ seconds, 1000 reads and writes, of which 100 writes.
 
 1. `check` until it has no problems. `P0190` to `P0196` are about operations.
 2. The types: `npx -y -p typescript tsc -p operations`. `check` does not do this:
-   a wrong field or a `1` for `1n` shows only here.
+   a wrong field or a `1` for `1n` shows only here. If you may not run it, say
+   that the types were not checked.
 3. `test` and `prove`.
 4. Try the code; nothing above ran it. Write the migration first (`migrate`).
    Then `proton run .` starts the app with its seeds and says its address. Everyone signs in with `atom-development`:
@@ -164,8 +165,8 @@ seconds, 1000 reads and writes, of which 100 writes.
 
 `POST /app/execute` with `tenant_id`, `operation`, `id`, `input`, and a
 `retry_key` made once for each time the person asks (a new UUID, kept over
-retries). After the models or operations change, `ui_prepare` writes
-`ui/app.openapi.json` again, with a typed shape for each operation. Show the
+retries). The typed clients that `[clients]` in `proton.toml` names have a call
+for each operation, make the key, and are written again by `check`. Show the
 person the `error` of a 400. To know whether to offer it, ask `/app/check` with
 the action, `reserve`. GraphQL has `appExecute`, MCP `app_execute`.
 

@@ -1,0 +1,461 @@
+
+/** The id of a record. */
+export type Id = string
+export type Model = keyof Models & string
+/** A record as it is read. `null`: it has none, or the person may not read it. */
+export type Read<M extends Model> = Models[M]["record"]
+/** What a new record takes. */
+export type Create<M extends Model> = Models[M]["create"]
+/** What a change of a record takes. A field that is left out stays as it is. */
+export type Update<M extends Model> = Models[M]["update"]
+/** Another number, or how much to add to the one the record holds. */
+export type Amount = number | { add: number }
+
+type Refs<M extends Model> = Models[M]["refs"]
+type Ref<M extends Model> = keyof Refs<M> & string
+type Of<M extends Model, R> = R extends keyof Refs<M> ? (Refs<M>[R] extends Model ? Refs<M>[R] : never) : never
+type Own<M extends Model> = keyof Read<M> & string
+type Beyond<M extends Model, R extends Ref<M> = Ref<M>> = { [K in R]: `${K}.${Own<Of<M, K>>}` }[R]
+type At<M extends Model, P> = P extends `${infer R}.${infer F}`
+  ? F extends keyof Read<Of<M, R>> ? Read<Of<M, R>>[F] | null : never
+  : P extends keyof Read<M> ? Read<M>[P] : never
+/** A field of the model, or `customer.name` of the record a reference names. */
+export type Field<M extends Model> = Own<M> | Beyond<M>
+type Whole<M extends Model, J extends Ref<M>> = Read<M> & { [P in Beyond<M, J>]: At<M, P> }
+type Got<M extends Model, J extends Ref<M>, F extends Field<M>> =
+  [F] extends [never] ? Whole<M, J> : { [P in F | "id"]: At<M, P> }
+
+type Test<T> = T | T[] | null | { eq?: T; ne?: T | null; lt?: T; le?: T; gt?: T; ge?: T; in?: T[] }
+/**
+ * What the records must be, all of it: `{ status: "open", total: { ge: 100 } }`.
+ * A list means one of these, and `null` that there is none. A set has the
+ * record with that id.
+ */
+export type Where<M extends Model> =
+  & { [P in Field<M>]?: Test<NonNullable<At<M, P>>> }
+  & { [P in keyof Models[M]["sets"] | keyof Models[M]["lists"]]?: Test<Id> }
+
+export interface Query<M extends Model, J extends Ref<M> = never, F extends Field<M> = never> {
+  where?: Where<M>
+  /** Words to find in the fields marked `@search`. */
+  search?: string
+  sort?: { field: Own<M>; desc?: boolean }
+  /** The fields to return. All of them without it. */
+  fields?: F[]
+  /** References whose records come along whole, as `customer.name`. */
+  joins?: J[]
+  /** 50 without it, 1000 at most. */
+  limit?: number
+  /** The `next` of the page before. */
+  after?: Next | null
+}
+export interface Next { id: Id; sort?: unknown }
+export interface Page<T> {
+  items: T[]
+  /** Send it as `after` for the page that follows. `null`: this is the last. */
+  next: Next | null
+  total?: number
+}
+
+type Sums<M extends Model> = { [P in Field<M>]: number extends At<M, P> ? P : never }[Field<M>]
+export interface Summary<M extends Model, B extends Field<M> = never> {
+  where?: Where<M>
+  search?: string
+  /** One group for each value of these. One group of all without it. */
+  by?: B[]
+  sum?: Sums<M>[]
+  avg?: Sums<M>[]
+  min?: Sums<M>[]
+  max?: Sums<M>[]
+  /** `count`, `sum.total`, or a field of `by`. */
+  sort?: { field: string; desc?: boolean }
+  limit?: number
+}
+export interface Group<M extends Model, B extends Field<M>> {
+  by: { [P in B]: At<M, P> }
+  count: number
+  sum?: Record<string, number | null>
+  avg?: Record<string, number | null>
+  min?: Record<string, number | null>
+  max?: Record<string, number | null>
+}
+
+export interface Once {
+  /**
+   * Your own name for this write. Atom makes it once however often it is sent
+   * under it, for a day. Without it, each call has a new one.
+   */
+  retryKey?: string
+}
+/** A model that counts its changes takes the revision you read, so that nobody's change is lost. */
+export type Changing<M extends Model> =
+  [Models[M]["revision"]] extends [never] ? [options?: Once] : [options: Once & { revision: number }]
+export interface Made {
+  id: Id
+  /** What the record is at now, for a model that counts. */
+  revision?: number
+}
+
+/** The record that an earlier write of the same group makes, by its place. */
+export interface Created { created: number }
+type Linked<M extends Model, V> = {
+  [K in keyof V]: K extends keyof Refs<M> ? V[K] | Created : V[K]
+}
+type Counted<M extends Model> = [Models[M]["revision"]] extends [never] ? object : { revision: number | undefined }
+export type Write = {
+  [M in Model]:
+    | ([Create<M>] extends [never] ? never : { op: "create"; model: M; values: Linked<M, Create<M>> })
+    | ({ op: "update"; model: M; id: Id | Created; values: Linked<M, Update<M>> } & Counted<M>)
+    | ({ op: "delete"; model: M; id: Id | Created } & Counted<M>)
+    | ([keyof Models[M]["sets"]] extends [never] ? never : {
+        op: "members"; model: M; id: Id | Created; field: keyof Models[M]["sets"]; member: Id | Created; remove?: boolean
+      } & Counted<M>)
+}[Model]
+
+/** Something one may do with a record: `update.price` is changing that field. */
+export type Action<M extends Model> =
+  "read" | "update" | "delete" | "manage_access" | `update.${keyof Update<M> & string}` | Models[M]["actions"]
+export interface Asking {
+  /** Another than the caller. The caller needs `check_access`. */
+  subject?: Id
+  /** The request attributes that the app's rules read. */
+  context?: Record<string, string>
+}
+export interface Access {
+  /** Whether they may read it. */
+  found: boolean
+  actions: { action: string; allowed: boolean }[]
+  fields: { name: string; read: boolean; update: boolean }[]
+}
+
+type Named<O extends keyof Operations> = Operations[O]["input"]
+type Input<O extends keyof Operations> =
+  Partial<Named<O>> extends Named<O> ? [input?: Named<O>, options?: Once] : [input: Named<O>, options?: Once]
+
+export interface Share { id: Id; grant: string | null; principal_id: Id | null; group_type: string | null; group_id: Id | null; expires_at: number | null }
+export interface Session { entityId: Id; tenantId: Id | null; expiresAt: string }
+
+/** Atom said no, or nothing. */
+export class AtomError extends Error {
+  /** The HTTP status. 0 when Atom did not answer: that is not a no. */
+  readonly status: number
+  readonly code: string
+  /** Someone changed the record since you read it, and it is at this revision now. Read it again. */
+  readonly revision: number | undefined
+  /** When to ask again, in seconds. */
+  readonly retryAfter: number | undefined
+
+  constructor(status: number, code: string, message: string, more: { revision?: number; retryAfter?: number; cause?: unknown } = {}) {
+    super(message, { cause: more.cause })
+    this.name = "AtomError"
+    this.status = status
+    this.code = code
+    this.revision = more.revision
+    this.retryAfter = more.retryAfter
+  }
+
+  /** Whether the same request may succeed a moment later. */
+  get passing(): boolean {
+    return [0, 429, 502, 503, 504].includes(this.status)
+  }
+}
+
+export interface Options {
+  /** Where Atom answers: `http://localhost:8080`, or `/atom` for a page behind the same address. */
+  url: string
+  /**
+   * Whose rules decide: a person's token, or a service's own. Without one, the
+   * browser's session cookie does, and is renewed when it runs out.
+   */
+  token?: string | (() => string | Promise<string>)
+  /** The tenant to work in. Needed by callers who belong to several. */
+  tenant?: Id
+  /** How long to wait for an answer, in milliseconds: 30 000 without it. */
+  timeout?: number
+  /** How often to send again what got no answer: twice without it. */
+  retries?: number
+  fetch?: (url: string, init: RequestInit) => Promise<Response>
+}
+
+/** The app's API, for one caller. */
+export function connect(options: Options): Atom {
+  return new Atom(options)
+}
+
+export class Atom {
+  readonly #to: Options
+
+  constructor(options: Options) {
+    this.#to = options
+  }
+
+  /** The same for a caller with another token. */
+  as(token: NonNullable<Options["token"]>): Atom {
+    return new Atom({ ...this.#to, token })
+  }
+
+  /** The same in another tenant. */
+  in(tenant: Id): Atom {
+    return new Atom({ ...this.#to, tenant })
+  }
+
+  /** The records the caller may read, a page at a time. */
+  list<M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never>(
+    model: M, query: Query<M, J, F> & { total?: boolean } = {},
+  ): Promise<Page<Got<M, J, F>>> {
+    return this.#post("/app/list", { model, ...asked(query) })
+  }
+
+  /** All of them, one after another: `for await (const item of atom.all("Item"))`. */
+  async *all<M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never>(
+    model: M, query: Query<M, J, F> = {},
+  ): AsyncGenerator<Got<M, J, F>, void, undefined> {
+    let after = query.after ?? null
+    do {
+      const page: Page<Got<M, J, F>> = await this.list(model, { ...query, after })
+      yield* page.items
+      after = page.next
+    } while (after)
+  }
+
+  /** One record. `null`: it is not there, or not the caller's to read. */
+  async get<M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never>(
+    model: M, id: Id, query: { fields?: F[]; joins?: J[] } = {},
+  ): Promise<Got<M, J, F> | null> {
+    try {
+      return await this.#post("/app/get", { model, id, ...query })
+    } catch (e) {
+      if (e instanceof AtomError && e.status === 404) return null
+      throw e
+    }
+  }
+
+  /** The records the caller may read, counted and added up. */
+  async summary<M extends Model, const B extends Field<M> = never>(model: M, query: Summary<M, B> = {}): Promise<Group<M, B>[]> {
+    const { items } = await this.#post<{ items: Group<M, B>[] }>("/app/summary", { model, ...asked(query) })
+    return items
+  }
+
+  create<M extends Model>(model: M, values: Create<M>, options?: Once): Promise<Made> {
+    return this.#write("/app/create", { model, values }, options)
+  }
+
+  update<M extends Model>(model: M, id: Id, values: Update<M>, ...[options]: Changing<M>): Promise<Made> {
+    return this.#write("/app/update", { model, id, values }, options)
+  }
+
+  async delete<M extends Model>(model: M, id: Id, ...[options]: Changing<M>): Promise<void> {
+    await this.#write("/app/delete", { model, id }, options)
+  }
+
+  /** Several writes, in order: all of them, or none. */
+  async write(writes: Write[], options?: Once): Promise<Made[]> {
+    const { items } = await this.#write<{ items: Made[] }>("/app/write", { writes: writes.map(counted) }, options)
+    return items
+  }
+
+  /** Run one of the app's own operations on a record. It answers with the id of a record. */
+  async execute<O extends keyof Operations>(operation: O, id: Id, ...[input, options]: Input<O>): Promise<Id> {
+    const made = await this.#write<Made>("/app/execute", { operation, id, input: input ?? {} }, options)
+    return made.id
+  }
+
+  /** Add to a set of a record. */
+  add<M extends Model>(model: M, id: Id, field: keyof Models[M]["sets"], member: Id, ...[options]: Changing<M>): Promise<Made> {
+    return this.#write("/app/members", { model, id, field, member }, options)
+  }
+
+  /** Take out of a set of a record. */
+  remove<M extends Model>(model: M, id: Id, field: keyof Models[M]["sets"], member: Id, ...[options]: Changing<M>): Promise<Made> {
+    return this.#write("/app/members", { model, id, field, member, remove: true }, options)
+  }
+
+  /** Who is in a set of a record, by id. */
+  members<M extends Model>(
+    model: M, id: Id, field: keyof Models[M]["sets"] & string, page: { after?: Id | null; limit?: number } = {},
+  ): Promise<{ items: { id: Id }[]; next: Id | null }> {
+    return this.#get("/app/members", { model, id, field, ...page })
+  }
+
+  /** Whether one may do an action on a record. */
+  async check<M extends Model>(model: M, id: Id, action: Action<M>, asking: Asking = {}): Promise<boolean> {
+    const { subject, context } = asking
+    const body = { model, id, action, context, subject_id: subject }
+    const { allowed } = await this.#post<{ allowed: boolean }>(subject ? "/authz/check" : "/app/check", body)
+    return allowed
+  }
+
+  /** All that one may do with a record, in one answer: for the buttons of a page. */
+  access<M extends Model>(model: M, id: Id, asking: { subject?: Id } = {}): Promise<Access> {
+    return this.#post("/app/access", { model, id, subject_id: asking.subject })
+  }
+
+  /** Who a record is shared with. */
+  async shares<M extends Model>(model: M, id: Id): Promise<Share[]> {
+    const { items } = await this.#get<{ items: Share[] }>("/app/grants", { resource_type: model, resource_id: id })
+    return items
+  }
+
+  /** Share a record with a caller or a group, until a time in seconds since 1970. */
+  async share<M extends Model>(
+    model: M, id: Id, as: Models[M]["shares"],
+    to: { principal: { type: string; id: Id } } | { group: { type: string; id: Id } },
+    until?: number,
+  ): Promise<Id> {
+    const body = { template: as, resource: { type: model, id }, ...to, expires_at: until }
+    return (await this.#post<Made>("/app/grants", body, false)).id
+  }
+
+  /** Take one of the `shares` back. */
+  async unshare(share: Id): Promise<void> {
+    const tenant = this.#to.tenant
+    await this.call("DELETE", `/app/grants/${share}${tenant ? `?tenant_id=${tenant}` : ""}`)
+  }
+
+  /** The tenants the caller may see. */
+  async tenants(): Promise<{ id: Id; name: string }[]> {
+    return (await this.call<{ items: { id: Id; name: string }[] }>("GET", "/tenants")).items
+  }
+
+  /** The caller's roles in a tenant. */
+  async roles(tenant: Id): Promise<string[]> {
+    return (await this.call<{ roles: string[] }>("GET", `/tenants/${tenant}/my-roles`)).roles
+  }
+
+  /** Sign a person in. A browser keeps the session in a cookie; a server passes `token` on to `as`. */
+  signIn(identifier: string, secret: string): Promise<{ token: string; entity_id: Id; expires_at: string }> {
+    return this.call("POST", "/auth/login", { identifier, secret })
+  }
+
+  async signOut(): Promise<void> {
+    await this.call("POST", "/auth/logout")
+  }
+
+  /** Who is signed in. `null`: nobody. */
+  async session(): Promise<Session | null> {
+    try {
+      return (await this.call<{ session?: Session | null }>("GET", "/auth/session")).session ?? null
+    } catch (e) {
+      if (e instanceof AtomError && e.status === 401) return null
+      throw e
+    }
+  }
+
+  #get<T>(path: string, query: Record<string, unknown>): Promise<T> {
+    const all = Object.entries({ tenant_id: this.#to.tenant, ...query })
+    const given = all.filter(([, v]) => v !== undefined && v !== null).map(([k, v]) => [k, String(v)])
+    return this.call("GET", `${path}?${new URLSearchParams(given)}`)
+  }
+
+  #post<T>(path: string, body: object, again = true): Promise<T> {
+    return this.call("POST", path, { tenant_id: this.#to.tenant, ...body }, again)
+  }
+
+  /** Under a key of its own, a write is made once however often it is sent. */
+  #write<T>(path: string, body: object, options: Once & { revision?: number } = {}): Promise<T> {
+    return this.#post(path, { ...body, expected_revision: options.revision, retry_key: options.retryKey ?? key() })
+  }
+
+  /**
+   * Any other call of Atom's API. `again` says that it may be sent twice: where
+   * no answer comes, nobody knows whether Atom did it.
+   */
+  async call<T = unknown>(method: string, path: string, body?: unknown, again = method === "GET"): Promise<T> {
+    let renewed = false
+    for (let tries = 0; ; tries++) {
+      try {
+        return (await this.#send(method, path, body)) as T
+      } catch (e) {
+        if (!(e instanceof AtomError)) throw e
+        if (e.status === 401 && !this.#to.token && !renewed && path !== "/auth/login") {
+          renewed = true
+          await this.#renew(e)
+          continue
+        }
+        // Not longer than a person waits.
+        const wait = e.retryAfter ?? 0.2 * 2 ** tries * (1 + Math.random())
+        if (!again || !e.passing || tries >= (this.#to.retries ?? 2) || wait > 5) throw e
+        await new Promise((go) => setTimeout(go, wait * 1000))
+      }
+    }
+  }
+
+  async #send(method: string, path: string, body: unknown): Promise<unknown> {
+    const { url, token, timeout = 30_000 } = this.#to
+    const headers: Record<string, string> = {}
+    if (body !== undefined) headers["content-type"] = "application/json"
+    const bearer = typeof token === "function" ? await token() : token
+    if (bearer) headers["authorization"] = `Bearer ${bearer}`
+    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(timeout) }
+    if (body !== undefined) init.body = JSON.stringify(body)
+    let answer: Response
+    let text: string
+    try {
+      answer = await (this.#to.fetch ?? fetch)(url.replace(/\/$/, "") + path, init)
+      text = await answer.text()
+    } catch (cause) {
+      throw new AtomError(0, "NO_ANSWER", "Atom did not answer", { cause })
+    }
+    const said = parsed(text)
+    if (answer.ok) return said
+    const { error, code, revision } = (said ?? {}) as { error?: string; code?: string; revision?: number }
+    const retryAfter = Number(answer.headers.get("retry-after") ?? Number.NaN)
+    throw new AtomError(answer.status, code ?? "HTTP", error ?? `Atom answered ${answer.status}`, {
+      ...(typeof revision === "number" && { revision }),
+      ...(Number.isFinite(retryAfter) && { retryAfter }),
+    })
+  }
+
+  /**
+   * A session is renewed with something that works once: two at the same time
+   * would end it. So the calls of a page wait for one, and tabs take turns.
+   */
+  async #renew(over: AtomError): Promise<void> {
+    const ask = () => this.#send("POST", "/auth/refresh", undefined)
+    const page = globalThis as unknown as { navigator?: { locks?: Locks } }
+    const locks = page.navigator?.locks
+    renewing ??= (locks ? locks.request("atom-refresh", ask) : ask()).finally(() => {
+      renewing = undefined
+    })
+    try {
+      await renewing
+    } catch (e) {
+      throw e instanceof AtomError && e.passing ? e : over
+    }
+  }
+}
+
+interface Locks { request(name: string, run: () => Promise<unknown>): Promise<unknown> }
+let renewing: Promise<unknown> | undefined
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text)
+  } catch {
+    return undefined
+  }
+}
+
+function key(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+}
+
+function counted({ revision, ...write }: Write & { revision?: number | undefined }): object {
+  return { ...write, expected_revision: revision }
+}
+
+/** A query as Atom takes it. */
+function asked({ where, ...rest }: { where?: object }): object {
+  const filters = Object.entries(where ?? {}).flatMap(([field, test]) => {
+    if (test === undefined) return []
+    if (test === null) return [{ field, op: "is_null" }]
+    if (Array.isArray(test)) return [{ field, op: "in", values: test }]
+    if (typeof test !== "object") return [{ field, op: "eq", value: test }]
+    return Object.entries(test).filter(([, v]) => v !== undefined).map(([op, value]) => {
+      if (op === "in") return { field, op, values: value }
+      return op === "ne" && value === null ? { field, op: "not_null" } : { field, op, value }
+    })
+  })
+  return { ...rest, filters }
+}

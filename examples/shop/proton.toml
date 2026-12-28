@@ -9,3 +9,8 @@ handler = "operations/reserve.ts#reserve"
 
 # To run the same in Rust instead, from server.rs:
 # handler = "native:Item.reserve"
+
+# The app's API for other programs, with its models as types.
+[clients]
+typescript = "clients/typescript/atom.ts"
+go = "clients/go/atom/atom.go"

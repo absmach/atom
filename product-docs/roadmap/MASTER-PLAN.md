@@ -39,7 +39,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
-| 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | OpenAPI 3.1 per app (`proton openapi`) |
+| 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | Done, 28 December 2026: `proton client` writes typed clients in TypeScript and Go, `proton openapi` describes the API for the rest |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `proton migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
 | Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `proton release` does, and `--keep` turns a counterexample into a test |
@@ -140,11 +140,13 @@ and its events. Check simple lists and single reads against their M78 budgets.
 
 ## M75 · Typed contract and clients
 
-- Derive one contract from the compiled app. Today it picks its models by the rules for screens and
-  lives with the UI tools.
-- Generate from it the OpenAPI file, GraphQL types per model, tool inputs for agents and a TypeScript
-  client. Show optional, hidden and runtime-managed fields as they are.
-- Measure what types per model cost at startup and in memory, with 200 models.
+- One description of what each model holds and takes (`proton-core/src/api.rs`) makes the OpenAPI file,
+  the types of operations and the clients in TypeScript and Go.
+- `[clients]` in `proton.toml` says where a client goes. It is one file without dependencies, written
+  again when the models change. With 200 models, writing both costs nothing that can be measured
+  beside loading the project, and TypeScript checks the file in 1.5 s.
+- A client in Rust waits for a need: Rust code of an app runs in Atom, as an operation.
+- GraphQL types per model and tool inputs for agents wait for one too.
 
 **Exit test.** A small client discovers, queries, edits and handles a conflict without hand-written
 wire types. A wrong field fails while developing. CI finds a client that is out of date.
@@ -220,7 +222,6 @@ Run it through MCP with each agent's own credentials.
 ## Small leftovers
 
 - `m28_amqp_mtls_local_principal` runs only by hand: it needs a broker with certificates.
-- One app template end to end on v2, built through `proton agent run`.
 
 ## Waiting for a decision
 

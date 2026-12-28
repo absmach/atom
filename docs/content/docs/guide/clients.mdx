@@ -1,0 +1,113 @@
+---
+title: Typed clients
+description: Call your app from TypeScript or Go with your own models as types, so that a wrong field does not compile.
+---
+
+Proton writes a client of your app: one file, with your models, operations and
+sharing in it. It needs no other package. Say in `proton.toml` where it goes:
+
+```toml
+[clients]
+typescript = "ui/src/atom.ts"
+go = "server/atom/atom.go"
+```
+
+`proton check`, `proton run` and Studio write the files again when the models
+change. `proton client` does only that. Commit them, and do not edit them.
+
+For another language, use the API's own description: `proton openapi`.
+
+## Read
+
+```ts
+import { connect } from "./atom"
+
+const atom = connect({ url: "/atom", tenant })
+
+const { items, next } = await atom.list("Item", {
+  where: { stock: { lt: 10 }, "shop.name": "Corner shop" },
+  fields: ["name", "stock"],
+  sort: { field: "stock" },
+})
+```
+
+```go
+client := atom.New(atom.Config{URL: "http://atom:8080", Token: token, Tenant: tenant})
+
+item := atom.ItemFields
+page, err := client.Item.List(ctx, atom.Query{
+	Where:  []atom.Filter{item.Stock.Lt(10)},
+	Fields: []atom.Named{item.Name, item.Stock},
+	Sort:   item.Stock.Asc(),
+})
+```
+
+A field that is not there, a value of another type, and in TypeScript a field
+you did not ask for are errors while you write.
+
+| To | TypeScript | Go |
+|---|---|---|
+| Read a page | `atom.list("Item", …)` | `client.Item.List(ctx, …)` |
+| Read all, page by page | `for await (… of atom.all("Item"))` | `for item, err := range client.Item.All(ctx, …)` |
+| Read one | `atom.get("Item", id)`: `null` if it is not there | `client.Item.Get(ctx, id)`: `nil` |
+| Count and add up | `atom.summary("Item", { sum: ["stock"] })` | `client.Item.Summary(ctx, …)` |
+| Ask what the caller may do | `atom.access("Item", id)` | `client.Item.Check(ctx, id, "update")` |
+
+`null` in a record means that it has no value, or that the caller may not read
+it.
+
+## Write
+
+```ts
+const { id } = await atom.create("Item", { name: "Mug", price: 900, stock: 5 })
+await atom.update("Item", id, { stock: { add: -1 } }, { revision: item.version })
+await atom.execute("Item.reserve", id, { quantity: 2 })
+```
+
+```go
+made, err := client.Item.Create(ctx, atom.ItemCreate{Name: "Mug", Price: 900, Stock: 5})
+_, err = client.Item.Update(ctx, made.ID, item.Version, atom.ItemUpdate{Stock: atom.Add(-1)})
+_, err = client.Item.Reserve(ctx, made.ID, atom.ItemReserve{Quantity: 2})
+```
+
+A model with `@revision` takes the one you read: without it, the code does not
+compile. If somebody changed the record since, the error has the `revision` it
+is at now. Read it again, and decide.
+
+What you leave out of an update stays as it is. `null`, in Go
+`atom.Null[string]()`, empties a field. `atom.write([…])` makes several writes,
+[all or none](/guide/writes).
+
+## When Atom does not answer
+
+Each write has a [key of its own](/guide/writes), so the client may send it again
+without doing it twice. It tries twice more when Atom does not answer or is busy.
+
+| The error | Means |
+|---|---|
+| `status` 0 | No answer. That is not a no: say "try again" |
+| `status` 403 | The rules refuse |
+| `revision` is there | Somebody changed the record first |
+| Others | The `message` is written for the person |
+
+If your job may start again from the beginning, give the write a key of your
+own: `{ retryKey: job.id }`, or `atom.RetryKey(job.ID)`.
+
+## Who calls
+
+| Where | Give it |
+|---|---|
+| A page in a browser | Nothing. The session's cookie does, and is renewed when it runs out |
+| A server, for a person | Their token: `atom.as(token)`, `client.As(token)` |
+| A server, for itself | Its [own token](/guide/backend#as-whom-to-call) |
+
+`signIn`, `signOut`, `session`, `tenants` and `roles` are there too. What has no
+method of its own goes through `atom.call("GET", "/entities")`.
+
+## In CI
+
+`proton client --check` writes nothing, and fails when a file is older than the
+models. `proton release` checks the same.
+
+A whole program in each language is in
+[`examples/shop/clients`](https://github.com/absmach/atom/tree/v2/examples/shop/clients).

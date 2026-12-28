@@ -23,3 +23,19 @@ operations/atom.d.ts      the types, which `proton check` writes from the models
 ```
 
 To check the code against the types: `npx -p typescript tsc -p operations`.
+
+## Programs that call it
+
+`[clients]` in `proton.toml` names a client in TypeScript and one in Go, which
+`proton check` writes from the models. [clients/typescript/main.ts](clients/typescript/main.ts)
+and [clients/go/main.go](clients/go/main.go) do the same with them: find what runs
+out, change one item twice at once without losing either change, reserve, and
+show what the rules refuse. With `proton run examples/shop` going, and the
+address it prints:
+
+```sh
+node clients/typescript/main.ts http://localhost:8080
+(cd clients/go && go run . http://localhost:8080)
+```
+
+[Typed clients](../../docs/content/docs/guide/clients.mdx) explains them.

@@ -1,6 +1,7 @@
 //! The code of an app's operations (`operations/*.ts`), as part of its project:
 //! what is wrong with it, and the types it is written against.
 
+use crate::clients;
 use anyhow::{Context as _, Result};
 use proton_core::diag::Diagnostic;
 use proton_core::operations::{self, Handler, Operation};
@@ -31,6 +32,7 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
     if let Err(wrong) = proton_script::prepare(dir, &p.operations) {
         p.diagnostics.extend(wrong);
     }
+    p.diagnostics.extend(clients::declared(dir).err());
     Ok(p)
 }
 
@@ -45,13 +47,15 @@ pub fn stops(p: &Project) -> Option<&Diagnostic> {
     })
 }
 
-/// [`load`], for who works on the project: the types follow its models.
+/// [`load`], for who works on the project: the types and the clients follow
+/// its models.
 pub fn open(dir: &Path) -> Result<Project> {
     let p = load(dir).with_context(|| format!("reading {}", dir.display()))?;
     let scripts = |of: &Operation| matches!(of.handler, Handler::Script { .. });
     if let (Some(schema), true) = (&p.schema, p.operations.iter().any(scripts)) {
         keep(dir, schema, &p.operations).context("writing the types of the operations")?;
     }
+    clients::keep(&p)?;
     Ok(p)
 }
 

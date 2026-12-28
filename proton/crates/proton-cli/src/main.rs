@@ -1,10 +1,10 @@
 use proton_core::sql::Dialect;
 use proton_engine::{
-    draft, drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, seeds, ui,
-    waiting,
+    clients, draft, drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, seeds,
+    ui, waiting,
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use clap::{Parser, Subcommand};
 use proton_core::project::Project;
 use proton_core::verify::{Status, Verifier};
@@ -365,6 +365,17 @@ enum Cmd {
         /// Where Atom answers your server.
         #[arg(long, default_value = "http://localhost:8080")]
         server: String,
+    },
+    /// Write the app's typed clients, one file each, to the places that
+    /// proton.toml names: `[clients]` with `typescript = "ui/src/atom.ts"` or
+    /// `go = "server/atom/atom.go"`. `check` and `run` write them too, when
+    /// the models change.
+    Client {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        /// Write nothing, and fail when one is not as the models are: for CI.
+        #[arg(long)]
+        check: bool,
     },
     /// Print the generated Cedar schema and policies, for another Cedar
     /// engine: they refuse everything until it has checked the tenant.
@@ -937,6 +948,39 @@ fn load(dir: &Path) -> Result<Project> {
     proton_engine::operations::open(dir)
 }
 
+fn client(dir: &Path, check: bool) -> Result<bool> {
+    let p = proton_engine::operations::load(dir)?;
+    schema_of(&p)?;
+    let all = clients::declared(dir).map_err(|d| anyhow!("{d}"))?;
+    if all.is_empty() {
+        bail!(
+            "{}/proton.toml names no client. Add, for one or both:\n\n\
+             [clients]\ntypescript = \"ui/src/atom.ts\"\ngo = \"server/atom/atom.go\"",
+            dir.display()
+        );
+    }
+    if check {
+        let stale = clients::stale(&p);
+        for (_, path, _) in &stale {
+            println!(
+                "{} is not as the models are: run `proton client`",
+                path.display()
+            );
+        }
+        return Ok(stale.is_empty());
+    }
+    let wrote = clients::keep(&p)?;
+    for (_, path) in all {
+        let did = if wrote.contains(&path) {
+            "wrote"
+        } else {
+            "as it was:"
+        };
+        println!("{did} {}", path.display());
+    }
+    Ok(true)
+}
+
 /// The schema alone: problems in the test or property files do not stop
 /// what only needs the models (writing a migration while the tests already
 /// name models still to come).
@@ -1395,6 +1439,7 @@ fn run(cli: Cli) -> Result<bool> {
             );
             Ok(true)
         }
+        Cmd::Client { dir, check } => client(&dir, check),
         Cmd::Agent { cmd } => agent(cmd),
         Cmd::Serve { dir, port } => {
             // A program of its own, built on what this one is made of.

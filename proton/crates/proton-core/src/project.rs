@@ -7,7 +7,8 @@
 //! access.tests.toml     fixtures and expected decisions (optional)
 //! proton.toml          settings: `runtime = "atom"` compiles for Atom, `database`
 //!                      is what it runs on, "postgres" (as without it) or "sqlite",
-//!                      and `[operations."Item.reserve"]` declares an operation
+//!                      `[operations."Item.reserve"]` declares an operation, and
+//!                      `[clients]` the files of the app's typed clients
 //! operations/*.ts      the code of operations (optional)
 //! ```
 

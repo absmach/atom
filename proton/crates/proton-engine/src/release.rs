@@ -344,6 +344,15 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
             say("access tests", wrong, format!("{n} passed, on SQLite too"));
         }
     }
+    let clients = crate::clients::declared(dir).unwrap_or_default();
+    if !clients.is_empty() {
+        let stale = crate::clients::stale(p);
+        let wrong = stale.first().map(|(_, path, _)| {
+            let path = path.display();
+            format!("{path} is not as the models are: `proton client`")
+        });
+        say("clients", wrong, "as the models are".into());
+    }
     let mut any = false;
     for d in [Dialect::Postgres, Dialect::Sqlite] {
         let m = migrations::load(dir, schema, d)?;
