@@ -49,8 +49,11 @@ const reservation = await ben.execute("Item.reserve", mug, { quantity: 2 })
 const made = await ben.get("Reservation", reservation, { joins: ["item"] })
 console.log(`reserved ${made?.quantity} of ${made?.["item.name"]} for ${made?.total}`)
 
-const refused = await ben.execute("Item.reserve", mug, { quantity: 50 }).catch((e: AtomError) => e)
-console.log("50 more:", refused instanceof AtomError ? refused.message : refused)
+// More than there is, and more than anyone may take at once.
+for (const quantity of [4, 50]) {
+  const refused = await ben.execute("Item.reserve", mug, { quantity }).catch((e: AtomError) => e)
+  console.log(`${quantity} more:`, refused instanceof AtomError ? refused.message : refused)
+}
 const forbidden = await ben.delete("Item", mug, { revision: 1 }).catch((e: AtomError) => e)
 console.log("Ben deletes it:", forbidden instanceof AtomError ? forbidden.status : "done")
 

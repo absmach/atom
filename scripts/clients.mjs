@@ -79,7 +79,8 @@ try {
     for (const line of [
       "renamed twice at once: Blue Mug, 300 ml",
       "reserved 2 of Blue Mug, 300 ml for 1800",
-      "50 more: only 3 left",
+      "4 more: only 3 left",
+      "50 more: at most 5 at a time",
       "Ben deletes it: 403",
     ]) {
       assert(said.includes(`${line}\n`), `${language}: "${line}" is not in\n${said}`);

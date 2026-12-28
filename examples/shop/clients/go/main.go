@@ -102,8 +102,11 @@ func morning(ctx context.Context, url string) error {
 	}
 	fmt.Printf("reserved %d of %s for %d\n", made.Quantity, made.ItemRecord().Name, made.Total)
 
-	_, err = ben.Item.Reserve(ctx, mug.ID, atom.ItemReserve{Quantity: 50})
-	fmt.Println("50 more:", err)
+	// More than there is, and more than anyone may take at once.
+	for _, quantity := range []int64{4, 50} {
+		_, err = ben.Item.Reserve(ctx, mug.ID, atom.ItemReserve{Quantity: quantity})
+		fmt.Printf("%d more: %v\n", quantity, err)
+	}
 	var no *atom.Error
 	if err := ben.Item.Delete(ctx, mug.ID, 1); errors.As(err, &no) {
 		fmt.Println("Ben deletes it:", no.Status)
