@@ -22,7 +22,7 @@
 # PROTON_PG_IMAGE name other images than Atom's and PostgreSQL's.
 set -eu
 
-version=2.0.0-rc.3
+version=2.0.0-rc.4
 atom_image=${ATOM_IMAGE:-ghcr.io/absmach/atom:$version}
 pg_image=${PROTON_PG_IMAGE:-postgres:18.4-alpine}
 node_image=node:24-bookworm-slim
@@ -88,8 +88,8 @@ prebuilt() {
 # Fetch the release for this machine and run its install.sh.
 download() {
 	prebuilt
-	base=https://github.com/absmach/atom/releases/download/proton-v$version
-	dir=proton-$version-$os-$arch
+	base=https://github.com/absmach/atom/releases/download/v$version
+	dir=atom-$version-$os-$arch
 	tmp=$(mktemp -d)
 	trap 'rm -rf "$tmp"' EXIT
 	(
