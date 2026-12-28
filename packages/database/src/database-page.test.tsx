@@ -112,8 +112,14 @@ describe("DatabasePage", () => {
       </QueryClientProvider>,
     );
   }
+  /** The query's editor, opened when it is not yet. */
+  async function editing() {
+    if (!screen.queryByLabelText("SQL"))
+      await userEvent.click(await screen.findByRole("button", { name: "SQL" }));
+    return screen.findByLabelText("SQL");
+  }
   async function run(sql: string) {
-    const editor = await screen.findByLabelText("SQL");
+    const editor = await editing();
     await userEvent.clear(editor);
     await userEvent.type(editor, sql);
     await userEvent.click(screen.getByRole("button", { name: "Run" }));
@@ -138,7 +144,7 @@ describe("DatabasePage", () => {
   it("runs on Ctrl + Enter from the find box too, and only once", async () => {
     show();
     await screen.findByText("Acme");
-    const editor = screen.getByLabelText("SQL");
+    const editor = await editing();
     await userEvent.clear(editor);
     await userEvent.type(editor, "SELECT 2");
     const before = asked.length;

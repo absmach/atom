@@ -271,7 +271,7 @@ fn own(path: &Path) -> Result<std::fs::File> {
         }
     }
     bail!(
-        "{} is in use by a running app: stop it first, or reset it from Studio's Run tab",
+        "{} is in use by a running app: stop it first, or reset it from Studio's App tab",
         path.display()
     )
 }

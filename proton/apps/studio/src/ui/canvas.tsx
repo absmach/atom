@@ -30,6 +30,7 @@ import { useAgents } from "../agent-context";
 import { said, useRun, useStart } from "../running";
 import { ask, send } from "../server";
 import { keepView, loadView, view } from "../view";
+import { useView } from "../views";
 import { Checks, wrong } from "./checks";
 import { Panel, Tools, useEditing } from "./editing";
 import { Find } from "./find";
@@ -143,11 +144,11 @@ export function Canvas({ ui }: { ui: Ui }) {
   );
   const [listing, setListing] = React.useState(false);
   // In the address, so that others can lead to it.
-  const { search, navigate } = useNavigation();
-  const panel = search.get("panel");
+  const { navigate } = useNavigation();
+  const panel = useView();
   const checking = panel === "check";
   const setPanel = (to: "check" | "theme" | null) =>
-    navigate(`/ui?view=canvas${to ? `&panel=${to}` : ""}`, { scroll: false });
+    navigate(`/app?view=${to ?? "screens"}`, { scroll: false });
   const editing = useEditing(board, !!data?.tailwind, chosen);
   const picked = editing.state?.element ?? null;
   // What is written here makes the pictures old.
@@ -234,12 +235,23 @@ export function Canvas({ ui }: { ui: Ui }) {
 
   if (!ui.settings.dev.trim())
     return (
-      <Say>Make the UI first, under Look: the canvas shows it running.</Say>
+      <Say
+        action={
+          <Button size="sm" onClick={() => navigate("/app")}>
+            Make the UI
+          </Button>
+        }
+      >
+        The app has no screens yet.
+      </Say>
     );
   const failed = said(run.data?.heard.state ?? null, "failed");
   const missing = said(run.data?.heard.web ?? null, "missing");
   const inspects =
-    mode === "edit" && !locked && !listing && (!!picked || !panel);
+    mode === "edit" &&
+    !locked &&
+    !listing &&
+    (!!picked || !(checking || panel === "theme"));
   const denied = !!data?.screens.length && data.screens.every((s) => !s.src);
   return (
     <div className="flex h-full flex-col">

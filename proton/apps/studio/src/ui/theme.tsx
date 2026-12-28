@@ -200,9 +200,9 @@ export function ThemePanel({
         </>
       )}
       <footer className="grid gap-1 border-t pt-4 text-muted-foreground">
-        <p>For another layout, technology or other screens:</p>
+        <p>For another layout or other screens:</p>
         <Link
-          href="/ui?view=look"
+          href="/app?view=look"
           className="text-link underline underline-offset-2"
         >
           Remake the UI

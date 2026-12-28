@@ -12,7 +12,7 @@ const top = (of) => ({ of, side: "top" });
 
 async function open(page, path) {
   // Studio first goes back to the page it showed last.
-  await link(page, /^Design\b/)
+  await link(page, /^Model\b/)
     .first()
     .waitFor();
   await page.evaluate((p) => {
@@ -32,7 +32,7 @@ async function as(page, at, name) {
 
 /** Running the app, which also makes its database. */
 export async function run({ page, shot }) {
-  await open(page, "/run");
+  await open(page, "/app?view=run");
   // The top bar has buttons of the same names.
   const main = page.getByRole("main");
   await button(main, "Run the app").click();
@@ -51,59 +51,53 @@ export async function run({ page, shot }) {
   await shot("run-people", [
     page.getByText("Sign in as").first(),
     right(page.getByPlaceholder(/Find by name/)),
-    link(page, /^App\b/).first(),
-    right(link(page, /^Console/).first()),
+    link(main, /^App\b/).first(),
+    right(link(main, /^Console/).first()),
   ]);
 }
 
 /** What only looks at the booking app, each in a page of its own. */
 export const reading = {
-  async design({ page, shot }) {
+  async model({ page, shot }) {
     const tab = (name) => link(page, new RegExp(`^${name}\\b`)).first();
     await open(page, "/");
-    await tab("Design").waitFor();
-    await button(page, "Source").waitFor();
-    const source = page.getByRole("complementary", { name: "Source" });
-    if (!(await source.isVisible())) await button(page, "Source").click();
+    await tab("Model").waitFor();
     await page.waitForTimeout(2500);
     await shot("studio", [
-      top(tab("Design")),
+      top(tab("Model")),
       top(page.getByText("Next", { exact: true })),
       top(link(page, "Show me")),
+      top(button(page, "Advanced")),
       top(button(page, "Agents")),
       top(link(page, /Guide/)),
-      page.getByText("No problems"),
     ]);
 
     const find = page.getByPlaceholder("Find a model or field");
     await find.fill("Booking");
     await page.waitForTimeout(800);
     await button(page, "Booking").first().click();
-    await button(page, "Source").click();
     await page.waitForTimeout(1200);
-    await shot("design-model", [
+    await shot("model-card", [
       top(find),
-      top(button(page, "Generated")),
-      top(button(page, "Source")),
+      top(button(page, "Code")),
       right(page.getByRole("heading", { name: "Booking", exact: true })),
     ]);
     await open(page, "/?view=cedar");
-    await shot("design-cedar");
+    await shot("model-cedar");
     await open(page, "/?view=sql");
-    await shot("design-sql");
+    await shot("model-sql");
   },
   async data({ page, shot }) {
     await open(page, "/data?table=booking");
     await page.waitForTimeout(1500);
     await shot("data", [
-      top(page.getByLabel("Kind of database")),
-      top(button(page, "Reset and reseed")),
       top(page.getByPlaceholder("Find a table")),
       top(page.getByRole("tab", { name: "Columns" })),
       top(button(page, "View as")),
       top(button(page, "Ask")),
       top(button(page, "Add rows")),
       top(button(page, "Insert row")),
+      right(button(page, "SQL")),
       top(page.getByLabel("Find in booking")),
     ]);
     await page.locator("tbody tr").first().locator("td").first().click();
@@ -124,7 +118,7 @@ export const reading = {
     await page.waitForTimeout(1500);
     await shot("data-view-as");
     for (const name of ["migrations", "seeds", "advice"]) {
-      await open(page, `/data?page=${name}`);
+      await open(page, `/data?view=${name}`);
       await page.waitForTimeout(1500);
       await shot(`data-${name}`);
     }
@@ -144,6 +138,14 @@ export const reading = {
       page.locator("main summary").first(),
       page.locator("main details ul").first(),
       right(button(main, /Save as a test/)),
+    ]);
+    await open(page, "/access");
+    await page.waitForTimeout(2500);
+    await shot("access", [
+      main.getByRole("heading", { name: "Booking", exact: true }),
+      main.locator("summary").first(),
+      right(main.getByText(/tests? pass/)),
+      right(button(page, "Advanced")),
     ]);
     await open(page, "/access?view=roles");
     await main.getByText("Booking", { exact: true }).scrollIntoViewIfNeeded();
@@ -187,15 +189,15 @@ export const changing = {
     const schema = read("schema/app.cedarschema");
     await open(page, "/");
     // Hidden in one page, it is hidden in the next.
-    const source = page.getByRole("complementary", { name: "Source" });
-    await button(page, "Source").waitFor();
-    if (!(await source.isVisible())) await button(page, "Source").click();
+    const source = page.getByRole("complementary", { name: "Code" });
+    await button(page, "Code").waitFor();
+    if (!(await source.isVisible())) await button(page, "Code").click();
     write(
       "schema/app.cedarschema",
       schema.replace("customer: Human", "customer: Humn"),
     );
     await page.waitForTimeout(4000);
-    await shot("design-problem");
+    await shot("model-problem");
     write("schema/app.cedarschema", schema);
     await page.waitForTimeout(3000);
   },
@@ -213,9 +215,11 @@ export const changing = {
     await page.waitForTimeout(3000);
   },
   async ui({ page, shot }) {
-    await open(page, "/ui?view=canvas");
+    await open(page, "/app");
     await page.getByText("signed in as").waitFor({ timeout: 60_000 });
-    await page.waitForTimeout(5000);
+    // The rules were changed back just now, and the app starts again.
+    await page.getByText(/^The app runs/).waitFor({ timeout: 90_000 });
+    await page.waitForTimeout(3000);
     await shot("ui-canvas", [
       top(page.getByLabel("Role")),
       top(button(page, "Find")),
@@ -254,7 +258,7 @@ export const changing = {
       button(page, "Check every screen"),
       page.getByRole("list", { name: "Screens" }),
     ]);
-    await open(page, "/ui?view=look");
+    await open(page, "/app?view=look");
     await page
       .getByText("Colors", { exact: true })
       .evaluate((e) => e.scrollIntoView());
@@ -262,6 +266,8 @@ export const changing = {
   },
   async agents({ page, shot }) {
     await open(page, "/");
+    // Left open by the problem's picture.
+    await button(page, "Code").click();
     await button(page, "Agents").click();
     const pane = page.getByRole("complementary", { name: "Agents" });
     const box = pane.getByLabel("Ask the agent");
@@ -282,9 +288,6 @@ export const changing = {
 
 /** An empty folder, from a sentence to a plan. */
 export async function newApp({ page, shot }) {
-  await button(page, /^Claude Code/).waitFor();
-  await shot("new-agent", [button(page, /^Claude Code/)]);
-  await button(page, /^Claude Code/).click();
   const about = page.getByRole("textbox", {
     name: "What do you want to build?",
   });

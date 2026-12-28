@@ -27,7 +27,7 @@ pub fn tools(dir: &Value) -> Vec<Value> {
             "inputSchema": object(json!({ "dir": dir, "id": { "type": "integer" }, "report": text }), json!(["id", "report"])) }),
         json!({ "name": "notes", "description": "The notes people left on the canvas that are not done, each with its screen, the element's place in the source and what is asked. Do them, and call `ui_note_done` for each.",
             "inputSchema": object(json!({ "dir": dir }), json!([])) }),
-        json!({ "name": "model_change", "description": "Change the data model in its Cedar source, as Studio's Design page does, and compile it. `do`: save_field (model, name, type, optional; `old` to replace a field), remove_field (model, name), add_model (name), remove_model (name), set_index (model, fields, on). Types are String, Long, Bool, bigint, timestamp, date, duration, money, uuid, json, a model's name, or Set<Model>. For anything else edit the files.",
+        json!({ "name": "model_change", "description": "Change the data model in its Cedar source, as Studio's Model page does, and compile it. `do`: save_field (model, name, type, optional; `old` to replace a field), remove_field (model, name), add_model (name), remove_model (name), set_index (model, fields, on). Types are String, Long, Bool, bigint, timestamp, date, duration, money, uuid, json, a model's name, or Set<Model>. For anything else edit the files.",
             "inputSchema": object(json!({
                 "dir": dir,
                 "do": { "type": "string", "enum": ["save_field", "remove_field", "add_model", "remove_model", "set_index"] },

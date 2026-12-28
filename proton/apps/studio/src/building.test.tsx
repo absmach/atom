@@ -40,7 +40,7 @@ it("goes on when Studio says the app is built, and only then", () => {
   said.stage = "done";
   rerender(<Built />);
   rerender(<Built />);
-  expect(said.navigate).toHaveBeenCalledExactlyOnceWith("/ui");
+  expect(said.navigate).toHaveBeenCalledExactlyOnceWith("/app");
 });
 
 it("stays where it is on an app that was built before", () => {

@@ -39,13 +39,20 @@ impl Requirement {
     /// The optional feature of [`FEATURES`] this belongs to, if any:
     /// everything else is what any app Atom serves needs.
     pub fn feature(&self) -> Option<&'static str> {
-        match self.action {
-            _ if self.model == FILE_MODEL => Some("files"),
-            "provision_pki" => Some("pki"),
-            "call_endpoints" => Some("endpoints"),
-            "check_access" => Some("check"),
-            _ => None,
+        if self.model == FILE_MODEL {
+            return Some("files");
         }
+        feature(self.action)
+    }
+}
+
+/// The optional feature of [`FEATURES`] that a tenant's action is for.
+pub fn feature(action: &str) -> Option<&'static str> {
+    match action {
+        "provision_pki" => Some("pki"),
+        "call_endpoints" => Some("endpoints"),
+        "check_access" => Some("check"),
+        _ => None,
     }
 }
 

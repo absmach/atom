@@ -13,6 +13,7 @@ import { Dot, type Next, NextLine, PATHS, type Tab, useNext } from "./next";
 import { type Project, useNews, useProject } from "./project";
 import { ProjectMenu } from "./projects";
 import { RunButton } from "./run-button";
+import { Advanced } from "./views";
 
 /** A part of Studio that loads when first shown, or when `preload` asks.
  * Once loaded it renders at once. React.lazy suspends on its first render
@@ -36,11 +37,10 @@ function lazily<P extends object>(load: () => Promise<React.ComponentType<P>>) {
 }
 const AccessTab = lazily(() => import("./access").then((m) => m.AccessTab));
 const DataTab = lazily(() => import("./data").then((m) => m.DataTab));
-const DesignTab = lazily(() =>
-  import("./design/design").then((m) => m.DesignTab),
+const ModelTab = lazily(() =>
+  import("./design/design").then((m) => m.ModelTab),
 );
-const RunTab = lazily(() => import("./run").then((m) => m.RunTab));
-const UiTab = lazily(() => import("./ui/ui").then((m) => m.UiTab));
+const AppTab = lazily(() => import("./app").then((m) => m.AppTab));
 const Guide = lazily(() => import("./guide").then((m) => m.Guide));
 const NewApp = lazily(() => import("./new-app").then((m) => m.NewApp));
 const AgentPane = lazily(() => import("./agents").then((m) => m.AgentPane));
@@ -52,14 +52,13 @@ const TABS: {
     preload: () => Promise<unknown>;
   };
 }[] = [
-  { tab: "design", label: "Design", Page: DesignTab },
+  { tab: "model", label: "Model", Page: ModelTab },
   { tab: "data", label: "Data", Page: DataTab },
   { tab: "access", label: "Access", Page: AccessTab },
-  { tab: "ui", label: "UI", Page: UiTab },
-  { tab: "run", label: "Run", Page: RunTab },
+  { tab: "app", label: "App", Page: AppTab },
 ];
 /** What there is of Studio in another program's page. */
-const EMBEDDED = TABS.filter((t) => !["ui", "run"].includes(t.tab));
+const EMBEDDED = TABS.filter((t) => t.tab !== "app");
 
 /** The tab Studio opens on, loaded: Studio is shown once it is, so that the
  * tab is never first shown empty and then revealed only by React's throttle. */
@@ -125,13 +124,16 @@ export function Shell() {
           <header className="flex h-11 shrink-0 items-center border-b bg-card px-2">
             <Tabs tabs={tabs} current={tab} />
             <div className="ml-auto flex items-center gap-1">
+              <Advanced tab={tab} project={project} />
               {connected ? null : <NotConnected />}
               <ThemeButton />
             </div>
           </header>
           <main className="min-h-0 grow overflow-auto">
             <React.Suspense fallback={null}>
-              <Page project={project} />
+              <div key={tab} className="h-full animate-arrive">
+                <Page project={project} />
+              </div>
             </React.Suspense>
           </main>
         </div>
@@ -143,13 +145,18 @@ export function Shell() {
       <header className="flex h-12 shrink-0 items-center gap-1 border-b bg-card px-3">
         <Mark className="mr-1" />
         <ProjectMenu project={project} />
-        <Tabs
-          tabs={tabs}
-          current={guide ? null : tab}
-          tones={project.empty ? undefined : next?.tones}
-          className="ml-3"
-        />
+        {project.empty ? null : (
+          <Tabs
+            tabs={tabs}
+            current={guide ? null : tab}
+            tones={next?.tones}
+            className="ml-3"
+          />
+        )}
         <div className="ml-auto flex items-center gap-1">
+          {guide || project.empty ? null : (
+            <Advanced tab={tab} project={project} />
+          )}
           {connected ? null : <NotConnected />}
           {project.empty ? null : <RunButton project={project} />}
           <Button
@@ -183,13 +190,15 @@ export function Shell() {
       <div className="flex min-h-0 grow">
         <main className="min-w-0 grow overflow-auto">
           <React.Suspense fallback={null}>
-            {guide ? (
-              <Guide />
-            ) : tab === "design" && project.empty ? (
-              <NewApp />
-            ) : (
-              <Page project={project} />
-            )}
+            <div key={guide ? GUIDE : tab} className="h-full animate-arrive">
+              {guide ? (
+                <Guide />
+              ) : tab === "model" && project.empty ? (
+                <NewApp />
+              ) : (
+                <Page project={project} />
+              )}
+            </div>
           </React.Suspense>
         </main>
         {pane ? (
@@ -221,7 +230,7 @@ function Tabs({
           key={t.tab}
           href={PATHS[t.tab]}
           aria-current={t.tab === current ? "page" : undefined}
-          className="flex items-center border-b-2 border-transparent px-3 text-sm font-medium text-muted-foreground -outline-offset-2 hover:text-foreground aria-[current=page]:border-link aria-[current=page]:text-link"
+          className="relative flex items-center px-3 text-sm font-medium text-muted-foreground -outline-offset-2 transition-colors after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:scale-x-0 after:rounded-full after:bg-link after:transition-transform hover:text-foreground aria-[current=page]:text-link aria-[current=page]:after:scale-x-100"
         >
           {t.label}
           <Dot tone={tones?.[t.tab]} />

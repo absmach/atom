@@ -15,7 +15,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@atom/ui/alert-dialog";
-import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
 import {
   DropdownMenu,
@@ -24,7 +23,6 @@ import {
   DropdownMenuTrigger,
 } from "@atom/ui/dropdown-menu";
 import { Input } from "@atom/ui/input";
-import { Link, useNavigation } from "@atom/ui/navigation";
 import { Popover, PopoverContent, PopoverTrigger } from "@atom/ui/popover";
 import {
   Select,
@@ -34,15 +32,7 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Copy,
-  Database,
-  FileStack,
-  Gauge,
-  ListPlus,
-  RotateCcw,
-  Sparkles,
-} from "lucide-react";
+import { Copy, ListPlus, RotateCcw, Sparkles } from "lucide-react";
 import * as React from "react";
 import { useAgents } from "./agent-context";
 import { copy } from "./copy";
@@ -50,12 +40,13 @@ import { IndexAdvice, Migrations, Seeds } from "./data-pages";
 import { useEmbedded } from "./embedded";
 import type { Project } from "./project";
 import { ask, send } from "./server";
+import { useView } from "./views";
 import { DATABASES, type State, useDatabaseState, useWork } from "./work";
 
-const PAGES = {
-  migrations: { label: "Migrations", Icon: FileStack, Page: Migrations },
-  seeds: { label: "Seeds", Icon: Database, Page: Seeds },
-  advice: { label: "Index advice", Icon: Gauge, Page: IndexAdvice },
+const PAGES: Record<string, React.ComponentType<{ state: State }>> = {
+  migrations: Migrations,
+  seeds: Seeds,
+  advice: IndexAdvice,
 };
 
 /** The pages about the project's own database, once there is one. */
@@ -100,69 +91,50 @@ export function DataTab({ project }: { project: Project }) {
   );
 }
 
-function Data({ state: data }: { state: State }) {
-  const { search } = useNavigation();
+function Data({ state }: { state: State }) {
+  const embedded = useEmbedded();
+  const Page = PAGES[useView() ?? ""];
   // Its tables come and go with the program it is part of.
-  if (useEmbedded()) return <DatabasePage className="h-full" />;
-  const page = PAGES[search.get("page") as keyof typeof PAGES];
-  const waiting = {
-    migrations: data.state?.pending.length ?? 0,
-    seeds: data.state?.seeds.length ?? 0,
-    advice: 0,
-  };
+  if (embedded) return <DatabasePage className="h-full" />;
   return (
     <div className="flex h-full flex-col">
-      <StateBar state={data} />
-      <DatabasePage
-        className="min-h-0 grow"
-        tools={(t) =>
-          t.app ? (
-            <>
-              <AboutTable table={t.name} />
-              <AddRows table={t.name} />
-            </>
-          ) : null
-        }
-        page={
-          page ? (
-            <div className="overflow-y-auto">
-              <page.Page state={data} />
-            </div>
-          ) : undefined
-        }
-        aside={
-          <nav aria-label="Review" className="grid gap-0.5 border-t pt-3">
-            {Object.entries(PAGES).map(([name, { label, Icon }]) => (
-              <Link
-                key={name}
-                href={`/data?page=${name}`}
-                aria-current={
-                  PAGES[name as "seeds"] === page ? "page" : undefined
-                }
-                className="flex items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:font-medium aria-[current=page]:text-link"
-              >
-                <Icon className="size-3.5 text-muted-foreground" />
-                {label}
-                {waiting[name as "seeds"] > 0 ? (
-                  <Badge variant="secondary" className="ml-auto">
-                    {waiting[name as "seeds"]}
-                  </Badge>
-                ) : null}
-              </Link>
-            ))}
-          </nav>
-        }
-      />
+      {Page || lacks(state) ? <StateBar state={state} /> : null}
+      {Page ? (
+        <div className="min-h-0 grow overflow-y-auto">
+          <Page state={state} />
+        </div>
+      ) : (
+        <DatabasePage
+          className="min-h-0 grow"
+          tools={(t) =>
+            t.app ? (
+              <>
+                <AboutTable table={t.name} />
+                <AddRows table={t.name} />
+              </>
+            ) : null
+          }
+        />
+      )}
     </div>
   );
 }
 
-/** What the database lacks, and the one click that brings it up to date. */
-function StateBar({
-  state: { about, address, state, dialect },
-}: {
-  state: State;
-}) {
+/** What stands between the database and the project's files, if anything. */
+function lacks({ state }: State) {
+  if (!state) return null;
+  if (state.stuck) return state.stuck;
+  if (state.pending.length > 0)
+    return `${state.pending.join(", ")} not applied yet`;
+  if (state.seeds.length > 0) return `${state.seeds.join(", ")} not loaded yet`;
+  return state.old_seeds
+    ? "Seed files changed since they were loaded. Reset to see them."
+    : null;
+}
+
+/** Which database it is, and the one click that brings it up to date. */
+function StateBar({ state: all }: { state: State }) {
+  const { about, address, state, dialect } = all;
   const apply = useWork(
     () => ask("/database/apply", { method: "POST" }),
     () => "The database has every migration",
@@ -172,15 +144,6 @@ function StateBar({
     () => "The seeds are loaded",
   );
   if (!state) return null;
-  const say = state.stuck
-    ? state.stuck
-    : state.pending.length > 0
-      ? `${state.pending.join(", ")} not applied yet`
-      : state.seeds.length > 0
-        ? `${state.seeds.join(", ")} not loaded yet`
-        : state.old_seeds
-          ? "Seed files changed since they were loaded. Reset to see them."
-          : "Up to date";
   return (
     <div className="flex flex-wrap items-center gap-2 border-b bg-card px-3 py-1.5 text-sm">
       <DatabaseKind dialect={dialect} />
@@ -197,7 +160,7 @@ function StateBar({
         </Button>
       ) : null}
       <span className={state.stuck ? "text-destructive" : undefined}>
-        · {say}
+        · {lacks(all) ?? "Up to date"}
       </span>
       <span className="ml-auto flex gap-2">
         {!state.stuck && state.pending.length > 0 ? (
@@ -366,25 +329,37 @@ function AddRows({ table }: { table: string }) {
   );
 }
 
+/** SQLite is a file, so Studio makes it unasked. PostgreSQL is a server. */
 function NoDatabase({ state }: { state: State }) {
   const make = useWork(
     () => ask<{ filled: string | null }>("/database/open", { method: "POST" }),
     ({ filled }) => filled ?? "The database is open",
   );
+  const { dialect, about } = state;
+  const { mutate, isIdle } = make;
+  React.useEffect(() => {
+    if (dialect === "sqlite" && isIdle) mutate();
+  }, [dialect, isIdle, mutate]);
+  if (dialect === "sqlite" && !make.error)
+    return (
+      <p className="animate-pulse p-6 text-sm text-muted-foreground">
+        Making the database, with the sample data…
+      </p>
+    );
   return (
     <div className="mx-auto grid max-w-md justify-items-start gap-3 p-8">
       <h1 className="text-xl font-semibold">
         This project has no database yet
       </h1>
       <p className="text-sm text-muted-foreground">
-        Studio makes one ({state.about}) with the project's migrations and
-        seeds.
+        {make.error?.message ??
+          `Studio makes one (${about}) with the project's migrations and seeds.`}
       </p>
       <div className="flex gap-2">
-        <Button disabled={make.isPending} onClick={() => make.mutate()}>
+        <Button disabled={make.isPending} onClick={() => mutate()}>
           {make.isPending ? "Making it…" : "Make the database"}
         </Button>
-        <DatabaseKind dialect={state.dialect} />
+        <DatabaseKind dialect={dialect} />
       </div>
     </div>
   );

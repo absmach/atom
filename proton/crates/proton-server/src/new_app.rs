@@ -112,6 +112,16 @@ pub async fn plan(State(app): Shared, Json(by): Json<Agent>) -> Answer {
     .await
 }
 
+/// The example app in place of one to describe, made without an agent.
+pub async fn example(State(app): Shared) -> Answer {
+    work(app, |app| {
+        proton_engine::new::new(&app.dir, None)?;
+        app.reload();
+        Ok(Value::Null)
+    })
+    .await
+}
+
 #[derive(Deserialize)]
 pub struct Document {
     name: String,

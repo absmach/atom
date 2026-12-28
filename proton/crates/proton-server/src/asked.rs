@@ -323,10 +323,7 @@ pub async fn next(State(app): Shared) -> Answer {
     work(app, |app| {
         let facts = facts(app)?;
         let step = facts.next();
-        let tones: Vec<(Tab, next::Tone)> =
-            [Tab::Design, Tab::Data, Tab::Access, Tab::Ui, Tab::Run]
-                .map(|t| (t, facts.tone(t)))
-                .into();
+        let tones: Vec<(Tab, next::Tone)> = Tab::ALL.map(|t| (t, facts.tone(t))).into();
         let tones: std::collections::HashMap<_, _> = tones.into_iter().collect();
         Ok(json!({ "step": step, "skippable": step.skippable(), "tones": tones }))
     })

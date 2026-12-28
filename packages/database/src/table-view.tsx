@@ -19,7 +19,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Play, Plus, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Code2, Play, Plus, X } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import { useDatabase } from "./client";
@@ -72,6 +72,7 @@ export function TableView({
   const [tab, setTab] = React.useState("rows");
   const [view, setView] = React.useState<View>({ only });
   const [find, setFind] = React.useState("");
+  const [sql, setSql] = React.useState(false);
   const [draft, setDraft] = React.useState(() =>
     selectSql(table, { only }, dialect),
   );
@@ -169,6 +170,7 @@ export function TableView({
   }
   function edit(sql: string) {
     setTab("rows");
+    setSql(true);
     setDraft(sql);
   }
 
@@ -235,19 +237,34 @@ export function TableView({
               run(draft);
             }}
           >
-            <SqlEditor
-              value={draft}
-              onChange={setDraft}
-              onRun={() => run(draft)}
-              catalog={catalog}
-            />
+            {sql ? (
+              <SqlEditor
+                value={draft}
+                onChange={setDraft}
+                onRun={() => run(draft)}
+                catalog={catalog}
+              />
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" disabled={busy} onClick={() => run(draft)}>
-                <Play /> Run
+              {sql ? (
+                <Button
+                  size="sm"
+                  title="Ctrl / ⌘ + Enter"
+                  disabled={busy}
+                  onClick={() => run(draft)}
+                >
+                  <Play /> Run
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-pressed={sql}
+                className="aria-pressed:bg-tint aria-pressed:text-link"
+                onClick={() => setSql(!sql)}
+              >
+                <Code2 /> SQL
               </Button>
-              <span className="text-xs text-muted-foreground">
-                Ctrl / ⌘ + Enter
-              </span>
               {view.only ? (
                 <Button
                   size="sm"

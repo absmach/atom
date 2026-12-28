@@ -12,37 +12,27 @@ import type * as React from "react";
 import { Changes } from "./access-changes";
 import { Proofs, Roles } from "./access-rules";
 import { Tests } from "./access-tests";
+import { Who } from "./access-who";
 import { ProjectDatabase } from "./data";
 import { useEmbedded } from "./embedded";
 import type { Project } from "./project";
 import { ask } from "./server";
-import { useView, Views } from "./views";
+import { useView } from "./views";
 import { useWork } from "./work";
 
-const VIEWS = {
-  roles: { label: "Roles", View: Roles },
-  proofs: { label: "Proofs", View: Proofs },
-  tests: { label: "Tests", View: Tests },
-  changes: { label: "Changes", View: Changes },
-  ask: { label: "Playground", View: Playground },
+const VIEWS: Record<string, React.ComponentType<{ project: Project }>> = {
+  roles: Roles,
+  proofs: Proofs,
+  tests: Tests,
+  changes: Changes,
+  ask: Playground,
 };
-type ViewsOf = Record<
-  string,
-  { label: string; View: React.ComponentType<{ project: Project }> }
->;
-/** What changed is agreed to with the files. */
-const { changes: _, ...EMBEDDED } = VIEWS;
 
-/** Who may do what: asked, listed, proved, tested, and what changed. */
+/** Who may do what, in words, and all that proves it. */
 export function AccessTab({ project }: { project: Project }) {
-  const { ask: playground, ...rest } = useEmbedded() ? EMBEDDED : VIEWS;
-  // Only an app on Atom has callers of its own to ask as.
-  const views: ViewsOf =
-    project.runtime === "atom" ? { ...rest, ask: playground } : rest;
-  const { View } = useView(views);
+  const View = VIEWS[useView() ?? ""] ?? Who;
   return (
-    <div className="grid gap-5 p-5">
-      <Views label="Access" path="/access" views={views} />
+    <div className="p-5">
       <View project={project} />
     </div>
   );

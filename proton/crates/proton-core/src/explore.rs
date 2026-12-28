@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::contract::{self, AccessContext, Bind, Caller, ColumnType};
 use crate::list::Value;
-use crate::schema::{Origin, Scalar, Schema};
+use crate::schema::{Scalar, Schema};
 use crate::sql::{ident, Dialect};
 
 /// How long a statement may take.
@@ -413,9 +413,7 @@ fn find_check(sql: &str) -> Option<(usize, usize)> {
 /// the ones these name directly.
 pub fn app_tables(schema: &Schema, tables: &[Table]) -> BTreeSet<String> {
     let own: BTreeSet<&str> = (schema.models.values())
-        .filter(|m| {
-            matches!(m.origin, Origin::Project | Origin::Extended) || m.join || m.membership
-        })
+        .filter(|m| m.own() || m.join || m.membership)
         .map(|m| m.table.as_str())
         .collect();
     let named = (tables.iter())

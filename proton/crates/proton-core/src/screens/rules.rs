@@ -1,6 +1,7 @@
 //! Who may do what on a screen, read from the matrix: what the solver says
 //! of each role, as far as it concerns people.
 
+use crate::atom;
 use crate::condition;
 use crate::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope, Stamp, GRANT};
 use crate::verify::{CellKind, Matrix, NO_ROLE};
@@ -20,6 +21,23 @@ pub enum Access {
     /// In any of these ways, each needing all its clauses.
     When(Vec<Vec<String>>),
     Unknown,
+}
+
+const ACTIONS: [&str; 4] = ["read", "create", "update", "delete"];
+
+/// What people may do with one model's records.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Said {
+    pub model: String,
+    /// Each role, with what it may.
+    pub who: Vec<(String, Vec<May>)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct May {
+    /// None is always.
+    pub when: Option<String>,
+    pub actions: Vec<String>,
 }
 
 /// The ways to be allowed, as words.
@@ -161,6 +179,62 @@ impl<'a> Rules<'a> {
             .filter(|r| self.can(model, action, r))
             .cloned()
             .collect()
+    }
+
+    /// Who may do what with the app's own models, as short as it can be said.
+    /// Everyone comes first, and a role only with what it may beyond that.
+    pub fn said(&self) -> Vec<Said> {
+        let mut out = Vec::new();
+        let own = |m: &&Model| self.has_screens(m) || m.scope == Scope::TenantRoot;
+        for m in self.schema.models.values().filter(own) {
+            let Some(targets) = self.cells.get(m.name.as_str()) else {
+                continue;
+            };
+            // As the matrix has them: reading first, the app's own last.
+            let mut actions: Vec<&str> = targets.keys().copied().collect();
+            let optional = |a: &str| m.scope == Scope::TenantRoot && atom::feature(a).is_some();
+            actions.retain(|a| !a.contains(" .") && !optional(a));
+            let order = |a: &&str| ACTIONS.iter().position(|b| b == a).unwrap_or(ACTIONS.len());
+            actions.sort_by_key(order);
+            let mut who = Vec::new();
+            for role in self.people() {
+                let mut may: Vec<May> = Vec::new();
+                for action in &actions {
+                    let access = self.access(&m.name, action, &role);
+                    let all = self.has_member() && role != MEMBER;
+                    if all && access == self.access(&m.name, action, MEMBER) {
+                        continue;
+                    }
+                    let when = match access {
+                        Access::Yes => None,
+                        Access::When(ways) => Some(either(ways)),
+                        Access::No | Access::Unknown => continue,
+                    };
+                    let action = if *action == MANAGE_ACCESS {
+                        "share"
+                    } else {
+                        action
+                    };
+                    let action = action.replace('_', " ");
+                    match may.iter_mut().find(|m| m.when == when) {
+                        Some(m) => m.actions.push(action),
+                        None => may.push(May {
+                            when,
+                            actions: vec![action],
+                        }),
+                    }
+                }
+                if !may.is_empty() {
+                    let everyone = self.has_member() && role == MEMBER;
+                    who.push((if everyone { "Everyone".into() } else { role }, may));
+                }
+            }
+            out.push(Said {
+                model: m.name.clone(),
+                who,
+            });
+        }
+        out
     }
 
     /// The roles screens are for. First `member`, everyone in the tenant with

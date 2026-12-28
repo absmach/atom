@@ -70,7 +70,7 @@ fn not_in_use(c: &mut postgres::Client, db: &str) -> Result<()> {
         std::thread::sleep(Duration::from_millis(100));
     }
     bail!(
-        "the database is in use by a running app: stop it first, or reset it from Studio's Run tab"
+        "the database is in use by a running app: stop it first, or reset it from Studio's App tab"
     )
 }
 

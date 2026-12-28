@@ -315,7 +315,7 @@ async fn answer(mut req: Request<Incoming>, ports: &Ports) -> Response<Body> {
     req.headers_mut().remove(header::CONNECTION);
     let get = req.method() == hyper::Method::GET;
     let Ok(mut out) = send(ports, req).await else {
-        let says = "The app is not up yet. Studio's Run tab, or `proton run`, says why.";
+        let says = "The app is not up yet. Studio's App tab, or `proton run`, says why.";
         return say(StatusCode::BAD_GATEWAY, says);
     };
     if let Some(c) = canvas {
@@ -443,7 +443,7 @@ async fn upgrade(
     path: &str,
     canvas: bool,
 ) -> Response<Body> {
-    let down = "The app is not up yet. Studio's Run tab, or `proton run`, says why.";
+    let down = "The app is not up yet. Studio's App tab, or `proton run`, says why.";
     let Ok(path) = path.parse() else {
         return say(StatusCode::BAD_REQUEST, "not an address");
     };

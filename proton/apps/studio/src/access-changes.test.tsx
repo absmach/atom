@@ -18,17 +18,18 @@ vi.mock("./server", () => ({
 }));
 
 import { Changes } from "./access-changes";
+import { BeforeRelease } from "./release";
 
 afterEach(() => {
   cleanup();
   said.asked.length = 0;
 });
 
-const changes = (answer: object) => {
+const changes = (answer: object, Page = Changes) => {
   said.answer = answer;
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <Changes />
+      <Page />
     </QueryClientProvider>,
   );
 };
@@ -54,8 +55,7 @@ it("offers nothing to accept while an agent is at work", async () => {
 });
 
 it("says what is in the way of a release, once asked", async () => {
-  changes({ working: false, review: { id: "a1", since: 5, held: [] } });
-  await screen.findByText(/Nobody may do more/);
+  changes({}, BeforeRelease);
   said.answer = {
     base: "0123456789abcdef",
     ready: false,

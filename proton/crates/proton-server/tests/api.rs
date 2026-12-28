@@ -659,22 +659,18 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
     let ui = s.good("GET /api/ui", Value::Null).await;
     assert_eq!(ui["ideas"]["making"], true);
     assert_eq!(ui["made"][0]["stands"], "invalid", "{}", ui["made"]);
-    let next = s.good("GET /api/next", Value::Null).await;
-    assert_eq!(next["tones"]["ui"], "wait", "{next}");
     for v in &mut report.visits {
         v.path = "/opened".into();
     }
     keep(&report);
     let ui = until(&s, "GET /api/ui", |ui| ui["ideas"]["making"] == false).await;
     assert_eq!(ui["ideas"]["made"], true);
-    let next = s.good("GET /api/next", Value::Null).await;
-    assert_eq!(next["tones"]["ui"], "good", "{next}");
     // A change does not make it wrong, only checked before.
     write("ui/src/app.tsx", "two");
     let ui = s.good("GET /api/ui", Value::Null).await;
     assert_eq!(ui["made"][0]["stands"], "stale", "{}", ui["made"]);
     let next = s.good("GET /api/next", Value::Null).await;
-    assert_eq!(next["tones"]["ui"], "good", "{next}");
+    assert_eq!(next["tones"]["app"], "quiet", "{next}");
     std::fs::remove_dir_all(&s.dir).unwrap();
 }
 
@@ -784,7 +780,7 @@ async fn wider_access_waits_for_a_person() {
     let seen = until(&s, "GET /api/review", |a| held(a) > 0).await;
     let text = seen["review"]["held"][0]["text"].as_str().unwrap();
     assert!(text.contains("access to Tag widened"), "{text}");
-    let is_held = |a: &Value| a["step"]["go"][1]["access"] == "changes";
+    let is_held = |a: &Value| a["step"]["go"][1]["view"] == "changes";
     let next = until(&s, "GET /api/next", is_held).await;
     assert!(next["step"]["text"].as_str().unwrap().contains(text));
     assert_eq!(next["tones"]["access"], "wait");

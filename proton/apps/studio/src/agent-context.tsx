@@ -201,7 +201,6 @@ function useAgentsState() {
     installed,
     chosen,
     /** Whether someone chose it, for this project; nothing until known. */
-    picked: data && left ? !!picked : undefined,
     choose(kind: string) {
       keepView({ agent: kind });
       setKind(kind);

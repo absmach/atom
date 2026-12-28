@@ -5,31 +5,31 @@
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tab {
-    Design,
+    Model,
     Data,
     Access,
-    Ui,
-    Run,
+    /// The app itself: its screens, and running it.
+    App,
 }
 
-/// The steps to the app's own UI.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UiView {
-    Look,
-    /// The canvas, with what a browser found beside it.
-    Check,
+impl Tab {
+    pub const ALL: [Self; 4] = [Self::Model, Self::Data, Self::Access, Self::App];
 }
 
-/// The parts of Access.
+/// What of a tab a step is done in, where that is not what it opens on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum AccessView {
-    Who,
+pub enum View {
+    Migrations,
     Proofs,
     Tests,
-    Why,
     Changes,
+    /// How the app's UI looks, to have it made.
+    Look,
+    /// What a browser found of the app's screens.
+    Check,
+    /// How the app runs, and its log.
+    Run,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -107,8 +107,7 @@ pub struct Facts {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
 pub struct Place {
     pub tab: Tab,
-    pub access: Option<AccessView>,
-    pub ui: Option<UiView>,
+    pub view: Option<View>,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize)]
@@ -122,7 +121,8 @@ pub struct Step {
 impl Step {
     /// Whether it is about the app's own UI, which an app can do without.
     pub fn skippable(&self) -> bool {
-        self.go.is_some_and(|(_, place)| place.tab == Tab::Ui)
+        self.go
+            .is_some_and(|(_, at)| at.tab == Tab::App && at.view != Some(View::Run))
     }
 }
 
@@ -137,28 +137,16 @@ fn count(n: usize, one: &str, many: &str) -> String {
 impl Facts {
     /// The first thing that stands in the way, from the sources to the run.
     pub fn next(&self) -> Step {
-        let at = |tab| Place {
-            tab,
-            access: None,
-            ui: None,
-        };
-        let access = |view| Place {
-            tab: Tab::Access,
-            access: Some(view),
-            ui: None,
-        };
-        let ui = |view| Place {
-            tab: Tab::Ui,
-            access: None,
-            ui: Some(view),
-        };
+        let at = |tab, view| Place { tab, view };
+        let access = |view| at(Tab::Access, Some(view));
+        let app = |view| at(Tab::App, Some(view));
         let step = |tone, text: String, go| Step { text, tone, go };
         if self.problems > 0 {
             let n = count(self.problems, "problem", "problems");
             return step(
                 Tone::Bad,
                 format!("Fix {n} in the source: {}", self.problem),
-                Some(("Show me", at(Tab::Design))),
+                Some(("Show me", at(Tab::Model, None))),
             );
         }
         if self.refuted > 0 {
@@ -166,7 +154,7 @@ impl Facts {
             return step(
                 Tone::Bad,
                 format!("{n}: “{}”", self.refuted_title),
-                Some(("Show me", access(AccessView::Proofs))),
+                Some(("Show me", access(View::Proofs))),
             );
         }
         if self.failing_tests > 0 {
@@ -174,7 +162,7 @@ impl Facts {
             return step(
                 Tone::Bad,
                 format!("{n}."),
-                Some(("Show me", access(AccessView::Tests))),
+                Some(("Show me", access(View::Tests))),
             );
         }
         if self.held > 0 {
@@ -185,7 +173,7 @@ impl Facts {
                     "{n} to who may do what for you to accept: {}.",
                     self.held_text
                 ),
-                Some(("Review", access(AccessView::Changes))),
+                Some(("Review", access(View::Changes))),
             );
         }
         if self.checking {
@@ -196,21 +184,21 @@ impl Facts {
             return step(
                 Tone::Wait,
                 format!("{n} could not be decided."),
-                Some(("Show me", access(AccessView::Proofs))),
+                Some(("Show me", access(View::Proofs))),
             );
         }
         if !self.migrations {
             return step(
                 Tone::Wait,
                 "The rules hold. Write the first migration, to make the tables.".into(),
-                Some(("Go to Data", at(Tab::Data))),
+                Some(("Write it", at(Tab::Data, Some(View::Migrations)))),
             );
         }
         if self.changed {
             return step(
                 Tone::Wait,
                 "The model changed. Write a migration, to change the tables too.".into(),
-                Some(("Go to Data", at(Tab::Data))),
+                Some(("Write it", at(Tab::Data, Some(View::Migrations)))),
             );
         }
         if self.to_apply > 0 {
@@ -218,7 +206,7 @@ impl Facts {
             return step(
                 Tone::Wait,
                 format!("Apply {n} to the open database."),
-                Some(("Go to Data", at(Tab::Data))),
+                Some(("Go to Data", at(Tab::Data, None))),
             );
         }
         if !self.skip_ui {
@@ -230,7 +218,7 @@ impl Facts {
                         "The rules no longer allow the screens as planned: {n}. Making the UI \
                          brings them in line."
                     ),
-                    Some(("Make it again", ui(UiView::Look))),
+                    Some(("Make it again", app(View::Look))),
                 );
             }
             if let Screens::Wrong(n) = self.screens {
@@ -238,7 +226,7 @@ impl Facts {
                 return step(
                     Tone::Wait,
                     format!("The last check of the app's UI found {n}."),
-                    Some(("Show me", ui(UiView::Check))),
+                    Some(("Show me", app(View::Check))),
                 );
             }
         }
@@ -251,7 +239,7 @@ impl Facts {
         }
         // A run that was started and has trouble comes before a UI that is
         // still to be made.
-        let run = |label| Some((label, at(Tab::Run)));
+        let run = |label| Some((label, app(View::Run)));
         match &self.running {
             Running::Starting => return step(Tone::Wait, "The app is starting…".into(), None),
             Running::Behind => {
@@ -274,51 +262,45 @@ impl Facts {
             Screens::None | Screens::Planned if !self.skip_ui => step(
                 Tone::Good,
                 format!("{holds} Say how the app should look, and it gets its screens."),
-                Some(("Make the UI", ui(UiView::Look))),
+                // The tab opens on the look until there is a UI.
+                Some(("Make the UI", at(Tab::App, None))),
             ),
-            Screens::Unchecked if !self.skip_ui => step(
-                Tone::Wait,
-                "Not every screen of the app's UI was opened yet. Have a browser open each, as \
-                 people of each role."
-                    .into(),
-                Some(("Show me", ui(UiView::Check))),
+            Screens::Unchecked if !self.skip_ui && self.running == Running::Yes => step(
+                Tone::Good,
+                "The app runs. Have a browser open each screen too, as people of each role.".into(),
+                Some(("Show me", app(View::Check))),
             ),
             _ if self.running == Running::Yes => step(
                 Tone::Good,
                 "The app runs. Sign in as someone to try it; it follows your changes.".into(),
-                run("Go to Run"),
+                run("Sign in"),
             ),
             _ => step(
                 Tone::Good,
                 format!("{holds} Run the app and sign in to try it."),
-                run("Go to Run"),
+                run("Show me"),
             ),
         }
     }
 
     pub fn tone(&self, tab: Tab) -> Tone {
         match tab {
-            Tab::Design if self.problems > 0 => Tone::Bad,
-            Tab::Design => Tone::Good,
+            Tab::Model if self.problems > 0 => Tone::Bad,
+            Tab::Model => Tone::Good,
+            Tab::App if matches!(self.running, Running::Failed(_)) => Tone::Bad,
             // The checks are of the last version that compiled.
-            Tab::Data | Tab::Access | Tab::Ui if self.problems > 0 => Tone::Quiet,
+            Tab::Data | Tab::Access | Tab::App if self.problems > 0 => Tone::Quiet,
             Tab::Data if !self.migrations || self.changed || self.to_apply > 0 => Tone::Wait,
             Tab::Data => Tone::Good,
             Tab::Access if self.refuted + self.failing_tests > 0 => Tone::Bad,
             Tab::Access if self.checking || self.undecided + self.held > 0 => Tone::Wait,
             Tab::Access => Tone::Good,
-            Tab::Ui if self.skip_ui => Tone::Quiet,
-            Tab::Ui => match self.screens {
-                Screens::None => Tone::Quiet,
-                Screens::Planned | Screens::Built => Tone::Good,
-                Screens::Wrong(_) | Screens::Unchecked => Tone::Wait,
-                Screens::Broken(_) => Tone::Bad,
-            },
-            Tab::Run => match self.running {
-                Running::No => Tone::Quiet,
-                Running::Yes => Tone::Good,
-                Running::Starting | Running::Behind => Tone::Wait,
-                Running::Failed(_) => Tone::Bad,
+            Tab::App => match (&self.screens, &self.running) {
+                (Screens::Broken(_), _) if !self.skip_ui => Tone::Bad,
+                (Screens::Wrong(_), _) if !self.skip_ui => Tone::Wait,
+                (_, Running::Starting | Running::Behind) => Tone::Wait,
+                (_, Running::Yes) => Tone::Good,
+                _ => Tone::Quiet,
             },
         }
     }
@@ -354,9 +336,9 @@ mod tests {
         assert_eq!(f.tone(Tab::Access), Tone::Quiet);
         f.problems = 0;
         let place = f.next().go.map(|g| g.1);
-        assert_eq!(place.and_then(|p| p.access), Some(AccessView::Proofs));
+        assert_eq!(place.and_then(|p| p.view), Some(View::Proofs));
         f.refuted = 0;
-        assert_eq!(goes(&f), Some(Tab::Run));
+        assert_eq!(goes(&f), Some(Tab::App));
     }
 
     #[test]
@@ -368,7 +350,7 @@ mod tests {
         f.changed = true;
         assert_eq!(goes(&f), Some(Tab::Data));
         f.changed = false;
-        assert_eq!(goes(&f), Some(Tab::Run));
+        assert_eq!(goes(&f), Some(Tab::App));
         assert_eq!(f.tone(Tab::Data), Tone::Good);
         f.runs = false;
         assert_eq!(f.next().go, None);
@@ -378,27 +360,32 @@ mod tests {
         assert_eq!(f.next().text, "The rules hold and the tables match.");
     }
 
+    fn view(f: &Facts) -> Option<View> {
+        f.next().go.and_then(|g| g.1.view)
+    }
+
     #[test]
-    fn the_screens_come_before_the_run() {
+    fn screens_that_are_wrong_come_before_the_run() {
         let mut f = fine();
-        for (screens, view) in [
-            (Screens::None, UiView::Look),
-            (Screens::Planned, UiView::Look),
-            (Screens::Unchecked, UiView::Check),
-            (Screens::Wrong(2), UiView::Check),
-            (Screens::Broken(1), UiView::Look),
+        for (screens, at) in [
+            (Screens::None, None),
+            (Screens::Planned, None),
+            (Screens::Wrong(2), Some(View::Check)),
+            (Screens::Broken(1), Some(View::Look)),
         ] {
             f.screens = screens;
             for running in [Running::No, Running::Yes] {
                 f.running = running;
-                let place = f.next().go.map(|g| g.1);
-                assert_eq!(place.and_then(|p| p.ui), Some(view), "{:?}", f.screens);
+                assert_eq!(view(&f), at, "{:?}", f.screens);
                 assert!(f.next().skippable());
             }
         }
-        assert_eq!(f.tone(Tab::Ui), Tone::Bad);
-        f.screens = Screens::Built;
-        assert_eq!(goes(&f), Some(Tab::Run));
+        assert_eq!(f.tone(Tab::App), Tone::Bad);
+        // Screens that nobody opened yet are tried by running the app first.
+        f.screens = Screens::Unchecked;
+        assert_eq!(view(&f), Some(View::Check));
+        f.running = Running::No;
+        assert_eq!(view(&f), Some(View::Run));
         assert!(!f.next().skippable());
     }
 
@@ -415,8 +402,8 @@ mod tests {
             Screens::Broken(1),
         ] {
             f.screens = screens;
-            assert_eq!(goes(&f), Some(Tab::Run), "{:?}", f.screens);
-            assert_eq!(f.tone(Tab::Ui), Tone::Quiet);
+            assert_eq!(view(&f), Some(View::Run));
+            assert_eq!(f.tone(Tab::App), Tone::Quiet);
         }
     }
 
@@ -426,7 +413,7 @@ mod tests {
         f.screens = Screens::None;
         for running in [Running::Behind, Running::Failed("no port".into())] {
             f.running = running;
-            assert_eq!(goes(&f), Some(Tab::Run));
+            assert_eq!(goes(&f), Some(Tab::App));
         }
     }
 }

@@ -38,7 +38,7 @@ export function Making({ ui }: { ui: Ui }) {
     // The canvas shows the app as it runs.
     if (!run.data?.on) ask("/run", { body: {} }).catch(() => {});
     await stop();
-    navigate("/ui?view=canvas");
+    navigate("/app?view=screens");
   };
   const good = ui.made.filter((p) => p.stands === "valid").length;
   const [title, text] = SAID[agents];
@@ -74,8 +74,8 @@ export function Making({ ui }: { ui: Ui }) {
           variant="ghost"
           onClick={async () => {
             await stop();
-            // With some of it there, the tab opens on the canvas.
-            navigate("/ui?view=look");
+            // With some of it there, the tab opens on the screens.
+            navigate("/app?view=look");
           }}
         >
           Back to the look

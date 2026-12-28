@@ -12,6 +12,7 @@ use proton_core::access::Ask;
 use proton_core::cases;
 use proton_core::explore::listed;
 use proton_core::project::Project;
+use proton_core::screens::Rules;
 use proton_core::sql::Dialect;
 use proton_core::Schema;
 use proton_engine::db::Conn;
@@ -62,6 +63,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/design", get(design::design).post(design::change))
         .route("/ui", get(ui::ui).put(ui::look))
         .route("/ui/screens", post(ui::change))
+        .route("/ui/prepare", post(ui::prepare))
         .route("/ui/skip", put(ui::skip))
         .route("/ui/check", post(ui::check))
         .route("/ui/picture", get(ui::picture))
@@ -85,6 +87,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/questions", get(asked::questions))
         .route("/new-app", get(new_app::get).put(new_app::put))
         .route("/new-app/parts", get(made::parts))
+        .route("/new-app/example", post(new_app::example))
         .route("/new-app/questions", post(new_app::questions))
         .route("/new-app/plan", post(new_app::plan))
         .route(
@@ -382,7 +385,9 @@ async fn release(State(app): Shared, Query(of): Query<Since>) -> Answer {
 async fn matrix(State(app): Shared) -> Answer {
     work(app, |app| {
         let open = app.open();
-        Ok(json!(*app.matrix(&open)?))
+        let matrix = app.matrix(&open)?;
+        let said = Rules::new(compiled(&open)?.1, &matrix).said();
+        Ok(json!({ "roles": matrix.roles, "cells": matrix.cells, "said": said }))
     })
     .await
 }

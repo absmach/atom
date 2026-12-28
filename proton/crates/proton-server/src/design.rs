@@ -7,7 +7,7 @@ use axum::extract::{Query, State};
 use axum::Json;
 use proton_core::schema::{Model, Origin};
 use proton_engine::kept::Stale;
-use proton_engine::studio::layout::{layout, Show};
+use proton_engine::studio::layout::layout;
 use proton_engine::studio::project::Open;
 use proton_engine::studio::{model, model::Change, schema_edit};
 use serde::Deserialize;
@@ -15,10 +15,9 @@ use serde_json::{json, Map, Value};
 
 #[derive(Deserialize)]
 pub struct Shown {
+    /// Also the models every app has, and those Proton makes.
     #[serde(default)]
-    built_in: bool,
-    #[serde(default)]
-    generated: bool,
+    all: bool,
 }
 
 /// Which fields of `m` the project declares, each with its type as it is
@@ -58,12 +57,8 @@ pub async fn design(State(app): Shared, Query(show): Query<Shown>) -> Answer {
         let declared: Map<String, Value> = (s.models.values())
             .map(|m| (m.name.clone(), declared(&open, m)))
             .collect();
-        let show = Show {
-            built_in: show.built_in,
-            generated: show.generated,
-        };
         Ok(json!({
-            "layout": layout(s, show),
+            "layout": layout(s, show.all),
             "tenant": s.tenant,
             "roles": s.roles,
             "role_includes": s.role_includes,

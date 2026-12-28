@@ -273,7 +273,7 @@ try {
 
   // Opened on the project, with its token: no page asks for one.
   const tab = (name) => new RegExp(`^${name}\\b`);
-  await element("Design's tab", "a", tab("Design"));
+  await element("Model's tab", "a", tab("Model"));
   numbers.openMs = Date.now() - began;
   check("the window opens on the project", true);
   if (bench) {
@@ -294,11 +294,10 @@ try {
   }
 
   const tabs = [
-    ["Design", /models?|Model/],
-    ["Access", /Playground|Roles/],
+    ["Model", /New model/],
+    ["Access", /Who may do what/],
     ["Data", /database|Database/],
-    ["UI", /Screens|screens/],
-    ["Run", /Start|Run/],
+    ["App", /How should it look|View as/],
   ];
   const switches = [];
   for (let round = 0; round < (bench ? 3 : 1); round++)
@@ -375,7 +374,7 @@ try {
 
   if (bench) {
     // The model diagram zoomed with the wheel, a frame at a time.
-    await click("Design's tab", "a", tab("Design"));
+    await click("Model's tab", "a", tab("Model"));
     await until("the diagram", () => document.querySelector("main svg"));
     numbers.diagramFrames = await run(
       () =>
@@ -432,7 +431,7 @@ try {
   await click("the other project", '[role="menuitem"]', /^other · /);
   await click("Leave", '[role="alertdialog"] button', /^Leave$/);
   await element("the other project's menu", "button", /^other$/);
-  await element("Design's tab", "a", tab("Design"));
+  await element("Model's tab", "a", tab("Model"));
   const handles = await wd("GET", "/session/:s/window/handles");
   check("another project opens in the same window", handles.length === 1);
   for (let i = 0; i < 50 && agent().length; i++) await sleep(100);

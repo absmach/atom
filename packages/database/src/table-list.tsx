@@ -19,11 +19,9 @@ export function rowCount(table: DbTable) {
 export function TableList({
   tables,
   current,
-  children,
 }: {
   tables: DbTable[];
   current: DbTable | null;
-  children?: React.ReactNode;
 }) {
   const [find, setFind] = React.useState("");
   const [open, setOpen] = React.useState(current?.app === false);
@@ -82,7 +80,6 @@ export function TableList({
             <p className="px-2 text-sm text-muted-foreground">No such table.</p>
           ) : null}
         </nav>
-        {children}
       </div>
     </Pane>
   );

@@ -19,15 +19,9 @@ import { TableView } from "./table-view";
 
 export function DatabasePage({
   className,
-  aside,
-  page,
   tools,
 }: {
   className?: string;
-  /** Below the tables: other pages about the database. */
-  aside?: React.ReactNode;
-  /** One of those pages, in place of a table. */
-  page?: React.ReactNode;
   /** What else may be done with a table. */
   tools?: (table: DbTable) => React.ReactNode;
 }) {
@@ -68,9 +62,7 @@ export function DatabasePage({
 
   return (
     <div className={cn("flex h-full bg-card", className)}>
-      <TableList tables={data.items} current={page ? null : table}>
-        {aside}
-      </TableList>
+      <TableList tables={data.items} current={table} />
       <div className="flex min-w-0 grow flex-col">
         <div className="p-3 pb-0 md:hidden">
           <Select
@@ -89,17 +81,15 @@ export function DatabasePage({
             </SelectContent>
           </Select>
         </div>
-        {page ?? (
-          <TableView
-            key={`${table.name} ${only?.column} ${only?.value} ${seen?.caller.id} ${seen?.tenant?.id}`}
-            catalog={data}
-            table={table}
-            only={only}
-            seen={seen}
-            onSee={setSeen}
-            tools={tools?.(table)}
-          />
-        )}
+        <TableView
+          key={`${table.name} ${only?.column} ${only?.value} ${seen?.caller.id} ${seen?.tenant?.id}`}
+          catalog={data}
+          table={table}
+          only={only}
+          seen={seen}
+          onSee={setSeen}
+          tools={tools?.(table)}
+        />
       </div>
     </div>
   );
@@ -113,7 +103,7 @@ function Unavailable({ error }: { error: Error }) {
         <AlertTitle>For platform administrators</AlertTitle>
         <AlertDescription>
           SQL sees the records of every tenant, so only who runs the platform
-          may use it. App data shows the records you may read.
+          may use it. Data shows the records you may read.
         </AlertDescription>
       </Alert>
     );

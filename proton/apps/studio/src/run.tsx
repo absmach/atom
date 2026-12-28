@@ -12,7 +12,8 @@ import { ask } from "./server";
 import { Services } from "./services";
 import { DATABASES, useWork } from "./work";
 
-export function RunTab({ project }: { project: Project }) {
+/** How the app runs, what it says meanwhile, and who can sign in. */
+export function Running({ project }: { project: Project }) {
   const { data, error } = useRun();
   const start = useStart();
   const stop = useStop();

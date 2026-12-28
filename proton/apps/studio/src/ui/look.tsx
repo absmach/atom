@@ -57,11 +57,17 @@ export function Look({ ui }: { ui: Ui }) {
     },
     onError: (e) => toast.error(e.message),
   });
+  // The screens show live, so the app runs from here on.
+  const plain = useWork(async () => {
+    await turn.kept();
+    await ask("/ui/prepare", { method: "POST" });
+    await ask("/run", { body: {} });
+  });
   // Studio says when it is made, and runs it.
   const { navigate } = useNavigation();
   const { making, made } = ideas;
   const was = React.useRef(making);
-  const show = React.useEffectEvent(() => navigate("/ui?view=canvas"));
+  const show = React.useEffectEvent(() => navigate("/app"));
   // biome-ignore lint/correctness/useExhaustiveDependencies: an effect event is never one
   React.useEffect(() => {
     if (was.current && !making && made) show();
@@ -213,6 +219,16 @@ export function Look({ ui }: { ui: Ui }) {
         >
           <Sparkles /> {again ? "Make it again with this" : "Make the UI"}
         </Button>
+        {again ? null : (
+          <Button
+            variant="outline"
+            disabled={plain.isPending || none || !!stuck.length}
+            title="At once and without an agent, which can change it later"
+            onClick={() => plain.mutate(undefined)}
+          >
+            {plain.isPending ? "Making it…" : "Start with a plain one"}
+          </Button>
+        )}
         <p className="text-sm text-muted-foreground">
           {stuck.length
             ? stuck[0].message
@@ -236,7 +252,7 @@ function Again() {
         The agent goes over every screen again. To change only colors, sizes or
         fonts, use{" "}
         <Link
-          href="/ui?view=canvas&panel=theme"
+          href="/app?view=theme"
           className="text-link underline underline-offset-2"
         >
           Theme on the canvas

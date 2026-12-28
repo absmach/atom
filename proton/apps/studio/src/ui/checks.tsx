@@ -76,7 +76,7 @@ export function Checks({
               ? "One rule is missing before the UI can work."
               : "The rules no longer allow the screens as planned."}{" "}
             <Link
-              href="/ui?view=look"
+              href="/app?view=look"
               className="text-link underline underline-offset-2"
             >
               {ui.blind.length ? "Add it" : "Make the UI again"}

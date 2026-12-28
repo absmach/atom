@@ -162,14 +162,18 @@ try {
   // Tabs carry a dot that says how they are: their names begin so.
   const tab = (name) =>
     page.getByRole("link", { name: new RegExp(`^${name}\\b`) }).first();
-  await tab("Design").waitFor();
-  check("a pasted address opens Studio", await tab("Design").isVisible());
+  await tab("Model").waitFor();
+  check("a pasted address opens Studio", await tab("Model").isVisible());
+
+  const advanced = async (name) => {
+    await page.locator("header [aria-haspopup=menu]").last().click();
+    await page.getByRole("menuitem", { name }).click();
+  };
 
   for (const [name, shows] of [
-    ["Design", /models?|Model/],
-    ["Access", /Playground|Roles/],
-    ["UI", /Screens|screens/],
-    ["Run", /Start|Run/],
+    ["Model", /New model/],
+    ["Access", /Who may do what/],
+    ["App", /How should it look/],
   ]) {
     await tab(name).click();
     // The news stream stays open: no moment of no requests comes.
@@ -190,42 +194,28 @@ try {
   await tab("Data").click();
   const make = page.getByRole("button", { name: "Make the database" });
   await make.waitFor();
-  // SQLite, which needs no Docker.
+  // PostgreSQL waits for a word. SQLite, which needs no Docker, does not.
   await page
     .getByRole("combobox")
     .filter({ hasText: /PostgreSQL|SQLite/ })
     .first()
     .click();
   await page.getByRole("option", { name: "SQLite" }).click();
-  await page.getByText(/Studio makes one \(SQLite/).waitFor();
-  await make.click();
   const tables = page.getByText(/^Tables · \d+/i);
   await tables.waitFor({ timeout: 60_000 });
   check(
     "the database is made, and its tables listed",
     await tables.isVisible(),
   );
-  await page
-    .locator("main")
-    .getByRole("button", { name: "Run" })
-    .first()
-    .waitFor();
-  check(
-    "a table's rows can be read",
-    await page
-      .locator("main")
-      .getByRole("button", { name: "Run" })
-      .first()
-      .isVisible(),
-  );
+  const sql = page.locator("main").getByRole("button", { name: "SQL" });
+  await sql.click();
+  const go = page.locator("main").getByRole("button", { name: "Run" });
+  await go.waitFor();
+  check("SQL is written once it is asked for", await go.isVisible());
 
   // The access tests run, and say how they did.
   await tab("Access").click();
-  await page
-    .getByRole("tab", { name: "Tests" })
-    .or(page.getByRole("link", { name: "Tests" }))
-    .first()
-    .click();
+  await advanced("Tests");
   const said = page.getByText(/\d+ (pass|fail)/).first();
   await said.waitFor({ timeout: 60_000 });
   check("the access tests say how they did", await said.isVisible());
@@ -346,13 +336,9 @@ try {
   await pane.getByRole("button", { name: /^Stop/ }).click();
   await page.getByRole("button", { name: "Agents", exact: true }).click();
 
-  // Left on the canvas, Studio is found there when opened again.
-  await tab("UI").click();
-  await page
-    .getByRole("tab", { name: /^Canvas/ })
-    .or(page.getByRole("link", { name: /^Canvas/ }))
-    .first()
-    .click();
+  // Left on a page, Studio is found there when opened again.
+  await tab("App").click();
+  await advanced("Run, logs and services");
   await page.waitForTimeout(1200);
   const left = await page.evaluate(() => location.pathname + location.search);
   await page.close();
@@ -396,18 +382,10 @@ try {
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(server.url);
-  await page.getByRole("heading", { name: "Which agent" }).waitFor();
-  await page.getByRole("button", { name: /^Codex/ }).click();
   await page
     .getByRole("heading", { name: "What do you want to build?" })
     .waitFor();
-  check(
-    "the agent is chosen first, and kept",
-    /Codex/.test(
-      await page.getByRole("combobox", { name: "Agent" }).innerText(),
-    ),
-  );
-  // The rest is asked of the stand-in that speaks Claude Code's way.
+  // It is asked of the stand-in that speaks Claude Code's way.
   await page.getByRole("combobox", { name: "Agent" }).click();
   await page.getByRole("option", { name: "Claude Code" }).click();
   await page.locator("input[type=file]").setInputFiles(spec);
@@ -471,7 +449,7 @@ Membership = [{ id = 1, marketplace = 1, principal = "human:10", roles = ["provi
   await page.waitForTimeout(4000);
   check(
     "nothing goes on while the agent is at work",
-    new URL(page.url()).pathname !== "/ui" &&
+    new URL(page.url()).pathname !== "/app" &&
       !existsSync(join(empty, ".proton/atom.sqlite")),
     page.url(),
   );
@@ -488,7 +466,7 @@ Membership = [{ id = 1, marketplace = 1, principal = "human:10", roles = ["provi
   check("the app is run on it", run.on, JSON.stringify(run));
   check(
     "once it is built the app starts and its look is asked",
-    new URL(page.url()).pathname === "/ui",
+    new URL(page.url()).pathname === "/app",
     page.url(),
   );
   await page.screenshot({
@@ -558,7 +536,7 @@ Membership = [{ id = 1, marketplace = 1, principal = "human:10", roles = ["provi
   await why.waitFor({ timeout: 20_000 });
   check(
     "what the check found is beside the canvas",
-    /panel=check/.test(page.url()) &&
+    /view=check/.test(page.url()) &&
       (await panel
         .getByRole("button", { name: "Have the agent fix it" })
         .isVisible()),

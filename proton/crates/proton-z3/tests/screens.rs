@@ -307,3 +307,25 @@ fn a_screen_left_out_is_taken_again_beside_those_of_its_model() {
     let all: std::collections::BTreeSet<_> = models.iter().collect();
     assert_eq!(once.len(), all.len(), "{models:?}");
 }
+
+#[test]
+fn access_is_said_once_for_everyone_and_then_what_a_role_may_beyond_it() {
+    let (schema, matrix) = shop();
+    let said = Rules::new(&schema, &matrix).said();
+    let order = said.iter().find(|s| s.model == "Order").unwrap();
+    let of = |who: &str| -> Vec<(Option<&str>, String)> {
+        let who = order.who.iter().find(|w| w.0 == who);
+        let may = who.map(|w| &w.1[..]).unwrap_or_default();
+        may.iter()
+            .map(|m| (m.when.as_deref(), m.actions.join(", ")))
+            .collect()
+    };
+    let mine = Some("customer is the caller");
+    assert_eq!(of("Everyone"), [(mine, "read, create".into())]);
+    assert_eq!(of("support"), [(None, "read".into())]);
+    assert_eq!(of("admin"), [(None, "read, update".into())]);
+    assert_eq!(of("customer"), []);
+    // Nor the callers and files every app has.
+    let models: Vec<&str> = said.iter().map(|s| s.model.as_str()).collect();
+    assert_eq!(models, ["Item", "Order", "OrderLine"]);
+}

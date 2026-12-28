@@ -23,8 +23,6 @@ import {
   zoomAt,
 } from "./view";
 
-export type Show = { built_in: boolean; generated: boolean };
-
 /** How wide a model's card is, with the space around it. */
 const CARD = 400;
 
@@ -47,15 +45,19 @@ const clip = (s: string, n: number) =>
  * to move around, scroll to zoom, click a model to open it. */
 export function Graph({
   design,
-  show,
-  onShow,
+  all,
+  onAll,
+  tools,
   selected,
   onSelect,
   children,
 }: {
   design: Design;
-  show: Show;
-  onShow: (show: Show) => void;
+  /** Also the models every app has, and those Proton makes. */
+  all: boolean;
+  onAll: () => void;
+  /** What stands beside the search. */
+  tools?: React.ReactNode;
   selected: string | null;
   onSelect: (name: string | null) => void;
   /** What stands over it at the right. */
@@ -116,8 +118,7 @@ export function Graph({
   }
 
   function goTo(name: string) {
-    if (!layout.nodes.some((n) => n.name === name))
-      onShow({ built_in: true, generated: true });
+    if (!layout.nodes.some((n) => n.name === name)) onAll();
     setGoal(name);
     onSelect(name);
   }
@@ -236,38 +237,29 @@ export function Graph({
       </svg>
       <div className="absolute top-2 left-2 flex max-w-[calc(100%-9rem)] flex-wrap items-center gap-1 rounded-lg border bg-popover p-1">
         <Search models={design.models} onFind={goTo} />
-        <Toggle
-          label="Built-in"
-          title="The models every app has: people, devices, memberships"
-          on={show.built_in}
-          onChange={(built_in) => onShow({ ...show, built_in })}
-        />
-        <Toggle
-          label="Generated"
-          title="The tables Proton derives: joins, grants, custom roles"
-          on={show.generated}
-          onChange={(generated) => onShow({ ...show, generated })}
-        />
+        {tools}
       </div>
-      <ul className="absolute bottom-2 left-2 flex max-w-[calc(100%-12rem)] flex-wrap @max-[30rem]:hidden gap-x-3 gap-y-1 rounded-lg border bg-popover px-2 py-1 text-xs text-muted-foreground">
-        {(
-          [
-            ["root", "Tenant"],
-            ["scoped", "In a tenant"],
-            ["global", "In none"],
-            ["built_in", "Built-in"],
-            ["generated", "Generated"],
-          ] as const
-        ).map(([kind, label]) => (
-          <li key={kind} className="flex items-center gap-1.5">
-            <span
-              className={cn("size-2.5 rounded-sm bg-current", TONES[kind])}
-            />
-            {label}
-          </li>
-        ))}
-        <li>┄ added by Proton</li>
-      </ul>
+      {all ? (
+        <ul className="absolute bottom-2 left-2 flex max-w-[calc(100%-12rem)] flex-wrap @max-[30rem]:hidden gap-x-3 gap-y-1 rounded-lg border bg-popover px-2 py-1 text-xs text-muted-foreground">
+          {(
+            [
+              ["root", "Tenant"],
+              ["scoped", "In a tenant"],
+              ["global", "In none"],
+              ["built_in", "Built-in"],
+              ["generated", "Generated"],
+            ] as const
+          ).map(([kind, label]) => (
+            <li key={kind} className="flex items-center gap-1.5">
+              <span
+                className={cn("size-2.5 rounded-sm bg-current", TONES[kind])}
+              />
+              {label}
+            </li>
+          ))}
+          <li>┄ added by Proton</li>
+        </ul>
+      ) : null}
       <div className="absolute right-2 bottom-2 flex items-center gap-1 rounded-lg border bg-popover p-1">
         <Button size="sm" variant="ghost" onClick={() => setMoved(null)}>
           Fit
@@ -379,31 +371,6 @@ function Search({
   );
 }
 
-function Toggle({
-  label,
-  title,
-  on,
-  onChange,
-}: {
-  label: string;
-  title: string;
-  on: boolean;
-  onChange: (on: boolean) => void;
-}) {
-  return (
-    <Button
-      size="sm"
-      variant="ghost"
-      title={title}
-      aria-pressed={on}
-      className="aria-pressed:bg-tint aria-pressed:text-link"
-      onClick={() => onChange(!on)}
-    >
-      {label}
-    </Button>
-  );
-}
-
 function Box({
   node: n,
   plain,
@@ -419,6 +386,7 @@ function Box({
   onOpen: () => void;
 }) {
   const tags = [
+    n.tone === "root" ? "tenant" : null,
     n.principal ? "principal" : null,
     n.rules > 0 ? `${n.rules} ${n.rules === 1 ? "rule" : "rules"}` : null,
     n.made === "project" ? null : n.origin,

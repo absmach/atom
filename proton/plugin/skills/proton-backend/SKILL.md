@@ -164,7 +164,7 @@ script that starts them.
   to it there.
 - Publish ports on `127.0.0.1` only, and give a service no more of the machine
   than it needs: the person reads the file and agrees to it before any of it
-  runs, after each change. Tell them that it waits in Studio's Run tab.
+  runs, after each change. Tell them that it waits in Studio's App tab.
 
 ## 8. Testing
 

@@ -185,7 +185,7 @@ it("says what making a UI again means, and the way to change less", async () => 
     screen
       .getByRole("link", { name: "Theme on the canvas" })
       .getAttribute("href"),
-  ).toBe("/ui?view=canvas&panel=theme");
+  ).toBe("/app?view=theme");
   screen.getByRole("button", { name: "Make it again with this" });
   // The settings do not follow a theme with names of its own.
   await screen.findByText(/what was changed in Theme since/);

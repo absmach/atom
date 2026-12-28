@@ -15,9 +15,9 @@ import { useAgents } from "./agent-context";
 import { AppPlan } from "./app-plan";
 import { Building } from "./building";
 import { Choice, Steps, Waiting } from "./choices";
-import { ChooseAgent } from "./choose-agent";
-import { send } from "./server";
+import { ask, send } from "./server";
 import { type NewAppState, type Stage, useKeep, useNewApp } from "./wizard";
+import { useWork } from "./work";
 
 /** The stages that ask something, each with its page. */
 const PAGES: [Stage, React.ComponentType<{ state: NewAppState }>][] = [
@@ -29,28 +29,19 @@ const PAGES: [Stage, React.ComponentType<{ state: NewAppState }>][] = [
 /** From a sentence or a document to a plan that an agent builds. */
 export function NewApp() {
   const { data, error } = useNewApp();
-  const { picked } = useAgents();
   if (error)
     return <p className="p-6 text-sm text-destructive">{error.message}</p>;
-  if (!data || picked === undefined) return null;
+  if (!data) return null;
   const { stage } = data.wizard;
   const at = PAGES.findIndex(([s]) => s === stage);
   const Page = PAGES[at]?.[1];
-  // Who does the work comes first; a build is with one already.
-  const first = !!Page && !picked;
   return (
     <div className="mx-auto grid max-w-2xl gap-6 p-6 pb-16">
       <Steps
-        steps={["Agent", "Describe", "Decide", "Agree", "Build"]}
-        at={first ? 1 : Page ? at + 2 : 5}
+        steps={["Describe", "Decide", "Agree", "Build"]}
+        at={Page ? at + 1 : 4}
       />
-      {first ? (
-        <ChooseAgent />
-      ) : Page ? (
-        <Page key={stage} state={data} />
-      ) : (
-        <Building state={data} />
-      )}
+      {Page ? <Page key={stage} state={data} /> : <Building state={data} />}
     </div>
   );
 }
@@ -215,16 +206,42 @@ function About({ state }: { state: NewAppState }) {
               {e}
             </button>
           ))}
+          <Example />
         </div>
       )}
     </form>
   );
 }
 
+/** An app to look around in, for whoever has nothing to describe yet. */
+function Example() {
+  const make = useWork(() => ask("/new-app/example", { method: "POST" }));
+  return (
+    <p className="mt-4 text-muted-foreground">
+      Only looking around?{" "}
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={make.isPending}
+        onClick={() => make.mutate(undefined)}
+      >
+        {make.isPending ? "Making it…" : "Start from an example"}
+      </Button>
+    </p>
+  );
+}
+
 /** Which agent drafts and builds: chosen already, and to change here. */
 function AgentChoice() {
-  const { installed, chosen, choose } = useAgents();
-  if (!chosen) return null;
+  const { terminals, installed, chosen, choose } = useAgents();
+  if (!terminals) return null;
+  if (!chosen)
+    return (
+      <span className="text-sm text-destructive">
+        Install {terminals.agents.map((a) => a.label).join(", ")} first
+      </span>
+    );
   return (
     <Select value={chosen.kind} onValueChange={choose}>
       <SelectTrigger size="sm" aria-label="Agent">

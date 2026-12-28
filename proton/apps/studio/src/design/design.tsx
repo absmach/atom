@@ -1,39 +1,42 @@
 import { Button } from "@atom/ui/button";
+import { useNavigation } from "@atom/ui/navigation";
 import { Pane } from "@atom/ui/pane";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, FileCode } from "lucide-react";
+import { FileCode, Plus } from "lucide-react";
 import * as React from "react";
 import { useEmbedded } from "../embedded";
 import type { Project } from "../project";
 import { ask } from "../server";
 import { keepView, view } from "../view";
-import { useView, Views } from "../views";
+import { useView } from "../views";
 import { GeneratedCedar, GeneratedSql } from "./generated";
-import { Graph, type Show } from "./graph";
+import { Graph } from "./graph";
 import type { Design } from "./model";
 import { Card, ModelCard, Part } from "./model-card";
 import { NewModel } from "./model-edit";
 import { type Goal, Source } from "./source";
 
-const VIEWS = {
-  model: { label: "Model", View: ModelView },
-  cedar: {
-    label: "Cedar",
-    title: "The Cedar Proton makes",
-    View: GeneratedCedar,
-  },
-  sql: { label: "SQL", title: "The SQL Proton makes", View: GeneratedSql },
+type ViewProps = {
+  project: Project;
+  onShow: (model: string) => void;
+  /** Opens and closes the code. */
+  code?: React.ReactNode;
 };
 
-type ViewProps = { project: Project; onShow: (model: string) => void };
+const VIEWS: Record<string, React.ComponentType<ViewProps>> = {
+  cedar: GeneratedCedar,
+  sql: GeneratedSql,
+};
 
-/** The models and rules of the app, and the files that say them. */
-export function DesignTab({ project }: { project: Project }) {
-  const { View } = useView(VIEWS);
-  const [open, setOpen] = React.useState(() => view().source ?? true);
+/** The models of the app, and the files that say them. */
+export function ModelTab({ project }: { project: Project }) {
+  const View = VIEWS[useView() ?? ""] ?? Models;
+  // Closed until asked for, or where something in it is to be mended.
+  const [kept, setKept] = React.useState(() => view().source);
+  const open = kept ?? !!project.diagnostics?.length;
   const showSource = (source: boolean) => {
     keepView({ source });
-    setOpen(source);
+    setKept(source);
   };
   const [goal, setGoal] = React.useState<Goal | null>(null);
   const show = React.useCallback(
@@ -43,26 +46,26 @@ export function DesignTab({ project }: { project: Project }) {
   return (
     <div className="flex h-full">
       <div className="flex min-w-0 grow flex-col">
-        <div className="flex items-center justify-between gap-2 border-b bg-card px-3 py-1.5">
-          <Views label="Design" path="/" views={VIEWS} />
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-pressed={open}
-            className="shrink-0 aria-pressed:bg-tint aria-pressed:text-link"
-            onClick={() => showSource(!open)}
-          >
-            <FileCode /> Source
-          </Button>
-        </div>
-        <div className="flex min-h-0 grow flex-col">
-          <View project={project} onShow={show} />
-        </div>
+        <View
+          project={project}
+          onShow={show}
+          code={
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-pressed={open}
+              className="aria-pressed:bg-tint aria-pressed:text-link"
+              onClick={() => showSource(!open)}
+            >
+              <FileCode /> Code
+            </Button>
+          }
+        />
       </div>
       {open ? (
         <Pane
           name="source"
-          label="Source"
+          label="Code"
           side="right"
           width={520}
           least={320}
@@ -76,19 +79,13 @@ export function DesignTab({ project }: { project: Project }) {
 }
 
 /** The models, and how they relate. */
-function ModelView({ project, onShow }: ViewProps) {
-  const [show, setShow] = React.useState<Show>({
-    built_in: false,
-    generated: false,
-  });
+function Models({ project, onShow, code }: ViewProps) {
+  const { navigate } = useNavigation();
+  const all = useView() === "all";
   const [selected, setSelected] = React.useState<string | null>(null);
   const { data, error } = useQuery({
-    queryKey: ["design", show],
-    queryFn: ({ signal }) =>
-      ask<Design>(
-        `/design?built_in=${show.built_in}&generated=${show.generated}`,
-        { signal },
-      ),
+    queryKey: ["design", all],
+    queryFn: ({ signal }) => ask<Design>(`/design?all=${all}`, { signal }),
     placeholderData: (before) => before,
   });
   function select(name: string | null) {
@@ -111,8 +108,9 @@ function ModelView({ project, onShow }: ViewProps) {
     >
       <Graph
         design={data}
-        show={show}
-        onShow={setShow}
+        all={all}
+        onAll={() => navigate("/?view=all")}
+        tools={code}
         selected={model ? selected : null}
         onSelect={select}
       >
@@ -131,8 +129,8 @@ function ModelView({ project, onShow }: ViewProps) {
   );
 }
 
-/** What there is of all models, until it is wanted a button: the diagram has
- * the room. */
+/** The roles, and a new model: until it is wanted a button, for the diagram
+ * has the room. */
 function Summary({
   design,
   onSelect,
@@ -147,7 +145,7 @@ function Summary({
     keepView({ overview });
     setOpen(overview);
   };
-  const title = `${count} ${count === 1 ? "model" : "models"}`;
+  const title = embedded ? "Roles" : "New model";
   if (!open)
     return (
       <Button
@@ -155,19 +153,19 @@ function Summary({
         variant="outline"
         className="absolute top-2 right-2 h-10 bg-popover"
         aria-expanded={false}
-        title={embedded ? "The roles" : "The roles, and a new model"}
         onClick={() => show(true)}
       >
-        {title} <ChevronDown />
+        {embedded ? null : <Plus />} {title}
       </Button>
     );
   const includes = Object.entries(design.role_includes);
   return (
     <Card
       title={title}
-      about="Open one to see its fields and rules."
+      about="Click a model in the diagram to see and change it."
       onClose={() => show(false)}
     >
+      {embedded ? null : <NewModel onMade={onSelect} />}
       <Part title="Roles">
         <p>{design.roles.join(", ") || "None"}</p>
         {includes.map(([role, others]) => (
@@ -176,11 +174,6 @@ function Summary({
           </p>
         ))}
       </Part>
-      {embedded ? null : (
-        <Part title="New model">
-          <NewModel onMade={onSelect} />
-        </Part>
-      )}
     </Card>
   );
 }

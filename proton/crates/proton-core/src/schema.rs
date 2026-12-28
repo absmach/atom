@@ -610,6 +610,16 @@ impl Schema {
 }
 
 impl Model {
+    /// Whether the app brought it: the tenant, and what is not of every app,
+    /// as a caller to which the app adds nothing, Atom's files, its platform.
+    pub fn own(&self) -> bool {
+        let every_apps = self.external
+            || self.fields.is_empty()
+            || self.principal.is_some() && self.fields.values().all(|f| f.implicit);
+        matches!(self.origin, Origin::Project | Origin::Extended)
+            && (self.scope == Scope::TenantRoot || !every_apps)
+    }
+
     /// The field that marks a row deleted, where rules can read it.
     pub fn deleted(&self) -> Option<&Field> {
         self.fields

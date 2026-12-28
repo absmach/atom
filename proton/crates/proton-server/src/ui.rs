@@ -281,6 +281,18 @@ pub struct Skip {
     skip: bool,
 }
 
+/// The plain UI that works, made without an agent.
+pub async fn prepare(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        let matrix = app.matrix(&open)?;
+        proton_engine::ui::prepare(&app.dir, compiled(&open)?.1, &matrix)?;
+        app.tell("screens", Value::Null);
+        Ok(Value::Null)
+    })
+    .await
+}
+
 pub async fn skip(State(app): Shared, Json(s): Json<Skip>) -> Answer {
     work(app, move |app| {
         app.open().skip_ui(s.skip).map_err(|e| anyhow!(e))?;

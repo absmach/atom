@@ -1,45 +1,80 @@
+import { Button } from "@atom/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@atom/ui/dropdown-menu";
 import { Link, useNavigation } from "@atom/ui/navigation";
+import { ChevronDown } from "lucide-react";
+import { PATHS, type Tab } from "./next";
+import type { Project } from "./project";
 
-/** A view's name on its tab, and the longer one it goes by, if any. */
-type ViewsOf = Record<string, { label: string; title?: string }>;
+/** What a tab has beside the page it opens on, by its name in the address. */
+const ADVANCED = {
+  model: {
+    all: "Every model",
+    cedar: "Generated Cedar",
+    sql: "Generated SQL",
+  },
+  data: {
+    migrations: "Migrations",
+    seeds: "Sample data",
+    advice: "Index advice",
+  },
+  access: {
+    roles: "Every role and field",
+    proofs: "Proofs",
+    tests: "Tests",
+    changes: "Changes to accept",
+    ask: "Playground",
+  },
+  app: {
+    run: "Run, logs and services",
+    check: "Browser check",
+    look: "Look",
+    release: "Before a release",
+  },
+} satisfies Record<Tab, Record<string, string>>;
 
-/** The one of a tab's views that the address names, or its first. */
-export function useView<T extends ViewsOf>(views: T): T[keyof T] {
-  const { search } = useNavigation();
-  const name = search.get("view") ?? "";
-  return Object.hasOwn(views, name)
-    ? views[name as keyof T]
-    : (Object.values(views)[0] as T[keyof T]);
+/** What of a tab the address asks for; null is what the tab opens on. */
+export const useView = () => useNavigation().search.get("view");
+
+function has(name: string, project: Project) {
+  // Only an app on Atom has callers of its own to ask as.
+  if (name === "ask") return project.runtime === "atom";
+  // What changes the project's files is not for another program's page.
+  return (
+    !project.embedded ||
+    !["changes", ...Object.keys(ADVANCED.data)].includes(name)
+  );
 }
 
-/** The views of a tab, to go from one to another. */
-export function Views({
-  label,
-  path,
-  views,
-}: {
-  label: string;
-  path: string;
-  views: ViewsOf;
-}) {
-  const current = useView(views);
+/** The way to all that a tab does not open on. */
+export function Advanced({ tab, project }: { tab: Tab; project: Project }) {
+  const views: Record<string, string> = ADVANCED[tab];
+  const current = views[useView() ?? ""];
+  const names = Object.keys(views).filter((name) => has(name, project));
+  if (!names.length) return null;
   return (
-    // In a narrow pane the views scroll sideways rather than wrap.
-    <nav
-      aria-label={label}
-      className="flex min-w-0 gap-1 overflow-x-auto [scrollbar-width:none]"
-    >
-      {Object.entries(views).map(([name, v], i) => (
-        <Link
-          key={name}
-          href={i === 0 ? path : `${path}?view=${name}`}
-          aria-current={v === current ? "page" : undefined}
-          title={v.title}
-          className="shrink-0 rounded-md px-3 py-1.5 whitespace-nowrap text-sm font-medium text-muted-foreground hover:bg-muted aria-[current=page]:bg-tint aria-[current=page]:text-link"
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-pressed={!!current}
+          className="text-muted-foreground aria-pressed:bg-tint aria-pressed:text-link"
         >
-          {v.label}
-        </Link>
-      ))}
-    </nav>
+          {current ?? "Advanced"} <ChevronDown />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {names.map((name) => (
+          <DropdownMenuItem key={name} asChild>
+            <Link href={`${PATHS[tab]}?view=${name}`}>{views[name]}</Link>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

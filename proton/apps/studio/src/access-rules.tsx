@@ -41,7 +41,14 @@ type Cell = {
   kind: "always" | "never" | "conditional" | "unknown";
   condition: string | null;
 };
-type Matrix = { roles: string[]; cells: Cell[] };
+/** Actions, and when they are allowed; null is always. */
+type May = { when: string | null; actions: string[] };
+export type Matrix = {
+  roles: string[];
+  cells: Cell[];
+  /** The same in words, of the app's own models. */
+  said: { model: string; who: [role: string, may: May[]][] }[];
+};
 
 /** What each role may do with each model, in every case there can be. */
 export function Roles() {

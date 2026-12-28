@@ -29,8 +29,8 @@ it("takes Ctrl+F and / to its search, and leaves / to what is typed", () => {
       <input aria-label="Other" />
       <Graph
         design={EMPTY}
-        show={{ built_in: false, generated: false }}
-        onShow={() => {}}
+        all={false}
+        onAll={() => {}}
         selected={null}
         onSelect={() => {}}
       />
@@ -62,8 +62,8 @@ it("opens what is typed once the typing rests, or at Enter", () => {
     render(
       <Graph
         design={{ ...EMPTY, models } as unknown as Design}
-        show={{ built_in: true, generated: true }}
-        onShow={() => {}}
+        all={false}
+        onAll={() => {}}
         selected={null}
         onSelect={onSelect}
       />,

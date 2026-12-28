@@ -151,7 +151,7 @@ impl App {
 
     /// Whether the app that was built runs, after starting it when nobody
     /// did. What keeps it from running is among the parts; it is tried again
-    /// once the project changes, or by the person in the Run tab.
+    /// once the project changes, or by the person in the App tab.
     fn runs_now(self: &Arc<Self>, open: &Open) -> bool {
         let mut unrun = self.unrun.lock().unwrap_or_else(|e| e.into_inner());
         if self.runner().is_none() && *unrun != Some(open.version) {

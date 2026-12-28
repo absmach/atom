@@ -67,17 +67,10 @@ pub struct Edge {
 pub enum Made {
     /// The project declares it, or adds to a built-in one.
     Project,
-    /// It ships with Proton.
+    /// Every app has it: it ships with Proton, or its records are Atom's.
     BuiltIn,
     /// Proton derives it from the project: join tables, grants.
     Generated,
-}
-
-/// Which models to show beside the project's own.
-#[derive(Clone, Copy, Debug)]
-pub struct Show {
-    pub built_in: bool,
-    pub generated: bool,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
@@ -111,22 +104,16 @@ fn target(ty: &FieldType) -> Option<&str> {
 
 fn made(m: &Model) -> Made {
     match m.origin {
-        Origin::Project | Origin::Extended => Made::Project,
-        Origin::Prelude => Made::BuiltIn,
         Origin::Generated => Made::Generated,
+        _ if m.own() => Made::Project,
+        _ => Made::BuiltIn,
     }
 }
 
-pub fn shown(m: &Model, show: Show) -> bool {
-    match made(m) {
-        Made::Project => true,
-        Made::BuiltIn => show.built_in,
-        Made::Generated => show.generated,
-    }
-}
-
-pub fn layout(schema: &Schema, show: Show) -> Layout {
-    let models: Vec<&Model> = schema.models.values().filter(|m| shown(m, show)).collect();
+/// The project's own models, or `all` there are.
+pub fn layout(schema: &Schema, all: bool) -> Layout {
+    let shown = |m: &&Model| all || made(m) == Made::Project;
+    let models: Vec<&Model> = schema.models.values().filter(shown).collect();
     let index = |name: &str| models.iter().position(|m| m.name == name);
     let n = models.len();
 
@@ -343,30 +330,17 @@ mod tests {
         assert_ne!(r[0], r[1]);
     }
 
-    const ALL: Show = Show {
-        built_in: true,
-        generated: true,
-    };
-
     #[test]
-    fn built_in_and_generated_models_hide_apart() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/grants");
+    fn only_the_projects_own_models_show_at_first() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/shop");
         let p = proton_core::project::load(&dir).unwrap();
         let s = p.schema.expect("example compiles");
-        let has = |show: Show, made: Made| layout(&s, show).nodes.iter().any(|n| n.made == made);
-        for made in [Made::Project, Made::BuiltIn, Made::Generated] {
-            assert!(has(ALL, made), "{made:?}");
-        }
-        let no_generated = Show {
-            generated: false,
-            ..ALL
+        let names = |all| -> Vec<String> {
+            let nodes = layout(&s, all).nodes;
+            nodes.into_iter().map(|n| n.name).collect()
         };
-        assert!(has(no_generated, Made::BuiltIn) && !has(no_generated, Made::Generated));
-        let no_built_in = Show {
-            built_in: false,
-            ..ALL
-        };
-        assert!(has(no_built_in, Made::Generated) && !has(no_built_in, Made::BuiltIn));
+        assert_eq!(names(false), ["Item", "Reservation", "Shop"]);
+        assert!(names(true).iter().any(|n| n == "Human"));
     }
 
     #[test]
@@ -374,7 +348,7 @@ mod tests {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
         let p = proton_core::project::load(&dir).unwrap();
         let s = p.schema.expect("example compiles");
-        let l = layout(&s, ALL);
+        let l = layout(&s, true);
         assert_eq!(l.nodes.len(), s.models.len());
         for (i, a) in l.nodes.iter().enumerate() {
             for b in &l.nodes[i + 1..] {

@@ -217,15 +217,14 @@ try {
   });
   await page.goto(`${origin}/#token=${token}`);
   await page
-    .getByText(/models/)
+    .getByText(/New model/)
     .first()
     .waitFor();
   const tabs = [
     ["Data", /Tables ·/],
-    ["Access", /Playground|Roles/],
-    ["UI", /Screens|screens/],
-    ["Run", /Run the app|Running/],
-    ["Design", /models/],
+    ["Access", /Who may do what/],
+    ["App", /How should it look|View as/],
+    ["Model", /New model/],
   ];
 
   const switches = [];

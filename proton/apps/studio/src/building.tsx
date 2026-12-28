@@ -106,7 +106,7 @@ export function useBuilt() {
   const { navigate } = useNavigation();
   const stage = data?.wizard.stage;
   const was = React.useRef(stage);
-  const goOn = React.useEffectEvent(() => navigate("/ui"));
+  const goOn = React.useEffectEvent(() => navigate("/app"));
   // biome-ignore lint/correctness/useExhaustiveDependencies: an effect event is never one
   React.useEffect(() => {
     if (was.current === "building" && stage === "done") goOn();

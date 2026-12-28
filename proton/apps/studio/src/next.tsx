@@ -8,23 +8,22 @@ import { ask } from "./server";
 import { useWork } from "./work";
 
 type Tone = "good" | "wait" | "bad" | "quiet";
-export type Tab = "design" | "data" | "access" | "ui" | "run";
+export type Tab = "model" | "data" | "access" | "app";
 export type Next = {
   step: {
     text: string;
     tone: Tone;
-    go: [string, { tab: Tab; access: string | null; ui: string | null }] | null;
+    go: [string, { tab: Tab; view: string | null }] | null;
   };
   skippable: boolean;
   tones: Record<Tab, Tone>;
 };
 
 export const PATHS: Record<Tab, string> = {
-  design: "/",
+  model: "/",
   data: "/data",
   access: "/access",
-  ui: "/ui",
-  run: "/run",
+  app: "/app",
 };
 const COLORS: Record<Tone, string> = {
   good: "text-emerald-600 dark:text-emerald-400",
@@ -38,9 +37,6 @@ const SAID: Record<Tone, string> = {
   bad: "has a problem",
   quiet: "nothing to say yet",
 };
-
-/** The canvas, with what a browser found of its screens beside it. */
-export const CHECK = "?view=canvas&panel=check";
 
 export function useNext(enabled = true) {
   return useQuery({
@@ -84,11 +80,8 @@ export function NextLine({ project }: { project: Project }) {
     );
   }
   const { step } = data;
-  const view = step.go?.[1].access ?? step.go?.[1].ui;
-  const first = view === "who";
-  const query =
-    view === "check" ? CHECK : view && !first ? `?view=${view}` : "";
-  const to = step.go ? PATHS[step.go[1].tab] + query : null;
+  const at = step.go?.[1];
+  const to = at ? PATHS[at.tab] + (at.view ? `?view=${at.view}` : "") : null;
   const here = pathname + (search.size ? `?${search}` : "");
   return (
     <div className="flex min-h-10 items-center gap-3 border-b bg-muted/40 px-3 py-1 text-sm">
@@ -110,7 +103,7 @@ export function NextLine({ project }: { project: Project }) {
         >
           Skip the UI
         </Button>
-      ) : project.skips_ui && pathname === PATHS.ui ? (
+      ) : project.skips_ui && pathname === PATHS.app ? (
         <Button
           size="sm"
           variant="ghost"
