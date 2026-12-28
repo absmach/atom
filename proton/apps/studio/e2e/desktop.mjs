@@ -426,9 +426,10 @@ try {
       }
     });
   const before = agent().length;
+  // It is at work while it prints, however long the measures above took.
+  for (const p of agent()) writeFileSync(`/proc/${p}/fd/1`, "at work\r\n");
   await click("the project's menu", "button", /^project$/);
   await click("the other project", '[role="menuitem"]', /^other · /);
-  // Its agent is at work.
   await click("Leave", '[role="alertdialog"] button', /^Leave$/);
   await element("the other project's menu", "button", /^other$/);
   await element("Design's tab", "a", tab("Design"));
