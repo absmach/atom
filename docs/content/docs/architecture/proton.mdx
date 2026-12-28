@@ -320,8 +320,8 @@ no Proton tool at runtime.
   point at: without it nobody makes grants there. A model whose records are
   shared only with what they are in, as a note's comments, declares the action
   and has a `forbid` without a condition for it. Proton takes that as said on
-  purpose. An action that no rule speaks of, or only a `forbid` for some cases,
-  lacks its `permit` (`no_dead_rules`).
+  purpose. An action that no rule speaks of, or an action or field with only a
+  `forbid` for some cases, lacks its `permit` (`no_dead_rules`).
   An action may be declared in any schema file, for models of any other.
   Atom validates these declarations before connecting to the database or
   applying migrations. Strict validation is the default. Missing requirements

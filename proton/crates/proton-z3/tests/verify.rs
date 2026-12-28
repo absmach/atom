@@ -868,11 +868,11 @@ fn a_property_skipped_on_an_attribute_is_skipped_for_that_field_only() {
     );
 }
 
-/// An action that nothing but a `forbid` without a condition speaks of is locked
-/// on purpose; one that no rule speaks of, or a `forbid` for some cases only,
-/// lacks its permit.
+/// What nothing but a `forbid` without a condition speaks of is locked on
+/// purpose; an action that no rule speaks of, or anything with a `forbid` for
+/// some cases only, lacks its permit.
 #[test]
-fn an_action_locked_by_a_forbid_is_no_dead_rule() {
+fn what_a_forbid_locks_is_no_dead_rule() {
     let models = r#"
         @tenant entity Shop { name: String, admin: Role };
         entity Order { shop: Shop, paid: Bool, till?: Device };
@@ -895,6 +895,15 @@ fn an_action_locked_by_a_forbid_is_no_dead_rule() {
         assert_eq!(dead(&format!("{read}{some}")), forgotten, "{some}");
         assert_eq!(dead(&format!("{read}{some}{lock}")), BTreeSet::new());
     }
+    // A field with a rule of its own is changed by that rule alone.
+    let update = r#"permit (principal, action == Action::"update", resource is Order) when { principal in resource.shop.admin };"#;
+    let field = r#"forbid (principal, action == Action::"update.paid", resource is Order)"#;
+    let rest = format!("{read}{update}{lock}{field}");
+    assert_eq!(dead(&format!("{rest};")), BTreeSet::new());
+    assert_eq!(
+        dead(&format!("{rest} unless {{ !resource.paid }};")),
+        BTreeSet::from(["builtin.no_dead_rules.Order.update .paid".to_string()])
+    );
 }
 
 /// A property of several actions is proved for each, and what breaks it is

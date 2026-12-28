@@ -59,6 +59,10 @@ A hidden field cannot be found out by a filter or a sort either: a filter on
 | `permit … "update.f"` | Only those it names change `f` |
 | `forbid … "update.f"` | Nobody changes `f` |
 
+A `forbid` with a condition only takes from a `permit … "update.f"`. Without one,
+nobody changes `f` at all, and `prove` says so. For "only while the order is
+open", write `permit … "update.f" when { … }`.
+
 ## Rules for writes
 
 | Action | What the rule sees |

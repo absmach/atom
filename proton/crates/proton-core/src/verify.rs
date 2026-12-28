@@ -1071,17 +1071,14 @@ impl<'a> Verifier<'a> {
             let mut enc = Encoder::new(self.schema);
             let r = enc.root(&m.name, "r");
             let goal = enc.allowed(self.schema, &r, &t, Roles::Held);
-            // Locked on purpose, not a dead rule: a field with only a deny,
-            // which nobody may write, and an action of the app's own that is
-            // denied whatever the case (`manage_access`, on a record that is
-            // not shared on its own). One denied in some cases only lacks its
-            // permit: nobody ever has it.
+            // Locked on purpose, not a dead rule: a field, or an action of the
+            // app's own, that is denied whatever the case (`manage_access`, on a
+            // record that is not shared on its own). One denied in some cases
+            // only lacks its permit: nobody ever has it.
             let only_deny = m.access.rule(&t).filter(|r| r.allow.is_none());
-            let locked = match &t {
-                Target::Action(_) => false,
-                Target::Field(..) => only_deny.is_some(),
-                Target::Custom(_) => only_deny.and_then(|r| r.deny.as_ref()).is_some_and(always),
-            };
+            let own = !matches!(t, Target::Action(_));
+            let denied = only_deny.and_then(|r| r.deny.as_ref()).filter(|_| own);
+            let locked = denied.is_some_and(always);
             if !locked {
                 out.push(Query {
                     id: format!("builtin.no_dead_rules.{}.{label}", m.name),
@@ -1091,7 +1088,13 @@ impl<'a> Verifier<'a> {
                     title: format!("`{label}` on {} can be granted", m.name),
                     holds_if_unsat: false,
                     pass_msg: "some caller and record satisfy the rule (example attached)".into(),
-                    fail_msg: "no caller can ever be granted this: the rule is dead".into(),
+                    fail_msg: match denied {
+                        Some(_) => {
+                            "nobody may ever do this: a `forbid` only takes from a `permit`, and no `permit` names it"
+                        }
+                        None => "no caller can ever be granted this: the rule is dead",
+                    }
+                    .into(),
                     claims: vec![claim(&label, t.clone(), true)],
                     script: enc.script(&goal),
                     enc,

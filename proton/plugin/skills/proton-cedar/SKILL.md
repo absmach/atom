@@ -229,8 +229,10 @@ rules. The usual fixes:
 - **no_dead_rules**: a policy can never fire (a role that cannot hold, a
   forbid covered by another); delete or correct it. An action of your own that
   nobody may do on purpose, as `manage_access` on records shared only with
-  their parent, needs a `forbid` without a condition, and no `permit`. A
-  `forbid` with one takes from a `permit`: alone, the `permit` was forgotten.
+  their parent, needs a `forbid` without a condition, and no `permit`; so does a
+  field that nobody changes. A `forbid` with one takes from a `permit`: alone,
+  the `permit` was forgotten. For "only while …", write
+  `permit … "update.total" when { … }`, not `forbid … unless { … }`.
 
 Declared properties go in `access.props.cedar`, as tagged `permit` policies:
 
