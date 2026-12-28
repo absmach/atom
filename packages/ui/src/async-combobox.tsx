@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Check, ChevronsUpDown, Loader2 } from "lucide-react";
+import { ChevronsUpDown, Loader2 } from "lucide-react";
 import * as React from "react";
 import { Button } from "./button";
 import { cn } from "./cn";
@@ -228,14 +228,9 @@ export function AsyncCombobox({
                       key={option.value}
                       value={option.value}
                       keywords={[option.label, option.detail ?? ""]}
+                      data-checked={option.value === value}
                       onSelect={() => choose(option)}
                     >
-                      <Check
-                        className={cn(
-                          "size-4",
-                          option.value === value ? "opacity-100" : "opacity-0",
-                        )}
-                      />
                       <span className="truncate">{option.label}</span>
                       {option.detail ? (
                         <span className="ml-1.5 text-xs text-muted-foreground">
