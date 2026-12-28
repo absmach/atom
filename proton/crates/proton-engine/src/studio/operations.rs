@@ -3,39 +3,92 @@
 
 use proton_core::condition;
 use proton_core::operations::Operation;
-use proton_core::screens::{Rules, Said};
-use proton_core::verify::Matrix;
+use proton_core::screens::{either, Rules, Said};
+use proton_core::verify::{Cell, CellKind, Matrix};
+use proton_core::Schema;
 
 #[derive(Debug, serde::Serialize)]
 pub struct Shown<'a> {
     #[serde(flatten)]
     pub operation: &'a Operation,
+    /// The table of what it answers with.
+    pub table: &'a str,
     /// The people who may call it, each with the condition.
     pub who: Vec<(String, Option<String>)>,
-    /// What a rule allows while it runs, as `Item` and `update .stock`.
-    pub opens: Vec<(&'a str, &'a str)>,
+    pub opens: Vec<Opened<'a>>,
+}
+
+/// What a rule allows while an operation runs, beyond what the caller may do
+/// without it.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Opened<'a> {
+    pub model: &'a str,
+    /// `create`, or for one field `update .stock`.
+    pub target: &'a str,
+    pub roles: Vec<&'a str>,
+    pub when: Option<String>,
+    /// The fields it leaves out: they have rules of their own.
+    pub except: Vec<&'a str>,
 }
 
 /// The `operations` of the app whose access is `matrix`, in words of `rules`.
-pub fn shown<'a>(operations: &'a [Operation], matrix: &'a Matrix, rules: &Rules) -> Vec<Shown<'a>> {
+pub fn shown<'a>(
+    operations: &'a [Operation],
+    schema: &'a Schema,
+    matrix: &'a Matrix,
+    rules: &Rules,
+) -> Vec<Shown<'a>> {
     let said = rules.said();
-    let show = |of: &'a Operation| {
-        let during = format!("{}{}", condition::DURING, of.name);
-        let mut opens = Vec::new();
-        for c in &matrix.cells {
-            let ways = condition::ways(c.condition.as_deref().unwrap_or(""));
-            let cell = (c.model.as_str(), c.target.as_str());
-            if ways.iter().flatten().any(|x| *x == during) && !opens.contains(&cell) {
-                opens.push(cell);
-            }
-        }
-        Shown {
-            operation: of,
-            who: callers(&said, of),
-            opens,
-        }
+    let show = |of: &'a Operation| Shown {
+        operation: of,
+        table: schema.models.get(&of.result).map_or("", |m| &m.table),
+        who: callers(&said, of),
+        opens: opened(matrix, &of.name),
     };
     operations.iter().map(show).collect()
+}
+
+fn opened<'a>(matrix: &'a Matrix, operation: &str) -> Vec<Opened<'a>> {
+    let during = format!("{}{operation}", condition::DURING);
+    // The ways that need the operation, without saying so.
+    let ways = |c: &Cell| -> Vec<Vec<String>> {
+        let ways = condition::ways(c.condition.as_deref().unwrap_or(""));
+        let inside = ways.into_iter().filter(|way| way.contains(&during));
+        inside
+            .map(|way| way.into_iter().filter(|x| *x != during).collect())
+            .collect()
+    };
+    let mut out: Vec<Opened> = Vec::new();
+    for c in &matrix.cells {
+        let ways = ways(c);
+        if ways.is_empty() {
+            continue;
+        }
+        let when = (!ways.iter().any(Vec::is_empty)).then(|| either(&ways));
+        let closed =
+            |f: &&'a Cell| f.model == c.model && f.role == c.role && f.kind == CellKind::Never;
+        let field = |f: &'a Cell| f.target.strip_prefix(&c.target)?.strip_prefix(" .");
+        let except = matrix
+            .cells
+            .iter()
+            .filter(closed)
+            .filter_map(field)
+            .collect();
+        let same = |o: &&mut Opened| {
+            o.model == c.model && o.target == c.target && o.when == when && o.except == except
+        };
+        match out.iter_mut().find(same) {
+            Some(o) => o.roles.push(&c.role),
+            None => out.push(Opened {
+                model: &c.model,
+                target: &c.target,
+                roles: vec![&c.role],
+                when,
+                except,
+            }),
+        }
+    }
+    out
 }
 
 fn callers(said: &[Said], of: &Operation) -> Vec<(String, Option<String>)> {
@@ -60,12 +113,21 @@ mod tests {
         let p = crate::operations::load(&shop).unwrap();
         let schema = p.schema.as_ref().unwrap();
         let matrix = crate::checks::matrix(schema);
-        let all = shown(&p.operations, &matrix, &Rules::new(schema, &matrix));
+        let all = shown(&p.operations, schema, &matrix, &Rules::new(schema, &matrix));
         let of = &all[0];
         assert_eq!(of.operation.name, "Item.reserve");
         assert!(!of.who.is_empty(), "{of:?}");
-        assert!(of.opens.contains(&("Reservation", "create")), "{of:?}");
-        // Reading an item is no matter of the operation.
-        assert!(!of.opens.contains(&("Item", "read")), "{of:?}");
+        let opens = |model: &str| of.opens.iter().find(|o| o.model == model).unwrap();
+        assert_eq!(of.opens.len(), 2, "{of:?}");
+        // An admin updates items without it.
+        let item = opens("Item");
+        assert_eq!((item.target, &item.roles[..]), ("update", &["member"][..]));
+        assert_eq!(
+            (&item.when, &item.except[..]),
+            (&None, &["name", "price"][..])
+        );
+        let made = opens("Reservation");
+        assert_eq!((made.target, made.roles.len()), ("create", 2));
+        assert!(made.when.as_ref().unwrap().contains("owner"), "{made:?}");
     }
 }

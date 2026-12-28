@@ -1,27 +1,15 @@
+import { tableHref } from "@atom/database/client";
+import { AsyncCombobox } from "@atom/ui/async-combobox";
 import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
 import { Label } from "@atom/ui/label";
 import { Link } from "@atom/ui/navigation";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import * as React from "react";
-import { Failure } from "../access-rules";
 import { useRun } from "../running";
 import { ask } from "../server";
 import { Choice } from "./generated";
 import type { Operation } from "./operations";
-
-/** What `/app/execute` takes, from what a person typed; an empty one that may
- * be left out is. */
-export function sent(input: Operation["input"], typed: Record<string, string>) {
-  const out: Record<string, unknown> = {};
-  for (const [name, t] of Object.entries(input)) {
-    const text = typed[name] ?? "";
-    if (t.type === "Bool" && (text || !t.optional)) out[name] = text === "true";
-    else if (text && t.type === "Long") out[name] = Number(text);
-    else if (text || (t.type === "String" && !t.optional)) out[name] = text;
-  }
-  return out;
-}
 
 /** A call on the app as it runs, as one of its people. */
 export function Try({ of }: { of: Operation }) {
@@ -34,11 +22,21 @@ export function Try({ of }: { of: Operation }) {
   );
   const caller = callers.find((c) => c.key === as) ?? callers[0];
   const from = { who: caller?.p.identifier ?? "", tenant: caller?.t.id ?? "" };
+  const asked = { ...from, operation: of.name, id, typed };
+  // The same call again, after one that did not answer, is done once.
+  const last = React.useRef({ asked: "", key: "" });
   const call = useMutation({
-    mutationFn: () =>
-      ask<{ id: string }>("/operations/call", {
-        body: { ...from, operation: of.name, id, input: sent(of.input, typed) },
-      }),
+    mutationFn: () => {
+      const now = JSON.stringify(asked);
+      if (last.current.asked !== now)
+        last.current = { asked: now, key: crypto.randomUUID() };
+      return ask<{ id: string }>("/operations/call", {
+        body: { ...asked, retry_key: last.current.key },
+      });
+    },
+    onSuccess: () => {
+      last.current.asked = "";
+    },
   });
   if (!run?.up)
     return (
@@ -77,17 +75,31 @@ export function Try({ of }: { of: Operation }) {
           }}
         />
       </Labelled>
-      <Labelled label={of.model}>
-        <Pick {...from} model={of.model} value={id} onChange={setId} />
-      </Labelled>
+      <Pick
+        {...from}
+        label={of.model}
+        model={of.model}
+        value={id}
+        onChange={setId}
+      />
       {Object.entries(of.input).map(([name, t]) => {
         const value = typed[name] ?? "";
         const set = (text: string) => setTyped({ ...typed, [name]: text });
+        const label = t.optional ? `${name} (optional)` : name;
+        if (t.type === "Record")
+          return (
+            <Pick
+              key={name}
+              {...from}
+              label={label}
+              model={t.model}
+              value={value}
+              onChange={set}
+            />
+          );
         return (
-          <Labelled key={name} label={t.optional ? `${name} (optional)` : name}>
-            {t.type === "Record" ? (
-              <Pick {...from} model={t.model} value={value} onChange={set} />
-            ) : t.type === "Enum" || t.type === "Bool" ? (
+          <Labelled key={name} label={label}>
+            {t.type === "Enum" || t.type === "Bool" ? (
               <Choice
                 label={name}
                 value={value}
@@ -99,8 +111,7 @@ export function Try({ of }: { of: Operation }) {
             ) : (
               <Input
                 aria-label={name}
-                type={t.type === "Long" ? "number" : "text"}
-                step={1}
+                inputMode={t.type === "Long" ? "numeric" : undefined}
                 required={t.type === "Long" && !t.optional}
                 value={value}
                 onChange={(e) => set(e.target.value)}
@@ -116,12 +127,21 @@ export function Try({ of }: { of: Operation }) {
         <span className="text-muted-foreground">What it writes stays.</span>
       </div>
       {call.isPending ? null : call.error ? (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="whitespace-pre-wrap text-destructive">
           {call.error.message}
         </p>
       ) : call.data ? (
         <output className="text-emerald-700 dark:text-emerald-400">
-          Done: {of.result} <code>{call.data.id}</code>
+          Done: {of.result}{" "}
+          <Link
+            href={tableHref("/data", of.table, {
+              column: "id",
+              value: call.data.id,
+            })}
+            className="underline"
+          >
+            <code>{call.data.id}</code>
+          </Link>
         </output>
       ) : null}
     </form>
@@ -154,43 +174,52 @@ export function named(item: Record<string, unknown>) {
   return text ? `${text[1]} · ${id.slice(-4)}` : id;
 }
 
-/** One of the records of a model that the caller sees. */
+const ID = /^[\da-f]{8}(-[\da-f]{4}){3}-[\da-f]{12}$/i;
+
+/** One of the records of a model that the caller sees, or any by its id. */
 function Pick({
   who,
   tenant,
+  label,
   model,
   value,
   onChange,
 }: {
   who: string;
   tenant: string;
+  label: string;
   model: string;
   value: string;
   onChange: (id: string) => void;
 }) {
-  const { data, error } = useQuery({
-    // With the database's own answers, which its news makes old.
-    queryKey: ["state", "records", who, tenant, model],
-    queryFn: () =>
-      ask<{ items: Record<string, unknown>[] }>("/operations/records", {
-        body: { who, tenant, model },
-      }),
-    retry: false,
-  });
-  if (error) return <Failure error={error} />;
-  if (!data) return null;
-  if (data.items.length === 0)
-    return (
-      <p className="text-muted-foreground">
-        They see no {model} to call it on.
-      </p>
-    );
+  const at = React.useId();
   return (
-    <Choice
-      label={model}
-      value={value}
-      of={data.items.map((r) => [String(r.id), named(r)])}
-      onChange={onChange}
-    />
+    <div className="grid gap-1">
+      <Label id={at} asChild>
+        <span>{label}</span>
+      </Label>
+      <AsyncCombobox
+        aria-labelledby={at}
+        value={value}
+        onChange={onChange}
+        // With the database's own answers, which its news makes old.
+        queryKey={["state", "records", who, tenant, model]}
+        fetchPage={async ({ search }) => {
+          const id = search.trim();
+          if (ID.test(id))
+            return { items: [{ value: id, label: id }], nextOffset: null };
+          const { items } = await ask<{ items: Record<string, unknown>[] }>(
+            "/operations/records",
+            { body: { who, tenant, model, search } },
+          );
+          return {
+            items: items.map((r) => ({ value: String(r.id), label: named(r) })),
+            nextOffset: null,
+          };
+        }}
+        searchPlaceholder="Find by its text, or give an id"
+        emptyText={`They see no such ${model}.`}
+      />
+    </div>
   );
 }

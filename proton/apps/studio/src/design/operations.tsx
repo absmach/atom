@@ -22,8 +22,20 @@ export type Operation = {
   result: string;
   handler: { script: { file: string; export: string } } | { native: string };
   who: [role: string, when: string | null][];
-  /** What the rules allow while it runs. */
-  opens: [model: string, target: string][];
+  /** The table of `result`. */
+  table: string;
+  /** What the rules allow only while it runs. */
+  opens: Opened[];
+};
+
+type Opened = {
+  model: string;
+  /** `create`, or for one field `update .stock`. */
+  target: string;
+  roles: string[];
+  when: string | null;
+  /** The fields it leaves out: they have rules of their own. */
+  except: string[];
 };
 
 type Setting = { name: string; type: string; default?: unknown };
@@ -35,9 +47,11 @@ const called = (t: Takes) =>
   t.type === "Enum" ? t.name : t.type === "Record" ? t.model : t.type;
 
 /** `create Reservation`, or a field: `update stock of Item`. */
-function opened([model, target]: [string, string]) {
+function opened({ model, target, except }: Opened) {
   const [action, field] = target.split(" .");
-  return field ? `${action} ${field} of ${model}` : `${action} ${model}`;
+  if (field) return `${action} ${field} of ${model}`;
+  const but = except.length > 0 ? `, but not its ${except.join(", ")}` : "";
+  return `${action} ${model}${but}`;
 }
 
 /** What the app's own code does, for whom, and a way to try it. */
@@ -149,8 +163,19 @@ function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
         </dd>
         {of.opens.length > 0 ? (
           <>
-            <dt className="text-muted-foreground">Its code may</dt>
-            <dd>{of.opens.map(opened).join(", ")}</dd>
+            <dt className="text-muted-foreground">Only while it runs</dt>
+            <dd>
+              {of.opens.map((o) => (
+                <p key={`${opened(o)} ${o.roles} ${o.when}`}>
+                  {opened(o)}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    for {o.roles.join(", ")}
+                    {o.when ? ` where ${o.when}` : null}
+                  </span>
+                </p>
+              ))}
+            </dd>
           </>
         ) : null}
       </dl>

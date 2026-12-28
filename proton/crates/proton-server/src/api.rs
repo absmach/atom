@@ -25,8 +25,10 @@ use proton_engine::studio::{checks, data, database, operations as code, recent, 
 use proton_engine::{explain, reset};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::{Stream, StreamExt as _};
 
@@ -416,17 +418,10 @@ async fn operations(State(app): Shared) -> Answer {
         let open = app.open();
         let (p, s) = compiled(&open)?;
         let matrix = app.matrix(&open)?;
-        let shown = code::shown(&p.operations, &matrix, &Rules::new(s, &matrix));
+        let shown = code::shown(&p.operations, s, &matrix, &Rules::new(s, &matrix));
         Ok(json!({ "operations": shown, "settings": p.settings }))
     })
     .await
-}
-
-/// Someone of the running app, in one of their tenants.
-#[derive(Deserialize)]
-struct Caller {
-    who: String,
-    tenant: Option<String>,
 }
 
 impl App {
@@ -448,15 +443,19 @@ impl App {
 #[derive(Deserialize)]
 struct Of {
     #[serde(flatten)]
-    caller: Caller,
+    caller: run::call::Caller,
     model: String,
+    #[serde(default)]
+    search: String,
 }
 
 /// The records an operation can be tried on, as a person sees them.
 async fn records(State(app): Shared, Json(of): Json<Of>) -> Answer {
     work(app, move |app| {
-        let Caller { who, tenant } = &of.caller;
-        run::call::records(app.answers(who)?, who, tenant.as_deref(), &of.model)
+        let port = app.answers(&of.caller.who)?;
+        let model = compiled(&app.open())?.1.models.get(&of.model).cloned();
+        let model = model.context("no such model")?;
+        run::call::records(port, &of.caller, &model, &of.search)
     })
     .await
 }
@@ -464,28 +463,57 @@ async fn records(State(app): Shared, Json(of): Json<Of>) -> Answer {
 #[derive(Deserialize)]
 struct Call {
     #[serde(flatten)]
-    caller: Caller,
+    caller: run::call::Caller,
     operation: String,
     id: String,
-    input: Value,
+    /// As it was typed: a page's numbers would round the large ones.
+    typed: BTreeMap<String, String>,
+    retry_key: String,
 }
 
 /// Try an operation on the running app.
 async fn call(State(app): Shared, Json(of): Json<Call>) -> Answer {
     work(app, move |app| {
-        let Caller { who, tenant } = &of.caller;
-        let port = app.answers(who)?;
+        let port = app.answers(&of.caller.who)?;
+        let input = {
+            let open = app.open();
+            let mut all = compiled(&open)?.0.operations.iter();
+            let operation = all.find(|o| o.name == of.operation);
+            run::call::input(operation.context("no such operation")?, &of.typed)?
+        };
+        let why = || {
+            let named = format!("the operation `{}`", of.operation);
+            let heard = app.heard();
+            heard.log.iter().rfind(|l| l.contains(&named)).cloned()
+        };
+        let before = why();
         let done = run::call::call(
             port,
-            who,
-            tenant.as_deref(),
+            &of.caller,
             &of.operation,
             &of.id,
-            &of.input,
+            input,
+            &of.retry_key,
         );
         // It may have written, whatever it answered.
         app.tell("database", Value::Null);
-        done
+        let Err(e) = done else { return done };
+        if e.to_string() != run::call::BROKEN {
+            return Err(e);
+        }
+        // The log comes a moment after the answer.
+        for _ in 0..20 {
+            match why().filter(|now| before.as_ref() != Some(now)) {
+                Some(line) => {
+                    let said = line
+                        .split_once("internal error: ")
+                        .map_or(&*line, |(_, w)| w);
+                    bail!("{e}. {said}");
+                }
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+        Err(e.context("the app's log says why"))
     })
     .await
 }

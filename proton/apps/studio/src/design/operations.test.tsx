@@ -8,7 +8,7 @@ import { expect, test, vi } from "vitest";
 import { calls, place } from "./cedar";
 import { type Operation, Operations } from "./operations";
 import { script } from "./source";
-import { named, sent } from "./try-operation";
+import { named } from "./try-operation";
 
 const reserve: Operation = {
   name: "Item.reserve",
@@ -20,15 +20,26 @@ const reserve: Operation = {
   result: "Reservation",
   handler: { script: { file: "operations/reserve.ts", export: "reserve" } },
   who: [["Everyone", null]],
+  table: "reservation",
   opens: [
-    ["Reservation", "create"],
-    ["Item", "update .stock"],
+    {
+      model: "Item",
+      target: "update",
+      roles: ["buyer"],
+      when: null,
+      except: ["price"],
+    },
   ],
 };
 
 // What a select asks of a browser, and jsdom does not have.
 Element.prototype.hasPointerCapture = () => false;
 Element.prototype.scrollIntoView = () => {};
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};
 
 const server = vi.hoisted(() => ({ ask: vi.fn() }));
 vi.mock("../server", () => server);
@@ -47,7 +58,11 @@ test("a call is tried as one of the app's people", async () => {
     "/operations/records": { items: [{ id: "item-1234", title: "Lamp" }] },
     "/operations/call": { id: "made" },
   };
-  server.ask.mockImplementation(async (path: string) => answers[path]);
+  let fails = false;
+  server.ask.mockImplementation(async (path: string) => {
+    if (fails && path === "/operations/call") throw new Error("no answer");
+    return answers[path];
+  });
   const open = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -63,7 +78,7 @@ test("a call is tried as one of the app's people", async () => {
       </NavigationProvider>
     </QueryClientProvider>,
   );
-  await screen.findByText("create Reservation, update stock of Item");
+  await screen.findByText("update Item, but not its price");
   await userEvent.click(screen.getByText("operations/reserve.ts"));
   expect(open).toHaveBeenCalledWith({
     file: "operations/reserve.ts",
@@ -74,27 +89,38 @@ test("a call is tried as one of the app's people", async () => {
   await userEvent.click(
     await screen.findByRole("option", { name: "Lamp · 1234" }),
   );
-  await userEvent.type(screen.getByLabelText("quantity"), "2");
-  await userEvent.click(screen.getByText("Call Item.reserve"));
-  await screen.findByText("made");
-  expect(server.ask).toHaveBeenCalledWith("/operations/call", {
-    body: {
-      who: "ben",
-      tenant: "t1",
-      operation: "Item.reserve",
-      id: "item-1234",
-      input: { quantity: 2 },
-    },
+  // One more than a page can count to.
+  await userEvent.type(screen.getByLabelText("quantity"), "9007199254740993");
+  const call = () => userEvent.click(screen.getByText("Call Item.reserve"));
+  const bodies = () =>
+    server.ask.mock.calls
+      .filter(([path]) => path === "/operations/call")
+      .map(([, { body }]) => body);
+  fails = true;
+  await call();
+  await screen.findByText("no answer");
+  fails = false;
+  await call();
+  expect((await screen.findByText("made")).closest("a")?.href).toContain(
+    "table=reservation&column=id&value=made",
+  );
+  await call();
+  await vi.waitFor(() => expect(bodies()).toHaveLength(3));
+  const [first, again, another] = bodies();
+  expect(first).toEqual({
+    who: "ben",
+    tenant: "t1",
+    operation: "Item.reserve",
+    id: "item-1234",
+    typed: { quantity: "9007199254740993" },
+    retry_key: expect.any(String),
   });
+  // Once, however often it is asked until it answers; then it is a new call.
+  expect(again).toEqual(first);
+  expect(another.retry_key).not.toBe(first.retry_key);
 });
 
-test("only what was filled in is sent", () => {
-  const input: Operation["input"] = {
-    ...reserve.input,
-    why: { type: "String" },
-    now: { type: "Bool" },
-  };
-  expect(sent(input, {})).toEqual({ why: "", now: false });
+test("a record is named by its first text", () => {
   expect(named({ id: "a-1234", shop_id: "x", title: "Lamp" })).toBe(
     "Lamp · 1234",
   );
