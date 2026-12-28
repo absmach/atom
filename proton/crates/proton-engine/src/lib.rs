@@ -46,6 +46,7 @@ pub mod sql_proof;
 pub mod sql_read;
 pub mod stack;
 pub mod studio;
+pub mod typecheck;
 pub mod ui;
 pub mod waiting;
 pub mod writes;

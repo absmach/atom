@@ -30,7 +30,8 @@ access.props.cedar        what must hold whatever the rules become
 operations/atom.d.ts      the types, which `studio check` writes from the models
 ```
 
-To check the code against the types: `npx -p typescript tsc -p operations`.
+`studio check` also checks the code against the types, if TypeScript is
+installed: `npm install -g typescript`.
 
 ## Programs that call it
 

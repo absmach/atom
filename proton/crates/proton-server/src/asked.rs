@@ -15,7 +15,7 @@ use proton_engine::studio::{asks, database, drift, next, outside, tasks};
 use proton_engine::ui::notes;
 use proton_engine::ui::settings::Settings;
 use proton_engine::ui::test::{Report, Visit};
-use proton_engine::{migrations, reset};
+use proton_engine::{migrations, reset, typecheck};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -273,7 +273,8 @@ fn facts(app: &App) -> Result<Facts> {
     // The proofs, the access tests and what each role may do take a solver
     // each and need nothing of one another: side by side, they take as long
     // as the longest.
-    let (proofs, cases, matrix, review) = std::thread::scope(|side| {
+    let (proofs, cases, matrix, review, types) = std::thread::scope(|side| {
+        let types = side.spawn(|| app.types(&open));
         let cases = side.spawn(|| app.cases(&open));
         let review = side.spawn(|| app.review(&open));
         let matrix = side.spawn(|| app.matrix(&open));
@@ -283,8 +284,14 @@ fn facts(app: &App) -> Result<Facts> {
             joined(cases.join()),
             joined(matrix.join()),
             joined(review.join()),
+            joined(types.join()),
         )
     });
+    // Without TypeScript nothing is known of them, which the code pane says.
+    let types = types?;
+    let types = types.iter().filter(|d| d.code == typecheck::WRONG);
+    facts.types = types.clone().count();
+    facts.type_problem = types.map(|d| d.message.clone()).next().unwrap_or_default();
     let proofs = proofs?;
     let of = |status| proofs.1.iter().filter(move |f| f.status == status);
     facts.refuted = of(Status::Refuted).count();

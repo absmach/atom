@@ -99,6 +99,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/guide", get(asked::guide))
         .route("/checks", get(proofs))
         .route("/matrix", get(matrix))
+        .route("/types", get(types))
         .route("/tests", get(tests))
         .route("/tests/answers", post(answers))
         .route("/tests/case", post(save_case))
@@ -388,6 +389,19 @@ async fn matrix(State(app): Shared) -> Answer {
         let matrix = app.matrix(&open)?;
         let said = Rules::new(compiled(&open)?.1, &matrix).said();
         Ok(json!({ "roles": matrix.roles, "cells": matrix.cells, "said": said }))
+    })
+    .await
+}
+
+/// What is wrong with the types of the app's code; nothing yet of sources
+/// that do not compile.
+async fn types(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        if compiled(&open).is_err() {
+            return Ok(json!([]));
+        }
+        Ok(json!(*app.types(&open)?))
     })
     .await
 }

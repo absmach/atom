@@ -1064,7 +1064,8 @@ fn run(cli: Cli) -> Result<bool> {
             migrations,
             database,
         } => {
-            let p = proton_engine::operations::open(&dir)?;
+            let mut p = proton_engine::operations::open(&dir)?;
+            p.diagnostics.extend(proton_engine::typecheck::problems(&p));
             let live = match (&p.schema, &database) {
                 (Some(s), Some(url)) => Some(drift::check_database(s, url)?),
                 _ => None,

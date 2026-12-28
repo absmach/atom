@@ -32,6 +32,17 @@ pub struct Command {
 /// Find a program on PATH, or where per-user installs usually put it: an
 /// app started from the desktop often has a shorter PATH than a shell.
 fn find(program: &str) -> Option<PathBuf> {
+    all(program).next()
+}
+
+/// [`find`], but for one that is in `dir`: whose files name programs, but do
+/// not bring them.
+pub fn find_outside(program: &str, dir: &Path) -> Option<PathBuf> {
+    let dir = dir.canonicalize().ok()?;
+    all(program).find(|p| p.canonicalize().is_ok_and(|p| !p.starts_with(&dir)))
+}
+
+fn all(program: &str) -> impl Iterator<Item = PathBuf> + '_ {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
         .map(|p| std::env::split_paths(&p).collect())
@@ -43,8 +54,8 @@ fn find(program: &str) -> Option<PathBuf> {
     }
     dirs.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(PathBuf::from));
     dirs.into_iter()
-        .map(|d| d.join(program))
-        .find(|p| p.is_file())
+        .map(move |d| d.join(program))
+        .filter(|p| p.is_file())
 }
 
 /// The program of an agent.

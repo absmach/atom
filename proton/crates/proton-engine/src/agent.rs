@@ -323,20 +323,23 @@ impl turn::Checks for Checks {
                 return out;
             }
         };
-        out.problems.extend(now.diagnostics.iter().map(|d| {
-            let place: Vec<&str> = [&d.file, &d.path]
-                .into_iter()
-                .filter_map(|p| p.as_deref())
-                .collect();
-            let help = d.help.as_ref().map(|h| format!(" ({h})"));
-            format!(
-                "{} {}: {}{}",
-                d.code,
-                place.join(", "),
-                d.message,
-                help.unwrap_or_default()
-            )
-        }));
+        // That no TypeScript is installed is not the agent's to mend.
+        let types = crate::typecheck::check(&now).unwrap_or_default();
+        out.problems
+            .extend(now.diagnostics.iter().chain(&types).map(|d| {
+                let place: Vec<&str> = [&d.file, &d.path]
+                    .into_iter()
+                    .filter_map(|p| p.as_deref())
+                    .collect();
+                let help = d.help.as_ref().map(|h| format!(" ({h})"));
+                format!(
+                    "{} {}: {}{}",
+                    d.code,
+                    place.join(", "),
+                    d.message,
+                    help.unwrap_or_default()
+                )
+            }));
         out.held = (self.before.iter())
             .flat_map(|(before, was)| held(before, was, &now))
             .map(|h| h.text)

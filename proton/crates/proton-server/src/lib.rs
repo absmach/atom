@@ -35,6 +35,7 @@ use proton_engine::studio::checks;
 use proton_engine::studio::project::{self, News, Open};
 use proton_engine::studio::run::Heard;
 use proton_engine::studio::wizard::{Stage, Wizard};
+use proton_engine::typecheck;
 use serde_json::{json, Value};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::net::SocketAddr;
@@ -105,6 +106,7 @@ struct App {
     proofs: Kept<(String, Vec<Finding>)>,
     cases: Kept<Option<checks::Run>>,
     drifted: Kept<Option<Vec<proton_engine::drift::Finding>>>,
+    types: Kept<typecheck::Checked>,
     /// The seeds' names and checksums, and what they were made of.
     /// Where the check of the app's UI is, while one runs.
     checking: Mutex<Option<String>>,
@@ -210,6 +212,12 @@ impl App {
         let (p, s) = api::compiled(open)?;
         let made = || Some(checks::cases(&self.dir, s, p.suite.clone()?));
         Ok(self.cases.get(open.version, made))
+    }
+
+    /// What is wrong with the types of the app's code.
+    fn types(&self, open: &Open) -> Result<Arc<typecheck::Checked>> {
+        let p = api::compiled(open)?.0;
+        Ok((self.types).get(open.version, || typecheck::problems(p)))
     }
 
     fn checking(&self) -> MutexGuard<'_, Option<String>> {
@@ -329,6 +337,7 @@ impl Server {
             proofs: Default::default(),
             cases: Default::default(),
             drifted: Default::default(),
+            types: Default::default(),
             checking: Default::default(),
             unmade: Default::default(),
             unrun: Default::default(),

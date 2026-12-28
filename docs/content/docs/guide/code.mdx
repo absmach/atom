@@ -101,11 +101,9 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
 ```
 
 `studio check` writes `operations/atom.d.ts` from your models, so an editor knows
-every field. To check the types on the command line:
-
-```bash
-npx -p typescript tsc -p operations
-```
+every field. It checks the types too, with the TypeScript that is installed
+(`npm install -g typescript`), and so does `studio release`. Atom runs the code
+without that check.
 
 | It gets | Which is |
 |---|---|

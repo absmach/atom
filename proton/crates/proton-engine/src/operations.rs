@@ -15,7 +15,7 @@ use std::path::Path;
 /// The folder they are in.
 pub const FOLDER: &str = "operations";
 /// What makes an editor, and `tsc -p operations`, check the scripts.
-const CONFIG: &str = r#"{
+pub(crate) const CONFIG: &str = r#"{
   "compilerOptions": {
     "strict": true,
     "noEmit": true,

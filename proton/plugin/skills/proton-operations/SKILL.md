@@ -176,9 +176,9 @@ seconds, 1000 reads and writes, of which 100 writes.
 ## 5. Check and try it
 
 1. `check` until it has no problems. `P0190` to `P0196` are about operations.
-2. The types: `npx -y -p typescript tsc -p operations`. `check` does not do this:
-   a wrong field or a `1` for `1n` shows only here. If you may not run it, say
-   that the types were not checked.
+2. `P0198` is a type error, such as a wrong field or a `1` for `1n`. `P0199` says
+   that no TypeScript checked the types: ask to install it, or say that they were
+   not checked.
 3. `test` and `prove`.
 4. Try the code; nothing above ran it. Write the migration first (`migrate`).
    Then `studio run .` starts the app with its seeds and says its address. Everyone signs in with `atom-development`:

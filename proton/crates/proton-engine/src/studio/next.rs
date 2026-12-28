@@ -76,6 +76,10 @@ pub struct Facts {
     /// Problems in the sources, and the first one's message.
     pub problems: usize,
     pub problem: String,
+    /// What is wrong with the types of the app's code, and the first of it.
+    /// The rules and the tables are as they were.
+    pub types: usize,
+    pub type_problem: String,
     /// The proofs or tests still run on the latest change.
     pub checking: bool,
     /// Checks with a counterexample, and the first one's title.
@@ -146,6 +150,14 @@ impl Facts {
             return step(
                 Tone::Bad,
                 format!("Fix {n} in the source: {}", self.problem),
+                Some(("Show me", at(Tab::Model, None))),
+            );
+        }
+        if self.types > 0 {
+            let n = count(self.types, "type error", "type errors");
+            return step(
+                Tone::Bad,
+                format!("Fix {n} in the code: {}", self.type_problem),
                 Some(("Show me", at(Tab::Model, None))),
             );
         }
@@ -285,7 +297,7 @@ impl Facts {
 
     pub fn tone(&self, tab: Tab) -> Tone {
         match tab {
-            Tab::Model if self.problems > 0 => Tone::Bad,
+            Tab::Model if self.problems + self.types > 0 => Tone::Bad,
             Tab::Model => Tone::Good,
             Tab::App if matches!(self.running, Running::Failed(_)) => Tone::Bad,
             // The checks are of the last version that compiled.

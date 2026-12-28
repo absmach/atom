@@ -224,7 +224,8 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         }
         "check" => {
             // It alone brings the clients up to date: the others only read.
-            let p = crate::operations::open(&at(root, args, "dir"))?;
+            let mut p = crate::operations::open(&at(root, args, "dir"))?;
+            p.diagnostics.extend(crate::typecheck::problems(&p));
             let drift = match (&p.schema, args["migrations"].as_bool().unwrap_or(false)) {
                 (Some(s), true) => [Dialect::Sqlite, Dialect::Postgres]
                     .into_iter()

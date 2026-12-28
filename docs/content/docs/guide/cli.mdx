@@ -27,7 +27,7 @@ A command that writes SQL writes it for the database in `proton.toml`.
 
 | Command | Does |
 |---|---|
-| `studio check` | Compiles the schema and the policies. Checks the code of [operations](/guide/code), and writes the types for it |
+| `studio check` | Compiles the schema and the policies. Checks the code of [operations](/guide/code) and its types, which it writes from the models |
 | `studio check --migrations` | Also compares the migrations with the model |
 | `studio migrate --database <url>` | Which migrations a running database lacks, what each blocks, and for about how long. Only reads it |
 | `studio check --database <url>` | Also compares the tables of a running database with the model. Only reads it |

@@ -362,6 +362,15 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
             say("access tests", wrong, format!("{n} passed, on SQLite too"));
         }
     }
+    if !crate::operations::scripts(dir).is_empty() {
+        let wrong = crate::typecheck::problems(p);
+        let wrong = wrong.first().map(|d| {
+            let place = [&d.file, &d.path].into_iter().flatten().cloned();
+            let place = place.collect::<Vec<_>>().join(", ");
+            format!("{} {place}", d.message).trim_end().into()
+        });
+        say("types of the code", wrong, "as the models are".into());
+    }
     let clients = crate::clients::declared(dir).unwrap_or_default();
     if !clients.is_empty() {
         let stale = crate::clients::stale(p);
