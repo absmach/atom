@@ -32,7 +32,7 @@ async function as(page, at, name) {
 
 /** Running the app, which also makes its database. */
 export async function run({ page, shot }) {
-  await open(page, "/app?view=run");
+  await open(page, "/run");
   // The top bar has buttons of the same names.
   const main = page.getByRole("main");
   await button(main, "Run the app").click();
@@ -46,10 +46,8 @@ export async function run({ page, shot }) {
     page.getByPlaceholder("Find", { exact: true }),
     right(page.getByRole("combobox").first()),
   ]);
-  await button(page, /^Log/).click();
-  await page.waitForTimeout(800);
   await shot("run-people", [
-    page.getByText("Sign in as").first(),
+    page.getByText("View as").first(),
     right(page.getByPlaceholder(/Find by name/)),
     link(main, /^App\b/).first(),
     right(link(main, /^Console/).first()),
@@ -223,7 +221,7 @@ export const changing = {
     await page.getByText(/^The app runs/).waitFor({ timeout: 90_000 });
     await page.waitForTimeout(3000);
     await shot("ui-canvas", [
-      top(page.getByLabel("Role")),
+      top(page.getByLabel("View as")),
       top(button(page, "Find")),
       top(button(page, "Edit")),
       top(button(page, "Play")),

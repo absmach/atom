@@ -1,12 +1,11 @@
 ---
 title: Run the app
-description: Start Atom, the database and the UI on your machine, read the log, and sign in as anyone.
+description: Start Atom, the database and the UI on your machine, read the log, and view it as anyone.
 ---
 
 The ▶ in the header runs the app, and stops it. It starts what the app needs in
 Docker: PostgreSQL, Atom on your project, and the UI's development server. The
-first start downloads the images. **App → Advanced → Run, logs and services** has
-the rest:
+first start downloads the images. The **Run** tab has the rest:
 
 ![The app running](/shots/run.webp)
 
@@ -19,19 +18,27 @@ the rest:
 | 5 | Find | Lines of the log with these words |
 | 6 | Lines | Every line, warnings and errors, or errors only |
 
+The log is of Atom, the UI and the services together, and keeps the last 10,000
+lines. Docker keeps up to 30 MB of each container, unless `logging` in
+`compose.yaml` says otherwise for yours.
+
 **Build** builds the UI as for production and shows that. **Show it live** goes
 back to the one that follows your files.
 
-## Sign in as someone
+## View as someone
 
-![The people you can sign in as](/shots/run-people.webp)
+![The people you can view the app as](/shots/run-people.webp)
 
 | # | Part | What it does |
 |---|---|---|
-| 1 | **Sign in as** | Everyone in the development database, with their roles |
+| 1 | **View as** | Everyone in the development database, with their roles. Who you chose last comes first |
 | 2 | Find | By name, tenant or role |
 | 3 | **App** | Opens the app's UI, signed in as them |
 | 4 | **Console** | Opens Atom's console with the form filled in |
+
+The [canvas](/guide/studio-ui#the-canvas) shows the screens as the same person.
+The browser holds one sign-in at a time: opening the app as someone else signs
+the first one out.
 
 Everyone has the same password, `atom-development`. It exists in the
 development database only.

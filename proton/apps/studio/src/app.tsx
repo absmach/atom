@@ -1,19 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
-import type { Project } from "./project";
 import { BeforeRelease } from "./release";
-import { Running } from "./run";
 import { ask } from "./server";
 import { Canvas } from "./ui/canvas";
 import { Look } from "./ui/look";
 import { built, type Ui } from "./ui/ui";
 import { useView } from "./views";
 
-/** The app itself: its screens, live, and all about having them made and
- * running them. */
-export function AppTab({ project }: { project: Project }) {
+/** The app itself: its screens, live, and all about having them made. */
+export function AppTab() {
   const view = useView();
-  if (view === "run" || (!view && project.skips_ui))
-    return <Running project={project} />;
   if (view === "release")
     return (
       <div className="mx-auto max-w-4xl p-6">

@@ -65,7 +65,6 @@ export type Run = {
     } | null;
     database: string;
     old_seeds: boolean;
-    log: string[];
   };
 };
 

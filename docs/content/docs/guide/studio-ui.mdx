@@ -55,14 +55,16 @@ whether the plan can work under the rules.
 
 ## The canvas
 
-![Every screen of a role on the canvas](/shots/ui-canvas.webp)
+![Every screen on the canvas, as a role sees it](/shots/ui-canvas.webp)
 
-Every screen of a role at once, live, signed in as a seeded person with that
-role. The app has to [run](/guide/studio-run).
+Every screen at once, live, as a role or a person sees it. For a role, Studio
+signs in as the seeded person with the most to show. A screen they cannot open
+comes last and says why, such as whom it is for. A page that is in the code and
+not in `ui/screens.toml` is there too. The app has to [run](/guide/studio-run).
 
 | # | Part | What it does |
 |---|---|---|
-| 1 | Role | Whose eyes these are |
+| 1 | **View as** | A role, or a person: the same one as on the [Run](/guide/studio-run) tab |
 | 2 | **Find** | Goes to a screen by its name (**Ctrl+F** or **/**) |
 | 3 | **Edit** | Changes what you click |
 | 4 | **Play** | Works the screen as its person would |

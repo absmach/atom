@@ -8,7 +8,8 @@ use crate::run::Event;
 use crate::studio::next::Running;
 use std::collections::VecDeque;
 
-const LOG_LINES: usize = 200;
+/// The last lines of Atom, the UI and the services together, for the page.
+const LOG_LINES: usize = 10_000;
 
 /// Atom's console.
 #[derive(Default, serde::Serialize)]
@@ -52,7 +53,66 @@ pub struct Heard {
     pub database: String,
     /// The project has other seeds than the database was built with.
     pub old_seeds: bool,
-    pub log: VecDeque<String>,
+    /// Asked for by itself, as it is long: see [`Log::since`].
+    #[serde(skip)]
+    pub log: Log,
+}
+
+/// What Atom, the UI and the services print: the last of it. Lines are
+/// counted over all runs, so that who has some asks only for the rest.
+#[derive(Default)]
+pub struct Log {
+    /// How many came before the first that is kept.
+    first: usize,
+    lines: VecDeque<String>,
+}
+
+/// Some of the log.
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Lines {
+    /// The first line that is still kept, and the first that is here.
+    pub first: usize,
+    pub at: usize,
+    pub lines: Vec<String>,
+}
+
+impl Log {
+    fn push(&mut self, line: String) {
+        self.lines.push_back(line);
+        if self.lines.len() > LOG_LINES {
+            self.lines.pop_front();
+            self.first += 1;
+        }
+    }
+
+    /// The last line that says `what`.
+    pub fn last(&self, what: &str) -> Option<&String> {
+        self.lines.iter().rfind(|l| l.contains(what))
+    }
+
+    /// The lines from number `at` on: all, when that is not kept or not yet
+    /// written, as after Studio itself started again.
+    pub fn since(&self, at: usize) -> Lines {
+        let end = self.first + self.lines.len();
+        let at = if (self.first..=end).contains(&at) {
+            at
+        } else {
+            self.first
+        };
+        Lines {
+            first: self.first,
+            at,
+            lines: self.lines.range(at - self.first..).cloned().collect(),
+        }
+    }
+
+    /// Another run begins.
+    fn clear(self) -> Self {
+        Self {
+            first: self.first + self.lines.len(),
+            lines: VecDeque::new(),
+        }
+    }
 }
 
 impl Heard {
@@ -62,6 +122,7 @@ impl Heard {
             state: Some(Event::Starting),
             database: std::mem::take(&mut self.database),
             old_seeds: self.old_seeds,
+            log: std::mem::take(&mut self.log).clear(),
             ..Self::default()
         };
     }
@@ -105,12 +166,7 @@ impl Heard {
                 self.services.clear();
                 self.no_services = Some(why);
             }
-            Event::Log(line) => {
-                self.log.push_back(line);
-                if self.log.len() > LOG_LINES {
-                    self.log.pop_front();
-                }
-            }
+            Event::Log(line) => self.log.push(line),
             Event::Starting | Event::Running(_) | Event::Kept(_) | Event::Failed(_) => {
                 self.old_seeds &= e != Event::Starting;
                 self.state = Some(e);
@@ -126,5 +182,31 @@ impl Heard {
     /// Whether some version of the app answers.
     pub fn up(&self) -> bool {
         matches!(self.state, Some(Event::Running(_) | Event::Kept(_)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_keeps_the_last_lines_and_gives_only_new_ones() {
+        let mut heard = Heard::default();
+        for n in 0..LOG_LINES + 5 {
+            heard.hear(Event::Log(n.to_string()));
+        }
+        let all = heard.log.since(0);
+        assert_eq!((all.first, all.at, all.lines.len()), (5, 5, LOG_LINES));
+        let end = LOG_LINES + 5;
+        assert_eq!(heard.log.since(end - 1).lines, [(end - 1).to_string()]);
+        assert_eq!(heard.log.since(end).lines, [""; 0]);
+        // Another run: none of the old lines, and the count goes on.
+        heard.start();
+        heard.hear(Event::Log("new".into()));
+        let new = heard.log.since(end);
+        assert_eq!((new.first, new.at), (end, end));
+        assert_eq!(new.lines, ["new"]);
+        // Who saw more than there is begins again.
+        assert_eq!(heard.log.since(end * 2).at, end);
     }
 }

@@ -9,10 +9,8 @@ vi.mock("@atom/ui/navigation", () => ({
 vi.mock("./server", () => ({ ask: async () => at.ui }));
 vi.mock("./ui/look", () => ({ Look: () => <p>the look</p> }));
 vi.mock("./ui/canvas", () => ({ Canvas: () => <p>the screens</p> }));
-vi.mock("./run", () => ({ Running: () => <p>the run</p> }));
 
 import { AppTab } from "./app";
-import type { Project } from "./project";
 
 afterEach(cleanup);
 
@@ -22,7 +20,7 @@ async function open(search: string, dev: string, more = {}) {
   at.ui = { settings: { dev }, ideas: { making: false, ...more } };
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <AppTab project={{ skips_ui: false, ...more } as unknown as Project} />
+      <AppTab />
     </QueryClientProvider>,
   );
   return (await screen.findByText(/^the /)).textContent;
@@ -38,9 +36,4 @@ it("opens on the screens, and on the look until there are some", async () => {
     "the screens",
   );
   expect(await open("view=check", "npm run dev")).toBe("the screens");
-});
-
-it("opens on the run for an app without a UI of its own", async () => {
-  expect(await open("", "", { skips_ui: true })).toBe("the run");
-  expect(await open("view=look", "", { skips_ui: true })).toBe("the look");
 });

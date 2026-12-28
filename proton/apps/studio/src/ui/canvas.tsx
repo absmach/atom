@@ -11,7 +11,9 @@ import { useNavigation } from "@atom/ui/navigation";
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
   SelectTrigger,
   SelectValue,
 } from "@atom/ui/select";
@@ -30,6 +32,7 @@ import { useAgents } from "../agent-context";
 import { said, useRun, useStart } from "../running";
 import { ask, send } from "../server";
 import { keepView, loadView, view } from "../view";
+import { useViewAs } from "../view-as";
 import { useView } from "../views";
 import { Checks, wrong } from "./checks";
 import { Panel, Tools, useEditing } from "./editing";
@@ -40,7 +43,7 @@ import type { Ui } from "./ui";
 type Screens = {
   token: string;
   size: [number, number];
-  person: string | null;
+  person: { identifier: string; name: string; roles: string[] } | null;
   /** Whether the UI is styled with Tailwind's classes. */
   tailwind: boolean;
   screens: {
@@ -52,6 +55,8 @@ type Screens = {
 };
 
 const ROLE = "proton-canvas-role";
+/** How many people are offered here: the Run tab has all of them. */
+const FEW = 12;
 
 /** Where each role's board was left, for as long as this window is open: a
  * new one begins with every screen in view. */
@@ -92,7 +97,8 @@ export function useNotes() {
   });
 }
 
-/** Every screen of a role at once, live where it is in view. */
+/** Every screen at once as a role or a person sees them, live where they are
+ * in view. */
 export function Canvas({ ui }: { ui: Ui }) {
   const roles = ui.people;
   const [role, setRole] = React.useState(
@@ -110,7 +116,7 @@ export function Canvas({ ui }: { ui: Ui }) {
     keepView({ element });
     setOpen(element);
   };
-  const chosen = roles.includes(role) ? role : (roles[0] ?? "");
+  const [person, setPerson] = useViewAs();
   const [mode, setMode] = React.useState<Mode>("edit");
   const [selected, setSelected] = React.useState<string | null>(null);
   const [board, setBoard] = React.useState<AtomCanvas | null>(null);
@@ -119,23 +125,39 @@ export function Canvas({ ui }: { ui: Ui }) {
   const locked = agents.agents === "working";
   const run = useRun();
   const start = useStart();
+  const people = run.data?.heard.people ?? [];
+  const someone = people.find((p) => p.identifier === person);
+  const played = roles.includes(role) ? role : (roles[0] ?? "");
+  /** Whose board it is, as the server takes it. */
+  const eyes = new URLSearchParams(
+    someone ? { person: someone.identifier } : { role: played },
+  ).toString();
+  const seer = someone?.name ?? played;
   const { data, error, isFetching, refetch } = useQuery({
-    queryKey: ["ui", "canvas", chosen],
-    queryFn: ({ signal }) =>
-      ask<Screens>(`/ui/canvas?${new URLSearchParams({ role: chosen })}`, {
-        signal,
-      }),
-    enabled: !!chosen && !!ui.settings.dev.trim(),
+    queryKey: ["ui", "canvas", eyes],
+    queryFn: ({ signal }) => ask<Screens>(`/ui/canvas?${eyes}`, { signal }),
+    enabled: (!!someone || !!played) && !!ui.settings.dev.trim(),
     // The news of the run says when the UI answers; this, should it not.
     retry: false,
     refetchInterval: (q) => (q.state.error && run.data?.on ? 3000 : false),
   });
-  const chooseRole = (to: string) => {
-    setRole(to);
-    localStorage.setItem(ROLE, to);
-    keepView({ role: to });
+  const choose = (to: string) => {
+    // The list says so while the choice is not among its own yet.
+    if (!to) return;
+    const of = new URLSearchParams(to);
+    const role = of.get("role");
+    setPerson(of.get("person") ?? undefined);
+    if (role !== null) {
+      setRole(role);
+      localStorage.setItem(ROLE, role);
+      keepView({ role });
+    }
     setSelected(null);
   };
+  // What is noted of a person's screen is of the role they have there.
+  const chosen = someone
+    ? (data?.person?.roles.findLast((r) => roles.includes(r)) ?? played)
+    : played;
   const pictures = usePictures(ui, chosen);
   const all = useNotes().data;
   const notes = React.useMemo(
@@ -194,11 +216,11 @@ export function Canvas({ ui }: { ui: Ui }) {
   // The board where it was left for the role, once its screens are known.
   const looked = React.useRef("");
   React.useEffect(() => {
-    if (!board || !tiles.length || looked.current === chosen) return;
-    looked.current = chosen;
-    const left = BOARDS.get(chosen);
+    if (!board || !tiles.length || looked.current === eyes) return;
+    looked.current = eyes;
+    const left = BOARDS.get(eyes);
     if (left) board.look(left);
-  }, [chosen, tiles.length, board]);
+  }, [eyes, tiles.length, board]);
 
   // The tools by their keys, as in drawing programs; not while typing.
   const keys = React.useRef({ mode, picked, listing, editing });
@@ -307,11 +329,7 @@ export function Canvas({ ui }: { ui: Ui }) {
           ) : !data ? (
             <Say>{isFetching ? "Finding what each screen shows…" : ""}</Say>
           ) : data.screens.length === 0 ? (
-            <Say>
-              {data.person
-                ? `Nobody with the role ${chosen} opens a screen of this UI.`
-                : `Nobody with the role ${chosen} is in the seeds, so nobody shows its screens. Choose another role above, or seed a person with it.`}
-            </Say>
+            <Say>No screens are planned.</Say>
           ) : (
             <div className="relative flex min-h-0 grow" style={THEME}>
               <div className="relative flex min-w-0 grow">
@@ -325,13 +343,15 @@ export function Canvas({ ui }: { ui: Ui }) {
                   </p>
                 ) : denied ? (
                   <p className="absolute inset-x-0 top-0 z-10 bg-muted px-4 py-2 text-sm text-muted-foreground">
-                    {chosen} may open none of these screens: each says why.
+                    {data.person
+                      ? `${seer} may open none of these screens: each says why.`
+                      : `Nobody with the role ${played} is in the seeds. View as someone else below, or seed a person with it.`}
                   </p>
                 ) : null}
                 <Board
                   ref={setBoard}
                   className="min-h-0 grow"
-                  label={`The screens as ${chosen}`}
+                  label={`The screens as ${seer}`}
                   tiles={tiles}
                   token={data.token}
                   size={data.size}
@@ -343,7 +363,7 @@ export function Canvas({ ui }: { ui: Ui }) {
                     setSelected(key);
                     if (!key && mode === "use") setMode("edit");
                   }}
-                  onView={(v) => BOARDS.set(chosen, v)}
+                  onView={(v) => BOARDS.set(eyes, v)}
                   onOutdated={() => setOutdated(true)}
                   onPin={() => setListing(true)}
                 />
@@ -417,21 +437,48 @@ export function Canvas({ ui }: { ui: Ui }) {
         <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 @5xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
           <div className="flex min-w-0 items-center gap-2">
             <span className="shrink-0 text-muted-foreground">View as</span>
-            <Select value={chosen} onValueChange={chooseRole}>
-              <SelectTrigger size="sm" aria-label="Role">
+            <Select value={eyes} onValueChange={choose}>
+              <SelectTrigger size="sm" aria-label="View as">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent position="popper" align="start">
-                {roles.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {r}
-                  </SelectItem>
-                ))}
+                <SelectGroup>
+                  <SelectLabel>Role</SelectLabel>
+                  {roles.map((r) => (
+                    <SelectItem
+                      key={r}
+                      value={`${new URLSearchParams({ role: r })}`}
+                    >
+                      {r}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+                {people.length ? (
+                  <SelectGroup>
+                    <SelectLabel>
+                      {people.length > FEW
+                        ? "Person · all are on Run"
+                        : "Person"}
+                    </SelectLabel>
+                    {people
+                      .filter((p, i) => i < FEW || p === someone)
+                      .map((p) => (
+                        <SelectItem
+                          key={p.identifier}
+                          value={`${new URLSearchParams({ person: p.identifier })}`}
+                        >
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                  </SelectGroup>
+                ) : null}
               </SelectContent>
             </Select>
             {data?.person ? (
               <span className="truncate text-muted-foreground">
-                signed in as {data.person}
+                {someone
+                  ? data.person.roles.join(", ")
+                  : `signed in as ${data.person.name}`}
               </span>
             ) : null}
           </div>

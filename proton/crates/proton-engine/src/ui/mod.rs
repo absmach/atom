@@ -10,6 +10,7 @@ pub mod guide;
 pub mod ideas;
 pub mod looks;
 pub mod notes;
+mod pages;
 pub mod plan;
 pub mod settings;
 mod shape;

@@ -6,15 +6,17 @@ import { ExternalLink, Play, Square } from "lucide-react";
 import * as React from "react";
 import { Reset } from "./data";
 import type { Project } from "./project";
-import { Log } from "./run-log";
+import { Log, useLog } from "./run-log";
 import { type Run, said, useRun, useStart, useStop } from "./running";
 import { ask } from "./server";
 import { Services } from "./services";
+import { useViewAs } from "./view-as";
 import { DATABASES, useWork } from "./work";
 
-/** How the app runs, what it says meanwhile, and who can sign in. */
-export function Running({ project }: { project: Project }) {
+/** How the app runs, who it can be tried as, and what it says meanwhile. */
+export function RunTab({ project }: { project: Project }) {
   const { data, error } = useRun();
+  const log = useLog();
   const start = useStart();
   const stop = useStop();
   if (error) {
@@ -44,7 +46,7 @@ export function Running({ project }: { project: Project }) {
         : `Run Atom on this project and its database (${DATABASES[project.database]}), and sign in as anyone there.`);
 
   return (
-    <div className="mx-auto grid max-w-4xl gap-6 p-6">
+    <div className="mx-auto grid max-w-6xl gap-6 p-6">
       <header className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 grow basis-0">
           <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
@@ -92,11 +94,16 @@ export function Running({ project }: { project: Project }) {
       ) : null}
       {up ? <WebApp heard={heard} /> : null}
       {on ? <Services heard={heard} /> : null}
-      {on || heard.log.length > 0 ? (
-        // Open by itself while it starts or after it failed.
-        <Log lines={heard.log} open={!!failed || !!kept || (on && !at)} />
-      ) : null}
-      {up ? <People run={data} /> : null}
+      <div
+        className={
+          up
+            ? "grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
+            : undefined
+        }
+      >
+        {up ? <People run={data} /> : null}
+        {log && (on || log.lines.length > 0) ? <Log kept={log} /> : null}
+      </div>
     </div>
   );
 }
@@ -172,9 +179,15 @@ function People({ run }: { run: Run }) {
   const at = said(console, "ready");
   const [find, setFind] = React.useState("");
   const [all, setAll] = React.useState(false);
+  const [last, setLast] = useViewAs();
   const want = find.trim().toLowerCase();
   const found = people
     .map((p, i) => ({ p, links: run.links[i] }))
+    // Who the app was last seen as comes first.
+    .sort(
+      (a, b) =>
+        Number(b.p.identifier === last) - Number(a.p.identifier === last),
+    )
     .filter(({ p }) =>
       [p.name, p.identifier, ...p.tenants.flatMap((t) => [t.name, ...t.roles])]
         .join(" ")
@@ -186,7 +199,7 @@ function People({ run }: { run: Run }) {
     <section className="grid gap-2">
       <div className="flex items-center gap-3">
         <h2 className="grow text-sm font-semibold">
-          Sign in as{" "}
+          View as{" "}
           <span className="font-normal text-muted-foreground">
             {people.length}
           </span>
@@ -197,7 +210,7 @@ function People({ run }: { run: Run }) {
             placeholder="Find by name, tenant or role"
             value={find}
             onChange={(e) => setFind(e.target.value)}
-            className="h-8 w-64"
+            className="h-8 w-52"
           />
         ) : null}
       </div>
@@ -208,7 +221,7 @@ function People({ run }: { run: Run }) {
       </p>
       <ul className="divide-y rounded-lg border bg-card text-sm">
         {shown.map(({ p, links }) => (
-          <li key={p.identifier} className="flex items-center gap-3 px-4 py-2">
+          <li key={p.identifier} className="flex items-center gap-2 px-4 py-2">
             <div className="min-w-0 grow">
               <span className="font-medium">{p.name}</span>{" "}
               {p.identifier === p.name ? null : (
@@ -222,8 +235,21 @@ function People({ run }: { run: Run }) {
                 ))}
               </div>
             </div>
-            <Open href={links?.app}>App</Open>
-            <Open href={links?.console}>Console</Open>
+            <Open
+              href={links?.app}
+              title={`Open the app as ${p.name}`}
+              onOpen={() => setLast(p.identifier)}
+            >
+              App
+            </Open>
+            <Open
+              quiet
+              href={links?.console}
+              title={`Open Atom's console as ${p.name}`}
+              onOpen={() => setLast(p.identifier)}
+            >
+              Console
+            </Open>
           </li>
         ))}
         {shown.length === 0 ? (
@@ -248,15 +274,27 @@ function People({ run }: { run: Run }) {
 
 function Open({
   href,
+  title,
+  quiet,
+  onOpen,
   children,
 }: {
   href: string | null | undefined;
+  title?: string;
+  quiet?: boolean;
+  onOpen?: () => void;
   children: React.ReactNode;
 }) {
   if (!href) return null;
   return (
-    <Button size="sm" variant="outline" asChild>
-      <a href={href} target="_blank" rel="noreferrer">
+    <Button size="sm" variant={quiet ? "ghost" : "outline"} asChild>
+      <a
+        href={href}
+        target="_blank"
+        rel="noreferrer"
+        title={title}
+        onClick={onOpen}
+      >
         {children} <ExternalLink />
       </a>
     </Button>

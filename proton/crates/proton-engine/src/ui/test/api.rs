@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 const AGAIN: Duration = Duration::from_secs(60);
 
 /// Someone as they use the app: in one tenant, with their roles there.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct Visitor {
     pub identifier: String,
     pub name: String,
@@ -97,7 +97,12 @@ pub fn id(record: &Value) -> Option<String> {
 }
 
 pub fn path(s: &Screen, record: Option<&str>, v: &Visitor) -> String {
-    let mut p = crate::ui::guide::path(s).replace("<id>", record.unwrap_or_default());
+    let p = crate::ui::guide::path(s).replace("<id>", record.unwrap_or_default());
+    in_tenant(p, v)
+}
+
+/// The path `p` of the UI, in the tenant that `v` is seen in.
+pub fn in_tenant(mut p: String, v: &Visitor) -> String {
     if let Some(t) = &v.tenant {
         p.push_str(&format!("?tenant={t}"));
     }

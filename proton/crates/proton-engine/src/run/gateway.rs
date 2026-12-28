@@ -217,7 +217,7 @@ fn full(bytes: impl Into<Bytes>) -> Body {
 }
 
 fn down() -> Response<Body> {
-    let why = format!("The app is not up yet. Studio's App tab, or `{CLI} run`, says why.");
+    let why = format!("The app is not up yet. Studio's Run tab, or `{CLI} run`, says why.");
     say(StatusCode::BAD_GATEWAY, why)
 }
 

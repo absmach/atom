@@ -84,7 +84,7 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
     "state",
     "next",
   ],
-  run: ["run"],
+  run: ["run", "run-log"],
   review: ["review", "next"],
   terminals: ["terminals"],
   turns: ["turns"],
@@ -128,12 +128,18 @@ function saysUi(more: unknown) {
   return UI.includes(name);
 }
 
+/** Only that the run printed a line. */
+const printed = (more: unknown) =>
+  typeof more === "object" && more !== null && "log" in more;
+
 /** Keep the page in step with the project, wherever it is changed. */
 export function useNews() {
   const client = useQueryClient();
   const [connected, setConnected] = React.useState(true);
   React.useEffect(() => {
     const stop = new AbortController();
+    // A run may print hundreds of lines at once: they are asked for together.
+    let lines = 0;
     listen(
       (news) => {
         // What a check before a release found is of the project as it was.
@@ -143,6 +149,13 @@ export function useNews() {
           client.invalidateQueries({
             predicate: (q) => q.queryKey[0] !== "drafts",
           });
+          return;
+        }
+        if (news.what === "run" && printed(news.more)) {
+          lines ||= window.setTimeout(() => {
+            lines = 0;
+            client.invalidateQueries({ queryKey: ["run-log"] });
+          }, 200);
           return;
         }
         for (const key of OLD[news.what])
@@ -160,7 +173,10 @@ export function useNews() {
       setConnected,
       stop.signal,
     );
-    return () => stop.abort();
+    return () => {
+      stop.abort();
+      clearTimeout(lines);
+    };
   }, [client]);
   return connected;
 }

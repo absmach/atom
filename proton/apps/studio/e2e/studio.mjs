@@ -337,8 +337,8 @@ try {
   await page.getByRole("button", { name: "Agents", exact: true }).click();
 
   // Left on a page, Studio is found there when opened again.
-  await tab("App").click();
-  await advanced("Run, logs and services");
+  await tab("Run").click();
+  await page.getByRole("button", { name: "Run the app" }).last().waitFor();
   await page.waitForTimeout(1200);
   const left = await page.evaluate(() => location.pathname + location.search);
   await page.close();

@@ -108,6 +108,7 @@ impl Service {
     pub fn write_with(&self, service: Value, volumes: Value, from: &[&str]) -> Result<()> {
         let mut all = json!({ "services": { self.service: service }, "volumes": volumes });
         plain(&mut all);
+        rotated(&mut all["services"][self.service]);
         for name in from {
             all["services"][self.service]["environment"][name] = format!("${{{name}:-}}").into();
         }
@@ -223,6 +224,17 @@ fn put(file: &Path, all: &Value) -> Result<()> {
         .with_context(|| format!("writing {}", file.display()))
 }
 
+/// Docker keeps all that a container prints, for as long as there is the
+/// container: keep the last 30 MB, unless the service says how its log is kept.
+pub fn rotated(service: &mut Value) {
+    if service["logging"].is_null() {
+        service["logging"] = json!({
+            "driver": "json-file",
+            "options": { "max-size": "10m", "max-file": "3" },
+        });
+    }
+}
+
 /// Compose reads `$` in a value as a variable: double each.
 fn plain(v: &mut Value) {
     match v {
@@ -290,5 +302,15 @@ mod tests {
         let mut v = json!({ "command": ["sh", "-c", "serve --port $PORT"], "n": 1 });
         plain(&mut v);
         assert_eq!(v["command"][2], "serve --port $$PORT");
+    }
+
+    #[test]
+    fn a_log_does_not_grow_for_ever() {
+        let mut v = json!({ "image": "a" });
+        rotated(&mut v);
+        assert_eq!(v["logging"]["options"]["max-size"], "10m");
+        let mut own = json!({ "logging": { "driver": "none" } });
+        rotated(&mut own);
+        assert_eq!(own, json!({ "logging": { "driver": "none" } }));
     }
 }

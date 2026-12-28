@@ -65,11 +65,11 @@ pub fn runs(now: &Running) -> Part {
     match now {
         Running::Yes => Part::found(RUNS, Vec::new()),
         Running::Failed(why) => {
-            let hint = "The App tab says more, and starts it again";
+            let hint = "The Run tab says more, and starts it again";
             Part::found(RUNS, vec![why.clone(), hint.into()])
         }
         Running::Behind => {
-            let why = "An older version runs: the App tab says why this one does not";
+            let why = "An older version runs: the Run tab says why this one does not";
             Part::found(RUNS, vec![why.into()])
         }
         Running::No | Running::Starting => Part::missing(RUNS),

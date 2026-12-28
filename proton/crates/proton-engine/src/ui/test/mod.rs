@@ -204,7 +204,7 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
         }
         bail!(
             "no page was opened, so nothing was checked: {}. Seeds load only into a new \
-             database: `{CLI} run --fresh`, or Reset and reseed in Studio's App tab",
+             database: `{CLI} run --fresh`, or Reset and reseed in Studio's Run tab",
             why.join("; ")
         );
     }
@@ -253,7 +253,7 @@ fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
             }
             Ok(Event::Compose(Said::Wrong(why))) => without(why),
             Ok(Event::Compose(Said::Waits(_))) => without(format!(
-                "a person has to agree to {} first, in Studio's App tab",
+                "a person has to agree to {} first, in Studio's Run tab",
                 compose::FILE
             )),
             Ok(_) => {}

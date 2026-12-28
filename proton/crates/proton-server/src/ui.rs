@@ -14,6 +14,7 @@ use proton_engine::studio::next;
 use proton_engine::studio::project::Open;
 use proton_engine::studio::ready;
 use proton_engine::studio::wizard::Asked;
+use proton_engine::ui::canvas::As;
 use proton_engine::ui::ideas::{self, Ideas};
 use proton_engine::ui::looks::{FONTS, LAYOUTS, PALETTES};
 use proton_engine::ui::settings::{Settings, DEVICES, STYLES};
@@ -350,14 +351,19 @@ pub async fn picture(State(app): Shared, Query(of): Query<Visited>) -> Result<Re
 }
 
 #[derive(Deserialize)]
-pub struct Board {
-    role: String,
+pub struct Eyes {
+    role: Option<String>,
+    person: Option<String>,
 }
 
-/// The screens a role opens, on the canvas: each at its address behind the
-/// canvas's gateway, signed in as someone with the role.
-pub async fn canvas(State(app): Shared, Query(of): Query<Board>) -> Answer {
+/// Every screen on the canvas, as a role or a person sees it: each at its
+/// address behind the canvas's gateway, signed in as them.
+pub async fn canvas(State(app): Shared, Query(of): Query<Eyes>) -> Answer {
     work(app, move |app| {
+        let who = match (of.person, of.role) {
+            (Some(person), _) => As::Person(person),
+            (None, role) => As::Role(role.context("whose screens?")?),
+        };
         let (url, token, web) = {
             let heard = app.heard();
             let (url, token) = heard.canvas.clone().context("the app's UI does not run")?;
@@ -366,7 +372,7 @@ pub async fn canvas(State(app): Shared, Query(of): Query<Board>) -> Answer {
             };
             (url, token, web.clone())
         };
-        let board = proton_engine::ui::canvas::board(&app.dir, &web, &of.role)?;
+        let board = proton_engine::ui::canvas::board(&app.dir, &web, &who)?;
         let device = Settings::load(&app.dir)
             .map(|s| s.device)
             .unwrap_or_default();
@@ -374,21 +380,21 @@ pub async fn canvas(State(app): Shared, Query(of): Query<Board>) -> Answer {
             "phone" => [390, 844],
             _ => [1280, 800],
         };
-        let who = board.person.as_ref().map(|p| p.0.clone());
+        let who = board.person.as_ref().map(|p| &p.identifier);
         let screens: Vec<Value> = (board.screens.iter())
             .map(|t| {
-                let src = match (&t.path, &who) {
+                let src = match (&t.path, who) {
                     (Some(path), Some(who)) => Some(gateway::sign_in_url(&url, who, path)),
                     _ => None,
                 };
-                json!({ "id": t.id, "title": t.title, "kind": t.kind, "src": src, "why": t.why })
+                json!({ "id": t.id, "title": t.title, "src": src, "why": t.why })
             })
             .collect();
         Ok(json!({
             "token": token,
             "size": size,
             "tailwind": proton_engine::ui::tailwind(&app.dir),
-            "person": board.person.map(|p| p.1),
+            "person": board.person,
             "screens": screens,
         }))
     })

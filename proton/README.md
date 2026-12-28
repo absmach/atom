@@ -521,7 +521,7 @@ remembers it in `.proton/ui-skipped`, and **Stop skipping the UI**, on the App
 tab, takes it in again. The dots on the tabs show where something is wrong or
 waits.
 
-It has four tabs, and the agent beside them. Each opens on one thing, and has the
+It has five tabs, and the agent beside them. Each opens on one thing, and has the
 rest in its **Advanced** menu. The guide describes them with pictures, from
 [the tour](../docs/content/docs/guide/studio.mdx) on:
 
@@ -536,9 +536,10 @@ rest in its **Advanced** menu. The guide describes them with pictures, from
   tests, changes to accept, and the playground, which asks about one person and
   one record.
 - **App**: the [screens](#screens) live on the canvas, and until there are any,
-  how [the UI](#build-the-ui) should look. Advanced: the run with its log and
-  services ([Run the app](#run-the-app)), the browser check, the look, and what a
-  release would say.
+  how [the UI](#build-the-ui) should look. Advanced: the browser check, the look,
+  and what a release would say.
+- **Run**: how the app [runs](#run-the-app), whom to view it as, its log and its
+  services.
 
 The pages under **Data → Advanced** name the database the project runs on, Postgres
 or SQLite, and choose the kind, which is written to `proton.toml`. Studio makes a
@@ -786,7 +787,7 @@ them out of the tests.
 Seeds go into the tables directly, past the API: `created_at` may lie in the
 past, and thousands of rows take seconds. So when `studio run` or Studio has
 filled a new database, one person of each role signs in and lists every model
-through Atom's API. The App tab and the terminal say what each sees, what
+through Atom's API. The Run tab and the terminal say what each sees, what
 failed, and which models none of them sees any record of.
 
 A project has one development database, which the app runs on, Studio shows
@@ -846,7 +847,7 @@ console fills the form in from the link, on this machine only.
 
 The run is the project's Docker Compose project: PostgreSQL, unless the app is
 on SQLite, Atom, the UI's development server on Node.js, which follows the
-files of `ui/`, and [the project's own services](#other-services). **Build** in the App tab, or `--built`, builds the UI with the
+files of `ui/`, and [the project's own services](#other-services). **Build** in the Run tab, or `--built`, builds the UI with the
 files of a deployment and shows that instead of the live one. One run at a time
 holds a project.
 
@@ -869,7 +870,7 @@ do there.
 
 A container can be given any part of the machine, and an agent may edit the
 file. So nothing of it runs before a person agreed to exactly what Compose read
-from it: **Run them** in the App tab, or `studio run --accept-services`. The
+from it: **Run them** in the Run tab, or `studio run --accept-services`. The
 checksum of that is kept in `~/.config/proton/run-services/`, outside the
 project. Until they agree to a change, what runs stays as it was.
 

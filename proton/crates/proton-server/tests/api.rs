@@ -670,7 +670,8 @@ async fn studio_goes_on_once_what_was_asked_for_holds_and_not_when_a_page_says_s
     let ui = s.good("GET /api/ui", Value::Null).await;
     assert_eq!(ui["made"][0]["stands"], "stale", "{}", ui["made"]);
     let next = s.good("GET /api/next", Value::Null).await;
-    assert_eq!(next["tones"]["app"], "quiet", "{next}");
+    assert_eq!(next["tones"]["app"], "good", "{next}");
+    assert_eq!(next["tones"]["run"], "quiet", "{next}");
     std::fs::remove_dir_all(&s.dir).unwrap();
 }
 

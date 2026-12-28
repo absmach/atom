@@ -41,6 +41,7 @@ const ModelTab = lazily(() =>
   import("./design/design").then((m) => m.ModelTab),
 );
 const AppTab = lazily(() => import("./app").then((m) => m.AppTab));
+const RunTab = lazily(() => import("./run").then((m) => m.RunTab));
 const Guide = lazily(() => import("./guide").then((m) => m.Guide));
 const NewApp = lazily(() => import("./new-app").then((m) => m.NewApp));
 const AgentPane = lazily(() => import("./agents").then((m) => m.AgentPane));
@@ -56,9 +57,10 @@ const TABS: {
   { tab: "data", label: "Data", Page: DataTab },
   { tab: "access", label: "Access", Page: AccessTab },
   { tab: "app", label: "App", Page: AppTab },
+  { tab: "run", label: "Run", Page: RunTab },
 ];
 /** What there is of Studio in another program's page. */
-const EMBEDDED = TABS.filter((t) => t.tab !== "app");
+const EMBEDDED = TABS.filter((t) => t.tab !== "app" && t.tab !== "run");
 
 /** The tab Studio opens on, loaded: Studio is shown once it is, so that the
  * tab is never first shown empty and then revealed only by React's throttle. */

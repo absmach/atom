@@ -41,7 +41,7 @@ export function Try({ of }: { of: Operation }) {
   if (!run?.up)
     return (
       <p className="border-t pt-3">
-        <Link href="/app?view=run" className="text-link hover:underline">
+        <Link href="/run" className="text-link hover:underline">
           Run the app
         </Link>{" "}
         first: this calls it as one of its people.

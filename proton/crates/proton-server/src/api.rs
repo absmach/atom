@@ -124,6 +124,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/database/reset", post(start_over))
         .route("/database/plans", get(plans))
         .route("/run", get(running).post(start).delete(stop))
+        .route("/run/log", get(log))
         .route("/run/reset", post(rerun))
         .route("/run/ui", post(show))
         .route("/run/services", post(services))
@@ -484,7 +485,7 @@ async fn call(State(app): Shared, Json(of): Json<Call>) -> Answer {
         let why = || {
             let named = format!("the operation `{}`", of.operation);
             let heard = app.heard();
-            heard.log.iter().rfind(|l| l.contains(&named)).cloned()
+            heard.log.last(&named).cloned()
         };
         let before = why();
         let done = run::call::call(
@@ -871,6 +872,17 @@ async fn running(State(app): Shared) -> Answer {
         }))
     })
     .await
+}
+
+#[derive(Deserialize)]
+struct After {
+    #[serde(default)]
+    at: usize,
+}
+
+/// What the run printed, from line `at` on.
+async fn log(State(app): Shared, Query(after): Query<After>) -> Answer {
+    work(app, move |app| Ok(json!(app.heard().log.since(after.at)))).await
 }
 
 #[derive(Deserialize)]

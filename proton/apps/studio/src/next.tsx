@@ -8,7 +8,7 @@ import { ask } from "./server";
 import { useWork } from "./work";
 
 type Tone = "good" | "wait" | "bad" | "quiet";
-export type Tab = "model" | "data" | "access" | "app";
+export type Tab = "model" | "data" | "access" | "app" | "run";
 export type Next = {
   step: {
     text: string;
@@ -24,6 +24,7 @@ export const PATHS: Record<Tab, string> = {
   data: "/data",
   access: "/access",
   app: "/app",
+  run: "/run",
 };
 const COLORS: Record<Tone, string> = {
   good: "text-emerald-600 dark:text-emerald-400",

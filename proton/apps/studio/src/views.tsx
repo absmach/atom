@@ -31,11 +31,11 @@ const ADVANCED = {
     ask: "Playground",
   },
   app: {
-    run: "Run, logs and services",
     check: "Browser check",
     look: "Look",
     release: "Before a release",
   },
+  run: {},
 } satisfies Record<Tab, Record<string, string>>;
 
 /** What of a tab the address asks for; null is what the tab opens on. */

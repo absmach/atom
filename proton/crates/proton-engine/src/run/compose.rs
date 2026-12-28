@@ -110,6 +110,7 @@ fn apart(all: Value) -> Result<Compose> {
     let before = before(atom.as_ref(), &services)?;
     // The app runs by the time the others start.
     for service in services.values_mut() {
+        stack::rotated(service);
         if let Some(Value::Object(on)) = service.get_mut("depends_on") {
             on.retain(|name, _| !OURS.contains(&name.as_str()));
         }
@@ -219,7 +220,8 @@ mod tests {
         assert_eq!(c.web, None);
         let own = &c.services.as_ref().unwrap()["services"];
         assert_eq!(own["bus"]["depends_on"], json!({ "redis": {} }));
-        assert_eq!(own["redis"], json!({ "image": "redis" }));
+        assert_eq!(own["redis"]["image"], "redis");
+        assert_eq!(own["redis"]["logging"]["options"]["max-file"], "3");
         assert!(own.get("atom").is_none());
         let offer = c.offer(Path::new("/nowhere"));
         let said = |a: &str, b: &str| (a.to_string(), b.to_string());

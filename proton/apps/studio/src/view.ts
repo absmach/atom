@@ -11,8 +11,10 @@ export type View = {
   agent?: string;
   /** Whether requests are left for an agent in the person's own terminal. */
   own?: boolean;
-  /** The role the canvas shows. */
+  /** The role the canvas shows, unless it shows one person. */
   role?: string;
+  /** Who the app is seen as. */
+  person?: string;
   /** Whether the canvas shows the panel of the picked element. */
   element?: boolean;
   /** Whether Design shows the files, and what it says of all models. */

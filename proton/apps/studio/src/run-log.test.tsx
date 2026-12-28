@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
-import { Log, only, read } from "./run-log";
+import { Log, only, read, take } from "./run-log";
 
 const LINES = [
   '2026-12-22T01:45:59.815107Z  INFO atom: starting atom version="1.0.0"',
@@ -49,12 +49,13 @@ describe("the run's log", () => {
     expect(only(all, "warn", "platform")).toEqual([all[1]]);
   });
 
-  it("opens by itself when it matters, and says what it holds when closed", async () => {
-    const { rerender } = render(<Log lines={LINES} open={false} />);
+  const kept = (texts: string[], first = 0) =>
+    take(undefined, { first, at: first, lines: texts });
+
+  it("says what it holds, finds a line, and can be closed", async () => {
+    const { rerender } = render(<Log kept={kept(LINES)} />);
     const toggle = screen.getByRole("button", { name: /^Log/ });
     expect(toggle.textContent).toContain("5 lines · 2 errors · 1 warning");
-    expect(screen.queryByRole("log")).toBeNull();
-    rerender(<Log lines={LINES} open />);
     expect(screen.getByRole("log").textContent).toContain(
       "the database is gone",
     );
@@ -65,9 +66,44 @@ describe("the run's log", () => {
     expect(screen.getByRole("log").textContent).toBe(
       "No line here is like that.",
     );
-    // Closed by a person, it stays closed while it still matters.
     await userEvent.click(toggle);
-    rerender(<Log lines={[...LINES, "more"]} open />);
+    rerender(<Log kept={kept([...LINES, "more"])} />);
     expect(screen.queryByRole("log")).toBeNull();
+  });
+
+  it("takes in only what is new, and lets go of what Studio did", () => {
+    let log = kept(["a", "b", "c"]);
+    log = take(log, { first: 1, at: 3, lines: ["d"] });
+    expect(log.first).toBe(1);
+    expect(log.lines.map((l) => l.text)).toEqual(["b", "c", "d"]);
+    // Another run, or another Studio: none of the old lines.
+    log = take(log, { first: 4, at: 4, lines: ["e"] });
+    expect(log.lines.map((l) => l.text)).toEqual(["e"]);
+    log = take(log, { first: 0, at: 0, lines: ["x"] });
+    expect([log.first, log.lines.length]).toEqual([0, 1]);
+  });
+
+  it("shows every line once while the first ones go", () => {
+    const texts = Array.from({ length: 250 }, (_, i) => `line ${i};`);
+    const { rerender } = render(<Log kept={kept(texts, 30)} />);
+    const shown = () => screen.getByRole("log").textContent;
+    expect(shown()).toBe(texts.join(""));
+    const later = [...texts.slice(7), "last;"];
+    rerender(<Log kept={kept(later, 37)} />);
+    expect(shown()).toBe(later.join(""));
+  });
+
+  it("draws the last lines of a long log, finds any, and shows more", async () => {
+    const texts = Array.from({ length: 3000 }, (_, i) => `line ${i};`);
+    render(<Log kept={kept(texts)} />);
+    const log = screen.getByRole("log");
+    expect(log.textContent).toContain("line 2999;");
+    expect(log.textContent).not.toContain("line 1999;");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Show earlier lines · 2000" }),
+    );
+    expect(log.textContent).toContain("line 1000;");
+    await userEvent.type(screen.getByLabelText("Find in the log"), "line 7;");
+    expect(log.textContent).toBe("line 7;");
   });
 });

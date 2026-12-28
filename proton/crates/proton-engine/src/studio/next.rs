@@ -8,12 +8,14 @@ pub enum Tab {
     Model,
     Data,
     Access,
-    /// The app itself: its screens, and running it.
+    /// The app itself: its screens.
     App,
+    /// How the app runs, who can be tried there, and its log.
+    Run,
 }
 
 impl Tab {
-    pub const ALL: [Self; 4] = [Self::Model, Self::Data, Self::Access, Self::App];
+    pub const ALL: [Self; 5] = [Self::Model, Self::Data, Self::Access, Self::App, Self::Run];
 }
 
 /// What of a tab a step is done in, where that is not what it opens on.
@@ -28,8 +30,6 @@ pub enum View {
     Look,
     /// What a browser found of the app's screens.
     Check,
-    /// How the app runs, and its log.
-    Run,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
@@ -125,8 +125,7 @@ pub struct Step {
 impl Step {
     /// Whether it is about the app's own UI, which an app can do without.
     pub fn skippable(&self) -> bool {
-        self.go
-            .is_some_and(|(_, at)| at.tab == Tab::App && at.view != Some(View::Run))
+        self.go.is_some_and(|(_, at)| at.tab == Tab::App)
     }
 }
 
@@ -251,7 +250,7 @@ impl Facts {
         }
         // A run that was started and has trouble comes before a UI that is
         // still to be made.
-        let run = |label| Some((label, app(View::Run)));
+        let run = |label| Some((label, at(Tab::Run, None)));
         match &self.running {
             Running::Starting => return step(Tone::Wait, "The app is starting…".into(), None),
             Running::Behind => {
@@ -299,20 +298,25 @@ impl Facts {
         match tab {
             Tab::Model if self.problems + self.types > 0 => Tone::Bad,
             Tab::Model => Tone::Good,
-            Tab::App if matches!(self.running, Running::Failed(_)) => Tone::Bad,
+            Tab::Run if matches!(self.running, Running::Failed(_)) => Tone::Bad,
             // The checks are of the last version that compiled.
-            Tab::Data | Tab::Access | Tab::App if self.problems > 0 => Tone::Quiet,
+            Tab::Data | Tab::Access | Tab::App | Tab::Run if self.problems > 0 => Tone::Quiet,
             Tab::Data if !self.migrations || self.changed || self.to_apply > 0 => Tone::Wait,
             Tab::Data => Tone::Good,
             Tab::Access if self.refuted + self.failing_tests > 0 => Tone::Bad,
             Tab::Access if self.checking || self.undecided + self.held > 0 => Tone::Wait,
             Tab::Access => Tone::Good,
-            Tab::App => match (&self.screens, &self.running) {
-                (Screens::Broken(_), _) if !self.skip_ui => Tone::Bad,
-                (Screens::Wrong(_), _) if !self.skip_ui => Tone::Wait,
-                (_, Running::Starting | Running::Behind) => Tone::Wait,
-                (_, Running::Yes) => Tone::Good,
-                _ => Tone::Quiet,
+            Tab::App if self.skip_ui => Tone::Quiet,
+            Tab::App => match self.screens {
+                Screens::Broken(_) => Tone::Bad,
+                Screens::Wrong(_) => Tone::Wait,
+                Screens::Built => Tone::Good,
+                Screens::None | Screens::Planned | Screens::Unchecked => Tone::Quiet,
+            },
+            Tab::Run => match self.running {
+                Running::Starting | Running::Behind => Tone::Wait,
+                Running::Yes => Tone::Good,
+                Running::No | Running::Failed(_) => Tone::Quiet,
             },
         }
     }
@@ -350,7 +354,7 @@ mod tests {
         let place = f.next().go.map(|g| g.1);
         assert_eq!(place.and_then(|p| p.view), Some(View::Proofs));
         f.refuted = 0;
-        assert_eq!(goes(&f), Some(Tab::App));
+        assert_eq!(goes(&f), Some(Tab::Run));
     }
 
     #[test]
@@ -362,7 +366,7 @@ mod tests {
         f.changed = true;
         assert_eq!(goes(&f), Some(Tab::Data));
         f.changed = false;
-        assert_eq!(goes(&f), Some(Tab::App));
+        assert_eq!(goes(&f), Some(Tab::Run));
         assert_eq!(f.tone(Tab::Data), Tone::Good);
         f.runs = false;
         assert_eq!(f.next().go, None);
@@ -397,7 +401,7 @@ mod tests {
         f.screens = Screens::Unchecked;
         assert_eq!(view(&f), Some(View::Check));
         f.running = Running::No;
-        assert_eq!(view(&f), Some(View::Run));
+        assert_eq!(goes(&f), Some(Tab::Run));
         assert!(!f.next().skippable());
     }
 
@@ -414,7 +418,7 @@ mod tests {
             Screens::Broken(1),
         ] {
             f.screens = screens;
-            assert_eq!(view(&f), Some(View::Run));
+            assert_eq!(goes(&f), Some(Tab::Run));
             assert_eq!(f.tone(Tab::App), Tone::Quiet);
         }
     }
@@ -425,7 +429,8 @@ mod tests {
         f.screens = Screens::None;
         for running in [Running::Behind, Running::Failed("no port".into())] {
             f.running = running;
-            assert_eq!(goes(&f), Some(Tab::App));
+            assert_eq!(goes(&f), Some(Tab::Run));
+            assert_ne!(f.tone(Tab::Run), Tone::Quiet);
         }
     }
 }
