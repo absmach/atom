@@ -428,7 +428,7 @@ way.
 - Never filter only the page that is loaded: `filters` work on the server. To
   find records by what is kept on them, list that model with a filter and join
   the record.
-- Lists are paged: pass the last record as `after`.
+- Lists are paged: send a page's `next` as `after` for the one that follows.
 - What others must see, or the person on another device, is kept through this
   API, never in the browser's storage. Keep the id of another record, not a
   copy of its name.

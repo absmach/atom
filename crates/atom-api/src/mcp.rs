@@ -375,9 +375,9 @@ const TOOLS: &[Tool] = &[
                 "search": {"type":"string","description":"Words to find in the text fields the caller may read."},
                 "sort": object_schema(json!({"field":{"type":"string"},"desc":{"type":"boolean"}}), &["field"]),
                 "joins": names("Reference fields whose records come along."),
-                "fields": names("The fields to return, a joined record's as `customer.name`. All without it."),
+                "fields": names("The fields to return, `customer.name` for another record's. All without it."),
                 "limit": {"type":"integer","minimum":1},
-                "after": object_schema(json!({"id":uuid("Last record id."),"sort":{}}), &["id"]),
+                "after": object_schema(json!({"id":uuid("From the `next` of the page before."),"sort":{}}), &["id"]),
                 "total": {"type":"boolean"}
                 }),
                 &["model"],

@@ -292,6 +292,8 @@ paths:
                   items:
                     type: array
                     items: { type: object, additionalProperties: true }
+                  next: { type: object, nullable: true, description: "Send it as `after` for the page that follows; null on the last page" }
+                  total: { type: integer, description: "With `total`" }
         "400":
           description: The query names no model or field of the app
         "401":

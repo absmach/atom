@@ -652,7 +652,7 @@ async fn a_grant_made_twice_is_one_grant() {
 
 #[tokio::test]
 #[ignore]
-async fn a_list_is_sorted_by_id_either_way() {
+async fn a_list_is_read_page_by_page_either_way() {
     let w = World::start(pool().await).await;
     let acme = w.tenant("Acme").await;
     let (ada, ada_t) = w.person("ada").await;
@@ -665,23 +665,26 @@ async fn a_list_is_sorted_by_id_either_way() {
                 .to_string(),
         );
     }
+    let by_name = ids.clone();
     ids.sort();
-    for desc in [false, true] {
-        let (mut seen, mut after) = (Vec::new(), Value::Null);
-        loop {
-            let list = json!({ "tenant_id": acme, "model": "Channel", "limit": 2, "after": after,
-                               "sort": { "field": "id", "desc": desc } });
-            let (status, body) = post(&w, &ada_t, "/app/list", list).await;
-            assert_eq!(status, StatusCode::OK, "{body}");
-            let page: Vec<String> = (body["items"].as_array().unwrap().iter())
-                .map(|r| r["id"].as_str().unwrap().to_string())
-                .collect();
-            let Some(last) = page.last() else { break };
-            after = json!({ "id": last, "sort": last });
-            seen.extend(page);
+    for (field, mut ids) in [("id", ids), ("name", by_name)] {
+        for desc in [false, true] {
+            let (mut seen, mut after) = (Vec::new(), Value::Null);
+            loop {
+                let list = json!({ "tenant_id": acme, "model": "Channel", "limit": 2, "after": after,
+                                   "sort": { "field": field, "desc": desc } });
+                let (status, body) = post(&w, &ada_t, "/app/list", list).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                let page = body["items"].as_array().unwrap().iter();
+                seen.extend(page.map(|r| r["id"].as_str().unwrap().to_string()));
+                after = body["next"].clone();
+                if after.is_null() {
+                    break;
+                }
+            }
+            assert_eq!(seen, ids, "by {field}, desc: {desc}");
+            ids.reverse();
         }
-        assert_eq!(seen, ids, "desc: {desc}");
-        ids.reverse();
     }
 }
 

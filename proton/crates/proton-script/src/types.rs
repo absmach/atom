@@ -2,10 +2,9 @@
 
 use std::fmt::Write;
 
+use proton_core::api::{shapes, Kind, Value};
 use proton_core::operations::{InputType, Operation};
-use proton_core::policy::FieldAction;
-use proton_core::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope, Stamp};
-use proton_core::write::{atoms_own, kept};
+use proton_core::schema::Schema;
 
 /// Where [`types`] go in the project.
 pub const TYPES_FILE: &str = "operations/atom.d.ts";
@@ -88,11 +87,6 @@ declare global {
 /// The types of the operations of an app, as `operations/atom.d.ts`.
 pub fn types(schema: &Schema, operations: &[Operation]) -> String {
     let mut out = String::from(HEAD);
-    let models: Vec<&Model> = (schema.models.values())
-        .filter(|m| {
-            !m.join && !m.membership && m.origin != Origin::Generated && m.name != "Platform"
-        })
-        .collect();
     out.push_str("\n/** What each operation takes. */\nexport interface Operations {\n");
     for of in operations {
         let _ = writeln!(out, "  {:?}: {{", of.name);
@@ -112,20 +106,18 @@ pub fn types(schema: &Schema, operations: &[Operation]) -> String {
         out.push_str("  }\n");
     }
     out.push_str("}\n\nexport interface Db {\n");
-    for m in &models {
-        let name = &m.name;
-        let sets: Vec<String> = (m.fields.values())
-            .filter(|f| matches!(f.ty, FieldType::Many { .. }))
-            .map(|f| f.name.clone())
-            .collect();
+    let shapes = shapes(schema);
+    for s in &shapes {
+        let name = &s.model.name;
+        let sets: Vec<String> = s.sets.iter().map(|(field, _)| field.to_string()).collect();
         let sets = match sets.is_empty() {
             true => "never".into(),
             false => one_of(&sets),
         };
-        let new = match atoms_own(schema, m) {
+        let new = match s.create {
             // Made through Atom's own API.
-            true => "never".into(),
-            false => format!("New{name}"),
+            None => "never".into(),
+            Some(_) => format!("New{name}"),
         };
         let _ = writeln!(
             out,
@@ -133,8 +125,13 @@ pub fn types(schema: &Schema, operations: &[Operation]) -> String {
         );
     }
     out.push_str("}\n");
-    for m in models {
-        model(schema, m, &mut out);
+    for s in shapes {
+        let name = &s.model.name;
+        interface(&mut out, name, "  id: Id\n", &s.record, "bigint");
+        if let Some(create) = &s.create {
+            interface(&mut out, &format!("New{name}"), "", create, "bigint");
+        }
+        interface(&mut out, &format!("{name}Values"), "", &s.update, "Change");
     }
     out
 }
@@ -144,64 +141,21 @@ fn one_of(values: &[String]) -> String {
     values.join(" | ")
 }
 
-fn model(schema: &Schema, m: &Model, out: &mut String) {
-    let ty = |f: &Field| -> Option<String> {
-        Some(match &f.ty {
-            FieldType::Scalar { scalar } => match scalar {
-                Scalar::Int
-                | Scalar::BigInt
-                | Scalar::Money
-                | Scalar::Timestamp
-                | Scalar::Duration => "bigint".into(),
-                Scalar::Bool => "boolean".into(),
-                Scalar::Text | Scalar::Date => "string".into(),
-                Scalar::Uuid => "Id".into(),
-                Scalar::Json => "unknown".into(),
-            },
-            FieldType::Enum { values, .. } => one_of(values),
-            FieldType::Ref { .. } | FieldType::PrincipalRef => "Id".into(),
-            FieldType::Roles => "string[]".into(),
-            // A set, which `addMember` changes.
-            FieldType::Many { .. } => return None,
-        })
-    };
-    let _ = write!(out, "\nexport interface {} {{\n  id: Id\n", m.name);
-    for f in m.fields.values() {
-        let Some(ty) = ty(f) else { continue };
-        // One the caller may not read is null too.
-        let masked = m.access.field(&f.name, FieldAction::Read).is_some();
-        let null = if f.optional || masked { " | null" } else { "" };
-        let _ = writeln!(out, "  {}: {ty}{null}", f.name);
+fn interface(out: &mut String, name: &str, first: &str, values: &[Value], number: &str) {
+    let _ = write!(out, "\nexport interface {name} {{\n{first}");
+    for v in values {
+        let ty = match v.kind {
+            Kind::Text | Kind::Caller => "string".into(),
+            Kind::Number => number.into(),
+            Kind::Bool => "boolean".into(),
+            Kind::OneOf(_, values) => one_of(values),
+            Kind::Id(_) => "Id".into(),
+            Kind::Json => "unknown".into(),
+            Kind::Roles => "string[]".into(),
+        };
+        let optional = if v.optional { "?" } else { "" };
+        let null = if v.null { " | null" } else { "" };
+        let _ = writeln!(out, "  {}{optional}: {ty}{null}", v.name);
     }
     out.push_str("}\n");
-    let written = |f: &&Field| {
-        f.stamp.is_none()
-            && !kept(schema, m, f)
-            && !matches!(&m.scope, Scope::Tenant { field } if *field == f.name)
-    };
-    if !atoms_own(schema, m) {
-        let _ = writeln!(out, "\nexport interface New{} {{", m.name);
-        for f in m.fields.values().filter(written) {
-            let Some(ty) = ty(f) else { continue };
-            let _ = match (f.optional, f.implicit || f.default.is_some()) {
-                (true, _) => writeln!(out, "  {}?: {ty} | null", f.name),
-                (false, true) => writeln!(out, "  {}?: {ty}", f.name),
-                (false, false) => writeln!(out, "  {}: {ty}", f.name),
-            };
-        }
-        out.push_str("}\n");
-    }
-    let _ = writeln!(out, "\nexport interface {}Values {{", m.name);
-    for f in m.fields.values().filter(written) {
-        let Some(ty) = ty(f) else { continue };
-        let ty = if ty == "bigint" { "Change".into() } else { ty };
-        let null = if f.optional { " | null" } else { "" };
-        let _ = writeln!(out, "  {}?: {ty}{null}", f.name);
-    }
-    out.push_str("}\n");
-    // The type of a stamp is there to read: `@revision version` is a number.
-    debug_assert!(m
-        .fields
-        .values()
-        .all(|f| f.stamp != Some(Stamp::Revision) || ty(f).is_some()));
 }

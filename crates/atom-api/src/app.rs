@@ -170,10 +170,11 @@ pub async fn list(
         .page(state.pool(), who(auth)?, tenant, &req.query, req.total)
         .await
         .map_err(list_error)?;
-    Ok(match total {
-        Some(total) => json!({ "items": items, "total": total }),
-        None => json!({ "items": items }),
-    })
+    let mut page = json!({ "next": req.query.next(&items), "items": items });
+    if let Some(total) = total {
+        page["total"] = total.into();
+    }
+    Ok(page)
 }
 
 #[derive(Deserialize, Serialize)]

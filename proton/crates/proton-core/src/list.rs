@@ -14,6 +14,7 @@ use crate::policy::{Action, Target};
 use crate::schema::{FieldType, Model, Scalar, Schema};
 use crate::sql::{self, ident, kind_column, Dialect};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
 use std::collections::BTreeSet;
 
 pub const DEFAULT_LIMIT: u32 = 50;
@@ -48,8 +49,8 @@ pub struct ListQuery {
     /// Reference fields whose records come along.
     #[serde(default)]
     pub joins: Vec<String>,
-    /// The fields to return, a joined record's as `service.name`; none for
-    /// all. The id and the field of the sort always come, for the next page.
+    /// The fields to return, another record's as `service.name`, which joins
+    /// it; none for all. The id and the field of the sort always come, for the next page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
     #[serde(default)]
@@ -300,6 +301,26 @@ pub struct Cursor {
     #[serde(default)]
     pub sort: Option<Value>,
     pub id: Value,
+}
+
+impl ListQuery {
+    /// How many records a page holds.
+    fn page(&self) -> u32 {
+        self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
+    }
+
+    /// What `after` holds for the page that follows `items`: none when they
+    /// are the last ones.
+    pub fn next(&self, items: &[Map<String, Json>]) -> Option<Json> {
+        let last = items
+            .last()
+            .filter(|_| items.len() >= self.page() as usize)?;
+        let mut next = Map::from_iter([("id".to_string(), last.get("id")?.clone())]);
+        if let Some(sort) = self.sort.as_ref().filter(|s| s.field != "id") {
+            next.insert("sort".into(), last.get(&sort.field)?.clone());
+        }
+        Some(Json::Object(next))
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -822,8 +843,16 @@ fn build(
     let mut reached = BTreeSet::new();
     columns(schema, m, roles, d, "t", "", &mut cols);
 
+    // A field of another record brings that record: nobody says it twice.
+    let of = |f: &'_ String| f.split_once('.').map(|(j, _)| j.to_string());
+    let mut followed = q.joins.clone();
+    for j in q.fields.iter().filter_map(of) {
+        if !followed.contains(&j) {
+            followed.push(j);
+        }
+    }
     let mut joins = String::new();
-    for (i, j) in q.joins.iter().enumerate() {
+    for (i, j) in followed.iter().enumerate() {
         let f = column_of(m, j)?;
         let FieldType::Ref { target } = &f.ty else {
             return Err(format!("{}.{j} is not a reference to join", m.name));
@@ -1200,7 +1229,7 @@ fn build(
             })
         })
         .collect();
-    let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let limit = q.page();
     let select = cols
         .iter()
         .map(|c| c.0.clone())
@@ -1673,6 +1702,13 @@ mod tests {
         let names: Vec<&str> = some.columns.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, ["id", "done", "title", "project.name"]);
         assert!(some.sql.len() < all.unwrap().sql.len());
+        // The field alone joins its record.
+        let by_itself = ListQuery {
+            joins: Vec::new(),
+            ..of
+        };
+        let by_itself = list(&s, &by_itself, None, Dialect::Sqlite).unwrap();
+        assert_eq!(by_itself.sql, some.sql);
         let no = list(
             &s,
             &q(r#"{"model": "Task", "fields": ["nope"]}"#),
@@ -1680,6 +1716,27 @@ mod tests {
             Dialect::Sqlite,
         );
         assert!(no.unwrap_err().contains("no field `nope`"));
+    }
+
+    #[test]
+    fn a_full_page_says_where_the_next_one_begins() {
+        let row = |json: Json| json.as_object().unwrap().clone();
+        let rows = [
+            row(serde_json::json!({"id": "a", "title": "One"})),
+            row(serde_json::json!({"id": "b", "title": null})),
+        ];
+        let of = |json: &str, rows| q(json).next(rows);
+        let sorted = r#"{"model": "Task", "sort": {"field": "title"}, "limit": 2}"#;
+        let next = of(sorted, &rows).unwrap();
+        assert_eq!(next, serde_json::json!({"id": "b", "sort": null}));
+        let after = serde_json::json!({"model": "Task", "after": next});
+        serde_json::from_value::<ListQuery>(after).unwrap();
+        assert_eq!(
+            of(r#"{"model": "Task", "limit": 2}"#, &rows),
+            Some(serde_json::json!({"id": "b"}))
+        );
+        assert_eq!(of(sorted, &rows[..1]), None, "not full");
+        assert_eq!(of(r#"{"model": "Task", "limit": 2}"#, &[]), None);
     }
 
     #[test]

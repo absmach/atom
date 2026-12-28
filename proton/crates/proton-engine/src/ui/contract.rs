@@ -279,6 +279,12 @@ fn value(f: &Field, read: bool) -> Value {
     v
 }
 
+fn described(value: &Value, says: &str) -> Value {
+    let mut value = value.clone();
+    value["description"] = json!(says);
+    value
+}
+
 fn object(fields: Map<String, Value>, required: Vec<String>) -> Value {
     let mut o = json!({ "type": "object", "additionalProperties": false, "properties": fields });
     if !required.is_empty() {
@@ -416,6 +422,8 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
     let some =
         |says: &str| json!({ "type": "array", "items": { "type": "string" }, "description": says });
     let returned = "The fields to return, `customer.name` for a joined record's; all without it. The id always comes, and in a list the field of the sort";
+    let after = json!({ "type": ["object", "null"], "required": ["id"], "additionalProperties": false,
+        "properties": { "id": uuid, "sort": {} } });
     let list = json!({
         "type": "object", "additionalProperties": false, "required": ["model"],
         "properties": {
@@ -429,16 +437,15 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
             "joins": some("Reference fields whose records come along, as `customer.name`"),
             "fields": some(returned),
             "limit": { "type": "integer", "minimum": 1 },
-            "after": { "type": "object", "required": ["id"], "additionalProperties": false,
-                "description": "The last record of the page before: its id, and its value of the sort field",
-                "properties": { "id": uuid, "sort": {} } } }
+            "after": described(&after, "The `next` of the page before") }
     });
     let any: Vec<Value> = names
         .iter()
         .map(|n| json!({ "$ref": format!("#/components/schemas/{n}") }))
         .collect();
-    let page = json!({ "type": "object", "required": ["items"], "properties": {
+    let page = json!({ "type": "object", "required": ["items", "next"], "properties": {
         "items": { "type": "array", "items": { "anyOf": any }, "description": "Records of the model asked for" },
+        "next": described(&after, "Send it as `after` for the page that follows; null on the last page"),
         "total": { "type": "integer" } } });
     let mut made = Map::from_iter([("id".to_string(), uuid.clone())]);
     let mut gone = json!({});

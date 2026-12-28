@@ -20,8 +20,8 @@ curl -fsS "$base/app/list" -H "Authorization: Bearer $token" \
   }'
 ```
 
-The answer has `items`, and `total` if you asked for it. A field that the
-caller may not read is `null`.
+The answer has `items`, `next` if there may be more, and `total` if you asked
+for it. A field that the caller may not read is `null`.
 
 | Field | Means |
 |---|---|
@@ -33,7 +33,7 @@ caller may not read is `null`.
 | `joins` | References to follow |
 | `fields` | The fields to return, such as `"title"` and `"service.name"`. All without it. The id always comes, and so does the field of the sort |
 | `limit` | How many |
-| `after` | Where the last page ended |
+| `after` | The `next` of the page before |
 | `total` | `true` counts everything that matches |
 
 <details>
@@ -63,7 +63,7 @@ For one record, filter on `id`. A filter on a hidden field finds nothing. When
 Ana asks for the bookings with Ben's email, she gets:
 
 ```json
-{"items": [], "total": 0}
+{"items": [], "next": null, "total": 0}
 ```
 
 So a filter cannot be used to guess a value.
@@ -72,7 +72,8 @@ So a filter cannot be used to guess a value.
 
 With `"joins": ["service"]`, the fields of the service come with each booking,
 as `"service.name"`. The service has to pass its own read rule. If it does not,
-its fields are `null` and the booking still comes.
+its fields are `null` and the booking still comes. To get only some of them,
+name those in `fields`: `"service.name"` follows the reference by itself.
 
 ## Totals and reports
 
@@ -110,19 +111,15 @@ In GraphQL it is `appSummary`, and in MCP `app_summary`.
 
 ## The next page
 
-Take the last item, and send its id and its sorted value:
+A full page answers with `next`, which says where it ended:
 
 ```json
-{
-  "sort": {"field": "startsAt", "desc": false},
-  "after": {"sort": 1893492000, "id": "00000000-0000-4000-8000-00000000012c"},
-  "limit": 20
-}
+{"items": ["…"], "next": {"sort": 1893492000, "id": "00000000-0000-4000-8000-00000000012c"}}
 ```
 
-Keep the model, the tenant, the filters and the order the same. The value is
-`null` if the item had none. Each page is read afresh, so a grant made in
-between already counts.
+Send the same request with that as `after`. When `next` is `null`, there are no
+more. Keep the model, the tenant, the filters and the order the same. Each page
+is read afresh, so a grant made in between already counts.
 
 ## When it is slow
 
