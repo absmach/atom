@@ -7,6 +7,7 @@ use proton_core::diag::Diagnostic;
 use proton_core::operations::{self, Handler, Operation};
 use proton_core::project::{self, Project};
 use proton_core::schema::Schema;
+use proton_core::settings::Setting;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -115,6 +116,49 @@ impl Code {
         .map(|(name, _)| name.as_str())
         .collect()
     }
+
+    /// Whether `operation` may go by the setting `name`: its script has the
+    /// name in it, or the project does not have its code to look at.
+    fn uses(&self, operation: &str, name: &str) -> bool {
+        match self.0.get(operation) {
+            Some(Some(text)) => text.starts_with("native:") || text.contains(name),
+            _ => true,
+        }
+    }
+}
+
+/// How the settings of the app's code differ from what they were, each by its
+/// name. What the environment sets is not the project's to say.
+pub fn settings(was: &[Setting], now: &[Setting]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for of in now {
+        let name = &of.name;
+        let old = was.iter().find(|w| w.name == *name);
+        let how = match (old, &of.default) {
+            (Some(old), _) if old == of => continue,
+            (None, None) => "is new, and has to be set".into(),
+            (None, Some(is)) => format!("is new, and {is} where nothing sets it"),
+            (Some(old), _) if old.ty != of.ty => format!("is a {}, and was a {}", of.ty, old.ty),
+            (Some(_), None) => "has to be set, and had a default".into(),
+            (Some(old), Some(is)) => match &old.default {
+                Some(was) => format!("is {is} where nothing sets it, and was {was}"),
+                None => format!("is {is} where nothing sets it, and had to be set"),
+            },
+        };
+        out.push((name.clone(), format!("`{name}` {how}")));
+    }
+    let gone = was.iter().filter(|w| !now.iter().any(|n| n.name == w.name));
+    out.extend(gone.map(|w| (w.name.clone(), format!("`{}` is gone", w.name))));
+    out
+}
+
+/// The operations of `p` that a rule names and that may go by the setting
+/// `name`, with their `code`.
+pub fn trusted_with<'a>(p: &'a Project, code: &Code, name: &str) -> Vec<&'a str> {
+    let names = p.operations.iter().map(|of| of.name.as_str());
+    names
+        .filter(|of| guards(p, of) && code.uses(of, name))
+        .collect()
 }
 
 /// Whether a rule of `p` names `operation`: what may be written only inside it

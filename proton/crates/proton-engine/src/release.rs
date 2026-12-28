@@ -46,6 +46,8 @@ pub struct Report {
     pub tables: Vec<Tables>,
     /// The operations whose code changed.
     pub operations: Vec<String>,
+    /// How the settings of that code changed.
+    pub settings: Vec<String>,
     /// Changes to the app's API that its clients see.
     pub contract: Vec<contract::Change>,
     pub checks: Vec<Check>,
@@ -215,7 +217,7 @@ pub fn report(dir: &Path, base: Option<&str>, approve: bool) -> Result<Report> {
     if let Some(c) = compared {
         (out.access, out.review, out.approved) = (c.access, c.review, c.approved);
         (out.tables, out.contract) = (c.tables, c.contract);
-        out.operations = c.operations;
+        (out.operations, out.settings) = (c.operations, c.settings);
         out.blocked.extend(c.blocked);
         if !out.review.is_empty() && !out.approved {
             let n = out.review.len();
@@ -240,6 +242,7 @@ struct Compared {
     approved: bool,
     tables: Vec<Tables>,
     operations: Vec<String>,
+    settings: Vec<String>,
     contract: Vec<contract::Change>,
     blocked: Vec<String>,
 }
@@ -266,9 +269,11 @@ fn compare(
             out.access = agent::access(before, now);
             let code = Code::of(now);
             let was = Code::of(before);
-            let changed = code.changed(&was);
-            out.review = agent::held_for(before, now, &out.access, &changed);
-            out.operations = changed.into_iter().map(str::to_string).collect();
+            out.review = agent::held_for(before, now, &out.access, &was, &code);
+            let changed = code.changed(&was).into_iter();
+            out.operations = changed.map(str::to_string).collect();
+            let settings = operations::settings(&before.settings, &now.settings);
+            out.settings = settings.into_iter().map(|(_, how)| how).collect();
         }
     }
     let change = {
@@ -463,6 +468,11 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
         let native = names(&native);
         not_run.push(format!("{native}: Rust, in the program that runs Atom"));
     }
+    if !p.settings.is_empty() {
+        not_run.push(
+            "what the environment gives the settings: a release compares their defaults".into(),
+        );
+    }
     not_run.push("random data against the rules: `proton fuzz`".into());
     if dir.join("ui").is_dir() {
         not_run.push("the app's own pages in a browser: `proton ui test`".into());
@@ -648,17 +658,10 @@ mod tests {
         assert!(!left(&lacks));
     }
 
-    /// What the rules allow only inside an operation is for its code to guard,
-    /// so a change of that code waits like one of the rules.
-    #[test]
-    fn the_code_that_a_rule_trusts_waits_for_a_person() {
-        let shop = Shop::new("code");
-        shop.write(
-            "proton.toml",
-            "runtime = \"atom\"\ndatabase = \"sqlite\"\n\
-             [operations.\"Item.close\"]\nresult = \"Item\"\nhandler = \"operations/close.ts#close\"\n\
-             [operations.\"Item.look\"]\nresult = \"Item\"\nhandler = \"operations/look.ts#look\"\n",
-        );
+    /// A shop with two operations, of which a rule names `Item.close`.
+    fn trusting(tag: &str) -> Shop {
+        let shop = Shop::new(tag);
+        shop.write("proton.toml", TRUSTING);
         shop.write(
             "schema/app.cedarschema",
             "entity Shop {};\n\
@@ -673,6 +676,86 @@ mod tests {
              when { resource.listed };\n",
         );
         fs::create_dir_all(shop.dir().join("operations")).unwrap();
+        shop
+    }
+
+    const TRUSTING: &str = "runtime = \"atom\"\ndatabase = \"sqlite\"\n\
+        [operations.\"Item.close\"]\nresult = \"Item\"\nhandler = \"operations/close.ts#close\"\n\
+        [operations.\"Item.look\"]\nresult = \"Item\"\nhandler = \"operations/look.ts#look\"\n";
+
+    /// A default decides as much as the code that reads it.
+    #[test]
+    fn a_setting_of_code_that_a_rule_trusts_waits_for_a_person() {
+        let shop = trusting("settings");
+        for (name, setting) in [("close", "APP_MOST"), ("look", "APP_SIZE")] {
+            let text = format!("export const {name} = async ({{ target, settings }}: any) => settings.{setting} ? target : \"\"\n");
+            shop.write(&format!("operations/{name}.ts"), &text);
+        }
+        let declare = |settings: &str| {
+            shop.write(
+                "proton.toml",
+                &format!("{TRUSTING}[settings]\n{settings}\n"),
+            );
+        };
+        let long = |default: i64| format!("{{ type = \"Long\", default = {default} }}");
+        let both =
+            |most: &str, size: &str| declare(&format!("APP_MOST = {most}\nAPP_SIZE = {size}"));
+        both(&long(5), &long(1));
+        shop.commit();
+        let same = shop.ask(false);
+        assert!(same.ready && same.settings.is_empty(), "{same:?}");
+        assert!(same.not_run.iter().any(|n| n.contains("the settings")));
+
+        // No rule names the one that reads it.
+        both(&long(5), &long(2));
+        let size = shop.ask(false);
+        assert!(size.ready, "{:?}", size.blocked);
+        let says = "`APP_SIZE` is 2 where nothing sets it, and was 1";
+        assert_eq!(size.settings, [says]);
+
+        for (most, says) in [
+            (long(50), "is 50 where nothing sets it, and was 5"),
+            ("\"Long\"".into(), "has to be set, and had a default"),
+            ("\"String\"".into(), "is a String, and was a Long"),
+        ] {
+            both(&most, &long(1));
+            let asked = shop.ask(false);
+            assert_eq!(asked.settings, [format!("`APP_MOST` {says}")]);
+            assert!(asked.operations.is_empty() && !asked.ready);
+            let [held] = &asked.review[..] else {
+                panic!("{:?}", asked.review)
+            };
+            assert!(held.text.contains(says) && held.text.contains("`Item.close`"));
+        }
+        both(&long(50), &long(1));
+        assert!(shop.ask(true).ready);
+        both(&long(51), &long(1));
+        assert!(!shop.ask(false).ready, "agreed to another default");
+
+        // Gone, while the code still names it, and new.
+        declare(&format!("APP_SIZE = {}\nAPP_NEXT = \"Bool\"", long(1)));
+        let gone = shop.ask(false);
+        let says = ["`APP_NEXT` is new, and has to be set", "`APP_MOST` is gone"];
+        assert_eq!(gone.settings, says);
+        assert_eq!(gone.review.len(), 1, "{:?}", gone.review);
+
+        // What Rust reads is not in the project.
+        let native = |settings: &str| {
+            let toml = TRUSTING.replace("operations/close.ts#close", "native:close");
+            shop.write("proton.toml", &format!("{toml}[settings]\n{settings}\n"));
+        };
+        native("APP_ANY = { type = \"Bool\", default = false }");
+        shop.commit();
+        native("APP_ANY = { type = \"Bool\", default = true }");
+        let rust = shop.ask(false);
+        assert_eq!(rust.review.len(), 1, "{:?}", rust.review);
+    }
+
+    /// What the rules allow only inside an operation is for its code to guard,
+    /// so a change of that code waits like one of the rules.
+    #[test]
+    fn the_code_that_a_rule_trusts_waits_for_a_person() {
+        let shop = trusting("code");
         let code = |name: &str, more: &str| {
             let text = format!("import {{ it }} from \"./it\"\nexport const {name} = async ({{ target }}: {{ target: string }}) => {{ {more}return it(target) }}\n");
             shop.write(&format!("operations/{name}.ts"), &text);

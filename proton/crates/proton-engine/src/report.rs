@@ -269,6 +269,12 @@ pub fn release(r: &crate::release::Report) {
     if !r.operations.is_empty() {
         println!("\nother code: {}", r.operations.join(", "));
     }
+    if !r.settings.is_empty() {
+        println!("\nsettings:");
+        for how in &r.settings {
+            println!("  {how}");
+        }
+    }
     if !r.contract.is_empty() {
         println!("\nthe API:");
         for c in &r.contract {

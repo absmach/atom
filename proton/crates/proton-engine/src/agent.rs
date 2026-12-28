@@ -71,12 +71,7 @@ impl Held {
 /// are gone or changed: the checks themselves are not an agent's to
 /// loosen.
 pub fn held(before: &Project, was: &Code, now: &Project) -> Vec<Held> {
-    held_for(
-        before,
-        now,
-        &access(before, now),
-        &Code::of(now).changed(was),
-    )
+    held_for(before, now, &access(before, now), was, &Code::of(now))
 }
 
 /// Who gained and who lost what; nothing when either does not compile.
@@ -93,8 +88,15 @@ pub fn access(before: &Project, now: &Project) -> Vec<Finding> {
     found
 }
 
-/// [`held`], with the [`access`] and the operations whose `code` changed.
-pub fn held_for(before: &Project, now: &Project, access: &[Finding], code: &[&str]) -> Vec<Held> {
+/// [`held`], with the [`access`] and the code of the operations, as it `was`
+/// and as it is.
+pub fn held_for(
+    before: &Project,
+    now: &Project,
+    access: &[Finding],
+    was: &Code,
+    code: &Code,
+) -> Vec<Held> {
     let mut held = Vec::new();
     let rules = now.schema.as_ref();
     match (&before.schema, &now.schema) {
@@ -167,13 +169,23 @@ pub fn held_for(before: &Project, now: &Project, access: &[Finding], code: &[&st
             )));
         }
     }
-    let guarding = code.iter().filter(|of| operations::guards(now, of));
+    let changed = code.changed(was);
+    let guarding = changed.iter().filter(|of| operations::guards(now, of));
     held.extend(guarding.map(|of| {
         Held::said(format!(
             "the code of `{of}` changed, and the rules name it: what they allow only inside it, \
              its code decides"
         ))
     }));
+    for (name, how) in operations::settings(&before.settings, &now.settings) {
+        let by = operations::trusted_with(now, code, &name);
+        if !by.is_empty() {
+            held.push(Held::said(format!(
+                "the setting {how}. The rules name `{}`, whose code may go by it",
+                by.join("`, `")
+            )));
+        }
+    }
     held
 }
 

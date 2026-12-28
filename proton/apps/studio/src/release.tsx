@@ -15,6 +15,7 @@ type Report = {
   approved: boolean;
   tables: { dialect: string; migrations: string[]; changes: string[] }[];
   operations: string[];
+  settings: string[];
   contract: { text: string; breaks: boolean }[];
   checks: { name: string; passed: boolean; message: string }[];
   not_run: string[];
@@ -104,6 +105,7 @@ function Found({ report: r }: { report: Report }) {
         status="quiet"
         lines={r.operations}
       />
+      <Lines title="Settings" status="quiet" lines={r.settings} />
       <Lines
         title="The app's API"
         status="quiet"

@@ -65,6 +65,7 @@ it("says what is in the way of a release, once asked", async () => {
     approved: false,
     tables: [],
     operations: ["Item.reserve"],
+    settings: ["`APP_MOST` is 50 where nothing sets it, and was 5"],
     contract: [{ text: "Item.name is gone", breaks: true }],
     checks: [],
     not_run: [],
@@ -73,6 +74,7 @@ it("says what is in the way of a release, once asked", async () => {
   expect(await screen.findByText("Not ready")).toBeTruthy();
   expect(screen.getByText("access tests: 1 test fails")).toBeTruthy();
   expect(screen.getByText(/may break a client/)).toBeTruthy();
+  expect(screen.getByText(/`APP_MOST` is 50/)).toBeTruthy();
   expect(
     screen.getByText("proton release --base 0123456789ab --approve"),
   ).toBeTruthy();
