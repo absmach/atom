@@ -16,7 +16,7 @@ proton check examples/proton-app
 
 | Command | Does |
 |---|---|
-| `proton check` | Compiles the schema and the policies |
+| `proton check` | Compiles the schema and the policies. Checks the code of [operations](/guide/code), and writes the types for it |
 | `proton check --migrations` | Also compares the migrations with the model |
 | `proton migrate --database <url>` | Which migrations a running database lacks, what each blocks, and for about how long. Only reads it |
 | `proton check --database <url>` | Also compares the tables of a running database with the model. Only reads it |
