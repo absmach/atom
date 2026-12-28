@@ -35,6 +35,8 @@ pub struct Written {
     pub kept: Vec<String>,
     /// Whether the app's UI is part of it.
     pub ui: bool,
+    /// The operation that needs events, while nothing says where they go.
+    pub events_for: Option<String>,
 }
 
 /// Write the deployment of the project in `dir` to `out`, a folder of the
@@ -78,7 +80,9 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         bail!("the UI's build is to be a folder inside ui/, not `{ui_out}`");
     }
     let from = relative(out, dir)?;
-    let own = own(&beside::read(dir)?.all, dir, &from)?;
+    let all = beside::read(dir)?.all;
+    let own = own(&all, dir, &from)?;
+    let needs = (p.operations.iter()).find(|of| of.requires_events && !sends_events(&all));
     let name = dir
         .canonicalize()?
         .file_name()
@@ -97,7 +101,8 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         Ok(())
     };
     let at = relative(dir, out)?;
-    put("compose.yml", compose(&name, &from, &at, ui, without, &own))?;
+    let text = compose(&name, &from, &at, ui, without, &own, needs.is_some());
+    put("compose.yml", text)?;
     put(".gitignore", ".env\n".into())?;
     if ui {
         put("Caddyfile", CADDYFILE.into())?;
@@ -116,7 +121,23 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         }
         written.wrote.push(".env".into());
     }
+    if let Some(of) = needs {
+        let set = std::fs::read_to_string(&env).context("reading .env")?;
+        let mut said = set.lines().filter_map(|l| l.trim().split_once('='));
+        if !said.any(|(name, is)| name.trim() == EVENTS && !is.trim().is_empty()) {
+            written.events_for = Some(of.name.clone());
+        }
+    }
     Ok(written)
+}
+
+/// Where Atom sends events, and with it, that it does.
+pub const EVENTS: &str = "ATOM_EVENTS_AMQP_URL";
+
+/// Whether the project's own `compose.yaml` says where Atom sends events. A
+/// name without a value is not said there.
+fn sends_events(all: &Value) -> bool {
+    all["services"]["atom"]["environment"][EVENTS].is_string()
 }
 
 /// Write what builds and serves the UI alone to `at`, a folder of the project:
@@ -279,6 +300,7 @@ fn compose(
     ui: bool,
     without: &[String],
     own: &Own,
+    events: bool,
 ) -> String {
     let atom_port = if ui {
         // The console and the API, on this machine only: the UI forwards
@@ -332,6 +354,7 @@ fn compose(
          \x20     LISTEN_ADDR: 0.0.0.0:8080\n\
          \x20     ATOM_APP_DIR: /app/project\n\
          {without}\
+         {events}\
          \x20     ADMIN_SECRET: ${{ADMIN_SECRET:?set it in .env}}\n\
          \x20     ATOM_KEY_ENCRYPTION_KEY: ${{ATOM_KEY_ENCRYPTION_KEY:?set it in .env}}\n\
          \x20     ATOM_PKI_CA_KEY_ENCRYPTION_KEY: ${{ATOM_PKI_CA_KEY_ENCRYPTION_KEY:?set it in .env}}\n\
@@ -354,6 +377,13 @@ fn compose(
          \x20 files:\n\
          {volumes}{others}",
         extends = own.atom,
+        events = match events {
+            true => format!(
+                "\x20     # An operation of the app runs only while Atom sends events.\n\
+                 \x20     {EVENTS}: ${{{EVENTS}:?set it in .env}}\n"
+            ),
+            false => String::new(),
+        },
         services = own.services,
         volumes = own.volumes,
         others = own.others,
@@ -510,7 +540,7 @@ mod tests {
             },
         });
         let own = own(&all, &dir, "..").unwrap();
-        let text = compose("shop", "..", "deploy", false, &[], &own);
+        let text = compose("shop", "..", "deploy", false, &[], &own, false);
         let has = |part: &str| assert!(text.contains(part), "{part}\n{text}");
         let extends = "    extends:\n      file: ../compose.yaml\n      service: ";
         has(&format!("  atom:\n{extends}atom\n    image: "));
@@ -707,8 +737,32 @@ mod tests {
         script("export const settle = async ({ target }) => target");
         // A test that is wrong does not stop Atom.
         append("access.tests.toml", "[[nonsense");
-        deploy().unwrap();
+        let line = "      ATOM_EVENTS_AMQP_URL: ${ATOM_EVENTS_AMQP_URL:?set it in .env}\n";
+        assert_eq!(deploy().unwrap().events_for, None);
+        assert!(!read(&dir, "compose.yml").contains("AMQP"));
+        // One that needs events asks for where they go, until it is told.
+        append("proton.toml", "requires_events = true");
+        assert_eq!(
+            deploy().unwrap().events_for.as_deref(),
+            Some("Booking.settle")
+        );
+        assert!(read(&dir, "compose.yml").contains(line));
+        append("deploy/.env", "ATOM_EVENTS_AMQP_URL=amqp://broker:5672");
+        assert_eq!(deploy().unwrap().events_for, None);
+        assert!(read(&dir, "compose.yml").contains(line));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The project's own file says it for Atom, or leaves it to be said.
+    #[test]
+    fn a_project_says_itself_where_its_events_go() {
+        let of = |is: Value| {
+            let atom = serde_json::json!({ "environment": { EVENTS: is } });
+            sends_events(&serde_json::json!({ "services": { "atom": atom } }))
+        };
+        assert!(of("amqp://broker:5672".into()));
+        assert!(!of(Value::Null));
+        assert!(!sends_events(&Value::Null));
     }
 
     #[test]

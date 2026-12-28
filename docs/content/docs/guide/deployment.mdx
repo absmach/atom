@@ -29,6 +29,11 @@ adds to `atom`. What it adds to `web` is not: that is for development. Say
 `restart: unless-stopped` there for what has to come back, and put the
 variables it names in `deploy/.env`.
 
+If an [operation](/guide/code) has `requires_events`, Atom starts only when it
+knows where events go. Set `ATOM_EVENTS_AMQP_URL` in `deploy/.env`, or for `atom`
+in your own `compose.yaml`. Without it, Docker Compose refuses to start and names
+the setting.
+
 <details>
 <summary>Behind HTTPS</summary>
 

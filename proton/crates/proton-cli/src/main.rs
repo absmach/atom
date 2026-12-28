@@ -1204,6 +1204,13 @@ fn run(cli: Cli) -> Result<bool> {
             if !w.ui {
                 println!("no UI of its own: Atom answers on port 8080");
             }
+            if let Some(of) = &w.events_for {
+                println!(
+                    "`{of}` needs events: say where they go, as {}=amqp://… in {}",
+                    proton_engine::deploy::EVENTS,
+                    w.dir.join(".env").display()
+                );
+            }
             println!(
                 "then: cd {} && docker compose up -d --build",
                 w.dir.display()
