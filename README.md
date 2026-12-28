@@ -9,7 +9,58 @@ checks every read and write against your rules, and proves what they allow. When
 a step needs code, write it in TypeScript or Rust. It runs in Atom, in one
 transaction, under the same rules.
 
-[Get started](docs/content/docs/quickstart.mdx) · [Product guide](docs/content/docs/index.mdx) · [Roadmap](product-docs/roadmap/MASTER-PLAN.md)
+[Get started](#get-started) · [Product guide](docs/content/docs/index.mdx) · [Roadmap](product-docs/roadmap/MASTER-PLAN.md)
+
+## Get started
+
+### Install
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
+```
+
+It downloads `proton` and `atom-studio` into `~/.local/bin`, which has to be on
+your PATH, and the Docker images that run an app. There is nothing to build. It
+asks before it installs what the system lacks: Docker, Node.js and WebKitGTK,
+for Studio's window. The download is for Linux x86_64 with glibc 2.39 or
+newer (Ubuntu 24.04, Debian 13, Fedora 40 and later). [More about the installer](proton/README.md#prebuilt-for-linux).
+
+### Make an app
+
+This one works from the start: a team, its notes, two people and a plain UI.
+
+```bash
+proton new my-app && cd my-app
+proton run          # prints the address, and who can sign in
+```
+
+### Go on with your coding agent
+
+Start any agent in the same folder. `AGENTS.md` tells it how to work here, so
+there is nothing to set up:
+
+```bash
+claude              # or codex, opencode, pi
+```
+
+> Make this a library: members borrow books, and librarians manage them.
+
+It asks at most a few questions and shows a short plan. Once you agree, it
+writes the models, access rules, tests, migrations and sample data, proves the
+rules, and gives you the app running with a UI. Where a step needs code, it
+writes an operation, against types made from your models.
+
+Atom's [plugin](#coding-agents) gives the agent the same as tools and skills, in
+any folder. To see the app and change it by hand, open Studio:
+
+```bash
+atom-studio .       # or in a browser: proton serve .
+```
+
+To go on with the same agent there, choose **My own terminal** in Studio's
+**Agents** pane. What you ask for in Studio then waits until you tell the agent
+**Do what waits in Studio**. If you would rather start in Studio,
+`atom-studio my-library` asks the questions itself.
 
 ## See who gains access
 
@@ -87,63 +138,7 @@ fn main() -> anyhow::Result<()> {
 Read [Your own code](docs/content/docs/guide/code.mdx), or open the example,
 [a shop](examples/shop/) with the operation in both languages, and [equipment lending](examples/lending/).
 
-## Build an app with your coding agent
-
-You need no Studio open for this. Install the tools once:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
-```
-
-It downloads `proton` and `atom-studio` into `~/.local/bin`, which has to be on
-your PATH, and the Docker images that run an app. There is nothing to build. It
-asks before it installs what the system lacks: Docker, Node.js and WebKitGTK,
-for Studio's window. The download is for Linux x86_64 with glibc 2.39 or
-newer (Ubuntu 24.04, Debian 13, Fedora 40 and later). [More about the installer](proton/README.md#prebuilt-for-linux).
-
-Give them to your agent, once ([OpenCode and Pi](#coding-agents) too):
-
-```bash
-# Claude Code
-claude plugin marketplace add absmach/atom
-claude plugin install atom@absmach
-
-# Codex
-codex plugin marketplace add absmach/atom
-codex plugin add atom@absmach
-codex mcp add proton -- proton mcp .
-```
-
-Start the agent in an empty folder:
-
-```bash
-mkdir my-library && cd my-library
-claude              # or codex
-```
-
-Tell it what you want:
-
-> Create an Atom app: a library where members borrow books and librarians
-> manage them.
-
-It asks a few questions and shows a plan. Once you agree, it writes the models,
-access rules, tests, migrations and sample data, and proves the rules. Where a
-step needs code, it writes an operation, against types made from your models.
-
-Open Studio on the folder whenever you want to see the app:
-
-```bash
-atom-studio .       # or in a browser: proton serve .
-```
-
-**Run** starts it, in Docker.
-
-To go on with the same agent, choose **My own terminal** in Studio's **Agents**
-pane. What you ask for in Studio then waits until you tell the agent **Do what
-waits in Studio**. If you would rather start in Studio, `atom-studio my-library`
-asks the questions itself.
-
-## Quick start
+## Run Atom from source
 
 This runs Atom's built-in app, with no project of your own.
 
@@ -181,7 +176,7 @@ Edit the [booking project](examples/proton-app/), inspect its SQL, test
 who can see each field and build a frontend. The searchable guide is under
 **Guide** (the book icon) or **F1**.
 
-[Install it](#build-an-app-with-your-coding-agent), then open it from the
+[Install it](#install), then open it from the
 desktop's menu, or with `atom-studio`. To remove it again:
 
 ```bash
@@ -191,7 +186,7 @@ curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh |
 To build it from a checkout instead, with the
 [build dependencies](proton/README.md#getting-started), run `make install`. A
 Studio built from the checkout can be newer than the published Atom image, and
-**Run** then says that the project does not compile. Build that image from the
+the app then says that the project does not compile. Build that image from the
 checkout too, and have Studio use it:
 
 ```bash
@@ -201,20 +196,19 @@ ATOM_IMAGE=ghcr.io/absmach/atom:latest atom-studio .
 
 ## Coding agents
 
-Atom has a plugin with four skills, **proton-new-app** (interviews you, then
-builds an app), **proton-cedar** (writes and fixes models and access rules),
+Atom has a plugin with four skills, **proton-new-app** (makes an app
+from a sentence), **proton-cedar** (writes and fixes models and access rules),
 **proton-operations** (writes code that runs in Atom, in TypeScript or Rust) and
 **proton-backend** (connects a server of your own), and two MCP servers:
 
 - **proton** works on the project in the current folder: it checks, proves
-  and tests it. It runs the `proton` command, so [install Studio](#atom-studio)
-  first and have `~/.local/bin` on your PATH.
+  and tests it. It runs the `proton` command, so [install it](#install) first and
+  have `~/.local/bin` on your PATH.
 - **atom** works on a running Atom, as the owner of the token in
   `ATOM_TOKEN`. [Mint one](docs/content/docs/operations/mcp.mdx#1-mint-a-token-for-the-agent)
   with only the scopes the agent needs. It is optional.
 
-[Build an app with your coding agent](#build-an-app-with-your-coding-agent)
-shows how to use them.
+[Get started](#get-started) shows how to use them.
 
 The plugin was called `proton@proton` before. If you have that one, remove it
 first:

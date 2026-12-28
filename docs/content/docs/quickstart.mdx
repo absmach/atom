@@ -1,20 +1,19 @@
 ---
 title: Run your first app
-description: Have your coding agent build an app from a sentence, or start Atom's built-in app and sign in to it.
+description: Make an app that runs with one command, go on with your coding agent, or start Atom's built-in app.
 ---
 
 Atom serves an app. Proton turns its Cedar schema and policies into database
 migrations and queries. There are two ways to begin:
 
-- [Build an app of your own](#build-an-app-with-your-coding-agent) with Claude
-  Code, Codex or another coding agent.
+- [Make an app of your own](#make-an-app), and go on with any coding agent.
 - [Start Atom's built-in app](#start-a-disposable-server). It has tenants,
   identities and files, so you can make an authenticated request before writing
   any rules.
 
-## Build an app with your coding agent
+## Make an app
 
-You need no Studio open for this. Install the tools once:
+Install the tools once:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
@@ -27,7 +26,38 @@ for Studio's window. The download is for Linux x86_64 with glibc 2.39 or
 newer (Ubuntu 24.04, Debian 13, Fedora 40 and later). On another system,
 [build them from source](https://github.com/absmach/atom/blob/v2/proton/README.md#getting-started).
 
-Give them to your agent, once:
+Then make the app and run it:
+
+```bash
+proton new my-app && cd my-app
+proton run
+```
+
+It is small and it works: a team, its notes, two people and a plain UI. `run`
+prints the address and who can sign in.
+
+## Go on with your coding agent
+
+Start it in the same folder. `AGENTS.md` tells it how to work here, so there is
+nothing to set up:
+
+```bash
+claude              # or codex, opencode, pi
+```
+
+Tell it what you want:
+
+> Make this a library: members borrow books, and librarians manage them.
+
+It asks at most a few questions and shows a short plan. Once you agree, it
+writes the models, access rules, tests, migrations and sample data, proves the
+rules, and gives you the app running with a UI.
+
+<details>
+<summary>Give your agent the plugin, for any folder</summary>
+
+The plugin has the same guides as skills, and Proton's commands as tools. With
+it you can ask for an app in an empty folder too.
 
 ```bash
 # Claude Code
@@ -40,30 +70,15 @@ codex plugin add atom@absmach
 codex mcp add proton -- proton mcp .
 ```
 
-Start the agent in an empty folder:
+</details>
 
-```bash
-mkdir my-library && cd my-library
-claude              # or codex
-```
-
-Tell it what you want:
-
-> Create an Atom app: a library where members borrow books and librarians
-> manage them.
-
-It asks a few questions and shows a plan. Once you agree, it writes the models,
-access rules, tests, migrations and sample data, and proves the rules.
-
-Open Studio on the folder whenever you want to see the app:
+To see the app and change it by hand, open Studio:
 
 ```bash
 atom-studio .       # or in a browser: proton serve .
 ```
 
-**Run** starts it, in Docker.
-
-To go on with the same agent, let it
+To go on with the same agent there, let it
 [take what you ask for in Studio](/guide/studio-agents#use-your-own-terminal).
 
 ## Start a disposable server
@@ -127,9 +142,9 @@ atom-studio examples/proton-app
 
 ![Access tests in Atom Studio](/shots/access-tests.webp)
 
-Open **Access → Tests**. Find the case where a guest sees a reserved slot
+Open **Access → Advanced → Tests**. Find the case where a guest sees a reserved slot
 but cannot see another guest's contact email. Then ask the same in
-**Access → Playground**, to see which rule protects the field.
+**Playground**, in the same menu, to see which rule protects the field.
 
 ## Next
 

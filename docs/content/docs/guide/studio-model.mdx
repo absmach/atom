@@ -3,26 +3,27 @@ title: Design the model
 description: Read the diagram, edit fields, fix compiler problems, and see the Cedar and SQL that Proton makes.
 ---
 
-**Design** shows the model as a diagram, beside the Cedar files it comes from.
+**Model** shows your models as a diagram. **Code** opens the Cedar files they come
+from beside it.
 
 ## The diagram
 
-![A model open in the diagram](/shots/design-model.webp)
+![A model open in the diagram](/shots/model-card.webp)
 
 | # | Part | What it does |
 |---|---|---|
 | 1 | Find | Goes to a model or field as you type. **Enter** goes to the next one, **Shift+Enter** back |
-| 2 | **Generated** | Also shows the models Proton adds, such as the join model of a set. **Built-in** does the same for people, devices and memberships |
-| 3 | **Source** | Shows and hides the files beside the diagram |
-| 4 | The model's card | Its fields, references and rules, to read and to change |
+| 2 | **Code** | Shows and hides the files beside the diagram |
+| 3 | The model's card | Its fields, references and rules, to read and to change |
 
-With no model open, the button at the top right, such as **5 models**, opens
-the list of roles and the field to add a model. Drag the diagram to move it, and
-zoom with the wheel or the buttons at the bottom right. **Fit** shows all of it.
+With no model open, **New model** at the top right adds one, and shows the roles.
+Drag the diagram to move it, and zoom with the wheel or the buttons at the
+bottom right. **Fit** shows all of it.
 
-A solid line is a reference you declared, a dashed one was added by Proton. The
-legend at the bottom says what the colors mean: the tenant, models inside a
-tenant, models in none, built-in and generated ones.
+**Advanced → Every model** also shows those that every app has, such as people,
+devices and memberships, and those that Proton adds, such as the join model of a
+set. A solid line is a reference you declared, a dashed one was added by Proton.
+The legend at the bottom says what the colors mean.
 
 The card of a model has these parts.
 
@@ -37,9 +38,9 @@ The card of a model has these parts.
 A change on the card rewrites only that declaration in the schema file, and
 comments elsewhere stay.
 
-## The source and its problems
+## The code and its problems
 
-![A misspelled type in the source](/shots/design-problem.webp)
+![A misspelled type in the code](/shots/model-problem.webp)
 
 The editor completes Cedar's words, Proton's annotations after `@`, and the
 names in your project. **Ctrl+S** saves. A file with a mistake is marked where
@@ -50,7 +51,7 @@ While something does not compile, the other tabs keep the last version that
 did.
 
 <details>
-<summary>The source cannot be edited</summary>
+<summary>The code cannot be edited</summary>
 
 The editor is read-only while an agent works on the project, so that you do not
 write over each other. Stop the agent or wait for it.
@@ -59,9 +60,9 @@ write over each other. Stop the agent or wait for it.
 
 ## Cedar
 
-![The effective Cedar schema](/shots/design-cedar.webp)
+![The effective Cedar schema](/shots/model-cedar.webp)
 
-**Cedar** shows the whole schema and policy set as Proton uses it: yours, and
+**Advanced → Generated Cedar** shows the whole schema and policy set as Proton uses it: yours, and
 what it adds, such as the built-in models, the `read`, `create`, `update` and
 `delete` actions and the roles. This is plain Cedar that other tools can read.
 
@@ -73,9 +74,9 @@ says in `context.admitted` that it has checked. The file lists what to check.
 
 ## SQL
 
-![The SQL made from the rules](/shots/design-sql.webp)
+![The SQL made from the rules](/shots/model-sql.webp)
 
-**SQL** shows the filter that a rule becomes, for each action of a model and
+**Advanced → Generated SQL** shows the filter that a rule becomes, for each action of a model and
 for any caller or one with a given role. **Copy to run** copies a statement
 with sample values in the place of `:caller`, `:tenant` and the others, to run
 in [Data](/guide/studio-data).

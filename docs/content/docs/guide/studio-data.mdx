@@ -4,32 +4,34 @@ description: Browse and query the development database, see it as someone else, 
 ---
 
 **Data** shows the project's development database, the one the app runs on. On
-a new project, **Make the database** builds it from the migrations and seeds.
+a new project Studio makes it from the migrations and seeds: SQLite by itself,
+and PostgreSQL, which needs Docker, once you choose **Make the database**.
 
 ![A table in the Data tab](/shots/data.webp)
 
 | # | Part | What it does |
 |---|---|---|
-| 1 | Kind of database | PostgreSQL in Docker, or SQLite in a file. Written to `proton.toml` |
-| 2 | **Reset and reseed** | Wipes every row and builds the database anew from the migrations and seeds |
-| 3 | Find a table | The number beside a table is its rows |
-| 4 | **Columns**, **Indexes**, **Triggers** | What the table is made of |
-| 5 | **View as** | Shows the rows as one person sees them |
-| 6 | **Ask** | Questions about the table, for your agent |
-| 7 | **Add rows** | Makes up rows that fit the model and keeps them as a seed file |
-| 8 | **Insert row** | Writes the `INSERT` for you to finish |
-| 9 | Find | Text, an id, or a seed's number such as `#300` |
+| 1 | Find a table | The number beside a table is its rows. **Other** holds the tables that every app has |
+| 2 | **Columns**, **Indexes**, **Triggers** | What the table is made of |
+| 3 | **View as** | Shows the rows as one person sees them |
+| 4 | **Ask** | Questions about the table, for your agent |
+| 5 | **Add rows** | Makes up rows that fit the model and keeps them as a seed file |
+| 6 | **Insert row** | Writes the `INSERT` for you to finish |
+| 7 | **SQL** | Opens the query behind the rows, to change it |
+| 8 | Find | Text, an id, or a seed's number such as `#300` |
 
-The line at the top says whether the database is up to date. When it is not,
-**Apply migrations** or **Load seeds** stands there.
+When the database is not up to date, a line at the top says so, with **Apply
+migrations** or **Load seeds**. On the pages under **Advanced** that line is
+always there, with two choices more: the kind of database, PostgreSQL in Docker
+or SQLite in a file, and **Reset and reseed**, which wipes every row and builds
+the database anew.
 
 > **Note** Reset and reseed deletes data for good. Studio does it only to the
 > project's own development database, never to a server of your own.
 
 ## Query it
 
-The box above the rows is the query that reads them. Change it and press
-**Ctrl+Enter**. Try this in the booking example:
+**SQL** opens the query that reads the rows. Change it and press **Ctrl+Enter**. Try this in the booking example:
 
 ```sql
 SELECT s.name, count(*) AS bookings
@@ -76,9 +78,8 @@ taken, and the contact details of other guests are empty. **Stop** ends it.
 
 ![The list of migrations](/shots/data-migrations.webp)
 
-Under the tables is a list with **Migrations**, **Seeds** and **Index advice**.
-Migrations are the files that bring a database to the shape of the model, the
-newest first.
+**Advanced → Migrations** lists the files that bring a database to the shape of
+the model, the newest first.
 
 | Mark | Meaning |
 |---|---|
@@ -91,18 +92,18 @@ When the model changed, **Write the migration** starts a draft, **Finish it**
 makes it final and **Discard** drops it. [Migrations](/guide/migrations)
 explains the files.
 
-## Seeds
+## Sample data
 
 ![The list of seed files](/shots/data-seeds.webp)
 
-The rows a new database begins with. Choose a file to read it, or have the
+**Advanced → Sample data** has the seeds, the rows a new database begins with. Choose a file to read it, or have the
 agent write sample data. [Seeds](/guide/seeds) has the format.
 
 ## Index advice
 
 ![Index advice](/shots/data-advice.webp)
 
-Which indexes the rules lean on that the schema does not declare, with **Add to
+**Advanced → Index advice** says which indexes the rules lean on that the schema does not declare, with **Add to
 the model**; whose names a search reads [one by one](/guide/database#make-it-fast);
 and which list queries read a whole table. A small
 table is always read whole, and that is fine. Judge it with as many rows as you

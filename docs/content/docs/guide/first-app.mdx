@@ -12,9 +12,9 @@ requests below also use `jq`.
 ## 1. Run it
 
 ```bash
-git clone --branch v2 https://github.com/absmach/atom
-cp -R atom/examples/first-app notes
+proton new notes
 cd notes
+cp -R . ../before   # to compare with later
 proton run
 ```
 
@@ -116,7 +116,7 @@ Two people and four notes show little. `proton diff` compares the two versions
 for every caller and every note there could be:
 
 ```bash
-proton diff ../atom/examples/first-app .
+proton diff ../before .
 ```
 
 ```text
@@ -147,6 +147,8 @@ and you changed your mind. If you mean it, set `expect = true` for that case in
 | `access.props.cedar` | What must hold for everyone, which `proton prove` tries to break |
 | `seeds/` | Ana, Ben and their notes |
 | `migrations/` | The SQL that makes the tables |
+| `ui/` | A plain UI for it, to go on from. [Make and edit the UI](/guide/studio-ui) |
+| `AGENTS.md` | How to work here, for whichever coding agent goes on with it |
 
 ## Next
 

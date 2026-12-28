@@ -114,8 +114,8 @@ The repository's README says how to give the skills and the MCP server to
 proton-cedar skill teaches the agent the Cedar format and annotations and the
 check, prove, fix loop; ask it, for example, to "add a Comment model to this
 Proton project with access rules, and prove them". The proton-new-app skill
-starts an app: ask for one, and the agent interviews you before it writes
-anything. More in [Agents (MCP)](#agents-mcp).
+starts an app: ask for one, and the agent asks at most three questions, shows a
+short plan and builds it. More in [Agents (MCP)](#agents-mcp).
 
 ### From the clone
 
@@ -251,20 +251,22 @@ caller's role (`"member"` for a member with none).
 
 | Command | What it does |
 |---|---|
+| `proton new <dir>` | a small app that runs as it is, with a plain UI and an `AGENTS.md` for whichever coding agent goes on with it; `--tenant Library` writes only what every app needs |
+| `proton guide <name>` | print a guide: `new-app`, `cedar`, `operations` or `backend`, the plugin's skills |
 | `proton check [dir]` | compile the schema, report problems with codes and hints; `--migrations` also checks the migration files for drift from Cedar |
 | `proton prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
 | `proton matrix [dir]` | who can do what, per role, decided by the solver |
 | `proton diff old new` | which requests gain or lose access between two versions |
-| `proton test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite, and check every model's list query against the evaluator, and the `[[list]]` cases (the ids a caller finds, with search words and filters) against the list query; `--pg` on Postgres, list cases included (a local Docker container, or `--pg-url`), also through row-level security and the materialized access tables. Tables come from the migration files when there are any |
+| `proton test [dir] --sql` | run test cases through Cedar, the evaluator and the generated SQL on SQLite, and check every model's list query against the evaluator, and the `[[list]]` cases (the ids a caller finds, with search words and filters) against the list query; `--pg` on Postgres, alone or beside `--sql`, list cases included (a local Docker container, or `--pg-url`), also through row-level security and the materialized access tables. Tables come from the migration files when there are any |
 | `proton explain [dir] --caller user:12 --tenant 1 --model Project --id 100 --action read` | the deciding Cedar policy and the evaluator's trace |
 | `proton cedar [dir] [--out dir]` | the effective Cedar schema (with generated actions and roles) and the policy set, for another Cedar engine: it refuses everything until `context.admitted` says the tenant was checked |
-| `proton sql [dir] --dialect sqlite --as editor` | tables and row filters |
-| `proton migrate [dir] --dialect postgres --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--draft` writes one that follows the model until `--finish` or `--discard`; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
+| `proton sql [dir] --as editor` | tables and row filters, for the database in `proton.toml` or the one `--dialect` names |
+| `proton migrate [dir] --name "add notes"` | write the table changes since the last migration to `migrations/<dialect>/`; `--check` lists pending changes and files changed by hand; `--draft` writes one that follows the model until `--finish` or `--discard`; `--squash` replaces the files with one; `--concurrent-indexes` builds indexes on existing tables without blocking writes (Postgres) |
 | `proton run [dir]` | run the app: Atom on a database of its own, and Atom's console; starts again when the project changes |
 | `proton deploy [dir]` | write `deploy/`: Docker Compose with PostgreSQL, Atom on the project and the UI behind Caddy ([Deploy the app](#deploy-the-app)) |
 | `proton ui plan [dir]` | suggest the screens of the app's UI from the models and the access rules, and write them to `ui/screens.toml` for you to change |
 | `proton ui check [dir]` | check `ui/screens.toml`: actions offered to roles that may never do them, fields a role cannot see, forms missing a required field; notes say what the rules allow that no screen is for |
-| `proton ui prepare [dir]` | write what an agent needs to build the UI: `ui/AGENTS.md` and `ui/app.openapi.json` ([Build the UI](#build-the-ui)) |
+| `proton ui prepare [dir]` | write a plain UI that works to an empty `ui/`, and what an agent needs to go on from it ([Build the UI](#build-the-ui)) |
 | `proton client [dir] [--check]` | write the app's typed clients in TypeScript and Go to the files `[clients]` in `proton.toml` names; `check` and `run` do it too. `--check` fails when one is out of date |
 | `proton openapi [dir] [--server <url>]` | that API as JSON, with what a server of your own asks about others, for an app without a UI here |
 | `proton ui test [dir]` | open each screen in a browser as a seeded person of each role and compare it with the plan and the rules; `--screen <id>` for one |
@@ -322,38 +324,37 @@ when a screen cannot work under the rules. Who may do an app's own actions
 
 ## Build the UI
 
-Proton does not write the UI and does not mind what it is built with. It
-gives whoever writes it, a person or any coding agent, a fixed frame, and
-checks the result in a browser:
+`proton ui prepare` writes a plain UI that works: React, Vite and Tailwind, with
+sign-in, a menu, the tenants, and one general screen that shows any planned list,
+page or form. It is the same code in every app, and reads the app's screens and
+models from `ui/src/plan.json`. An agent, or you, replaces screens one by one. The
+result is checked in a browser:
 
-1. `proton ui plan`, then change `ui/screens.toml`.
-2. Say how it should look and what it is built with in `ui/ui.toml`, or in
-   Studio's UI tab:
+1. `proton ui plan`, then change `ui/screens.toml`. Without a plan, `prepare`
+   makes one.
+2. `proton ui prepare`. Run it again when the models or the screens change: it
+   rewrites `plan.json`, the typed client `ui/src/atom.ts` and its part of
+   `ui/AGENTS.md`, and nothing else. A UI that is there already stays, whatever it
+   is made with.
+3. Say how it should look in `ui/ui.toml`, or on Studio's App tab:
 
    ```toml
-   technology = "React, Vite and TypeScript"  # or anything else
    style = "Calm"
    color = "#0f766e"                          # and accent, background, text
    layout = "Sidebar"                         # and font
    device = "desktop"                         # or phone: designed for first
    notes = ""
-   # Filled in by whoever builds it, run in ui/:
+   # Run in ui/. The plain UI fills these in:
    install = "npm install"
    dev = "npm run dev"                        # serves on $PORT
    check = "npm run check"
    build = "npm run build"
    ```
-3. `proton ui prepare` writes `ui/app.openapi.json`, the app's API with its
-   own models, for a typed client in any language, and `ui/AGENTS.md`: what
-   you asked for when the app was made in Studio, the screens and their
-   addresses, how records are shared, how to sign in, what each role reaches,
-   what good design means here, and how the work is checked. The theme's main
-   values have the same names in every app (`--look-primary`, `--look-radius`
-   and so on), so that Studio can change them. The screens are the least the
-   UI must have, not its design. Only the part between its
-   markers is rewritten.
-   Run it again when the models or the screens change.
-4. Have the agent build it.
+
+   The theme's main values have the same names in every app (`--look-primary`,
+   `--look-radius` and so on), so that Studio can change them.
+4. Have the agent make it the app's own. `ui/AGENTS.md` tells it what you asked
+   for, the screens and what each role reaches, and what good design means here.
 5. `proton ui test` opens every screen, without a window, as a seeded person
    of each role, and as one it is not for. It finds missing and surplus fields
    and actions, buttons Atom would refuse, errors on the page, inputs without
@@ -364,7 +365,7 @@ checks the result in a browser:
    another program), and seeds with someone in each role. It does not send
    the app's forms: that is for the UI's own tests.
 
-The check knows a page by marks on its elements, the same in any technology:
+The check knows a page by marks on its elements, whatever it is made with:
 `data-screen`, `data-field`, `data-action` and `data-part`. A UI needs a rule
 that lets people read their tenant, to learn where they are and their roles.
 
@@ -384,7 +385,7 @@ The UI only hides what Atom would refuse anyway: Atom checks every request.
 
 ### The canvas
 
-While `proton run` serves the UI, Studio's **UI → Canvas** shows every screen
+While `proton run` serves the UI, Studio's **App** tab shows every screen
 of a role on one board, signed in as a seeded person with that role, each on a
 record of their own. The board pans and zooms like a drawing tool: the wheel or
 a drag moves it, a pinch or Ctrl and the wheel zooms, space and a drag moves it
@@ -485,8 +486,8 @@ each agent. `proton mcp .` serves the folder the agent runs in.
 
 `plugin/` holds the **proton-cedar** skill (how to write and annotate the
 Cedar schema, policies, properties and tests, and how to fix what the proofs
-refute), the **proton-new-app** skill (the questions that start a new Atom
-app, and the rules every one needs), the **proton-operations** skill (code of
+refute), the **proton-new-app** skill (from a sentence to an app that
+runs), the **proton-operations** skill (code of
 the app that runs in Atom, in TypeScript or Rust), the **proton-backend** skill (how a server
 of your own asks Atom, and what each of the two keeps) and the MCP server above. Claude Code and
 Codex install it from the marketplace at the root of the repository. In Claude
@@ -514,78 +515,38 @@ The line under the header says what to do next, and takes you there: fix the
 source, then the access rules, then write or apply a migration, then plan the
 app's screens and have its UI built, then run the app. **Skip the UI** leaves
 the UI out, for an app that needs none of its own or not yet; the project
-remembers it in `.proton/ui-skipped`, and **Stop skipping the UI**, on the UI
+remembers it in `.proton/ui-skipped`, and **Stop skipping the UI**, on the App
 tab, takes it in again. The dots on the tabs show where something is wrong or
 waits.
 
-It has five tabs, and the agent beside them. The guide describes them with
-pictures, from [the tour](../docs/content/docs/guide/studio.mdx) on:
+It has four tabs, and the agent beside them. Each opens on one thing, and has the
+rest in its **Advanced** menu. The guide describes them with pictures, from
+[the tour](../docs/content/docs/guide/studio.mdx) on:
 
-- **Design** shows the Cedar sources beside the model graph. The editor
-  colours Cedar and completes its keywords, Proton's annotations after `@`,
-  and the project's models, fields and roles. The graph marks the tenant, the
-  models inside it and the built-in ones, with a legend. Its card also edits
-  the model (add, drop or make optional an attribute, add or remove a model),
-  rewriting just that declaration in the schema file. **Cedar** shows the
-  whole schema and policies Proton makes, with what it adds to yours, and
-  **SQL** the tables and queries they become.
-- **Data** is where Studio opens once the project has migrations. **Tables**
-  shows the development database: the app's tables first, and a table's rows
-  under the query that reads them, to change and run with Ctrl+Enter. The
-  editor only reads, for 10 seconds at most; a statement that would change the
-  project's own database asks first. Rows can be sorted, searched (text, or a
-  seed's `#12`) and narrowed (right click a value). A reference reads as the
-  name of the record it points at and leads to it. The record picked shows
-  under the agent, with the ones that reference it and questions to ask about
-  the table. **Add rows** makes up 10, 100 or 1000 that fit the model, writes
-  them down as a seed file (`seeds/0003_more_order.toml`) and loads it, with no
-  reset. **Columns**, **Indexes** (why there is each, those the rules lack, and
-  adding or removing one, which edits `@indexes`) and **History** (the
-  migrations that touch it) are tabs of the table. **Migrations** lists the
-  files with what the database has applied, the model changes that wait, and
-  drift from Cedar, each difference with its migration; pick one to read,
-  apply, finish or discard it. **Seeds** lists the seed files, to load, or to
-  start over with. **Index advice** covers every table and explains the list
-  queries on the database. **Row filters and list queries** shows the SQL the
-  policies become for a role and an action, to load into the editor, and
-  applies row-level security or builds the access tables. The menu at the
-  right switches to the records of `access.tests.toml` (**Test fixtures**) or
-  opens the database settings.
-- **Access** answers who may do what. **Roles** shows each role's
-  answers: yes, no, or only when a condition holds, said in words. **Proofs**
-  proves the properties on every change and shows each counterexample.
-  **Tests** runs `access.tests.toml` through Cedar, the evaluator and SQLite,
-  and checks every list query. **Playground** picks a caller, a tenant and a
-  record of the development database, shows every action and field with the
-  rules behind it, and saves an answer as a test case if you like.
-- **UI** takes the app to [a UI of its own](#build-the-ui). **Look** asks a few
-  questions about the app and offers palettes, layouts, fonts, a feel and the
-  device it is designed for. Its first line opens the
-  list of the [screens](#screens) the rules call for, to leave some out; a
-  change is written to `ui/screens.toml`, without any comments you added
-  there, and what else a screen shows and offers is changed in that file.
-  **Make the UI** hands them to the agent, says of each whether it holds and
-  why not, and opens the canvas when all do. A plan that a later change of the
-  rules breaks is mended as the UI is made again. Once there is a UI, the tab
-  opens on the canvas: **Theme** changes the colors and sizes of the whole app
-  in its stylesheet, and leads to **Remake the UI** for the rest. **Check**
-  opens the same list beside the screens: it has a browser open each as every
-  role, shows what is wrong and the pictures, and has the agent fix it. A rule without which no UI can be made is added with
-  **Add this rule**.
-- **Run** starts the app and lets you sign in to it as anyone in its database
-  ([Run the app](#run-the-app)). The buttons at the right of the header start,
-  stop and open it from any page.
+- **Model**: the project's models as a diagram, with a card to change each. The
+  Cedar files open beside it. Advanced: every model, and the Cedar and SQL that
+  Proton makes.
+- **Data**: the rows of the development database, to read, search and change, as
+  its owner or as one person sees them. Advanced: migrations, sample data and
+  index advice.
+- **Access**: who may do what, in plain words, and whether the proofs and tests
+  hold. Advanced: every role and field, each proof with its counterexample, the
+  tests, changes to accept, and the playground, which asks about one person and
+  one record.
+- **App**: the [screens](#screens) live on the canvas, and until there are any,
+  how [the UI](#build-the-ui) should look. Advanced: the run with its log and
+  services ([Run the app](#run-the-app)), the browser check, the look, and what a
+  release would say.
 
-The header names the database the project runs on, Postgres or SQLite; click it
-for the **Database** dialog, which chooses the kind and writes it to
-`proton.toml`. Postgres is a server Studio runs in Docker for you: `postgres:18.4-alpine`, a
+The pages under **Data → Advanced** name the database the project runs on, Postgres
+or SQLite, and choose the kind, which is written to `proton.toml`. Studio makes a
+SQLite database by itself. Postgres is a server Studio runs in Docker for you: `postgres:18.4-alpine`, a
 service of the project's own Docker Compose project
 (`proton-<folder>_<checksum>`), which the run's Atom and UI join. Its volume is
 named after the major version. `docker compose -p <project> down -v` removes
 all of it. Earlier versions of Proton shared one server between projects;
 `docker rm -f proton-studio-postgres-18 && docker volume rm
-proton-studio-pgdata-18` removes that one. Under Advanced, the database settings can point at another server too. **Reset
-and reseed** there, or beside the open database, starts it over (see
+proton-studio-pgdata-18` removes that one. **Reset and reseed** starts it over (see
 [Development database](#development-database)).
 
 The **Agents** pane runs your own Claude Code, Codex, OpenCode or Pi in the
@@ -823,7 +784,7 @@ them out of the tests.
 Seeds go into the tables directly, past the API: `created_at` may lie in the
 past, and thousands of rows take seconds. So when `proton run` or Studio has
 filled a new database, one person of each role signs in and lists every model
-through Atom's API. The Run tab and the terminal say what each sees, what
+through Atom's API. The App tab and the terminal say what each sees, what
 failed, and which models none of them sees any record of.
 
 A project has one development database, which the app runs on, Studio shows
@@ -883,7 +844,7 @@ console fills the form in from the link, on this machine only.
 
 The run is the project's Docker Compose project: PostgreSQL, unless the app is
 on SQLite, Atom, the UI's development server on Node.js, which follows the
-files of `ui/`, and [the project's own services](#other-services). **Build** in the Run tab, or `--built`, builds the UI with the
+files of `ui/`, and [the project's own services](#other-services). **Build** in the App tab, or `--built`, builds the UI with the
 files of a deployment and shows that instead of the live one. One run at a time
 holds a project.
 
@@ -906,7 +867,7 @@ do there.
 
 A container can be given any part of the machine, and an agent may edit the
 file. So nothing of it runs before a person agreed to exactly what Compose read
-from it: **Run them** in the Run tab, or `proton run --accept-services`. The
+from it: **Run them** in the App tab, or `proton run --accept-services`. The
 checksum of that is kept in `~/.config/proton/run-services/`, outside the
 project. Until they agree to a change, what runs stays as it was.
 

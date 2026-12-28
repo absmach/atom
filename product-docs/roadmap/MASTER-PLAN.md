@@ -43,7 +43,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `proton migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
 | Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `proton release` does, and `--keep` turns a counterexample into a test |
-| Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `examples/first-app` and its guide. Trying it with someone new is left |
+| Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `proton new` writes `examples/first-app` with a UI that works, and the guide goes through it. Trying it with someone new is left |
 | After First app | [Browser playground](#browser-playground-with-webassembly) | A visitor changes a rule and sees which records each person can read without installing Atom | Proton compiled the shop example and generated SQL in Wasm. Browser execution of SQL and the playground are planned |
 
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
@@ -182,10 +182,15 @@ MCP. It has no lenient mode. Wider access and weakened checks wait for `access.a
 covers one change against one baseline. What does not hold, nobody can approve.
 
 - `proton prove --keep` and `proton diff --keep` write a counterexample as a test (done).
+- It only reads: a client that is out of date is reported, not written (done).
+- It runs the migrations of each database that has them, PostgreSQL's in Docker, and compares the tables
+  with the model (done).
 - It loads each operation as Atom does, asks for the migrations of the configured database, and names
   the operations whose code changed, and the settings that changed (done). A new default waits for a
   person where a rule trusts code that may use it.
 - Left: replay a counterexample against a running Atom.
+- Left: tell a check that is left out on purpose, such as SQL that only `proton fuzz` compares, from one
+  that could not run.
 - Left: call an operation in a test. Until then the report says of each that its code loads and that
   nothing calls it. The design:
   - `[[call]]` in `access.tests.toml`, beside `[[case]]`: caller, tenant, operation, record and input; what
@@ -195,7 +200,8 @@ covers one change against one baseline. What does not hold, nobody can approve.
     transaction it gets back, and drops it. A Rust program with Atom inside tests its operations the same
     way.
   - Without Docker the calls are reported as not run, and `proton release` is blocked while some were not.
-  - Later: calls at once and repeated retry keys. They need commits, and mean something only on PostgreSQL.
+  - Later: calls at once and repeated retry keys, so that a limit kept with `hold` can be tested. They need
+    commits, and mean something only on PostgreSQL.
 - `proton deploy` still runs no tests or proofs. The guide puts `proton release` before it.
 
 **Exit tests on a clean CI worker**
@@ -209,8 +215,9 @@ covers one change against one baseline. What does not hold, nobody can approve.
 
 ## First app without an agent
 
-Use the existing CLI and runtime to ship a small SQLite example with one app model, sample records,
-two people with different permissions and passing tests.
+A small SQLite example with one app model, sample records, two people with different permissions and
+passing tests (done). `proton new` writes it, with a plain UI and an `AGENTS.md`, so that any coding agent
+goes on from it without a plugin (done).
 
 **Exit test.** Within five minutes, a developer new to Atom can start the example, see different
 records as each person, try an allowed and a denied write, then change one rule and explain the
@@ -276,6 +283,9 @@ Run it through MCP with each agent's own credentials.
 ## Small leftovers
 
 - `m28_amqp_mtls_local_principal` runs only by hand: it needs a broker with certificates.
+- A person who is a member of two tenants belongs to neither, so nobody in them can read that person's
+  name, and an operation cannot read its own caller. An app keeps a copy of the name meanwhile. Seen in the
+  library app that an agent built on 28 December 2026.
 
 ## Waiting for a decision
 

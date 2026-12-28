@@ -12,6 +12,17 @@ proton check examples/proton-app
 
 `proton <command> --help` lists every option. Most commands take `--json`.
 
+A command that writes SQL writes it for the database in `proton.toml`.
+`--dialect postgres` or `--dialect sqlite` names the other one.
+
+## Begin
+
+| Command | Does |
+|---|---|
+| `proton new my-app` | Writes a small app that runs as it is, with an `AGENTS.md` for your coding agent |
+| `proton new my-app --tenant Library` | Writes only what every app needs, around a tenant of that name |
+| `proton guide cedar` | Prints a guide: `new-app`, `cedar`, `operations` or `backend`. It is for coding agents, and for you |
+
 ## Check
 
 | Command | Does |
@@ -21,11 +32,11 @@ proton check examples/proton-app
 | `proton migrate --database <url>` | Which migrations a running database lacks, what each blocks, and for about how long. Only reads it |
 | `proton check --database <url>` | Also compares the tables of a running database with the model. Only reads it |
 | `proton test` | Runs `access.tests.toml` |
-| `proton test --sql`, `--pg` | Also on SQLite, or on PostgreSQL in Docker |
+| `proton test --sql`, `--pg` | Also on SQLite, on PostgreSQL in Docker, or on both |
 | `proton prove` | Proves the built-in and your own properties. `--keep <check>` keeps a counterexample as a test |
 | `proton fuzz --worlds 50 --seed 7` | Compares Cedar's own engine, the compiled rules and the SQL on random records, runs the statements that write on them, and every list in the first of the 50 worlds. `--lists 5` compares them in five |
 | `proton seeds` | Checks the seed files |
-| `proton release --base v1.4.0` | All of the above but `--pg` and `fuzz`, and what changed since a Git revision. [Says what is in the way of a release](/guide/verification#before-a-release) |
+| `proton release --base v1.4.0` | All of the above but `test --pg` and `fuzz`, the migrations of each database, and what changed since a Git revision. [Says what is in the way of a release](/guide/verification#before-a-release) |
 
 ## Understand
 
@@ -34,7 +45,7 @@ proton check examples/proton-app
 | `proton matrix` | What each role may do with each model |
 | `proton explain` | Why one decision is as it is |
 | `proton diff old new` | Who gains and who loses access. `--keep <change>` keeps an example as a test |
-| `proton cedar` | The whole Cedar schema and policies, with what Proton adds, for [another Cedar engine](/guide/studio-design#cedar) |
+| `proton cedar` | The whole Cedar schema and policies, with what Proton adds, for [another Cedar engine](/guide/studio-model#cedar) |
 | `proton ir` | The compiled model, as JSON |
 
 ```bash
@@ -46,7 +57,7 @@ proton explain . --caller human:13 --tenant 1 \
 
 | Command | Does |
 |---|---|
-| `proton migrate --dialect postgres --name add_notes` | Writes the next migration |
+| `proton migrate --name add_notes` | Writes the next migration |
 | `proton migrate --check` | Says what waits, and writes nothing |
 | `proton migrate --draft`, `--finish`, `--discard` | Works with a [draft](/guide/migrations) |
 | `proton migrate --squash` | Replaces all files with one |
@@ -79,7 +90,7 @@ proton explain . --caller human:13 --tenant 1 \
 |---|---|
 | `proton ui plan` | Suggests screens, in `ui/screens.toml` |
 | `proton ui check` | Compares them with the rules |
-| `proton ui prepare` | Writes what an agent needs to build them |
+| `proton ui prepare` | Writes a plain UI that works, and what an agent needs to go on from it |
 | `proton ui test` | Opens each screen in a browser, as each role |
 
 ## Agents

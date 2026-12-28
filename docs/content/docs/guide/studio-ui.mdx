@@ -4,7 +4,9 @@ description: Choose a look, have an agent build the screens, then change them on
 ---
 
 The UI is optional. When you want one, Studio works out the screens from the
-access rules, an agent builds them, and a browser checks each as each role.
+access rules, and the **App** tab opens on how they should look until they are
+there. **Start with a plain one** makes a UI that works, at once and without an
+agent. An agent can go on from it, and a browser checks each screen as each role.
 
 ## Choose a look
 
@@ -19,8 +21,9 @@ out.
 fit this app. It gets the description of the app and the names of its screens.
 Nothing is sent before you press it.
 
-**Make the UI** hands it to the agent. Studio shows which screens hold and what
-is wrong with the others, and opens the canvas when all do.
+**Make the UI** hands it to the agent, which starts from the plain one and gives
+it your look. Studio shows which screens hold and what is wrong with the others,
+and opens the canvas when all do.
 
 <details>
 <summary>The files behind it</summary>
@@ -28,9 +31,11 @@ is wrong with the others, and opens the canvas when all do.
 | File | What it says |
 |---|---|
 | `ui/screens.toml` | The screens, who opens each, and what it shows and offers |
-| `ui/ui.toml` | The look, the technology, and the commands to install, run and build it |
-| `ui/AGENTS.md` | What the agent needs to know, written by `proton ui prepare` |
-| `ui/app.openapi.json` | The app's API, for a typed client |
+| `ui/ui.toml` | The look, and the commands to install, run and build it |
+| `ui/src/` | The UI, in React, Vite and Tailwind. `general/` shows any planned screen, until one of its own takes its place |
+| `ui/src/plan.json` | The screens and their models, for the general ones |
+| `ui/src/atom.ts` | The app's [typed client](/guide/clients) |
+| `ui/AGENTS.md` | What the agent needs to know |
 
 ```toml
 [[screen]]
@@ -42,7 +47,9 @@ roles = ["member", "provider"]
 fields = ["startsAt", "service", "status", "contactName"]
 ```
 
-`proton ui check` says whether the plan can work under the rules.
+`proton ui prepare` writes them. It never writes over a UI that is there, so you
+can put one of your own in `ui/`, made with anything. `proton ui check` says
+whether the plan can work under the rules.
 
 </details>
 
@@ -62,7 +69,7 @@ role. The app has to [run](/guide/studio-run).
 | 5 | **Move** | Moves the board, wherever you drag it |
 | 6 | **Notes** | What the agent was asked to change (**C**) |
 | 7 | **Theme** | Colors, sizes and corners of the whole app |
-| 8 | **Check** | What a browser found of each screen |
+| 8 | **Check** | What a browser found of each screen. It is under **Advanced** too |
 | 9 | **Fit** | Shows every screen in the window |
 
 Move the board with the wheel, zoom with a pinch or **Ctrl** and the wheel, and
@@ -106,7 +113,7 @@ keeps a wish, to send several together.
 A palette changes the main colors at once. Below are the single colors, sizes
 and fonts. Every live screen follows as you drag, and the value is written to
 the theme's stylesheet when you let go. A warning says when text gets hard to
-read. For another layout or other screens, **Remake the UI** asks the first
+read. For another layout or other screens, **Advanced → Look** asks the first
 questions again.
 
 ## Check

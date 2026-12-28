@@ -3,8 +3,10 @@ title: Run the app
 description: Start Atom, the database and the UI on your machine, read the log, and sign in as anyone.
 ---
 
-**Run the app** starts what the app needs in Docker: PostgreSQL, Atom on your
-project, and the UI's development server. The first start downloads the images.
+The ▶ in the header runs the app, and stops it. It starts what the app needs in
+Docker: PostgreSQL, Atom on your project, and the UI's development server. The
+first start downloads the images. **App → Advanced → Run, logs and services** has
+the rest:
 
 ![The app running](/shots/run.webp)
 
@@ -69,7 +71,7 @@ name, a service reaches Atom at `atom:8080` and gRPC at `atom:8081`, and the
 UI's server reaches the service. Your own programs on this machine, and your
 browser, reach only what `ports` publishes.
 
-**Run** shows how each one is, and its lines are in the log. **Start again**
+The page shows how each one is, and its lines are in the log. **Start again**
 restarts them all and builds your images anew: use it after a change to a file
 they read. The data in a named volume stays.
 
@@ -113,7 +115,7 @@ proton run --accept-services  # with compose.yaml as it is now
 - **Docker is not running, or not for you.** Run `docker ps`. A new member of
   the `docker` group has to sign in again.
 - **The app does not compile.** The first line of the state names the problem.
-  Go to [Design](/guide/studio-design).
+  Go to [Model](/guide/studio-model).
 - **A migration waits for review.** Atom does not start while a file has an
   open `-- review:` marker. See [Migrations](/guide/migrations).
 - **Another run holds the project.** Only one at a time can.

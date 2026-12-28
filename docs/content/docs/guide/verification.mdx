@@ -159,7 +159,7 @@ proton release --base v1.4.0
 | Who gained and who lost access | Wider access that no person agreed to |
 | Tests, fixtures, properties and `@skip_…` | One that is gone, changed or switched off, and nobody agreed to it |
 | Every test and every proof | One that fails, did not run or is unknown |
-| Migrations | There are none for the database in `proton.toml`, they lack a change, or one that is out was edited |
+| Migrations, for each database that has them | There are none for the database in `proton.toml`, they lack a change, they do not run or make other tables than the model, or one that is out was edited. Those for PostgreSQL run in Docker |
 | The [operations](/guide/code) | One that does not load. New code of one that a rule names, until a person agreed to it: what the rule allows only inside it, its code decides |
 | Their [settings](/guide/code#settings) | A changed type or default of one that such an operation reads, until a person agreed to it. It does not see what the environment sets |
 | The app's API | Nothing. It marks what may break a client |

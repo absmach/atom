@@ -2,7 +2,7 @@
   "title": "User Guide",
   "pages": [
     "quick-start",
-    "dashboard",
+    "home",
     "tenants",
     "entities",
     "audit",

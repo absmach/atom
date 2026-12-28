@@ -3,16 +3,27 @@ title: See who may do what
 description: Ask about one person and one record, compare roles, read proofs and write tests.
 ---
 
-**Access** answers the same question in four ways, from one case to all of them,
-and says what changed.
+**Access** opens on who may do what, in plain words, worked out from the rules.
+
+![What each role may do with each model](/shots/access.webp)
+
+| # | Part | What it says |
+|---|---|---|
+| 1 | A model | What each role may do with its records. **Everyone** is anyone in the tenant, and a role is listed for what it may do beyond that |
+| 2 | **in some cases** | Opens the condition, where it is a long one |
+| 3 | Checks and tests | Whether the proofs and tests hold. Choose one to go there |
+| 4 | **Advanced** | The five views below |
+
+The others answer the same question from one case to all of them, and say what
+changed.
 
 | View | Question | Based on |
 |---|---|---|
 | **Playground** | May Ana read this booking, and why? | The development database |
-| **Roles** | What may a provider do at all? | The rules |
+| **Every role and field** | What may a provider do at all, field by field? | The rules |
 | **Proofs** | Can anyone ever break this? | Every possible request |
 | **Tests** | Does it still answer as we agreed? | The records in `access.tests.toml` |
-| **Changes** | Who may do more than I agreed to? | Every possible request, before and after |
+| **Changes to accept** | Who may do more than I agreed to? | Every possible request, before and after |
 
 ## Playground
 
@@ -40,7 +51,7 @@ A check mark says the rule holds, a dash that it does not. The **Fields** table
 below shows which values the person sees and may change. The view needs a
 project that runs on Atom, and its database.
 
-## Roles
+## Every role and field
 
 ![What each role may do with a booking](/shots/access-roles.webp)
 
@@ -100,7 +111,7 @@ Below the tests is a table of every record in the test data. Choose **Who** and
 say that it should be the other way: the test then fails until the rule is
 right.
 
-## Changes
+## Changes to accept
 
 What became wider since you last agreed to who may do what, whoever changed it:
 an agent, or you by hand. A test or a property that is gone counts too, as it
@@ -113,8 +124,7 @@ checks less. The **Next** line leads here once the agent has stopped.
 
 Each line opens on an example: a request that is allowed now and was not
 before. What the project says when Studio first opens it counts as accepted,
-and so does a new app once the agent has built it: read **Roles** and
-**Proofs** then. `proton deploy` writes nothing while something waits here.
+and so does a new app once the agent has built it: read **Access** then. `proton deploy` writes nothing while something waits here.
 
 > **Note** This finds mistakes. It does not stop an agent that means harm: it
 > runs as you, and could change what is compared, which is in

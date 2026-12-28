@@ -18,8 +18,7 @@ policy needs none: row filters are made anew for every query.
 
 ```bash
 proton check
-proton migrate --dialect postgres --name add_notes
-proton migrate --dialect sqlite --name add_notes
+proton migrate --name add_notes
 proton check --migrations
 ```
 
@@ -30,7 +29,9 @@ proton check --migrations
 4. `proton check --migrations` runs the files on an empty database and compares
    the tables with the model.
 
-Commit the files and the snapshot. Write both dialects only if you run both.
+Commit the files and the snapshot. They are for the database in `proton.toml`. If
+you run both, write the other one too, with `--dialect postgres` or
+`--dialect sqlite`.
 
 ## Review markers
 
@@ -174,6 +175,6 @@ migration.
 |---|---|
 | A migration changed after it ran | Put the file back as it was, and add another |
 | An open `-- review:` | Decide, then clear the marker |
-| The model has changes with no migration | Run `proton migrate` for that dialect |
+| The model has changes with no migration | Run `proton migrate`, with that `--dialect` |
 
 For rows, see [Seeds](/guide/seeds).

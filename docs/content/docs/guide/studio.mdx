@@ -1,6 +1,6 @@
 ---
 title: Work in Atom Studio
-description: Find your way around the window, from the line that says what to do next to the five tabs.
+description: Find your way around the window, from the line that says what to do next to the four tabs.
 ---
 
 Atom Studio shows one project at a time: its models, its database, who may do
@@ -12,12 +12,12 @@ change to them, whoever made it.
 
 | # | Part | What it does |
 |---|---|---|
-| 1 | Tabs | The five views of the project. A dot says how each one stands |
+| 1 | Tabs | The model, the data, who may do what, and the app. A dot says how each one stands |
 | 2 | **Next** | The one thing to do now, found from the state of the project |
 | 3 | **Show me** | Goes to the place where that is done. The button's words change with the step |
-| 4 | **Agents** | Opens your coding agents beside the project |
-| 5 | Book icon | This guide. **F1** opens it too |
-| 6 | Problems | What the compiler says of the files, with a code for each |
+| 4 | **Advanced** | What the open tab has besides, such as migrations or proofs |
+| 5 | **Agents** | Opens your coding agents beside the project |
+| 6 | Book icon | This guide. **F1** opens it too |
 
 ## Open Studio
 
@@ -44,13 +44,18 @@ start no longer works.
 
 ## The tabs
 
-| Tab | Answers | Read more |
+Each tab opens on one thing. The rest is in its **Advanced** menu, and you can
+do without it until you need it.
+
+| Tab | Opens on | Under **Advanced** |
 |---|---|---|
-| **Design** | What does the app keep, and which rules protect it? | [Design](/guide/studio-design) |
-| **Data** | What is in the development database, and what waits to be applied? | [Data](/guide/studio-data) |
-| **Access** | Who may do what, and is it proved? | [Access](/guide/studio-access) |
-| **UI** | How do the screens look to each role? | [UI](/guide/studio-ui) |
-| **Run** | Is the app up, and who can I sign in as? | [Run](/guide/studio-run) |
+| **[Model](/guide/studio-model)** | Your models and how they refer to each other | Every model, the Cedar and SQL that Proton makes |
+| **[Data](/guide/studio-data)** | The rows of the development database | Migrations, sample data, index advice |
+| **[Access](/guide/studio-access)** | Who may do what, in a sentence each | Every role and field, proofs, tests, changes to accept, the playground |
+| **App** | The screens, live. Until there are any, [how they should look](/guide/studio-ui) | [Run, logs and services](/guide/studio-run), the browser check, the look, before a release |
+
+A problem, or a change that you have to agree to, is never only under
+**Advanced**: the **Next** line leads there.
 
 The dot beside a tab's name has four colors.
 
@@ -74,7 +79,7 @@ that is not done.
 5. The app has to run.
 
 **Skip the UI** leaves out step 4, for a service or an app with a client of
-its own. **Stop skipping the UI**, on the UI tab, takes it in again.
+its own. **Stop skipping the UI**, on the App tab, takes it in again.
 
 ## Search this guide
 
@@ -93,7 +98,7 @@ larger.
 ## Arrange the window
 
 - Drag the edge of a pane, such as the list of tables, to make it wider.
-- The buttons in the corner of **Source** and of **Agents** move that pane to
+- The buttons in the corner of **Code** and of **Agents** move that pane to
   the other side, and hide it. The button with its name, above, shows it again.
 - The moon in the header changes between the light and the dark theme.
 

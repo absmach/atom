@@ -554,7 +554,7 @@ fields shared with external services because writes can include private data.
 
 ```bash
 # in Proton: write the next migration after changing the app
-proton migrate --dialect postgres path/to/my-app
+proton migrate path/to/my-app
 
 # in Atom: a fresh database, and the app
 ATOM_APP_DIR=path/to/my-app DATABASE_URL=postgres://.../my_db cargo run -p atom

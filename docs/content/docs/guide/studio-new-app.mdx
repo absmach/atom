@@ -1,6 +1,6 @@
 ---
 title: Start a new app
-description: Go from an empty folder and a sentence to a running app, in five steps.
+description: Go from an empty folder and a sentence to a running app, in four steps.
 ---
 
 Open an empty folder and Studio asks what you want to build. A coding agent
@@ -11,15 +11,7 @@ written.
 atom-studio my-library
 ```
 
-## 1. Agent
-
-![Choosing an agent](/shots/new-agent.webp)
-
-Choose the agent to work with (1). It runs with your own account and settings.
-Studio offers Claude Code, Codex, OpenCode and Pi, and says which of them it
-did not find on this machine. You can change it later.
-
-## 2. Describe
+## 1. Describe
 
 ![Describing the app](/shots/new-describe.webp)
 
@@ -27,7 +19,7 @@ did not find on this machine. You can change it later.
 |---|---|---|
 | 1 | What you want | A sentence or two: what the app is for, and who uses it |
 | 2 | **Add a spec or notes** | PDF, Markdown, Word or text files. You can also drop them on the page |
-| 3 | Agent | Change your mind about who does the work |
+| 3 | Agent | Who does the work: Claude Code, Codex, OpenCode or Pi, with your own account and settings. One that is on this machine is chosen already |
 | 4 | **Continue** | The agent reads it and thinks of what is still open |
 
 <details>
@@ -42,7 +34,7 @@ That last part becomes a property that Proton proves.
 
 </details>
 
-## 3. Decide
+## 2. Decide
 
 ![Answering the agent's questions](/shots/new-decide.webp)
 
@@ -50,7 +42,7 @@ The agent asks two to four questions whose answers change what is built. Pick
 answers (1), say it in your own words (2), or skip a question. What you skip is
 decided for you, and you see it in the plan. Then **Draft the plan** (3).
 
-## 4. Agree
+## 3. Agree
 
 ![Reading the plan](/shots/new-agree.webp)
 
@@ -66,7 +58,7 @@ says what that server keeps itself. See [Atom behind your own server](/guide/bac
 Click into any part to correct it. **What must never happen** deserves the most
 care: each line there is proved for every possible caller, not just tried.
 
-## 5. Build
+## 4. Build
 
 The agent writes the models, rules, tests, migrations and demo data without
 asking for each file. Studio shows which parts hold and what is wrong with the
@@ -94,13 +86,16 @@ UI should look.
 
 An agent that has Proton's tools can do all of this without Studio: it asks the
 questions and shows the plan in your terminal. See
-[Build an app with your coding agent](/quickstart#build-an-app-with-your-coding-agent).
+[Go on with your coding agent](/quickstart#go-on-with-your-coding-agent).
 
 ## Without an agent
 
-Copy an example and edit it. Studio opens it like any project.
+**Start from an example**, below the description, writes a small app: a team, its
+notes, two people and a UI. On the command line that is:
 
 ```bash
-cp -R examples/proton-app my-app
+proton new my-app
 atom-studio my-app
 ```
+
+[Change a rule, see what it does](/guide/first-app) goes through it.
