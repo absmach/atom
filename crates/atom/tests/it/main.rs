@@ -73,6 +73,7 @@ mod m73_other_logins;
 mod m73_retries;
 mod m74_paged_lists;
 mod m74_queries;
+#[cfg(feature = "scripts")]
 mod m78_statement_counts;
 mod m7_audit;
 mod m80_operations;

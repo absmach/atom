@@ -19,7 +19,7 @@ mod world;
 /// Each case of `world::asks` and its statements: the session, what the caller
 /// may do, and the operation, its check and its audit row. A change here is a change of
 /// what every request costs: say why.
-const STATEMENTS: [(&str, usize); 17] = [
+const STATEMENTS: [(&str, usize); 23] = [
     ("owned: a page", 3),
     ("owned: a search", 3),
     ("shared: a page", 3),
@@ -37,14 +37,24 @@ const STATEMENTS: [(&str, usize); 17] = [
     ("update: apart", 5),
     ("update: broad", 5),
     ("contended: one record", 5),
+    // An operation has three more: whether the caller may run it, the read it
+    // makes, and its own event beside those of its writes.
+    ("writes: apart", 6),
+    ("operation: Rust", 9),
+    ("operation: script", 9),
+    ("writes: one record", 6),
+    ("Rust: one record", 9),
+    ("script: one record", 9),
 ];
 
 #[tokio::test]
 #[ignore]
 async fn every_operation_takes_a_known_number_of_statements() {
     statements::watch();
-    let db = crate::common::pool_with("Note", world::MODELS, world::RULES).await;
-    let atom = Atom::start_with(db.clone(), |config| config.events = Default::default()).await;
+    let (models, rules) = (world::MODELS, world::RULES);
+    let db = crate::common::pool_for("Note", models, rules, world::SETTINGS, world::FILES).await;
+    let mut atom = Atom::start_with(db.clone(), |config| config.events = Default::default()).await;
+    atom.state = atom.state.with_operations(world::operations().await);
     let (member, member_token) = atom.person("member").await;
     let (admin, admin_token) = atom.person("admin").await;
     let world = world::fill(&db, member, admin, 2000).await;

@@ -15,3 +15,9 @@ when { principal in resource.tenant.admin };
 
 permit (principal, action in [Action::"read", Action::"update"], resource is Stock)
 when { principal in resource.tenant.member };
+
+permit (principal, action in [Action::"renew", Action::"renew_script"], resource is Note)
+when { resource.owner == principal };
+
+permit (principal, action in [Action::"put", Action::"put_script"], resource is Stock)
+when { principal in resource.tenant.member };

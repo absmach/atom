@@ -1,0 +1,19 @@
+runtime = "atom"
+
+[operations."Note.renew"]
+input = { title = "String" }
+result = "Note"
+handler = "native:Note.renew"
+
+[operations."Note.renew_script"]
+input = { title = "String" }
+result = "Note"
+handler = "operations/load.ts#renew"
+
+[operations."Stock.put"]
+result = "Note"
+handler = "native:Stock.put"
+
+[operations."Stock.put_script"]
+result = "Note"
+handler = "operations/load.ts#put"

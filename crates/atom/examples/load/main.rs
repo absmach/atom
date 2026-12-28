@@ -167,8 +167,17 @@ async fn main() -> anyhow::Result<()> {
 }
 
 async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
-    atom_app::testing::project_with(&dir.join("app"), world::MODELS, world::RULES)?;
-    std::env::set_var(atom_app::APP_DIR, dir.join("app"));
+    let project = dir.join("app");
+    for (name, text) in world::FILES
+        .iter()
+        .chain([&("proton.toml", world::SETTINGS)])
+    {
+        let at = project.join(name);
+        std::fs::create_dir_all(at.parent().context("a folder")?)?;
+        std::fs::write(at, text)?;
+    }
+    atom_app::testing::project_with(&project, world::MODELS, world::RULES)?;
+    std::env::set_var(atom_app::APP_DIR, project);
     metrics::init(true);
 
     let url = match std::env::var("DATABASE_URL") {
@@ -182,7 +191,8 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
     config.dev_allow_unverified_email_login = true;
     config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32])?);
     let active = keys::rotate(&db, &config.signing_keys).await?;
-    let app = routes::create_router(AppState::new(db.clone(), config, active, None));
+    let state = AppState::new(db.clone(), config, active, None);
+    let app = routes::create_router(state.with_operations(world::operations().await));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let client = Client {
         http: reqwest::Client::new(),

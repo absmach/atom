@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use atom_core::db::{Database, DbTransaction};
 use atom_core::error::is_write_conflict;
+use atom_core::metrics::AppTimer;
 use proton_core::contract::{AccessContext, Reach};
 pub use proton_core::operations::Operation;
 use proton_core::policy::{Target, OPERATION};
@@ -638,7 +639,8 @@ impl App {
         let (caller, request) = (caller.into(), digest(&call));
         let all = async {
             // Before a connection: who waits for a turn holds none.
-            let _slot = code.slots.acquire().await;
+            let waits = AppTimer::start(db.kind(), "operation_wait");
+            let _slot = waits.finish(code.slots.acquire().await);
             let one = || async {
                 match self.run(db, of, run, caller, &call, &request).await {
                     Err(Fault::App(e @ ListError::Database(_))) => Err(e),
@@ -703,7 +705,8 @@ impl App {
             })),
         }));
         let _ends = Ends(&ctx.0);
-        let answer = (code.run)(ctx.clone(), call.input.clone()).await;
+        let timer = AppTimer::start(db.kind(), "operation_code");
+        let answer = timer.finish((code.run)(ctx.clone(), call.input.clone()).await);
         // Taken back: whoever still has the context has nothing.
         let left = ctx.0.run.try_lock().ok().and_then(|mut held| held.take());
         let Some(mut run) = left else {

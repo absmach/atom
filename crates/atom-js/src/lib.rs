@@ -6,8 +6,9 @@
 //! packages, no environment.
 //!
 //! Every call has an engine of its own, so nothing of one is left to the next.
-//! It runs on a thread for blocking work, not on one that serves requests, and
-//! stops when Atom gives the call up.
+//! It runs on a thread of its own, not on one that serves requests, and stops
+//! when Atom gives the call up. The engine is started before there is a call
+//! for it: the transaction, and SQLite's one writer, do not wait for that.
 //!
 //! The engine shares the process with Atom and its keys. It keeps an app's own
 //! code to the rules; it is no wall between people who do not trust each other.
@@ -16,8 +17,9 @@ mod convert;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use atom_app::operations::{Context, Fault, Input, Operations};
@@ -26,10 +28,14 @@ use proton_script::{Module as Script, Scripts};
 use rquickjs::function::{Async, Func};
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::module::Declared;
+use rquickjs::module::WriteOptions;
 use rquickjs::{
-    AsyncContext, AsyncRuntime, CatchResultExt, Ctx, Error, Function, Module, Promise, Value,
+    AsyncContext, AsyncRuntime, CatchResultExt, Ctx, Error, Function, Module, Promise, Runtime,
+    Value,
 };
 use serde_json::{json, Value as Json};
+use tokio::sync::oneshot;
+use tracing::Instrument as _;
 use uuid::Uuid;
 
 use convert::{from_js, Js};
@@ -42,6 +48,10 @@ const STACK: usize = 512 << 10;
 const LOADING: Duration = Duration::from_secs(5);
 
 const PRELUDE: &str = include_str!("prelude.js");
+/// Its name among the scripts, which none of them can have.
+const PRELUDE_NAME: &str = "atom:prelude";
+/// The engines kept ready, for calls at the same time.
+const READY: usize = 8;
 
 /// `operations`, with the scripts of `app` that its `proton.toml` names. Each
 /// is loaded once here, so that one that cannot run stops Atom from starting.
@@ -57,10 +67,13 @@ pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operation
         return Ok(operations);
     }
     let models: Vec<Json> = app.models().into_iter().map(|m| m.name.into()).collect();
-    let engine = Arc::new(Engine {
+    let compiled = compile(scripts.clone())?;
+    let code = Arc::new(Code {
         scripts,
+        compiled,
         models: models.into(),
     });
+    let engines = Arc::new(Engines::default());
     let mut out = operations;
     // Two operations may run one export; it is registered once.
     let mut named = std::collections::BTreeSet::new();
@@ -73,20 +86,48 @@ pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operation
             continue;
         }
         let entry = Arc::new((file.to_string(), export.to_string()));
-        engine.check(entry.clone()).await?;
-        let engine = engine.clone();
+        code.clone().check(entry.clone()).await?;
+        let (code, engines) = (code.clone(), engines.clone());
         out = out.operation(&name, move |ctx: Context, input: Input| {
-            let (engine, entry) = (engine.clone(), entry.clone());
-            async move { engine.call(entry, ctx, input).await }
+            engines
+                .clone()
+                .call(code.clone(), entry.clone(), ctx, input)
         });
     }
     Ok(out)
 }
 
 /// The scripts of a project, ready to run.
-struct Engine {
+struct Code {
     scripts: Scripts,
+    /// Each of them, and [`PRELUDE`], as QuickJS runs it.
+    compiled: BTreeMap<String, Vec<u8>>,
     models: Json,
+}
+
+/// The scripts and the prelude as bytecode, so that no call reads them anew.
+fn compile(scripts: Scripts) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let start = |e: Error| e.to_string();
+    let names: Vec<String> = scripts.keys().cloned().collect();
+    let runtime = Runtime::new().map_err(start)?;
+    let sources = Arc::new(Code {
+        scripts,
+        compiled: BTreeMap::new(),
+        models: Json::Null,
+    });
+    // An import is looked for as soon as a file is read.
+    runtime.set_loader(Files(sources.clone()), Files(sources.clone()));
+    let context = rquickjs::Context::full(&runtime).map_err(start)?;
+    let mut all = BTreeMap::new();
+    for name in names.iter().map(String::as_str).chain([PRELUDE_NAME]) {
+        let compiled = context.with(|ctx| {
+            let module = sources.module(&ctx, name);
+            let bytes = module.and_then(|m| m.write(WriteOptions::default()));
+            bytes.catch(&ctx).map_err(|e| format!("{name}: {e}"))
+        })?;
+        all.insert(name.to_string(), compiled);
+    }
+    Ok(all)
 }
 
 /// The file and the export of a handler.
@@ -116,65 +157,121 @@ impl Drop for Until {
     }
 }
 
-impl Engine {
+/// The threads with an engine that waits for its call.
+#[derive(Default)]
+struct Engines(Mutex<Vec<mpsc::Sender<Job>>>);
+
+/// One call of an operation, for the thread that runs it.
+struct Job {
+    entry: Entry,
+    app: Context,
+    input: Input,
+    stop: Stop,
+    span: tracing::Span,
+    answer: oneshot::Sender<Result<Uuid, Fault>>,
+}
+
+impl Engines {
     async fn call(
         self: Arc<Self>,
+        code: Arc<Code>,
         entry: Entry,
-        ctx: Context,
+        app: Context,
         input: Input,
     ) -> Result<Uuid, Fault> {
         let stop = Stop::default();
         let _until = Until(stop.clone());
-        self.on_a_thread(stop, move |engine, stop| async move {
-            engine.run(&entry, ctx, input, &stop).await
-        })
-        .await
-        .unwrap_or_else(|e| Err(Fault::broken(e)))
+        let (answer, done) = oneshot::channel();
+        let job = Job {
+            entry,
+            app,
+            input,
+            stop,
+            span: tracing::Span::current(),
+            answer,
+        };
+        let ready = self.ready().pop();
+        let thread = match ready {
+            Some(thread) => thread,
+            None => self.start(code)?,
+        };
+        let stopped = || Fault::broken("its engine stopped");
+        thread.send(job).map_err(|_| stopped())?;
+        done.await.unwrap_or_else(|_| Err(stopped()))
     }
 
+    fn ready(&self) -> MutexGuard<'_, Vec<mpsc::Sender<Job>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `thread`, with an engine ready, is to wait for a call.
+    fn keep(&self, thread: mpsc::Sender<Job>) -> bool {
+        let mut ready = self.ready();
+        let few = ready.len() < READY;
+        if few {
+            ready.push(thread);
+        }
+        few
+    }
+
+    /// A thread that runs one call after another, each in a new engine, until
+    /// there are enough others or Atom is done with the project.
+    fn start(self: &Arc<Self>, code: Arc<Code>) -> Result<mpsc::Sender<Job>, Fault> {
+        let (thread, mut jobs) = mpsc::channel::<Job>();
+        let all = Arc::downgrade(self);
+        let here = tokio::runtime::Handle::current();
+        let run = move || {
+            let mut engine = here.block_on(code.engine());
+            while let Ok(job) = jobs.recv() {
+                here.block_on(code.answer(engine, job));
+                engine = here.block_on(code.engine());
+                let (thread, next) = mpsc::channel();
+                match all.upgrade() {
+                    Some(all) if all.keep(thread) => jobs = next,
+                    Some(_) | None => return,
+                }
+            }
+        };
+        let named = std::thread::Builder::new().name("operation".into());
+        let started = named.spawn(run);
+        started.map_err(|e| Fault::broken(format!("its engine did not start: {e}")))?;
+        Ok(thread)
+    }
+}
+
+impl Code {
     /// Load the script of `entry` alone: does it run, and export a function?
-    async fn check(self: &Arc<Self>, entry: Entry) -> Result<(), String> {
+    async fn check(self: Arc<Self>, entry: Entry) -> Result<(), String> {
         let stop = Stop::default();
         let _until = Until(stop.clone());
-        let loaded = self
-            .clone()
-            .on_a_thread(stop, move |engine, stop| async move {
-                engine.load(&entry, &stop).await
-            });
+        let here = tokio::runtime::Handle::current();
+        let loaded = tokio::task::spawn_blocking(move || here.block_on(self.load(&entry, &stop)));
         match tokio::time::timeout(LOADING, loaded).await {
-            Ok(done) => done?,
+            Ok(done) => done.map_err(|e| format!("its engine stopped: {e}"))?,
             Err(_) => Err("a script did not load in time: only functions belong at its top".into()),
         }
     }
 
-    /// Do `what` on a thread of its own, which may block.
-    async fn on_a_thread<T, Fut>(
-        self: Arc<Self>,
-        stop: Stop,
-        what: impl FnOnce(Arc<Self>, Stop) -> Fut + Send + 'static,
-    ) -> Result<T, String>
-    where
-        T: Send + 'static,
-        Fut: std::future::Future<Output = T>,
-    {
-        let here = tokio::runtime::Handle::current();
-        let span = tracing::Span::current();
-        tokio::task::spawn_blocking(move || {
-            let _in = span.entered();
-            here.block_on(what(self, stop))
-        })
-        .await
-        .map_err(|e| format!("its engine stopped: {e}"))
+    /// The script `name`, or the prelude: compiled, once it is.
+    fn module<'js>(&self, ctx: &Ctx<'js>, name: &str) -> Result<Module<'js, Declared>, Error> {
+        if let Some(compiled) = self.compiled.get(name) {
+            // SAFETY: `compile` wrote these bytes in this process, with the
+            // same QuickJS, and nothing has changed them since.
+            return unsafe { Module::load(ctx.clone(), compiled) };
+        }
+        let source = match self.scripts.get(name) {
+            Some(script) => script.code.as_str(),
+            None if name == PRELUDE_NAME => PRELUDE,
+            None => return Err(Error::new_loading(name)),
+        };
+        Module::declare(ctx.clone(), name, source)
     }
 
-    /// An engine with the project's scripts to import, that ends with `stop`.
-    async fn engine(self: &Arc<Self>, stop: &Stop) -> Result<AsyncContext, Error> {
+    /// An engine with the project's scripts to import.
+    async fn engine(self: &Arc<Self>) -> Result<AsyncContext, Error> {
         let runtime = AsyncRuntime::new()?;
         runtime.set_memory_limit(MEMORY).await;
         runtime.set_max_stack_size(STACK).await;
-        let stop = stop.clone();
-        let ended = Box::new(move || stop.is_set());
-        runtime.set_interrupt_handler(Some(ended)).await;
         runtime
             .set_loader(Files(self.clone()), Files(self.clone()))
             .await;
@@ -182,7 +279,8 @@ impl Engine {
     }
 
     async fn load(self: &Arc<Self>, entry: &Entry, stop: &Stop) -> Result<(), String> {
-        let context = self.engine(stop).await.map_err(|e| e.to_string())?;
+        let context = self.engine().await.map_err(|e| e.to_string())?;
+        until(&context, stop).await;
         let named = |e: String| self.placed(&format!("{}#{}: {e}", entry.0, entry.1));
         let loaded = context
             .async_with(async |ctx| {
@@ -193,15 +291,27 @@ impl Engine {
         loaded.unwrap_or_else(|e| Err(e.to_string())).map_err(named)
     }
 
+    async fn answer(self: &Arc<Self>, engine: Result<AsyncContext, Error>, job: Job) {
+        let done = match engine {
+            Ok(engine) => {
+                let run = self.run(engine, &job.entry, job.app, job.input, &job.stop);
+                run.instrument(job.span).await
+            }
+            Err(e) => Err(Fault::broken(format!("its engine did not start: {e}"))),
+        };
+        // Nobody waits for the answer of a call that was given up.
+        let _ = job.answer.send(done);
+    }
+
     async fn run(
         self: &Arc<Self>,
+        context: AsyncContext,
         entry: &Entry,
         app: Context,
         input: Input,
         stop: &Stop,
     ) -> Result<Uuid, Fault> {
-        let broken = |e: Error| Fault::broken(format!("its engine did not start: {e}"));
-        let context = self.engine(stop).await.map_err(broken)?;
+        until(&context, stop).await;
         let work = context.async_with(async |ctx| {
             let done = outcome(&ctx, entry, app, input, &self.models).await;
             done.catch(&ctx).map_err(|e| e.to_string())
@@ -242,7 +352,7 @@ impl Engine {
                 out.push('\n');
             }
             // Of what Atom itself runs, the reader has nothing.
-            if line.trim_start().starts_with("at") && line.contains("(eval_script") {
+            if line.trim_start().starts_with("at") && line.contains("(atom:prelude") {
                 out.pop();
                 continue;
             }
@@ -265,6 +375,13 @@ impl Engine {
         let (row, column) = script.original(row, column.unwrap_or(1));
         Some(format!("{before}{file}:{row}:{column}{}", &after[used..]))
     }
+}
+
+/// Have the engine of `context` end with `stop`, whatever it does.
+async fn until(context: &AsyncContext, stop: &Stop) {
+    let stop = stop.clone();
+    let ended = Box::new(move || stop.is_set());
+    context.runtime().set_interrupt_handler(Some(ended)).await;
 }
 
 /// The function `entry` names, once its file and those it imports have run.
@@ -304,7 +421,8 @@ async fn outcome<'js>(
         }
     }));
     let handler = handler(ctx, entry).await?;
-    let prelude: Function = ctx.eval(PRELUDE)?;
+    let prelude: rquickjs::Object = Module::import(ctx, PRELUDE_NAME)?.into_future().await?;
+    let prelude: Function = prelude.get("default")?;
     let run: Function = prelude.call((call, log, Js(about), Js(Json::Object(input))))?;
     let done: Promise = run.call((handler,))?;
     let done: Value = done.into_future().await?;
@@ -372,7 +490,7 @@ async fn host(app: &Context, method: &str, args: Json) -> Result<Json, Fault> {
 }
 
 /// The project's scripts, as what an `import` finds.
-struct Files(Arc<Engine>);
+struct Files(Arc<Code>);
 
 impl Resolver for Files {
     fn resolve<'js>(
@@ -383,7 +501,7 @@ impl Resolver for Files {
         _: Option<ImportAttributes<'js>>,
     ) -> Result<String, Error> {
         // Atom's own import of a handler names the file.
-        if self.0.scripts.contains_key(name) {
+        if name == PRELUDE_NAME || self.0.scripts.contains_key(name) {
             return Ok(name.into());
         }
         let from = self.0.scripts.get(base).and_then(|s| s.imports.get(name));
@@ -399,8 +517,6 @@ impl Loader for Files {
         name: &str,
         _: Option<ImportAttributes<'js>>,
     ) -> Result<Module<'js, Declared>, Error> {
-        let script = self.0.scripts.get(name);
-        let script = script.ok_or_else(|| Error::new_loading(name))?;
-        Module::declare(ctx.clone(), name, script.code.as_str())
+        self.0.module(ctx, name)
     }
 }

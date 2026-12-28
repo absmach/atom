@@ -1,7 +1,7 @@
 // What the code of an operation has beside JavaScript itself. `call` reads and
 // writes through Atom and answers [value], or [null, code, message]; `log`
 // writes to Atom's log. Answers how it went, never throws.
-(call, log, about, input) => {
+export default (call, log, about, input) => {
   const LEAST = -(2n ** 63n)
   const MOST = 2n ** 63n - 1n
 

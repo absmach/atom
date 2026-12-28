@@ -44,6 +44,12 @@ another, 16 do so at once.
 | update: apart | 5 |  | 0.6 | 0.8 | 1497 | 5.5 | 8.0 | 2068 |
 | update: broad | 5 |  | 0.6 | 0.9 | 1470 | 5.3 | 6.6 | 2191 |
 | contended: one record | 5 |  | 0.7 | 0.8 | 1471 | 5.3 | 8.3 | 2198 |
+| writes: apart | 6 |  | 0.7 | 0.9 | 1374 | 6.0 | 8.3 | 1927 |
+| operation: Rust | 9 | 0.02 | 0.9 | 1.1 | 1052 | 8.5 | 10.7 | 1356 |
+| operation: script | 9 | 0.02 | 1.2 | 1.5 | 781 | 11.7 | 13.9 | 993 |
+| writes: one record | 6 |  | 0.7 | 0.9 | 1333 | 6.1 | 8.1 | 1930 |
+| Rust: one record | 9 | 0.01 | 1.0 | 1.2 | 1009 | 8.5 | 9.7 | 1369 |
+| script: one record | 9 | 0.01 | 1.2 | 1.5 | 787 | 11.4 | 13.1 | 1019 |
 
 ## PostgreSQL
 
@@ -66,6 +72,12 @@ another, 16 do so at once.
 | update: apart | 5 |  | 4.4 | 5.5 | 236 | 8.3 | 9.1 | 2014 |
 | update: broad | 5 |  | 5.1 | 5.7 | 198 | 8.3 | 9.1 | 2019 |
 | contended: one record | 5 |  | 4.9 | 5.5 | 202 | 67.0 | 71.0 | 236 |
+| writes: apart | 6 |  | 2.9 | 3.4 | 354 | 6.4 | 7.4 | 2473 |
+| operation: Rust | 9 | 0.02 | 2.9 | 3.8 | 330 | 8.0 | 9.4 | 1950 |
+| operation: script | 9 | 0.02 | 3.7 | 4.5 | 266 | 8.9 | 10.6 | 1786 |
+| writes: one record | 6 |  | 2.8 | 3.4 | 356 | 35.9 | 38.0 | 445 |
+| Rust: one record | 9 | 0.02 | 3.1 | 3.8 | 319 | 41.6 | 43.8 | 383 |
+| script: one record | 9 | 0.02 | 3.5 | 4.2 | 283 | 47.8 | 50.7 | 332 |
 
 ## What the first measurement found
 
@@ -79,6 +91,48 @@ another, 16 do so at once.
 | A page of what a caller owns gathered and sorted all it owns | Where owners alone read, it is read from an index on the owner and the sort field | 206 pages a second on SQLite, 277 on PostgreSQL | 2118, 913 |
 | What a caller holds through grants was looked up three times for a page | Once, in a materialized CTE | 687 shared pages a second on SQLite, 259 on PostgreSQL | 923, 369 |
 | Of 16 who changed one record at once, some were undone until they gave up (503) | Those undone try again one at a time | Failed | 236 a second, none refused |
+
+## Code of an app's own
+
+Measured on 28 December 2026, on the same machine and data. The last six rows of each table above are
+from then; the others were measured again and stayed within what differs from run to run.
+
+`writes` is `/app/write` with an update and a create. `operation` does the same and reads the record
+first, in Rust and as a script. It takes three statements more: whether the caller may run it, that
+read, and its own event.
+
+| | Without the script engine | With it | With one script loaded |
+| --- | ---: | ---: | ---: |
+| The binary, stripped | 75.9 MB | 80.7 MB | |
+| Ready again on a database that is there | 75 ms | 75 ms | 75 ms |
+| Memory at rest | 42 MB | 44 MB | 47 MB |
+
+What a script costs a call:
+
+| | A call | Operations a second, SQLite, 16 clients |
+| --- | ---: | ---: |
+| A new engine for each call, started when it comes | 0.55 ms | 763 |
+| Atom's own part of it and the scripts as bytecode, engines started before there is a call | 0.3 ms | 993 |
+| The same in Rust | | 1356 |
+
+The engine used to start while the transaction was open, and SQLite's one writer waited for it.
+
+**Isolation on PostgreSQL.** The same operation at two levels, 16 clients, each on its own records:
+
+| | `REPEATABLE READ` | `SERIALIZABLE` |
+| --- | ---: | ---: |
+| `/app/write` | 2534 a second | Refused: 503 after all attempts |
+| An operation in Rust | 1992 a second | Refused: 503 after all attempts |
+| One record for all | 370 a second | 366 a second |
+
+What was decided from this:
+
+- **QuickJS stays, and scripts are the default way to add code.** 0.3 ms is less than one commit on
+  PostgreSQL. Moving an operation to Rust gives 10% there and a third on SQLite, under full load.
+- **V8 is not needed.** The time goes to statements, not to JavaScript.
+- **Operations run at `REPEATABLE READ`**, as every write of Atom. `SERIALIZABLE` refuses requests that
+  have nothing to do with one another. So a record that an operation only reads may change before it
+  commits: the guide says to write with the revision that was read, and to hold limits with `@check`.
 
 ## Upgrade and restore, at 1,000,000 records
 

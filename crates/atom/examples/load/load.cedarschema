@@ -51,3 +51,7 @@ entity Stock in [Tenant] {
   name: String,
   left: Long,
 };
+
+// Named operations, each once in Rust and once as a script.
+action "renew", "renew_script" appliesTo { principal: [Human], resource: [Note] };
+action "put", "put_script" appliesTo { principal: [Human], resource: [Stock] };

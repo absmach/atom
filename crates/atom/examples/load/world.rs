@@ -2,11 +2,16 @@
 //! counts statements.
 
 use atom::db::{on_pool, Database};
+use atom_app::operations::{Context, Input, Operations};
+use serde_json::json;
 use sqlx::QueryBuilder;
 use uuid::Uuid;
 
 pub const MODELS: &str = include_str!("load.cedarschema");
 pub const RULES: &str = include_str!("load.cedar");
+pub const SETTINGS: &str = include_str!("proton.toml");
+/// Files of the project beside its models and rules.
+pub const FILES: &[(&str, &str)] = &[("operations/load.ts", include_str!("operations/load.ts"))];
 
 /// People who own the notes: each owns one of `OWNERS`.
 const OWNERS: usize = 100;
@@ -266,6 +271,30 @@ pub async fn fill(db: &Database, member: Uuid, admin: Uuid, records: usize) -> W
     }
 }
 
+/// The operations of the project, those of Rust and the scripts. Each pair does
+/// the same: reads a record, changes it, and creates a note.
+pub async fn operations() -> Operations {
+    let code = Operations::new()
+        .operation("Note.renew", |ctx: Context, input: Input| async move {
+            let note = ctx.get("Note", ctx.target()).await?;
+            ctx.update("Note", ctx.target(), &json!({ "title": input["title"] }), None)
+                .await?;
+            let values = json!({ "title": note.text("title")?, "made": note.int("made")?, "owner": ctx.caller() });
+            ctx.create("Note", &values).await
+        })
+        .operation("Stock.put", |ctx: Context, _: Input| async move {
+            let stock = ctx.get("Stock", ctx.target()).await?;
+            ctx.update("Stock", ctx.target(), &json!({ "left": { "add": 1 } }), None)
+                .await?;
+            let values = json!({ "title": stock.text("name")?, "made": 0, "owner": ctx.caller() });
+            ctx.create("Note", &values).await
+        });
+    let app = atom_app::atom_project().expect("the app");
+    let code = atom_js::with_scripts(app, code).await.expect("scripts");
+    code.check(app).expect("the operations of the app");
+    code
+}
+
 /// The body of a request, the `n`th of its kind.
 type Body = dyn Fn(&World, usize) -> serde_json::Value + Send + Sync;
 
@@ -281,7 +310,7 @@ pub struct Ask {
 
 /// The cases, by the shape they stand for.
 pub fn asks() -> Vec<Ask> {
-    use serde_json::{json, Value};
+    use serde_json::Value;
     fn ask(
         name: &'static str,
         path: &'static str,
@@ -302,6 +331,12 @@ pub fn asks() -> Vec<Ask> {
         }
     };
     let pick = |from: &[Uuid], n: usize| from[n % from.len()];
+    let renew = |operation: &'static str| {
+        move |w: &World, n: usize| {
+            json!({ "tenant_id": w.tenant, "operation": operation, "id": pick(&w.notes, n),
+                    "input": { "title": format!("changed {n}") } })
+        }
+    };
     let check = |id: Uuid, w: &World| json!({ "tenant_id": w.tenant, "model": "Document", "id": id, "action": "read" });
     vec![
         ask("owned: a page", "/app/list", list("Note", false)),
@@ -378,5 +413,35 @@ pub fn asks() -> Vec<Ask> {
             json!({ "tenant_id": w.tenant, "model": "Stock", "id": w.stock,
                     "values": { "left": n } })
         }),
+        // Several writes at once, and the same with a read before them: as the
+        // caller sends them, as a function of Rust, as a script.
+        ask("writes: apart", "/app/write", move |w, n| {
+            let note = json!({ "title": "renewed", "made": n, "owner": w.member });
+            json!({ "tenant_id": w.tenant, "writes": [
+                { "op": "update", "model": "Note", "id": pick(&w.notes, n), "values": { "title": format!("changed {n}") } },
+                { "op": "create", "model": "Note", "values": note } ] })
+        }),
+        ask("operation: Rust", "/app/execute", renew("Note.renew")),
+        ask(
+            "operation: script",
+            "/app/execute",
+            renew("Note.renew_script"),
+        ),
+        ask("writes: one record", "/app/write", |w, _| {
+            let note = json!({ "title": "chairs", "made": 0, "owner": w.member });
+            json!({ "tenant_id": w.tenant, "writes": [
+                { "op": "update", "model": "Stock", "id": w.stock, "values": { "left": { "add": 1 } } },
+                { "op": "create", "model": "Note", "values": note } ] })
+        }),
+        ask(
+            "Rust: one record",
+            "/app/execute",
+            |w, _| json!({ "tenant_id": w.tenant, "operation": "Stock.put", "id": w.stock }),
+        ),
+        ask(
+            "script: one record",
+            "/app/execute",
+            |w, _| json!({ "tenant_id": w.tenant, "operation": "Stock.put_script", "id": w.stock }),
+        ),
     ]
 }
