@@ -36,6 +36,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
+| Next | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Planned |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
 | 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
@@ -52,6 +53,32 @@ M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md)
 Start the M73 prototype, M79 and the first app alongside M78. M74 needs baseline measurements for
 the paths it changes. Larger scale runs and further optimization continue throughout. M75 waits
 for M73 and M74 to settle. M77 builds on M73.
+
+## M80 · Try the app as anyone
+
+Testing an app means looking at it as different people. Studio can do that, but it is hard to find:
+"Sign in as" sits below the services and the log in **App › Advanced › Run, logs and services**. The
+canvas has **View as**, which takes a role and picks the person itself.
+
+1. **Run is a tab again**, beside Model, Access, Data and App, with the app's state, its log and its services.
+2. **View as, on that tab.** People come first, with their tenant and roles, the last used on top and a
+   search when there are many. One click opens the app as that person, and the console is the second choice
+   on the same row. The log stays in sight beside them.
+3. **The same person on the canvas.** View as there takes a person as well as a role, and both places
+   remember the same choice.
+4. **Every screen on the canvas.** The canvas shows the screens of `ui/screens.toml` that name the chosen
+   role. A page that exists only in the UI's code is missing, and so is a screen for another role, and
+   nothing says so. Add the pages found in the code, offer all roles at once, and say how many screens are
+   hidden and why.
+
+The list of people, the sign-in links and the list of screens stay in `proton-engine`, so that a hosted
+product can offer the same. This signs in with the sample password of a local run. It is not a way to act as
+a real person in production: that would need its own permission, a time limit and both names in history, as
+in [M77](#m77--delegated-agents).
+
+**Exit tests.** From any tab of Studio, two clicks open the running app as a chosen person, by mouse and by
+keyboard. In an app with a page that `ui/screens.toml` does not list, and a screen for one role only, the
+canvas shows both or says why not.
 
 ## M78 · A fast and measured runtime
 
