@@ -11,6 +11,7 @@ use crate::studio::outside;
 use crate::{coverage, drift, explain, migrations, seeds, ui};
 use anyhow::{bail, Context, Result};
 use proton_core::project::Project;
+use proton_core::sql::Dialect;
 use proton_core::verify::{Status, Verifier};
 use proton_core::Schema;
 use proton_z3::Z3;
@@ -191,7 +192,15 @@ fn at(root: &Path, args: &Value, key: &str) -> PathBuf {
 
 fn load(root: &Path, args: &Value, key: &str) -> Result<Project> {
     let dir = at(root, args, key);
-    crate::operations::open(&dir)
+    crate::operations::load(&dir).with_context(|| format!("reading {}", dir.display()))
+}
+
+/// The database named, else the project's own.
+fn dialect(p: &Project, args: &Value) -> Result<Dialect> {
+    match args["dialect"].as_str() {
+        Some(name) => Dialect::parse(name).context("dialect is postgres or sqlite"),
+        None => Ok(p.database),
+    }
 }
 
 fn schema(p: &Project) -> Result<&Schema> {
@@ -206,17 +215,15 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
     let z3 = Z3::default();
     match name {
         "check" => {
-            let p = load(root, args, "dir")?;
+            // It alone brings the clients up to date: the others only read.
+            let p = crate::operations::open(&at(root, args, "dir"))?;
             let drift = match (&p.schema, args["migrations"].as_bool().unwrap_or(false)) {
-                (Some(s), true) => [
-                    proton_core::sql::Dialect::Sqlite,
-                    proton_core::sql::Dialect::Postgres,
-                ]
-                .into_iter()
-                .map(|d| drift::check(&p.root, s, d).map_err(|e| format!("{e:#}")))
-                .filter_map(|r| r.transpose())
-                .map(|r| r.map_or_else(|e| json!({ "error": e }), |r| json!(r)))
-                .collect::<Vec<_>>(),
+                (Some(s), true) => [Dialect::Sqlite, Dialect::Postgres]
+                    .into_iter()
+                    .map(|d| drift::check(&p.root, s, d).map_err(|e| format!("{e:#}")))
+                    .filter_map(|r| r.transpose())
+                    .map(|r| r.map_or_else(|e| json!({ "error": e }), |r| json!(r)))
+                    .collect::<Vec<_>>(),
                 _ => Vec::new(),
             };
             match &p.schema {
@@ -339,9 +346,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         "migrate" => {
             let p = load(root, args, "dir")?;
             let s = schema(&p)?;
-            let d =
-                proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
-                    .context("dialect is postgres or sqlite")?;
+            let d = dialect(&p, args)?;
             if let Some(url) = args["database"].as_str() {
                 return Ok(serde_json::to_value(crate::waiting::report(&p.root, url)?)?);
             }
@@ -393,9 +398,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         "list" => {
             let p = load(root, args, "dir")?;
             let s = schema(&p)?;
-            let d =
-                proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
-                    .context("dialect is postgres or sqlite")?;
+            let d = dialect(&p, args)?;
             let q: proton_core::list::ListQuery = serde_json::from_value(args.clone()).context(
                 "list takes a model, and optionally filters, sort, joins, fields, limit and after",
             )?;
@@ -422,9 +425,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         }
         "materialize" => {
             let p = load(root, args, "dir")?;
-            let d =
-                proton_core::sql::Dialect::parse(args["dialect"].as_str().unwrap_or("postgres"))
-                    .context("dialect is postgres or sqlite")?;
+            let d = dialect(&p, args)?;
             Ok(json!({ "script": proton_core::materialize::script(schema(&p)?, d) }))
         }
         "ui_check" => {

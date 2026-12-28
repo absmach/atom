@@ -3,6 +3,7 @@
 
 use proton_core::project;
 use proton_core::schema::{compile, Source};
+use proton_core::screens::Rules;
 use proton_core::verify::{parse_props, Cell, CellKind, Finding, Status, Verifier, NO_ROLE};
 use proton_z3::Z3;
 use std::collections::BTreeSet;
@@ -94,6 +95,36 @@ fn diff_reports_exactly_the_changes() {
         .iter()
         .filter_map(|f| f.counterexample.as_ref())
         .all(|c| c.replay_agrees && c.cedar_agrees));
+}
+
+/// A rule for the platform's own staff gives a tenant's roles nothing.
+#[test]
+fn matrix_leaves_the_platforms_staff_out() {
+    let p = example("../../examples/shop");
+    let z3 = Z3::default();
+    let m = Verifier::new(p.schema.as_ref().unwrap(), &z3).matrix();
+    let of = |role: &str| {
+        let mut cells = m.cells.iter();
+        let own = |c: &&Cell| c.model == "Human" && c.target == "update" && c.role == role;
+        cells.find(own).unwrap().kind
+    };
+    assert_eq!(of("admin"), CellKind::Conditional);
+    assert_eq!(of("member"), CellKind::Never);
+}
+
+/// What only an operation may do for someone is told, and is no button.
+#[test]
+fn matrix_says_when_only_an_operation_may() {
+    let p = example("../../examples/shop");
+    let schema = p.schema.as_ref().unwrap();
+    let z3 = Z3::default();
+    let m = Verifier::new(schema, &z3).matrix();
+    let update = |c: &&Cell| c.model == "Item" && c.target == "update" && c.role == "member";
+    let said = m.cells.iter().find(update).unwrap().condition.clone();
+    assert_eq!(said.unwrap(), "context.operation == \"Item.reserve\"");
+    let rules = Rules::new(schema, &m);
+    assert!(rules.can("Item", "reserve", "member"));
+    assert!(!rules.can("Item", "update", "member"));
 }
 
 #[test]

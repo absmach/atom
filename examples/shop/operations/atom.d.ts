@@ -64,8 +64,8 @@ export interface Records<
   /**
    * Hold the record until the operation ends. When two hold the same one at once, the second runs
    * again after the first, on what that left: for a limit over several records, such as three loans
-   * for each member. It keeps out nobody who does not hold it too. One that is not there, or not the
-   * caller's to read, ends the operation.
+   * for each member. It keeps out nobody who does not hold it too. Callers may hold what they may
+   * read, and themselves. One that is not there ends the operation.
    */
   hold(id: Id): Promise<void>
   /** Its id. */

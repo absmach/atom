@@ -509,6 +509,16 @@ impl Pred {
 /// Simplify a predicate once the caller's roles are known: `has_role`
 /// becomes true or false and constants propagate.
 pub fn fold(p: &Pred, roles: &BTreeSet<String>) -> Pred {
+    simplify(p, roles, true)
+}
+
+/// [`fold`] for any request of a caller with these roles: what the rules ask
+/// of the request itself stays.
+pub fn fold_roles(p: &Pred, roles: &BTreeSet<String>) -> Pred {
+    simplify(p, roles, false)
+}
+
+fn simplify(p: &Pred, roles: &BTreeSet<String>, request: bool) -> Pred {
     match p {
         // A caller's platform roles ride in the same set, as `platform:<role>`.
         Pred::PlatformRole { role } => {
@@ -526,7 +536,7 @@ pub fn fold(p: &Pred, roles: &BTreeSet<String>) -> Pred {
             }
         }
         // And the request's attributes, as `context:<name>=<value>`.
-        Pred::Context { name, like, value } => {
+        Pred::Context { name, like, value } if request => {
             let prefix = context_key(name, "");
             let context: std::collections::BTreeMap<String, String> = roles
                 .iter()
@@ -541,7 +551,7 @@ pub fn fold(p: &Pred, roles: &BTreeSet<String>) -> Pred {
         Pred::And { args } => {
             let mut out = Vec::new();
             for a in args {
-                match fold(a, roles) {
+                match simplify(a, roles, request) {
                     Pred::True => {}
                     Pred::False => return Pred::False,
                     Pred::And { args } => {
@@ -564,7 +574,7 @@ pub fn fold(p: &Pred, roles: &BTreeSet<String>) -> Pred {
         Pred::Or { args } => {
             let mut out = Vec::new();
             for a in args {
-                match fold(a, roles) {
+                match simplify(a, roles, request) {
                     Pred::False => {}
                     Pred::True => return Pred::True,
                     Pred::Or { args } => {
@@ -584,7 +594,7 @@ pub fn fold(p: &Pred, roles: &BTreeSet<String>) -> Pred {
                 _ => Pred::Or { args: out },
             }
         }
-        Pred::Not { arg } => match fold(arg, roles) {
+        Pred::Not { arg } => match simplify(arg, roles, request) {
             Pred::True => Pred::False,
             Pred::False => Pred::True,
             Pred::Not { arg } => *arg,

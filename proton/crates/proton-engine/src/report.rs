@@ -3,6 +3,7 @@
 use proton_core::cases::{CaseResult, ListResult};
 use proton_core::eval::{Val, World};
 use proton_core::schema::Scope;
+use proton_core::sql::Dialect;
 use proton_core::verify::{CellKind, Finding, Matrix, Status};
 use proton_core::Schema;
 
@@ -528,5 +529,107 @@ pub fn agent(e: &proton_harness::event::Event) {
                 Outcome::Stopped => "stopped",
             }
         ),
+    }
+}
+
+pub fn drift(r: &crate::drift::Report) {
+    let d = match r.dialect {
+        Dialect::Sqlite => "sqlite",
+        Dialect::Postgres => "postgres",
+    };
+    if r.findings.is_empty() {
+        println!(
+            "migrations/{d} ({} files) give the tables Cedar describes",
+            r.files
+        );
+        return;
+    }
+    for f in &r.findings {
+        let place = match &f.file {
+            Some(file) => format!("migrations/{d}/{file}"),
+            None => format!("migrations/{d}: not in a migration yet"),
+        };
+        drift_finding(f, &place);
+    }
+}
+
+pub fn drift_finding(f: &crate::drift::Finding, place: &str) {
+    let (colour, what) = if f.error {
+        ("31", "error")
+    } else {
+        ("33", "warning")
+    };
+    println!(
+        "\x1b[{colour}m{what} {}\x1b[0m: {}\n  in {place}",
+        f.code, f.message
+    );
+}
+
+pub fn on_database(on: &crate::on_database::OnDatabase) {
+    println!();
+    if let Some(r) = &on.drift {
+        drift(r);
+    }
+    println!("{}", on.tables);
+    let differ = |r: &&crate::sandbox::SqlCase| r.sql_allowed != r.eval_allowed;
+    for r in on.cases.iter().filter(differ) {
+        println!(
+            "\x1b[31m✗ {} and evaluator disagree on case {}\x1b[0m\n{}",
+            on.database,
+            r.index + 1,
+            r.sql
+        );
+    }
+    if !on.cases.iter().any(|r| differ(&r)) {
+        println!(
+            "{} agrees with the evaluator on all {} cases",
+            on.database,
+            on.cases.len()
+        );
+    }
+    for l in on.lists.iter().filter(|l| !l.passed) {
+        let search = (l.search.as_ref()).map_or(String::new(), |s| format!(" searching {s:?}"));
+        let leaked = match l.leaked.is_empty() {
+            true => String::new(),
+            false => format!(", hidden fields returned: {}", l.leaked.join(", ")),
+        };
+        println!(
+            "\x1b[31m✗ listing {}{search} as {} in tenant {:?}: expected {:?}, listed {:?}{leaked}\x1b[0m\n{}",
+            l.model, l.caller, l.tenant, l.expected, l.listed, l.sql
+        );
+    }
+    if !on.lists.is_empty() && on.lists.iter().all(|l| l.passed) {
+        let n = on.lists.len();
+        println!("every list ({n}) matches the evaluator, hidden fields hidden");
+    }
+    let says = |allowed| if allowed { "allows" } else { "denies" };
+    let ran = || on.rls.iter().filter_map(|r| Some((r, r.rls_allowed?)));
+    let mut agrees = !on.rls.is_empty();
+    for (r, allowed) in ran().filter(|(r, a)| *a != r.eval_allowed) {
+        agrees = false;
+        println!(
+            "\x1b[31m✗ row-level security and the evaluator disagree on case {}: RLS {}, evaluator {}\x1b[0m",
+            r.index + 1,
+            says(allowed),
+            says(r.eval_allowed)
+        );
+    }
+    if agrees {
+        let n = ran().count();
+        println!(
+            "row-level security agrees with the evaluator on {n} cases ({} create or field-update cases not run)",
+            on.rls.len() - n
+        );
+    }
+    if on.access_tables > 0 {
+        let n = on.access_tables;
+        println!("every access table matches the evaluator ({n} lists)");
+    }
+    for w in &on.wrong {
+        println!("\x1b[31m✗ {w}\x1b[0m");
+    }
+    if on.swept > 0 && on.wrong.is_empty() {
+        let n = on.swept;
+        println!("row-level security agrees with the evaluator on all {n} requests of the sweep");
     }
 }

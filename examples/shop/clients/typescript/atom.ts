@@ -777,7 +777,7 @@ function counted({ revision, ...write }: Write & { revision?: number | undefined
 
 /** A query as Atom takes it. */
 function asked({ where, ...rest }: { where?: object }): object {
-  const filters = Object.entries(where ?? {}).flatMap(([field, test]) => {
+  const filters = Object.entries(where ?? {}).flatMap(([field, test]): object[] => {
     if (test === undefined) return []
     if (test === null) return [{ field, op: "is_null" }]
     if (Array.isArray(test)) return [{ field, op: "in", values: test }]

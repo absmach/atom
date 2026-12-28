@@ -5,7 +5,7 @@
 use crate::cedar::{CedarDecision, Engine};
 use crate::diag::Diagnostic;
 use crate::eval::{Decision, Ent, Evaluator, Request, Val, World};
-use crate::policy::{self, fold, Action, FieldAction, Op, Path, Pred, Target, Term};
+use crate::policy::{self, fold_roles, Action, FieldAction, Op, Path, Pred, Target, Term};
 use crate::schema::{FieldType, Model, Schema};
 use crate::smt::{
     identity_fields, target_label, Decoded, Encoder, Roles, SatResult, SmtVal, Solver,
@@ -1228,7 +1228,9 @@ impl<'a> Verifier<'a> {
         let cells = side_by_side(asked, |(m, t, role, closure)| {
             let mut enc = Encoder::new(self.schema);
             let r = enc.root(&m.name, "r");
-            let fix = enc.exact_roles(closure, true);
+            // What the platform's own staff may do says nothing of a role.
+            let none = enc.no_platform_roles(self.schema);
+            let fix = format!("(and {} {none})", enc.exact_roles(closure, true));
             let allowed = enc.allowed(self.schema, &r, &t, Roles::Held);
             let never = self
                 .solver
@@ -1410,10 +1412,10 @@ fn condition(m: &Model, t: &Target, roles: &BTreeSet<String>) -> String {
     let mut add = |rule: Option<&policy::Rule>| {
         if let Some(r) = rule {
             if let Some(a) = &r.allow {
-                parts.push(fold(a, roles));
+                parts.push(fold_roles(a, roles));
             }
             if let Some(d) = &r.deny {
-                parts.push(fold(&Pred::not(d.clone()), roles));
+                parts.push(fold_roles(&Pred::not(d.clone()), roles));
             }
         }
     };
@@ -1421,7 +1423,7 @@ fn condition(m: &Model, t: &Target, roles: &BTreeSet<String>) -> String {
         add(m.access.action(fa.as_action()));
     }
     add(rule_of(t));
-    fold(&Pred::and(parts), roles).to_string()
+    fold_roles(&Pred::and(parts), roles).to_string()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

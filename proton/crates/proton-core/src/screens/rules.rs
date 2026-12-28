@@ -97,8 +97,8 @@ impl<'a> Rules<'a> {
         Some(at)
     }
 
-    /// A condition without the ways only a device can meet, and without
-    /// saying of a person that they are one.
+    /// A condition without the ways only a device or the code of an operation
+    /// can meet, and without saying of a person that they are one.
     fn for_people(&self, model: &str, text: &str) -> Access {
         let kinds = self.schema.models.values().filter_map(|m| {
             let kind = m.principal.as_ref()?.as_str();
@@ -108,7 +108,8 @@ impl<'a> Rules<'a> {
         let mut ways = Vec::new();
         for way in condition::ways(text) {
             let machine = way.iter().any(|c| {
-                kinds.get(c) == Some(&false)
+                c.starts_with(condition::DURING)
+                    || kinds.get(c) == Some(&false)
                     || callers_field(c)
                         .and_then(|f| self.target(model, f))
                         .is_some_and(|t| !self.person(t))

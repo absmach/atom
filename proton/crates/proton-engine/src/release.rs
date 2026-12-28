@@ -400,22 +400,19 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
                 draft.file
             ))
         });
-        let wrong = match (wrong, d) {
-            (None, Dialect::Sqlite) => match drift::check(dir, schema, d) {
-                Ok(r) => (r.iter().flat_map(|r| &r.findings))
-                    .find(|f| f.error)
-                    .map(|f| f.message.clone()),
-                Err(why) => Some(format!("{why:#}")),
-            },
-            (wrong, _) => wrong,
-        };
+        let wrong = wrong.or_else(|| match drift::check(dir, schema, d) {
+            Ok(r) => (r.iter().flat_map(|r| &r.findings))
+                .find(|f| f.error)
+                .map(|f| f.message.clone()),
+            Err(why) => Some(format!("{why:#}")),
+        });
         say(
             &m.dir,
             wrong,
             format!("{} files, up to date", m.files.len()),
         );
         if d == Dialect::Postgres {
-            not_run.push("the tests and the migrations on PostgreSQL: `proton test --pg`".into());
+            not_run.push("the access tests on PostgreSQL: `proton test --pg`".into());
         }
     }
     let (_, mut found) = checks::prove(schema, &p.props);
@@ -656,6 +653,23 @@ mod tests {
             lacks.blocked
         );
         assert!(!left(&lacks));
+    }
+
+    /// The files being there is not enough: they have to run.
+    #[test]
+    fn it_runs_the_migrations_of_postgres_too() {
+        let shop = Shop::new("postgres");
+        let schema = project::load(&shop.dir()).unwrap().schema.unwrap();
+        let m = migrations::load(&shop.dir(), &schema, Dialect::Postgres).unwrap();
+        m.write(&shop.dir(), &schema, "").unwrap();
+        let ready = shop.ask(false);
+        assert!(ready.ready, "{:?}", ready.blocked);
+        let init = fs::read_to_string(shop.dir().join("migrations/postgres/0001_init.sql"));
+        let broken = init.unwrap() + "THIS IS NOT SQL;\n";
+        shop.write("migrations/postgres/0001_init.sql", &broken);
+        let blocked = shop.ask(false).blocked;
+        let says = |b: &String| b.contains("running 0001_init.sql");
+        assert!(blocked.iter().any(says), "{blocked:?}");
     }
 
     /// A shop with two operations, of which a rule names `Item.close`.

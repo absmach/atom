@@ -1,7 +1,7 @@
 use proton_core::sql::Dialect;
 use proton_engine::{
-    clients, draft, drift, explain, mcp, migrations, pg, report, reset, run as app, sandbox, seeds,
-    ui, waiting,
+    clients, draft, drift, explain, mcp, migrations, on_database, report, reset, run as app,
+    sandbox, seeds, ui, waiting,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -92,8 +92,9 @@ enum Cmd {
     Migrate {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        #[arg(long, default_value = "postgres")]
-        dialect: String,
+        /// postgres or sqlite. Default: the database in proton.toml.
+        #[arg(long, value_parser = dialect)]
+        dialect: Option<Dialect>,
         /// What the migration does, for its file name.
         #[arg(long, default_value = "")]
         name: String,
@@ -279,8 +280,9 @@ enum Cmd {
     Sql {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        #[arg(long, default_value = "postgres")]
-        dialect: String,
+        /// postgres or sqlite. Default: the database in proton.toml.
+        #[arg(long, value_parser = dialect)]
+        dialect: Option<Dialect>,
         /// Fold roles in, as if the caller held exactly this role.
         #[arg(long = "as")]
         as_role: Option<String>,
@@ -295,8 +297,9 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         model: String,
-        #[arg(long, default_value = "postgres")]
-        dialect: String,
+        /// postgres or sqlite. Default: the database in proton.toml.
+        #[arg(long, value_parser = dialect)]
+        dialect: Option<Dialect>,
         /// `field op value`, e.g. `status = active`, `budget > 1000`,
         /// `owner is_null`; repeatable.
         #[arg(long = "filter")]
@@ -334,8 +337,9 @@ enum Cmd {
     Materialize {
         #[arg(default_value = ".")]
         dir: PathBuf,
-        #[arg(long, default_value = "postgres")]
-        dialect: String,
+        /// postgres or sqlite. Default: the database in proton.toml.
+        #[arg(long, value_parser = dialect)]
+        dialect: Option<Dialect>,
     },
     /// Print the Postgres row-level security script. On Atom: what one other
     /// database login may read, as the caller it names. On Proton alone: a
@@ -911,41 +915,22 @@ fn print_production(schema: &proton_core::Schema) {
     }
 }
 
-fn print_drift(r: &drift::Report) {
-    let d = match r.dialect {
-        Dialect::Sqlite => "sqlite",
-        Dialect::Postgres => "postgres",
-    };
-    if r.findings.is_empty() {
-        println!(
-            "migrations/{d} ({} files) give the tables Cedar describes",
-            r.files
-        );
-        return;
-    }
-    for f in &r.findings {
-        let place = match &f.file {
-            Some(file) => format!("migrations/{d}/{file}"),
-            None => format!("migrations/{d}: not in a migration yet"),
-        };
-        print_finding(f, &place);
-    }
+fn dialect(name: &str) -> Result<Dialect, &'static str> {
+    Dialect::parse(name).ok_or("postgres or sqlite")
 }
 
-fn print_finding(f: &drift::Finding, place: &str) {
-    let (colour, what) = if f.error {
-        ("31", "error")
-    } else {
-        ("33", "warning")
-    };
-    println!(
-        "\x1b[{colour}m{what} {}\x1b[0m: {}\n  in {place}",
-        f.code, f.message
-    );
-}
-
+/// The project, to read. Its files stay as they are: only `check` and `run`
+/// bring the clients up to date.
 fn load(dir: &Path) -> Result<Project> {
-    proton_engine::operations::open(dir)
+    let p = proton_engine::operations::load(dir)
+        .with_context(|| format!("reading {}", dir.display()))?;
+    for (_, path, _) in clients::stale(&p) {
+        eprintln!(
+            "note: {} is not as the models are: `proton check` writes it",
+            path.display()
+        );
+    }
+    Ok(p)
 }
 
 fn client(dir: &Path, check: bool) -> Result<bool> {
@@ -1058,7 +1043,7 @@ fn run(cli: Cli) -> Result<bool> {
             migrations,
             database,
         } => {
-            let p = load(&dir)?;
+            let p = proton_engine::operations::open(&dir)?;
             let live = match (&p.schema, &database) {
                 (Some(s), Some(url)) => Some(drift::check_database(s, url)?),
                 _ => None,
@@ -1094,14 +1079,14 @@ fn run(cli: Cli) -> Result<bool> {
             let schema = schema_of(&p)?;
             report::summary(schema);
             for r in &drift {
-                print_drift(r);
+                report::drift(r);
             }
             if let Some((name, findings)) = &live {
                 if findings.is_empty() {
                     println!("{name} has the tables Cedar describes");
                 }
                 for f in findings {
-                    print_finding(f, name);
+                    report::drift_finding(f, name);
                 }
             }
             for s in wrong_seeds(&dir, &p) {
@@ -1290,7 +1275,7 @@ fn run(cli: Cli) -> Result<bool> {
             use proton_core::list::{self, Filter, ListQuery, Op, Sort, Value};
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
-            let d = Dialect::parse(&dialect).context("dialect is postgres or sqlite")?;
+            let d = dialect.unwrap_or(p.database);
             let value = |s: &str| match s.parse::<i64>() {
                 Ok(i) => Value::Int(i),
                 Err(_) if s == "true" || s == "false" => Value::Bool(s == "true"),
@@ -1366,7 +1351,7 @@ fn run(cli: Cli) -> Result<bool> {
         }
         Cmd::Materialize { dir, dialect } => {
             let p = load(&dir)?;
-            let d = Dialect::parse(&dialect).context("dialect is postgres or sqlite")?;
+            let d = dialect.unwrap_or(p.database);
             let s = proton_core::materialize::script(schema_of(&p)?, d);
             if s.is_empty() {
                 println!("-- no model is marked @materialize");
@@ -1637,9 +1622,7 @@ fn run(cli: Cli) -> Result<bool> {
         } => {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
-            let Some(d) = proton_core::sql::Dialect::parse(&dialect) else {
-                bail!("dialect is sqlite or postgres");
-            };
+            let d = dialect.unwrap_or(p.database);
             println!("{}", proton_core::sql::ddl(schema, d));
             if ddl {
                 return Ok(true);
@@ -1682,9 +1665,7 @@ fn run(cli: Cli) -> Result<bool> {
             }
             let p = load(&dir)?;
             let schema = models_of(&p)?;
-            let Some(d) = Dialect::parse(&dialect) else {
-                bail!("dialect is sqlite or postgres");
-            };
+            let d = dialect.unwrap_or(p.database);
             if squash {
                 match migrations::squash(&dir, schema, d, force)? {
                     Some(file) => println!("squashed into {file}; databases that applied the old files need to start fresh"),
@@ -1783,159 +1764,42 @@ fn run(cli: Cli) -> Result<bool> {
             let results = proton_core::cases::run(schema, suite);
             let listed = proton_core::cases::run_lists(schema, suite);
             let lists_ok = listed.iter().all(|r| r.passed);
-            if sql || pg || pg_url.is_some() {
-                let d = if sql {
-                    Dialect::Sqlite
-                } else {
-                    Dialect::Postgres
-                };
-                let (ddl, tables) = migrations::tables_sql(&dir, schema, d)?;
-                let drifted = match drift::check(&dir, schema, d)? {
-                    Some(r) => {
-                        if !json {
-                            print_drift(&r);
-                        }
-                        r.findings.iter().any(|f| f.error)
-                    }
-                    None => false,
-                };
-                if !json {
-                    println!("{tables}");
-                }
-                let mut lists = Vec::new();
-                let mut rls = Vec::new();
-                let mut sweep_ok = true;
-                let mut sweep = Vec::new();
-                let (db, rows) = if sql {
-                    let sb = sandbox::Sandbox::with_tables(&ddl)?;
-                    sb.load(schema, suite)?;
-                    lists = sb.lists(schema, suite)?;
-                    lists.extend(sb.list_cases(schema, suite)?);
-                    ("SQLite", sb.run(schema, suite)?)
-                } else {
-                    let mut sb = pg::PgSandbox::new(pg_url.as_deref(), &ddl)?;
-                    sb.load(schema, suite)?;
-                    let rows = sb.run(schema, suite)?;
-                    lists.extend(sb.list_cases(schema, suite)?);
-                    let (n, mut wrong) = match schema.runtime {
-                        proton_core::schema::Runtime::Proton => {
-                            rls = sb.rls(schema, suite)?;
-                            sb.rls_sweep(schema, suite)?
-                        }
-                        proton_core::schema::Runtime::Atom => sb.rls_atom(schema, suite)?,
-                    };
-                    let (tables, stale) = sb.materialized(schema, suite)?;
-                    if tables > 0 && stale.is_empty() && !json {
-                        println!("every access table matches the evaluator ({tables} lists)");
-                    }
-                    wrong.extend(stale);
-                    if !json {
-                        for w in &wrong {
-                            println!("\x1b[31m✗ {w}\x1b[0m");
-                        }
-                        if wrong.is_empty() {
-                            println!("row-level security agrees with the evaluator on all {n} requests of the sweep");
-                        }
-                    }
-                    sweep_ok = wrong.is_empty();
-                    sweep = wrong;
-                    ("Postgres", rows)
-                };
-                if json {
-                    // Everything the text report checks, so the exit status
-                    // and `passed` say the same as it.
-                    let passed = rows.iter().all(|r| r.sql_allowed == r.eval_allowed)
-                        && lists.iter().all(|l| l.passed)
-                        && rls
-                            .iter()
-                            .all(|r| r.rls_allowed.is_none_or(|a| a == r.eval_allowed))
-                        && lists_ok
-                        && sweep_ok
-                        && !drifted
-                        && results.iter().all(|r| r.passed);
-                    let out = serde_json::json!({
-                        "database": db,
-                        "passed": passed,
-                        "cases": results,
-                        "lists": listed,
-                        "sql": rows,
-                        "sql_lists": lists,
-                        "rls": rls,
-                        "sweep": sweep,
-                        "drifted": drifted,
-                    });
-                    println!("{}", serde_json::to_string_pretty(&out)?);
-                    return Ok(passed);
-                }
-                report::cases(&results, verbose);
-                report::lists(&listed);
-                let mut ok = true;
-                for r in &rows {
-                    if r.sql_allowed != r.eval_allowed {
-                        ok = false;
-                        println!(
-                            "\x1b[31m✗ SQL and evaluator disagree on case {}\x1b[0m\n{}",
-                            r.index + 1,
-                            r.sql
-                        );
-                    }
-                }
-                if ok {
-                    println!("{db} agrees with the evaluator on all {} cases", rows.len());
-                }
-                for l in lists.iter().filter(|l| !l.passed) {
-                    ok = false;
-                    println!(
-                        "\x1b[31m✗ listing {}{} as {} in tenant {:?}: expected {:?}, listed {:?}{}\x1b[0m\n{}",
-                        l.model,
-                        l.search.as_ref().map_or(String::new(), |s| format!(" searching {s:?}")),
-                        l.caller,
-                        l.tenant,
-                        l.expected,
-                        l.listed,
-                        if l.leaked.is_empty() { String::new() } else { format!(", hidden fields returned: {}", l.leaked.join(", ")) },
-                        l.sql
-                    );
-                }
-                let ran: Vec<_> = rls.iter().filter(|r| r.rls_allowed.is_some()).collect();
-                for r in ran.iter().filter(|r| r.rls_allowed != Some(r.eval_allowed)) {
-                    ok = false;
-                    println!(
-                        "\x1b[31m✗ row-level security and the evaluator disagree on case {}: RLS {}, evaluator {}\x1b[0m",
-                        r.index + 1,
-                        if r.rls_allowed == Some(true) { "allows" } else { "denies" },
-                        if r.eval_allowed { "allows" } else { "denies" }
-                    );
-                }
-                if !rls.is_empty() && ran.iter().all(|r| r.rls_allowed == Some(r.eval_allowed)) {
-                    println!(
-                        "row-level security agrees with the evaluator on {} cases ({} create or field-update cases not run)",
-                        ran.len(),
-                        rls.len() - ran.len()
-                    );
-                }
-                if !lists.is_empty() && lists.iter().all(|l| l.passed) {
-                    println!(
-                        "every list ({}) matches the evaluator, hidden fields hidden",
-                        lists.len()
-                    );
-                }
-                return Ok(ok
-                    && lists_ok
-                    && sweep_ok
-                    && !drifted
-                    && results.iter().all(|r| r.passed));
+            let mut on = Vec::new();
+            if sql {
+                on.push(on_database::run(
+                    &dir,
+                    schema,
+                    suite,
+                    Dialect::Sqlite,
+                    None,
+                )?);
             }
+            if pg || pg_url.is_some() {
+                let url = pg_url.as_deref();
+                on.push(on_database::run(
+                    &dir,
+                    schema,
+                    suite,
+                    Dialect::Postgres,
+                    url,
+                )?);
+            }
+            let passed =
+                lists_ok && results.iter().all(|r| r.passed) && on.iter().all(|d| d.passed);
             if json {
-                let passed = lists_ok && results.iter().all(|r| r.passed);
-                let out =
-                    serde_json::json!({ "passed": passed, "cases": results, "lists": listed });
+                let out = serde_json::json!({
+                    "passed": passed,
+                    "cases": results,
+                    "lists": listed,
+                    "databases": on,
+                });
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
                 report::cases(&results, verbose);
                 report::lists(&listed);
+                on.iter().for_each(report::on_database);
             }
-            Ok(lists_ok && results.iter().all(|r| r.passed))
+            Ok(passed)
         }
         Cmd::Explain {
             dir,

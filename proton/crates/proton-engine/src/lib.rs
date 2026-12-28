@@ -26,6 +26,7 @@ pub mod mcp;
 pub mod memory;
 pub mod migrations;
 pub mod more;
+pub mod on_database;
 pub mod operations;
 pub mod pg;
 pub mod release;

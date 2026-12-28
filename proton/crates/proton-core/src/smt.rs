@@ -333,6 +333,12 @@ impl Encoder {
         q(&name)
     }
 
+    /// The caller holds none of the platform's roles.
+    pub fn no_platform_roles(&mut self, schema: &Schema) -> String {
+        let roles = schema.platform_roles();
+        and(roles.iter().map(|r| not(self.platform_role(r))).collect())
+    }
+
     /// A test of a request attribute. Any request may carry any value, so the
     /// tests are free, but for what one value decides: it is not two values at
     /// once, and matches a pattern or does not. A later request, of the roles

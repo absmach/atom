@@ -3,6 +3,10 @@
 //! (all of them), each clause said plainly: `resource.customer ==
 //! principal` reads "customer is the caller".
 
+/// Begins the clause of a rule for the steps of an operation: `during
+/// Item.reserve`.
+pub const DURING: &str = "during ";
+
 /// The alternatives of a condition, each a list of clauses that must all
 /// hold.
 pub fn explain(condition: &str) -> Vec<Vec<String>> {
@@ -196,6 +200,9 @@ fn clause(c: &str) -> String {
     }
     if let Some(rest) = c.strip_prefix('!') {
         return format!("not ({})", clause(rest));
+    }
+    if let Some(name) = c.strip_prefix("context.operation == ") {
+        return format!("{DURING}{}", name.trim_matches('"'));
     }
     if let Some(list) = c.strip_suffix(".contains(principal)") {
         return format!("the caller is in {}", term(list));
