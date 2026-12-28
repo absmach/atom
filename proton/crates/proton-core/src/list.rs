@@ -1055,6 +1055,18 @@ fn build(
         }
         Some(s) => {
             let field = column_of(m, &s.field)?;
+            // Databases order it as they like, and no page could go on from it.
+            if matches!(
+                field.ty,
+                FieldType::Scalar {
+                    scalar: Scalar::Json
+                }
+            ) {
+                return Err(format!(
+                    "{}.{} is JSON, which has no order",
+                    m.name, s.field
+                ));
+            }
             let (expr, masked) = guarded(
                 schema,
                 m,
@@ -1592,7 +1604,7 @@ mod tests {
     }
 
     /// A reference with a read rule of its own is asked for it before the
-    /// record it leads to comes along.
+    /// record it leads to comes along, and JSON is no order for a page.
     #[test]
     fn a_hidden_reference_brings_nothing() {
         let source = |name: &str, text: &str| crate::Source {
@@ -1604,7 +1616,7 @@ mod tests {
                 "a.cedarschema",
                 r#"@tenant entity Shop { name: String, admin: Role, member: Role };
                 entity Room in [Shop] { shop: Shop, name: String };
-                entity Stay in [Shop] { shop: Shop, guest: Human, room: Room, cleaner?: Room };"#,
+                entity Stay in [Shop] { shop: Shop, guest: Human, room: Room, cleaner?: Room, @type("json") extra?: String };"#,
             ),
             source(
                 "a.cedar",
@@ -1627,6 +1639,8 @@ mod tests {
             let name = l.columns.iter().find(|c| c.name == name).unwrap();
             assert_eq!(name.masked, hidden, "{field}");
         }
+        let sorted = of(r#"{"model":"Stay","sort":{"field":"extra"}}"#).unwrap_err();
+        assert_eq!(sorted, "Stay.extra is JSON, which has no order");
     }
 
     /// Where a caller's records are looked for, and counted for the probe,

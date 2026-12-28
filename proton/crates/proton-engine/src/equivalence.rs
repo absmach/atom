@@ -155,6 +155,14 @@ fn from_value(v: &Value) -> V {
     }
 }
 
+/// Whether a list may be sorted on `field` of `m`: JSON has no order.
+fn sorts(m: &Model, field: &str) -> bool {
+    let json = FieldType::Scalar {
+        scalar: Scalar::Json,
+    };
+    m.fields[field].ty != json
+}
+
 /// The fields of `m` a list may filter and sort on: its own columns.
 fn columns(m: &Model) -> Vec<&str> {
     m.fields
@@ -196,7 +204,7 @@ fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
                 }
             }
         }
-        for desc in [false, true] {
+        for desc in [false, true].into_iter().filter(|_| sorts(m, f)) {
             let mut q = base(2);
             q.sort = Some(Sort {
                 field: f.into(),
@@ -233,7 +241,7 @@ fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
                     values: Vec::new(),
                 });
                 // Sorted on another column, so the filter and the sort meet.
-                q.sort = columns(m).into_iter().find(|g| *g != f).map(|g| Sort {
+                q.sort = (columns(m).into_iter().find(|g| *g != f && sorts(m, g))).map(|g| Sort {
                     field: g.into(),
                     desc: true,
                 });

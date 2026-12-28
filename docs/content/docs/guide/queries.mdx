@@ -29,7 +29,7 @@ for it. A field that the caller may not read is `null`.
 | `tenant_id` | The tenant. See [when you can leave it out](/guide/tenants#select-a-tenant) |
 | `filters` | All of them have to match |
 | `search` | Text to find in the fields marked `@search` |
-| `sort` | One field. `desc` turns it around |
+| `sort` | One field, but not a JSON one: it has no order. `desc` turns it around |
 | `joins` | References to follow |
 | `fields` | The fields to return, such as `"title"` and `"service.name"`. All without it. The id always comes, and so does the field of the sort |
 | `limit` | How many |

@@ -18,6 +18,7 @@ entity Stay in [Tenant] {
   price: Long,
   shared: Bool,
   cleaner?: Room,
+  @type("json") extra?: String,
 };
 "#;
 
@@ -264,4 +265,14 @@ async fn a_hidden_reference_is_not_followed() {
             [json!({ "by": { "cleaner.name": name }, "count": 1 })]
         );
     }
+}
+
+/// JSON has no order that a page could go on from.
+#[tokio::test]
+async fn a_list_is_not_sorted_by_json() {
+    let inn = Inn::new().await;
+    let ask = json!({ "model": "Stay", "sort": { "field": "extra" }, "limit": 1 });
+    let (status, says) = inn.ask(0, "list", ask).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{says}");
+    assert!(says.to_string().contains("Stay.extra is JSON"), "{says}");
 }
