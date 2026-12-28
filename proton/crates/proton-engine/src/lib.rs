@@ -23,6 +23,7 @@ pub mod indexes;
 pub mod keep;
 pub mod kept;
 pub mod mcp;
+pub mod memory;
 pub mod migrations;
 pub mod more;
 pub mod operations;

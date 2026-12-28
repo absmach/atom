@@ -363,7 +363,7 @@ pub fn check(dir: &Path, schema: &Schema) -> Checked {
         return checked;
     }
     let out = look(&texts, schema);
-    give_back();
+    crate::memory::give_back();
     // Where it cannot be kept it is worked out again.
     let _ = serde_json::to_vec(&(of, &out)).map(|b| crate::kept::replace(&path, &b));
     out
@@ -402,16 +402,6 @@ fn look(texts: &[Text], schema: &Schema) -> Checked {
         Err(errors) => out.problems = errors,
     }
     out
-}
-
-/// Have the memory many records took go back to the system: glibc keeps
-/// what is freed, and Studio stays open for days.
-pub(crate) fn give_back() {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: it takes no pointer, and may be called at any time.
-    unsafe {
-        libc::malloc_trim(0);
-    }
 }
 
 /// What is wrong with the seeds written as fixtures.

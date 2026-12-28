@@ -57,6 +57,7 @@ pub trait Windows: Send + Sync {
 /// and what takes long runs on the blocking pool: two workers, not one per
 /// core, which only kept memory and threads.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
+    proton_engine::memory::share_heaps();
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("proton-server")

@@ -191,7 +191,7 @@ fn replace(dir: &Path, d: Dialect, old: Old) -> Result<(Conn, Filled)> {
         }
     };
     drop(scripts);
-    crate::seeds::give_back();
+    crate::memory::give_back();
     filled.database = describe(d);
     Ok((connect(dir, d)?, filled))
 }
