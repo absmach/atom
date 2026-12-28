@@ -72,11 +72,11 @@ Give them to your agent, once ([OpenCode and Pi](#coding-agents) too):
 ```bash
 # Claude Code
 claude plugin marketplace add absmach/atom@v2
-claude plugin install proton@proton
+claude plugin install atom@absmach
 
 # Codex
 codex plugin marketplace add absmach/atom@v2
-codex plugin add proton@proton
+codex plugin add atom@absmach
 codex mcp add proton -- proton mcp .
 ```
 
@@ -182,11 +182,19 @@ builds an app), **proton-cedar** (writes and fixes models and access rules),
 [Build an app with your coding agent](#build-an-app-with-your-coding-agent)
 shows how to use them.
 
+The plugin was called `proton@proton` before. If you have that one, remove it
+first:
+
+```bash
+claude plugin uninstall proton@proton && claude plugin marketplace remove proton
+codex plugin remove proton@proton && codex plugin marketplace remove proton
+```
+
 ### Claude Code
 
 ```bash
 claude plugin marketplace add absmach/atom@v2
-claude plugin install proton@proton     # the skills and the proton MCP server
+claude plugin install atom@absmach      # the skills and the proton MCP server
 claude mcp add --scope user --transport http atom http://localhost:8080/mcp \
   --header 'Authorization: Bearer ${ATOM_TOKEN}'
 ```
@@ -195,7 +203,7 @@ claude mcp add --scope user --transport http atom http://localhost:8080/mcp \
 
 ```bash
 codex plugin marketplace add absmach/atom@v2
-codex plugin add proton@proton          # the skills
+codex plugin add atom@absmach           # the skills
 codex mcp add proton -- proton mcp .
 codex mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKEN
 ```

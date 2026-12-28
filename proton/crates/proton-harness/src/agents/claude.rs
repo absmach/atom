@@ -10,7 +10,7 @@ pub const CAN: Can = Can {
 };
 
 /// The plugin's tools, or those of the server by itself.
-pub const ALLOWED: &str = "--allowedTools=mcp__plugin_proton_proton,mcp__proton,Bash(proton:*)";
+pub const ALLOWED: &str = "--allowedTools=mcp__plugin_atom_proton,mcp__proton,Bash(proton:*)";
 
 pub fn args(ask: &Ask) -> Vec<String> {
     let mut args: Vec<String> = [

@@ -1,10 +1,10 @@
 {
-  "name": "proton",
-  "description": "Proton: write Cedar models and policies, and prove what they allow",
+  "name": "absmach",
+  "description": "Atom: build apps from models and policies in Cedar, with proofs of what they allow",
   "owner": { "name": "Abstract Machines" },
   "plugins": [
     {
-      "name": "proton",
+      "name": "atom",
       "source": "./proton/plugin",
       "description": "Skills for Atom apps: Cedar schema, policies, properties and tests, operations in TypeScript or Rust, and a server beside Atom; and Proton's MCP tools to check and prove them"
     }
