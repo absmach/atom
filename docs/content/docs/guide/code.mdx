@@ -111,7 +111,7 @@ npx -p typescript tsc -p operations
 |---|---|
 | `db.<Model>` | `get`, `list`, `hold`, `create`, `update`, `delete`, `addMember`, `removeMember`, as the caller |
 | `target` | The id of the record it was called on |
-| `caller.id`, `tenant` | Who called, and where |
+| `caller.id`, `tenant` | Who called, and where. `db.Human.get(caller.id)` has their name |
 | `now` | The time, in seconds since 1970 |
 | `settings` | The [settings](#settings) that `proton.toml` declares |
 | `fail(why)` | Says no. The caller reads `why`, with 400 |

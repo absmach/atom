@@ -82,9 +82,16 @@ async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
             ctx.list("Item", json!({})).await?;
         }
     }
+    let who = input.how.strip_prefix("who ");
+    if let Some(other) = who {
+        let me = ctx.get("Human", ctx.caller()).await?;
+        assert!(me.text("name")?.starts_with("ben-"));
+        let other = ctx.get("Human", other.parse().expect("an id")).await;
+        assert!(matches!(other, Err(Fault::NotFound)));
+    }
     let made = json!({ "item": item, "owner": ctx.caller(), "quantity": 1, "total": 1 });
     let made = ctx.create("Reservation", made).await?;
-    if input.how.starts_with("one_each ") {
+    if who.is_some() || input.how.starts_with("one_each ") {
         return Ok(made);
     }
     if let Some(id) = input.how.strip_prefix("hold ") {
@@ -201,6 +208,7 @@ holds!(
     a_caught_mistake_undoes_all,
     a_set_changes_at_the_revision_read,
     a_limit_over_records_holds,
+    a_caller_reads_their_own_record,
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,

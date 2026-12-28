@@ -70,8 +70,13 @@ export const misbehave: Operation<"Item.misbehave"> = async (context: Context, {
     // The others count meanwhile.
     for (let n = 0; n < 30; n++) await db.Item.list()
   }
+  if (first === "who") {
+    if (!(await db.Human.get(caller.id)).name.startsWith("ben-")) fail("another name")
+    const e = await caught(() => db.Human.get(held))
+    if ((e as { code: string }).code !== "not_found") fail("another error")
+  }
   const made = await db.Reservation.create({ item: target, owner: caller.id, quantity: 1n, total: 1n })
-  if (first === "one_each") return made
+  if (first === "one_each" || first === "who") return made
   if (first === "hold") {
     const e = await caught(() => db.Reservation.hold(held))
     if ((e as { code: string }).code !== "not_found") fail("another error")
@@ -225,6 +230,7 @@ holds!(
     a_caught_mistake_undoes_all,
     a_set_changes_at_the_revision_read,
     a_limit_over_records_holds,
+    a_caller_reads_their_own_record,
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,

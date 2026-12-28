@@ -460,6 +460,14 @@ pub async fn a_limit_over_records_holds(shop: Shop) {
     assert_eq!(status, StatusCode::OK, "{made}");
 }
 
+/// Who calls can be read by name, though they belong to no tenant, as most
+/// people do. Nobody else can.
+pub async fn a_caller_reads_their_own_record(shop: Shop) {
+    let how = json!({ "how": format!("who {}", shop.ada_id) });
+    let (status, made) = shop.call("Item.misbehave", shop.item, how).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+}
+
 /// Whatever goes wrong, and whatever the code makes of it, nothing lasts.
 pub async fn nothing_lasts_of_what_failed(shop: Shop) {
     let mut before = shop.now().await;

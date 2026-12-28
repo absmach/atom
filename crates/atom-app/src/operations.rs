@@ -309,7 +309,8 @@ impl Context {
     }
 
     /// Record `id` of `model`. One the caller may not read is
-    /// [`Fault::NotFound`], as one that is not there.
+    /// [`Fault::NotFound`], as one that is not there. Their own record they
+    /// read as outside any tenant: most people belong to none.
     pub async fn get(&self, model: &str, id: Uuid) -> Result<Record, Fault> {
         let q = only(
             id,
@@ -318,8 +319,11 @@ impl Context {
                 ..ListQuery::default()
             },
         );
-        let found = self.read(Ok(q)).await?.pop();
-        found.ok_or(Fault::NotFound)
+        let mut found = self.read(Ok(q.clone()), false).await?;
+        if found.is_empty() && id == self.0.caller {
+            found = self.read(Ok(q), true).await?;
+        }
+        found.pop().ok_or(Fault::NotFound)
     }
 
     /// The records of `model` the caller may read, as `/app/list` has them:
@@ -330,15 +334,21 @@ impl Context {
             let q = serde_json::from_value(Json::Object(q));
             q.map_err(|e| Fault::broken(format!("the list of {model}: {e}")))
         });
-        self.read(q).await
+        self.read(q, false).await
     }
 
-    /// `q`, or why there is none: that ends the run as a failed read does.
-    async fn read(&self, q: Result<ListQuery, Fault>) -> Result<Vec<Record>, Fault> {
+    /// `q`, or why there is none: that ends the run as a failed read does. What
+    /// is `outside` is asked for in no tenant.
+    async fn read(&self, q: Result<ListQuery, Fault>, outside: bool) -> Result<Vec<Record>, Fault> {
         self.in_run(|app, run| {
             Box::pin(async move {
                 let q = q?;
-                let (items, _) = app.page_in(&mut run.tx, &run.access, &q, false).await?;
+                let mut access = run.access.clone();
+                if outside {
+                    (access.tenant, access.member) = (None, false);
+                    access.roles.clear();
+                }
+                let (items, _) = app.page_in(&mut run.tx, &access, &q, false).await?;
                 let ids = items
                     .iter()
                     .filter_map(|r| r.get("id")?.as_str()?.parse().ok());

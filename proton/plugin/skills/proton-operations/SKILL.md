@@ -111,6 +111,9 @@ when { principal in resource.shop.admin };
   for callers who may read them all, or it passes when it should not. And if
   somebody may make one at the same moment, make it in an operation too, and let
   both change the same record: then the second of the two runs again.
+- Of people, it reads the caller (`db.Human.get(caller.id)`) and those who belong to the tenant
+  alone. Most belong to none: where others should see who it was, as on a loan, keep the name on
+  the record.
 - Writes need rules too: a `create` rule for each model it creates, with
   `context.operation` where nothing else may create it.
 
