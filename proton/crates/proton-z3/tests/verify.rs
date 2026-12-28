@@ -918,3 +918,73 @@ fn a_property_of_several_actions_is_proved_for_each() {
         ]
     );
 }
+
+fn with_operations(rules: &str) -> proton_core::Schema {
+    let of = |name: &str, text: &str| Source {
+        name: name.into(),
+        text: text.into(),
+    };
+    let models = r#"
+        @tenant entity Hall { name: String, admin: Role, clerk: Role };
+        entity Seat { hall: Hall, holder: Human };
+        action "take", "clear" appliesTo { principal: [Human], resource: [Seat] };"#;
+    let files = [of("app.cedarschema", models), of("app.cedar", rules)];
+    let c = proton_core::schema::compile_for(&files, proton_core::schema::Runtime::Atom);
+    c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+}
+
+/// A request runs in one operation, and its name matches a pattern or not.
+#[test]
+fn a_request_runs_in_one_operation() {
+    let s = with_operations(
+        r#"permit (principal, action == Action::"update", resource is Seat)
+           when { principal in resource.hall.clerk };"#,
+    );
+    let z3 = Z3::default();
+    let status = |when: &str| {
+        let props = format!(
+            "@never(\"it\") permit (principal, action == Action::\"update\", resource is Seat) when {{ {when} }};"
+        );
+        let props = parse_props(&s, "access.props.cedar", &props).expect("parses");
+        let f = Verifier::new(&s, &z3).properties(&props).remove(0);
+        if let Some(cx) = &f.counterexample {
+            assert!(cx.replay_agrees && cx.cedar_agrees, "{when}");
+        }
+        f.status
+    };
+    for never in [
+        r#"context.operation == "Seat.take" && context.operation == "Seat.clear""#,
+        r#"context.operation == "Seat.take" && !(context.operation like "Seat.*")"#,
+        r#"context.operation like "Row.*" && context.operation == "Seat.take""#,
+    ] {
+        assert_eq!(status(never), Status::Proved, "{never}");
+    }
+    for may in [
+        r#"context.operation == "Seat.take" && context.operation like "Seat.*""#,
+        r#"context.operation != "Seat.take" && context.operation != "Seat.clear""#,
+    ] {
+        assert_eq!(status(may), Status::Refuted, "{may}");
+    }
+}
+
+/// What a write in one operation leaves to its writer in another is found,
+/// and the example names both.
+#[test]
+fn a_gain_from_one_operation_to_another_is_found() {
+    let s = with_operations(
+        r#"permit (principal, action == Action::"update", resource is Seat)
+           when { context.operation == "Seat.clear" && principal in resource.hall.clerk };
+           permit (principal, action == Action::"update", resource is Seat)
+           when { context.operation == "Seat.take" && resource.holder == principal };"#,
+    );
+    let z3 = Z3::default();
+    let fs = Verifier::new(&s, &z3).builtins();
+    let id = "builtin.no_self_grant.Seat.holder.update";
+    let f = fs.iter().find(|f| f.id == id).expect("asked");
+    assert_eq!(f.status, Status::Refuted);
+    let cx = f.counterexample.as_ref().expect("an example");
+    assert!(cx.replay_agrees && cx.cedar_agrees, "{:#?}", cx.steps);
+    let of = |r: &proton_core::eval::Request| r.context.get("operation").cloned();
+    assert_eq!(of(&cx.decoded.req).as_deref(), Some("Seat.clear"));
+    assert_eq!(of(&cx.decoded.req2).as_deref(), Some("Seat.take"));
+}

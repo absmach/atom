@@ -108,6 +108,18 @@ pub fn finding(f: &Finding, smt: bool, verbose: bool) {
                     String::new()
                 }
             );
+            // What the requests carry, as the operation they run in.
+            let later = if d.req2.context != d.req.context {
+                " (later)"
+            } else {
+                ""
+            };
+            for (name, value) in &d.req.context {
+                println!("    context.{name}: {value:?}");
+            }
+            for (name, value) in d.req2.context.iter().filter(|_| !later.is_empty()) {
+                println!("    context.{name}: {value:?}{later}");
+            }
             // The calendar, when the rules read it.
             let c = d.req.clock;
             if c != proton_core::clock::Clock::default() {

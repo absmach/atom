@@ -174,6 +174,9 @@ pub struct Encoder {
     clock_read: bool,
     /// The record that the write makes (see [`Encoder::made`]).
     made: Option<usize>,
+    /// The tests of request attributes so far: whether of a later request,
+    /// the name, whether `like`, and the value.
+    contexts: BTreeSet<(bool, String, bool, String)>,
 }
 
 fn q(s: &str) -> String {
@@ -202,6 +205,17 @@ fn or(parts: Vec<String>) -> String {
         1 => parts.into_iter().next().expect("one"),
         _ => format!("(or {})", parts.join(" ")),
     }
+}
+
+/// The solver's name for a test of a request attribute.
+fn context_var(ns: Roles, name: &str, like: bool, value: &str) -> String {
+    let at = if ns == Roles::Subset {
+        "context2"
+    } else {
+        "context"
+    };
+    let how = if like { "like" } else { "==" };
+    format!("{at}.{name} {how} {value:?}")
 }
 
 fn not(p: String) -> String {
@@ -252,6 +266,7 @@ impl Encoder {
             direct,
             clock_read: false,
             made: None,
+            contexts: BTreeSet::new(),
         };
         e.kind_names = schema
             .principal_kinds()
@@ -316,6 +331,40 @@ impl Encoder {
         let name = format!("platform.{r}");
         self.var(&name, Sort::Bool);
         q(&name)
+    }
+
+    /// A test of a request attribute. Any request may carry any value, so the
+    /// tests are free, but for what one value decides: it is not two values at
+    /// once, and matches a pattern or does not. A later request, of the roles
+    /// that remain, carries its own: it may run in another operation.
+    fn context_test(&mut self, ns: Roles, name: &str, like: bool, value: &str) -> String {
+        let var = context_var(ns, name, like, value);
+        let key = (
+            ns == Roles::Subset,
+            name.to_string(),
+            like,
+            value.to_string(),
+        );
+        if self.contexts.contains(&key) {
+            return q(&var);
+        }
+        self.var(&var, Sort::Bool);
+        for (later, n, l, v) in &self.contexts {
+            if (*later, n.as_str()) != (key.0, name) {
+                continue;
+            }
+            let other = q(&context_var(ns, n, *l, v));
+            let (is, test, held) = match (like, *l) {
+                (false, false) => (q(&var), other, false),
+                (false, true) => (q(&var), other, crate::policy::like(value, v)),
+                (true, false) => (other, q(&var), crate::policy::like(v, value)),
+                (true, true) => continue,
+            };
+            let test = if held { test } else { not(test) };
+            self.axioms.push(format!("(=> {is} {test})"));
+        }
+        self.contexts.insert(key);
+        q(&var)
     }
 
     /// Who passes a tenant's guard: a member, or a caller holding a platform
@@ -931,13 +980,7 @@ impl Encoder {
             }
             Pred::HasRole { role } => self.role(ns, role),
             Pred::PlatformRole { role } => self.platform_role(role),
-            // A request attribute's test is free: any request may carry any
-            // value, so what holds for every choice holds for every request.
-            Pred::Context { .. } => {
-                let name = format!("context.{p}");
-                self.var(&name, Sort::Bool);
-                q(&name)
-            }
+            Pred::Context { name, like, value } => self.context_test(ns, name, *like, value),
             Pred::IsSet { path } => {
                 let (_, d, _) = self.path(schema, root, &path.0);
                 and(d)
@@ -1421,6 +1464,21 @@ impl Encoder {
                 .cloned()
                 .collect()
         };
+        // A test the solver made true, given a value that passes it. A value
+        // named in full comes last, and stays: it passes the patterns too.
+        let context = |ns: Roles| -> BTreeMap<String, String> {
+            let tests = schema.context_tests().into_iter().rev();
+            tests
+                .filter(|(name, like, value)| named_bool(&context_var(ns, name, *like, value)))
+                .map(|(name, like, value)| match like {
+                    false => (name, value),
+                    true => {
+                        let v = value.replace("\\*", "\u{0}").replace('*', "");
+                        (name, v.replace('\u{0}', "*"))
+                    }
+                })
+                .collect()
+        };
         let req = Request {
             caller: Ent {
                 model: principal_model(schema, &caller_kind),
@@ -1444,36 +1502,12 @@ impl Encoder {
                 .into_iter()
                 .filter(|r| named_bool(&format!("platform.{r}")))
                 .collect(),
-            // A test the solver made true, given a value that passes it.
-            context: schema
-                .context_tests()
-                .into_iter()
-                .filter(|(name, like, value)| {
-                    named_bool(&format!(
-                        "context.{}",
-                        Pred::Context {
-                            name: name.clone(),
-                            like: *like,
-                            value: value.clone()
-                        }
-                    ))
-                })
-                .map(|(name, like, value)| {
-                    let v = if like {
-                        value
-                            .replace("\\*", "\u{0}")
-                            .replace('*', "")
-                            .replace('\u{0}', "*")
-                    } else {
-                        value
-                    };
-                    (name, v)
-                })
-                .collect(),
+            context: context(Roles::Held),
         };
         let mut req2 = req.clone();
         if ns == Roles::Subset {
             req2.roles = roles(Roles::Subset);
+            req2.context = context(Roles::Subset);
         }
         // A grant the solver needed: on the record itself, or on the parent
         // a write moved it to. Grants are the same rows before and after.
