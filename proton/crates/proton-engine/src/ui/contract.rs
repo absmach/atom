@@ -11,7 +11,7 @@ use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The models a UI meets: those with screens, and what they refer to.
-fn models<'a>(schema: &'a Schema, rules: &Rules) -> Vec<&'a Model> {
+pub(super) fn models<'a>(schema: &'a Schema, rules: &Rules) -> Vec<&'a Model> {
     let own: Vec<&Model> = schema
         .models
         .values()
@@ -27,13 +27,6 @@ fn models<'a>(schema: &'a Schema, rules: &Rules) -> Vec<&'a Model> {
         .values()
         .filter(|m| !m.join && !m.membership && (rules.has_screens(m) || named(m)))
         .collect()
-}
-
-pub fn text(schema: &Schema, rules: &Rules, operations: &[Operation]) -> String {
-    let mut s =
-        serde_json::to_string_pretty(&document(schema, rules, operations)).unwrap_or_default();
-    s.push('\n');
-    s
 }
 
 /// A change to the API that a client sees.

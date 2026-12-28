@@ -133,12 +133,12 @@ pub fn build_ui(built: bool) -> String {
         "Bring the app's own UI up to date: the models, the planned screens or the look may have \
          changed. Compare ui/ with them, and change what differs."
     } else {
-        "Build the app's own UI."
+        "Make the app's UI its own: it runs already, and shows every planned screen as plainly as \
+         can be."
     };
     format!(
-        "{what} Read {GUIDE} first and work as it says: one screen at a time, each checked with \
-         the ui_test tool before the next. Ask me only when something is missing that you cannot \
-         decide."
+        "{what} Read {GUIDE} first and work as it says. Ask me only when something is missing that \
+         you cannot decide."
     )
 }
 

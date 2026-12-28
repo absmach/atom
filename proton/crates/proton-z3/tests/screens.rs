@@ -120,7 +120,7 @@ fn get<'a>(s: &'a mut Screens, id: &str) -> &'a mut Screen {
 #[test]
 fn the_rules_decide_the_screens() {
     let (schema, matrix) = shop();
-    let mut s = suggest(&Rules::new(&schema, &matrix));
+    let mut s = suggest(&Rules::new(&schema, &matrix), &[]);
 
     assert_eq!(get(&mut s, "orders").roles, ["admin", "support"]);
     let mine = get(&mut s, "my-orders");
@@ -142,7 +142,7 @@ fn the_rules_decide_the_screens() {
     assert_eq!(order.actions["update"], ["admin"]);
 
     let new = get(&mut s, "new-order");
-    assert_eq!(new.fields, ["note", "total"], "the status starts by itself");
+    assert_eq!(new.fields, ["total", "note"], "the status starts by itself");
     assert_eq!(new.preset["customer"], "caller");
     assert_eq!(new.preset["createdAt"], "now");
 
@@ -168,7 +168,7 @@ fn the_rules_decide_the_screens() {
 fn people_without_a_role_share_and_fill_sets() {
     let (schema, matrix) = compiled(GARAGE_MODELS, GARAGE_RULES);
     let rules = Rules::new(&schema, &matrix);
-    let mut s = suggest(&rules);
+    let mut s = suggest(&rules, &[]);
     let all = ["member", "admin"];
     assert_eq!(rules.people(), all);
 
@@ -216,7 +216,7 @@ fn suggested_screens_pass_the_check_and_survive_the_file() {
     }
     for (schema, matrix) in &all {
         let rules = Rules::new(schema, matrix);
-        let s = suggest(&rules);
+        let s = suggest(&rules, &[]);
         assert!(!s.screens.is_empty());
         assert_eq!(check(&s, &rules), []);
         assert_eq!(Screens::parse(&s.to_toml()).unwrap(), s);
@@ -228,13 +228,13 @@ fn the_check_finds_what_cannot_work() {
     let (schema, matrix) = shop();
     let rules = Rules::new(&schema, &matrix);
     let after = |change: &dyn Fn(&mut Screens)| -> Vec<Finding> {
-        let mut s = suggest(&rules);
+        let mut s = suggest(&rules, &[]);
         change(&mut s);
         check(&s, &rules)
     };
     // Each problem is found, and its fix takes it away and leaves none.
     let problem = |change: &dyn Fn(&mut Screens), says: &str| {
-        let mut s = suggest(&rules);
+        let mut s = suggest(&rules, &[]);
         change(&mut s);
         let found = check(&s, &rules);
         let it = found
@@ -292,7 +292,7 @@ fn the_check_finds_what_cannot_work() {
 fn a_screen_left_out_is_taken_again_beside_those_of_its_model() {
     let (schema, matrix) = shop();
     let rules = Rules::new(&schema, &matrix);
-    let suggested = suggest(&rules);
+    let suggested = suggest(&rules, &[]);
     let ids = |s: &Screens| s.screens.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
     let mut s = suggested.clone();
     let order = get(&mut s, "order").clone();

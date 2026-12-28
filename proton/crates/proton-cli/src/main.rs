@@ -424,9 +424,9 @@ enum UiCmd {
         #[arg(long)]
         json: bool,
     },
-    /// Write what an agent needs to build the UI: ui/app.openapi.json, the
-    /// app's API with its own models, and ui/AGENTS.md, what to build and how
-    /// it is checked. Run it again when the models or the screens change.
+    /// Give the app a UI in ui/ that runs and shows every planned screen, with
+    /// ui/AGENTS.md, which tells an agent how to make it the app's own. Run it
+    /// again when the models or the screens change.
     Prepare {
         #[arg(default_value = ".")]
         dir: PathBuf,
@@ -1136,7 +1136,7 @@ fn run(cli: Cli) -> Result<bool> {
             for f in ui::prepare(&dir, schema, &ui::plan::matrix(schema))? {
                 println!("wrote {}", f.display());
             }
-            println!("now have an agent build the UI: it finds its guide in ui/");
+            println!("`proton run` shows the UI; ui/AGENTS.md says how to make it the app's own");
             Ok(true)
         }
         Cmd::Ui {

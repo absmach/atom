@@ -105,7 +105,7 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
     let ours = [
         FILE,
         crate::ui::settings::FILE,
-        crate::ui::CONTRACT,
+        crate::ui::GUIDE,
         crate::ui::test::REPORT,
     ]
     .map(|f| dir.join(f));

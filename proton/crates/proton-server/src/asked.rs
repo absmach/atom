@@ -118,8 +118,9 @@ impl Task {
                 crate::ui::plan(app, &open, &Rules::new(schema, &matrix))?;
                 // Asked for, it is no longer skipped.
                 open.skip_ui(false).map_err(|e| anyhow!(e))?;
+                let there = !Settings::load(&app.dir)?.dev.trim().is_empty();
                 proton_engine::ui::prepare(&app.dir, schema, &matrix)?;
-                asks::build_ui(!Settings::load(&app.dir)?.dev.trim().is_empty())
+                asks::build_ui(there)
             }
             Self::NameTheme => asks::name_theme(),
             Self::SetFonts => asks::set_fonts(&Settings::load(&app.dir)?.font),

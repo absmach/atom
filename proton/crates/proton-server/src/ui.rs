@@ -16,7 +16,7 @@ use proton_engine::studio::ready;
 use proton_engine::studio::wizard::Asked;
 use proton_engine::ui::ideas::{self, Ideas};
 use proton_engine::ui::looks::{FONTS, LAYOUTS, PALETTES};
-use proton_engine::ui::settings::{Settings, DEVICES, STYLES, TECHNOLOGIES};
+use proton_engine::ui::settings::{Settings, DEVICES, STYLES};
 use proton_engine::ui::test::{self, Report, SIGN_IN};
 use proton_engine::ui::{edit, notes, theme};
 use serde::Deserialize;
@@ -50,7 +50,7 @@ pub fn state(open: &Open, rules: &Rules) -> next::Screens {
 pub async fn ui(State(app): Shared) -> Answer {
     work(app, |app| {
         let open = app.open();
-        let schema = compiled(&open)?.1;
+        let (p, schema) = compiled(&open)?;
         let matrix = app.matrix(&open)?;
         let rules = Rules::new(schema, &matrix);
         let (plan, error) = match open.screens() {
@@ -68,10 +68,11 @@ pub async fn ui(State(app): Shared) -> Answer {
                 })
             })
             .collect();
+        let suggested = suggest(&rules, &p.operations);
         // Without a plan, of the screens there would be.
         let blind = match &plan {
             Some(p) => proton_engine::ui::blind(p, schema, &rules),
-            None => proton_engine::ui::blind(&suggest(&rules), schema, &rules),
+            None => proton_engine::ui::blind(&suggested, schema, &rules),
         };
         let report = Report::load(&open.dir);
         let made = plan.as_ref().map(|p| made::screens(&open, p, &report));
@@ -83,14 +84,13 @@ pub async fn ui(State(app): Shared) -> Answer {
         Ok(json!({
             "error": error,
             "plan": plan.map(|p| p.screens),
-            "suggested": suggest(&rules).screens,
+            "suggested": suggested.screens,
             "people": rules.people(),
             "found": found,
             "settings": settings,
             "settings_error": settings_error,
             "offers": {
                 "styles": STYLES,
-                "technologies": TECHNOLOGIES,
                 "devices": DEVICES,
                 "palettes": *PALETTES,
                 "fonts": *FONTS,
@@ -118,11 +118,11 @@ pub enum Change {
 }
 
 impl Change {
-    fn make(&self, plan: &mut Screens, rules: &Rules) -> Result<()> {
+    fn make(&self, plan: &mut Screens, suggested: Screens) -> Result<()> {
         match self {
             Self::Add { id } if plan.screens.iter().any(|s| s.id == *id) => {}
             Self::Add { id } => {
-                let mut all = suggest(rules).screens.into_iter();
+                let mut all = suggested.screens.into_iter();
                 let s = all.find(|s| s.id == *id);
                 plan.add(s.with_context(|| format!("no screen `{id}` is suggested"))?);
             }
@@ -135,15 +135,15 @@ impl Change {
 pub async fn change(State(app): Shared, Json(change): Json<Change>) -> Answer {
     work(app, move |app| {
         let open = app.open();
-        let schema = compiled(&open)?.1;
+        let (p, schema) = compiled(&open)?;
         let matrix = app.matrix(&open)?;
-        let rules = Rules::new(schema, &matrix);
+        let suggested = suggest(&Rules::new(schema, &matrix), &p.operations);
         let _held = app.screens();
         // Broken files are someone's to mend, not ours to replace.
         let plan = open.screens().map_err(|e| anyhow!(e))?;
         // Until something is chosen, the plan is what the rules call for.
-        let mut plan = plan.unwrap_or_else(|| suggest(&rules));
-        change.make(&mut plan, &rules)?;
+        let mut plan = plan.unwrap_or_else(|| suggested.clone());
+        change.make(&mut plan, suggested)?;
         ensure!(
             !plan.screens.is_empty() || !Ideas::load(&app.dir).making,
             "the UI is being made: leave it a screen, or go back to the look first"
@@ -158,7 +158,6 @@ pub async fn change(State(app): Shared, Json(change): Json<Change>) -> Answer {
 /// What a person chooses of the look; the rest of the file is the agent's.
 #[derive(Deserialize)]
 pub struct Look {
-    technology: Option<String>,
     style: Option<String>,
     color: Option<String>,
     accent: Option<String>,
@@ -174,7 +173,6 @@ pub async fn look(State(app): Shared, Json(look): Json<Look>) -> Answer {
     work(app, move |app| {
         let mut s = Settings::load(&app.dir)?;
         for (now, wanted) in [
-            (&mut s.technology, look.technology),
             (&mut s.style, look.style),
             (&mut s.color, look.color),
             (&mut s.accent, look.accent),
@@ -200,7 +198,8 @@ pub async fn look(State(app): Shared, Json(look): Json<Look>) -> Answer {
 /// the one they call for.
 pub fn plan(app: &App, open: &Open, rules: &Rules) -> Result<()> {
     let was = open.screens().map_err(|e| anyhow!(e))?;
-    let mut plan = was.clone().unwrap_or_else(|| suggest(rules));
+    let operations = &compiled(open)?.0.operations;
+    let mut plan = was.clone().unwrap_or_else(|| suggest(rules, operations));
     fix_all(&mut plan, rules);
     ensure!(
         !plan.screens.is_empty(),
@@ -233,11 +232,11 @@ pub struct Agent {
 pub async fn ideas(State(app): Shared, Json(by): Json<Agent>) -> Answer {
     work(app, move |app| {
         let open = app.open();
-        let schema = compiled(&open)?.1;
+        let (p, schema) = compiled(&open)?;
         let matrix = app.matrix(&open)?;
         let screens = match open.screens() {
             Ok(Some(plan)) => plan,
-            _ => suggest(&Rules::new(schema, &matrix)),
+            _ => suggest(&Rules::new(schema, &matrix), &p.operations),
         };
         let said = std::fs::read_to_string(app.dir.join(proton_engine::ui::ASKED));
         let prompt = ideas::ask(&said.unwrap_or_default(), &screens);

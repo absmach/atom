@@ -1,6 +1,5 @@
-//! `ui/ui.toml`: how the UI should look and what it is built with, which a
-//! person chooses, and the commands that install, run and check it, which
-//! whoever builds it fills in.
+//! `ui/ui.toml`: how the UI should look, which a person chooses, and the
+//! commands that install, run and check it, which whoever builds it fills in.
 
 use anyhow::{Context as _, Result};
 use serde::{Deserialize, Serialize};
@@ -11,7 +10,6 @@ pub const FILE: &str = "ui/ui.toml";
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    pub technology: String,
     /// One of [`STYLES`], or words of the person's own.
     pub style: String,
     /// The main color, `#2563eb`, and those beside it.
@@ -34,23 +32,6 @@ pub struct Settings {
     pub check: String,
     pub build: String,
 }
-
-/// What to build it with, and when; the first fits most apps.
-pub const TECHNOLOGIES: [(&str, &str); 4] = [
-    (
-        "React, Vite and TypeScript",
-        "Most apps: anything behind a sign-in",
-    ),
-    (
-        "Next.js and TypeScript",
-        "Public pages that search engines must find, or code on the server",
-    ),
-    ("SvelteKit and TypeScript", "Smaller, with less code"),
-    (
-        "Server-rendered HTML with htmx",
-        "Simple forms and lists, with little JavaScript",
-    ),
-];
 
 /// The style for people who work in the app all day.
 pub const COMPACT: &str = "Compact";
@@ -89,7 +70,7 @@ impl Settings {
             std::fs::create_dir_all(folder)?;
         }
         let text = format!(
-            "# The app's UI: its look and technology, and the commands that run it in\n\
+            "# The app's UI: its look, and the commands that run it in\n\
              # ui/. `dev` serves it on $PORT.\n{}",
             toml::to_string(self)?
         );

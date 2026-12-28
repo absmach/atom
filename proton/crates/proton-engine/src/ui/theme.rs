@@ -203,7 +203,7 @@ pub fn load(dir: &Path) -> Result<Theme> {
 }
 
 /// `css` with the `wanted` values.
-fn with(css: &str, wanted: &BTreeMap<String, String>) -> Result<String> {
+pub(super) fn with(css: &str, wanted: &BTreeMap<String, String>) -> Result<String> {
     let there = variables(css);
     let mut out = css.to_string();
     let mut expected = values(css);

@@ -1,7 +1,9 @@
 //! The app's screens on the command line: suggested from its models and rules
 //! and checked against them.
 
+use crate::operations;
 use anyhow::{bail, Context, Result};
+use proton_core::operations::Operation;
 use proton_core::schema::Schema;
 use proton_core::screens::{self, Access, Finding, Level, Rules, Screens};
 use proton_core::verify::{Matrix, Verifier};
@@ -25,13 +27,7 @@ pub fn plan(dir: &Path, schema: &Schema, force: bool, json: bool) -> Result<bool
     }
     let matrix = matrix(schema);
     let rules = Rules::new(schema, &matrix);
-    let plan = screens::suggest(&rules);
-    if plan.screens.is_empty() {
-        bail!("no screens to suggest: the rules let no person read a model of the app");
-    }
-    let folder = file.parent().context("the screens file has a folder")?;
-    fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
-    fs::write(&file, plan.to_toml()).with_context(|| format!("writing {}", file.display()))?;
+    let plan = write(dir, &rules, &operations::of(dir, schema))?;
     if json {
         println!("{}", serde_json::to_string_pretty(&plan)?);
     } else {
@@ -39,6 +35,19 @@ pub fn plan(dir: &Path, schema: &Schema, force: bool, json: bool) -> Result<bool
         println!("\nwrote {}", file.display());
     }
     Ok(true)
+}
+
+/// Suggest the screens and keep them in their file.
+pub fn write(dir: &Path, rules: &Rules, operations: &[Operation]) -> Result<Screens> {
+    let plan = screens::suggest(rules, operations);
+    if plan.screens.is_empty() {
+        bail!("no screens to suggest: the rules let no person read a model of the app");
+    }
+    let file = dir.join(screens::FILE);
+    let folder = file.parent().context("the screens file has a folder")?;
+    fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;
+    fs::write(&file, plan.to_toml()).with_context(|| format!("writing {}", file.display()))?;
+    Ok(plan)
 }
 
 /// Check the project's screens. Notes do not fail it.

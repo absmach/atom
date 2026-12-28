@@ -9,7 +9,7 @@ mod suggest;
 
 pub use check::{check, fix_all, Finding, Fix, Level};
 pub use edit::needs;
-pub use rules::{Access, Rules, MANAGE_ACCESS, MEMBER};
+pub use rules::{either, Access, Rules, MANAGE_ACCESS, MEMBER};
 pub use suggest::{forms, suggest};
 
 use indexmap::IndexMap;

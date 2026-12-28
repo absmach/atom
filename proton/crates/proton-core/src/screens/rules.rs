@@ -22,6 +22,12 @@ pub enum Access {
     Unknown,
 }
 
+/// The ways to be allowed, as words.
+pub fn either(ways: &[Vec<String>]) -> String {
+    let ways: Vec<String> = ways.iter().map(|w| w.join(" and ")).collect();
+    ways.join(", or ")
+}
+
 /// Who may do what, as far as it concerns people: a UI has no devices.
 pub struct Rules<'a> {
     pub schema: &'a Schema,
@@ -411,11 +417,12 @@ pub fn shown(m: &Model, f: &Field) -> bool {
     !tenant
         && !f.implicit
         && !matches!(f.ty, FieldType::Roles | FieldType::Many { .. })
-        && f.stamp != Some(Stamp::Deleted)
+        && !matches!(f.stamp, Some(Stamp::Deleted | Stamp::Revision))
 }
 
+/// Whether a new record needs a value for it, which the runtime does not set.
 pub fn required(f: &Field) -> bool {
-    !f.optional && f.default.is_none()
+    !f.optional && f.default.is_none() && f.stamp.is_none()
 }
 
 fn time(f: &Field) -> bool {

@@ -24,13 +24,17 @@ const INSTALLED: &str = ".proton/ui-installed";
 /// reach it at.
 const PORTS: [u16; 2] = [5173, 5174];
 /// Most development servers answer only their own machine, which in a
-/// container is no one else: this passes on what comes from outside.
+/// container is no one else: this passes on what comes from outside. Some
+/// listen on one of the machine's two addresses and some on the other.
 const FORWARD: &str = "const n = require('net');
-n.createServer((a) => {
-  const b = n.connect({ port: +process.env.PORT, host: 'localhost', autoSelectFamily: true });
-  const end = () => { a.destroy(); b.destroy(); };
-  a.on('error', end).on('close', end).pipe(b).on('error', end).on('close', end).pipe(a);
-}).listen(+process.env.OUTSIDE, '0.0.0.0');";
+const go = (a, [host, ...others]) => {
+  let up = false;
+  const b = n.connect(+process.env.PORT, host, () => { up = true; a.pipe(b).pipe(a); });
+  a.on('close', () => b.destroy());
+  b.on('error', () => {}).on('close', () => up || !others.length ? a.destroy() : go(a, others));
+};
+n.createServer((a) => go(a.on('error', () => {}), ['127.0.0.1', '::1']))
+  .listen(+process.env.OUTSIDE, '0.0.0.0');";
 /// Runs a command of `ui/ui.toml` with the package managers Node knows.
 const SHELL: &str = "mkdir -p /tmp/bin && corepack enable --install-directory /tmp/bin
 PATH=/tmp/bin:$PATH

@@ -58,10 +58,9 @@ const ui = (plan: object[]) =>
     blind: [],
     people: [],
     sign_in: "sign-in",
-    settings: { dev: "", notes: "", technology: "" },
+    settings: { dev: "", notes: "" },
     offers: {
       styles: [],
-      technologies: [["React", "x"]],
       devices: ["desktop", "phone"],
       palettes: [],
       fonts: [],

@@ -1,0 +1,53 @@
+@import "tailwindcss";
+
+/* The app's look. Every colour, size and font of a screen comes from here. */
+:root {
+  --look-primary: #4530d4;
+  --look-accent: #ff876f;
+  --look-background: #f9f8fd;
+  --look-text: #17162a;
+  --look-radius: 10px;
+  --look-heading: system-ui, sans-serif;
+  --look-body: system-ui, sans-serif;
+}
+
+@theme inline {
+  --color-primary: var(--look-primary);
+  --color-accent: var(--look-accent);
+  --color-page: var(--look-background);
+  --color-text: var(--look-text);
+  --color-quiet: color-mix(in srgb, var(--look-text) 68%, var(--look-background));
+  --color-line: color-mix(in srgb, var(--look-text) 14%, var(--look-background));
+  --color-card: color-mix(in srgb, var(--look-background) 30%, white);
+  --color-soft: color-mix(in srgb, var(--look-primary) 10%, var(--look-background));
+  --color-danger: #b42318;
+  --radius-look: var(--look-radius);
+  --font-heading: var(--look-heading);
+  --font-body: var(--look-body);
+  --animate-in: in 150ms ease-out;
+  @keyframes in {
+    from {
+      opacity: 0;
+      translate: 0 4px;
+    }
+  }
+}
+
+@layer base {
+  body {
+    @apply bg-page font-body text-text;
+  }
+  h1,
+  h2 {
+    @apply font-heading font-semibold tracking-tight;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-primary;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}

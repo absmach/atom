@@ -1,5 +1,4 @@
 import { Button } from "@atom/ui/button";
-import { Input } from "@atom/ui/input";
 import { Link, useNavigation } from "@atom/ui/navigation";
 import { Textarea } from "@atom/ui/textarea";
 import { useMutation } from "@tanstack/react-query";
@@ -193,36 +192,14 @@ export function Look({ ui }: { ui: Ui }) {
           onPick={(device) => device && save({ device })}
         />
       </Part>
-      <details className="grid gap-4">
-        <summary className="cursor-pointer text-sm font-medium">
-          Technology and notes
-        </summary>
-        <div className="mt-4 grid gap-4">
-          <Cards
-            label="Built with"
-            of={offers.technologies}
-            value={s.technology || offers.technologies[0][0]}
-            onPick={(technology) => technology && save({ technology })}
-          />
-          <Typed
-            label="Something else to build it with"
-            placeholder="Something else: a framework, a language…"
-            value={
-              offers.technologies.some(([t]) => t === s.technology)
-                ? ""
-                : s.technology
-            }
-            onSave={(technology) => technology && save({ technology })}
-          />
-          <Typed
-            label="Notes for the agent"
-            placeholder="Anything else: a site to look like, words to use, a logo…"
-            long
-            value={s.notes}
-            onSave={(notes) => save({ notes })}
-          />
-        </div>
-      </details>
+      <Part title="Anything else">
+        <Typed
+          label="Notes for the agent"
+          placeholder="A site to look like, words to use, a logo…"
+          value={s.notes}
+          onSave={(notes) => save({ notes })}
+        />
+      </Part>
       <footer className="sticky bottom-0 -mx-2 flex flex-wrap items-center gap-3 border-t bg-background px-2 py-3">
         <Button
           disabled={
@@ -299,35 +276,25 @@ function Part({
 function Typed({
   label,
   placeholder,
-  long,
   value,
   onSave,
 }: {
   label: string;
   placeholder: string;
-  long?: boolean;
   value: string;
   onSave: (value: string) => void;
 }) {
   const [typed, setTyped] = React.useState<string | null>(null);
-  const props = {
-    "aria-label": label,
-    placeholder,
-    value: typed ?? value,
-    onChange: (e: { target: { value: string } }) => setTyped(e.target.value),
-    onBlur: () => {
-      if (typed !== null && typed.trim() !== value) onSave(typed.trim());
-      setTyped(null);
-    },
-  };
-  return long ? (
-    <Textarea className="min-h-24 bg-card" {...props} />
-  ) : (
-    <Input
-      className="bg-card"
-      {...props}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
+  return (
+    <Textarea
+      className="min-h-20 bg-card"
+      aria-label={label}
+      placeholder={placeholder}
+      value={typed ?? value}
+      onChange={(e) => setTyped(e.target.value)}
+      onBlur={() => {
+        if (typed !== null && typed.trim() !== value) onSave(typed.trim());
+        setTyped(null);
       }}
     />
   );

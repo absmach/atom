@@ -12,10 +12,13 @@ pub mod looks;
 pub mod notes;
 pub mod plan;
 pub mod settings;
+mod shape;
+mod starter;
 mod tab;
 pub mod test;
 pub mod theme;
 
+use crate::clients::{self, Language};
 use crate::operations;
 use anyhow::{bail, Context as _, Result};
 use proton_core::schema::Schema;
@@ -25,8 +28,9 @@ use settings::Settings;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The app's API with its own models, for a typed client.
-pub const CONTRACT: &str = "ui/app.openapi.json";
+/// The planned screens as the UI reads them, and the client it asks Atom with.
+const SHAPE: &str = "ui/src/plan.json";
+const CLIENT: &str = "ui/src/atom.ts";
 /// What the agent that builds the UI works by.
 pub const GUIDE: &str = "ui/AGENTS.md";
 /// What the person said the app is for, as Studio kept it.
@@ -55,11 +59,16 @@ pub fn screens(dir: &Path) -> Result<Screens> {
         .with_context(|| format!("in {}", file.display()))
 }
 
-/// Write what an agent needs before it builds the UI: the app's API and the
-/// guide. Refused while the screens break the rules. Returns the files.
+/// Give the app a UI that runs, where it has none, and bring what the UI is
+/// made from up to date with the models: the plan, the client and the guide.
+/// Refused while the screens break the rules. Returns the files.
 pub fn prepare(dir: &Path, schema: &Schema, matrix: &Matrix) -> Result<Vec<PathBuf>> {
-    let plan = screens(dir)?;
+    let operations = operations::of(dir, schema);
     let rules = Rules::new(schema, matrix);
+    if !dir.join(screens::FILE).exists() {
+        plan::write(dir, &rules, &operations)?;
+    }
+    let plan = screens(dir)?;
     let found = found(dir, &plan, schema, &rules);
     if let Some(f) = found.iter().find(|f| f.level == Level::Problem) {
         bail!(
@@ -69,16 +78,18 @@ pub fn prepare(dir: &Path, schema: &Schema, matrix: &Matrix) -> Result<Vec<PathB
         );
     }
     let mut settings = Settings::load(dir)?;
-    if settings.technology.is_empty() {
-        settings.technology = settings::TECHNOLOGIES[0].0.into();
-        settings.save(dir)?;
+    if settings.dev.trim().is_empty() {
+        starter::write(dir, &mut settings)?;
     }
-    let contract = dir.join(CONTRACT);
-    fs::write(
-        &contract,
-        contract::text(schema, &rules, &operations::of(dir, schema)),
-    )
-    .with_context(|| format!("writing {}", contract.display()))?;
+    let (shape, client) = (dir.join(SHAPE), dir.join(CLIENT));
+    let api = clients::text(schema, &operations, Language::TypeScript, &client);
+    fs::create_dir_all(dir.join("ui/src"))?;
+    for (file, text) in [
+        (&shape, shape::text(&plan, schema, &rules, &operations)),
+        (&client, api),
+    ] {
+        fs::write(file, text).with_context(|| format!("writing {}", file.display()))?;
+    }
     let guide = dir.join(GUIDE);
     let before = fs::read_to_string(&guide).unwrap_or_default();
     let asked = fs::read_to_string(dir.join(ASKED)).unwrap_or_default();
@@ -92,7 +103,7 @@ pub fn prepare(dir: &Path, schema: &Schema, matrix: &Matrix) -> Result<Vec<PathB
         fs::write(&claude, "@AGENTS.md\n")
             .with_context(|| format!("writing {}", claude.display()))?;
     }
-    Ok(vec![contract, guide])
+    Ok(vec![shape, client, guide])
 }
 
 /// The roles with screens that may not read their own tenant.
@@ -158,19 +169,21 @@ pub fn found(dir: &Path, plan: &Screens, schema: &Schema, rules: &Rules) -> Vec<
             ),
         );
     }
-    if behind(dir, schema, rules) {
+    if behind(dir, plan, schema, rules) {
         add(
             Level::Note,
-            format!("the models changed since {CONTRACT} was written: run `proton ui prepare`"),
+            format!(
+                "the models or screens changed since {SHAPE} was written: run `proton ui prepare`"
+            ),
         );
     }
     found
 }
 
-/// Whether the API file says what the models do: they may have changed since.
-pub fn behind(dir: &Path, schema: &Schema, rules: &Rules) -> bool {
-    fs::read_to_string(dir.join(CONTRACT))
-        .is_ok_and(|t| t != contract::text(schema, rules, &operations::of(dir, schema)))
+/// Whether the models or the screens changed since the UI was given them.
+pub fn behind(dir: &Path, plan: &Screens, schema: &Schema, rules: &Rules) -> bool {
+    fs::read_to_string(dir.join(SHAPE))
+        .is_ok_and(|t| t != shape::text(plan, schema, rules, &operations::of(dir, schema)))
 }
 
 #[cfg(test)]
@@ -200,7 +213,7 @@ mod tests {
             let schema = p.schema.unwrap();
             let matrix = crate::studio::checks::matrix(&schema);
             let rules = Rules::new(&schema, &matrix);
-            let who = blind(&screens::suggest(&rules), &schema, &rules);
+            let who = blind(&screens::suggest(&rules, &[]), &schema, &rules);
             (who, schema)
         };
         let (who, schema) = blind();

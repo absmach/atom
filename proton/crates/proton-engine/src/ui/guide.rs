@@ -1,11 +1,12 @@
-//! `ui/AGENTS.md`: what to build, with what, and how it is checked. Written
-//! for any coding agent and any web technology.
+//! `ui/AGENTS.md`: what to build and how it is checked, for any coding agent.
 
 use super::looks::{FONTS, LAYOUTS};
 use super::settings::{Settings, COMPACT, STYLES};
 use super::theme;
 use proton_core::schema::{Field, FieldType};
-use proton_core::screens::{forms, needs, Access, Kind, Rules, Screen, Screens, FILE, MEMBER};
+use proton_core::screens::{
+    either, forms, needs, Access, Kind, Rules, Screen, Screens, FILE, MEMBER,
+};
 use std::fmt::Write as _;
 
 const BEGIN: &str = "<!-- proton: begin. `proton ui prepare` writes this part again. -->";
@@ -55,8 +56,7 @@ pub fn text(plan: &Screens, settings: &Settings, rules: &Rules, answers: &str) -
         s.push_str(ASKED);
         s.push_str(&asked);
     }
-    let _ = writeln!(s, "\n## Look and technology\n");
-    let _ = writeln!(s, "- Built with: {}", settings.technology);
+    s.push_str("\n## Look\n\n");
     if !settings.style.is_empty() {
         let known = STYLES.iter().find(|k| k.0 == settings.style);
         let _ = match known {
@@ -121,9 +121,7 @@ pub fn text(plan: &Screens, settings: &Settings, rules: &Rules, answers: &str) -
     }
     s.push_str("\nA person sees a screen when any of their roles is one it is for.");
     if rules.has_member() {
-        s.push_str(
-            " `member`\nis everyone in the tenant, with a role or without: `my-roles` does not name it.",
-        );
+        s.push_str(" `member`\nis everyone in the tenant, with a role or without.");
     }
     s.push('\n');
     s.push_str(PLAN);
@@ -211,7 +209,7 @@ fn on_pages(plan: &Screens, rules: &Rules, s: &mut String) {
                 if x.actions.contains_key(field) {
                     lines.push(format!(
                         "- `{}` offers `{field}`: add a {target} to the {}'s `{field}` by name, and take one out, \
-                         with `POST /atom/app/members`. `GET /atom/app/members` has who is in it.",
+                         with `add` and `remove`. `members` has who is in it.",
                         x.id, x.model
                     ));
                 }
@@ -223,7 +221,7 @@ fn on_pages(plan: &Screens, rules: &Rules, s: &mut String) {
         s.push_str(&lines.join("\n"));
         s.push_str(
             "\n\nAdding, changing and taking away carry `data-action` too, inside the\n\
-             `data-part` they are for. Ask `/app/check` per record before offering them.\n",
+             `data-part` they are for. Ask `access` per record before offering them.\n",
         );
     }
 }
@@ -265,8 +263,7 @@ fn reach(plan: &Screens, rules: &Rules, s: &mut String) {
                     r
                 };
                 if let Access::When(ways) = rules.access(&x.model, a, r) {
-                    let ways: Vec<String> = ways.iter().map(|w| w.join(" and ")).collect();
-                    let line = format!("- {who} may {a} {} where {}", x.model, ways.join(", or "));
+                    let line = format!("- {who} may {a} {} where {}", x.model, either(ways));
                     if !lines.contains(&line) {
                         lines.push(line);
                     }
@@ -321,7 +318,7 @@ const SEARCH: &str = "
 ### Search
 
 A list that offers `search` has a search box, marked `data-action=\"search\"`. It
-is `search` in `/atom/app/list`, which looks on the server through the text
+is `search` in `list`, which looks on the server through the text
 the models mark for it, where the person may read it: by parts of words, in
 any case. Ask for it once typing pauses, not at each key. Where a list will always be short, leave the box out and
 take `search` out of `screens.toml`.
@@ -350,7 +347,7 @@ const SHARING: &str = "
 
 `share` opens a dialog on the record: who it is shared with, and as what; add
 a person or a group by name, change what they may, stop sharing. It is
-`/atom/app/grants`. Offer it where `/app/check` allows `manage_access`. Show
+`shares`, `share` and `unshare`. Offer it where `access` allows `manage_access`. Show
 people the difference in plain words, not the name of the share. In lists,
 show which records are shared with the reader, and by whom: those where the
 owner is someone else.
@@ -363,8 +360,8 @@ screen, or to another the person may open.
 
 ## Marks
 
-Proton checks the pages in a browser, whatever they are built with, by these
-attributes on the elements a person sees:
+Proton checks the pages in a browser by these attributes on the elements a
+person sees. The starter's screens have them; yours need them too:
 
 | Attribute | On |
 |---|---|
@@ -372,97 +369,50 @@ attributes on the elements a person sees:
 | `data-field=\"<name>\"` | each field: a list's column heading, a page's value, a form's input |
 | `data-action=\"create\"`, `\"update\"`, `\"delete\"`, `\"share\"`, a set such as `\"members\"`, or the app's own | the button or link that does it or opens its form |
 | `data-part=\"<Model>\"` | a list of a model's records on another record's page |
-| `data-screen=\"sign-in\"` | the sign-in page, shown at any path when nobody is signed in |
 
 Show a field or an action only to the roles the screen names for it (`only`,
-`actions`); on a record, also ask `/app/check` before showing `update`,
+`actions`); on a record, also ask `me.atom.access` before showing `update`,
 `delete`, `share` (as `manage_access`), a set (as `update.members`) or the
 app's own.
 
 ## The API
 
-In TypeScript, use the client that Proton writes. Name its file in
-`../proton.toml`, and run the `check` tool:
+`useMe().atom` has every call with this app's models as types: `list`, `get`,
+`summary`, `create`, `update`, `write`, `execute`, `access`, `share`. A wrong
+field does not compile. It is `src/atom.ts`, which `ui_prepare` writes again with
+`src/plan.json` when the models or screens change: edit neither, and put no
+`fetch` beside it. `useAsk` asks when a screen opens, `useDoing` and `Form` when
+a person does something; `said` puts what Atom refused in plain words.
 
-```toml
-[clients]
-typescript = \"ui/src/atom.ts\"
-```
-
-`connect({ url: \"/atom\", tenant })` has every call with this app's models as
-types, renews the session, and sends a write again without doing it twice. A
-wrong field does not compile. Do not edit it and do not wrap `fetch` beside it.
-
-In another language, generate the types from `app.openapi.json`, which describes
-the same API, and put all calls in one module. Do not edit that file, and do not
-reach the database or Atom any other way.
-
-- The UI and Atom have one address: Atom is under `/atom`, so a list is
-  `POST /atom/app/list`. `proton run` sets this up; in production the web
-  server forwards `/atom/` to Atom and drops the prefix.
 - Ask for what a page shows: `fields` in a list keeps the rest out of the
-  answer. The numbers of a dashboard come from `POST /atom/app/summary`, which
-  counts in groups and adds up, in one request: never walk the pages for them.
-- An action of the app's own that `app.openapi.json` has under `/app/execute` is
-  an operation: `POST /atom/app/execute` does all of it at once. Send a
-  `retry_key`, a new UUID for each time the person asks and the same one when no
-  answer came, so that it is done once. Show the `error` of a 400: it is written
-  for the person. Do not do its steps from the page instead.
-- Code on a server of the UI's own reaches Atom at `$ATOM_URL`, without the
-  prefix, and sends the `atom_token` cookie's value as `Authorization: Bearer`.
-- **Sign-in** is `POST /atom/auth/login` with `identifier` and `secret`. Atom
-  sets HttpOnly cookies, which the browser sends by itself: never store, log
-  or pass on the tokens in the answer. `GET /atom/auth/session` says who is
-  signed in, `POST /atom/auth/logout` ends it.
-- **Staying signed in**: the session's token runs out after a while, often in
-  the middle of work. Proton's client does this. In a module of your own, on a 401 send
-  `POST /atom/auth/refresh` with no body, then the request again, once. Only
-  when the refresh answers 401 show the sign-in page. A refresh works once and
-  a second at the same time ends the session, so requests that fail together
-  wait for one refresh, and tabs take turns:
-  `navigator.locks.request(\"atom-refresh\", …)`. Do not refresh from a server
-  of the UI's own. What the person typed is still there after signing in again.
-- **The tenant**: `GET /atom/tenants` lists those the person sees, and
-  `GET /atom/tenants/<id>/my-roles` their roles there. With several, let them
-  switch; `?tenant=<id>` in the address picks one. Send `tenant_id` with every
-  `/app` request.
-- A field the person may not read is `null`. A 403 means the rules refuse:
-  say so in plain words. Show the API's `error` for a 400 next to the form.
-  A 409 means it is there already: no failure of theirs.
-- References are ids: ask for `joins` to show names, and offer a choice of
-  records, never a box for an id. A person who may not read the other record
-  gets `null`: show something sensible.
+  answer. The numbers of a dashboard come from `summary`, which counts in groups
+  and adds up, in one request: never walk the pages for them.
+- An operation of the app (`execute`) does all of it at once. Do not do its
+  steps from the page instead.
+- A field the person may not read is `null`. So is what a reference names, for
+  whoever may not read the other record: show something sensible.
+- References are ids: ask for `customer.name` among the `fields`, and offer a
+  choice of records, never a box for an id.
 - `preset` fields are set without asking, on a form to change a record too:
-  `caller` is the signed-in person's `entityId`, `now` the current time in
-  seconds. Where \"Who reaches which records\" lets a record be created in
-  another way, with the field taken from another record, set it as that says.
-- Never filter only the page that is loaded: `filters` work on the server. To
-  find records by what is kept on them, list that model with a filter and join
-  the record.
-- Lists are paged: send a page's `next` as `after` for the one that follows.
+  `caller` is the signed-in person's id, `now` the current time in seconds.
+  Where \"Who reaches which records\" lets a record be created in another way,
+  with the field taken from another record, set it as that says.
+- Never filter only the page that is loaded: `where` works on the server. To
+  find records by what is kept on them, list that model with a filter and ask
+  for the record's fields.
 - What others must see, or the person on another device, is kept through this
-  API, never in the browser's storage. Keep the id of another record, not a
-  copy of its name.
+  API, never in the browser's storage.
 ";
 
 const WORK: &str = "
 ## Design
 
-Write `DESIGN.md` here first, for this app and its people: its colours with
-what each is for, type sizes, spacing, corners, how lists, forms, buttons,
-badges and empty states look, and a few dos and don'ts. If the file is there
-already, keep to it, and change it only when the person changes the look.
-
-Its values are in one theme, as CSS variables of the whole page in one
-stylesheet, and every colour, size and font is taken from there; no screen has
-a colour of its own. `DESIGN.md` names the variables and not their values: the
-person changes these by hand in Studio, and the theme is right.
-
-The main values have the same names in every app: {MAIN}. Declare each once,
-with a plain value. Work out the shades that go with a main colour, such as
-hover or a soft background, from it with `color-mix()`, so that they follow
-when it is changed. Where a library has names of its own, give them the value
-of one of these with `var()`.
+The look is `src/theme.css`: the colours, corners and fonts of the whole app as
+CSS variables, with Tailwind's names for them. Every colour, size and font is
+taken from there; no screen has a colour of its own. The person changes the
+main values by hand in Studio, so they keep their names, are declared once and
+have a plain value: {MAIN}. Shades that go with one are worked out from it with
+`color-mix()`.
 
 - One main action per screen stands out. Others are quieter, and dangerous ones
   ask first. An action sits next to what it changes.
@@ -475,36 +425,33 @@ of one of these with `var()`.
 
 ## How to work
 
-1. Read what the person asked for and the plan, and decide for each thing
-   asked where in the UI it is done. Then set the project up here, with the
-   theme, the sign-in page and the shell. Fill in the commands in `ui.toml`:
-   `install`, `dev` (serves on `$PORT`), `check` (types, lint, tests) and
-   `build`. Keep the look and technology there as they are.
-2. Build the main screen in full first: the others follow its layout and
-   share its parts. Then go on one screen at a time, and after each run
-   `check` and Proton's `ui_test` tool for that screen
-   (`proton ui test .. --screen <id>` in a shell). It opens the screen as a
-   person of each role and gives what is wrong, with a picture. Look at the
-   picture too, as the person would: is it clear, is it pleasant, does it look
-   like one app with the others? Passing the check is not enough.
-3. Fix what it finds before the next screen. If a finding looks wrong, say why
-   instead of working around it.
-4. When all are done, run `ui_test` for all of them. The UI counts as made
-   once every screen opened for each of its roles with no problem and nothing in
-   `ui/` changed after that: when you change something, run it again. A role
-   that nobody has, or that has no record to open, needs a seed. Go through what the
-   person asked for once more. Then say in plain words what they can do now,
-   what you assumed, and anything asked for that is not there and why.
+The app runs already: every screen of the plan is there, shown by the general
+one in `src/general/`. Sign-in, staying signed in, tenants, roles, the menu and
+addresses work too, in `src/app.tsx`. Do not write them again.
 
-Handle loading, empty lists and errors on every screen. Labels are tied to
-their inputs, everything works from the keyboard, and text has enough
-contrast. Add no packages the screens do not need.
+1. Set the look for this app and its people: the theme, then `src/kit.tsx`,
+   which all screens are made of. That alone changes every screen.
+2. Decide which screens people come for: often one to three. Write each in
+   `src/screens/` from the parts of `kit.tsx` and `values.tsx`, and name it in
+   `src/own.ts`: it takes the general one's place. Begin with the main one. The
+   others stay general, unless the person asked for something they cannot do.
+3. Shape the menu in `src/app.tsx` to where people go.
+4. Run `npm run check`, then Proton's `ui_test` tool once for all screens. It
+   opens each as a person of each role and gives what is wrong, with a picture.
+   Look at the pictures of your own screens as the person would: is it clear, is
+   it pleasant? Fix what is wrong, and test those screens again.
+5. Say in plain words what they can do now, what you assumed, and anything asked
+   for that is not there and why.
+
+If a finding looks wrong, say why instead of working around it. A role that
+nobody has, or that has no record to open, needs a seed. Your screens too handle
+loading, empty lists and errors, tie labels to their inputs and work from the
+keyboard. Add no packages they do not need.
 ";
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::CONTRACT;
 
     #[test]
     fn dense_work_keeps_its_tables() {
@@ -532,8 +479,5 @@ mod tests {
         assert!(next.ends_with("Mine.\n"), "{next}");
         let theirs = into_file("# From a generator\n", "one\n");
         assert!(theirs.starts_with(BEGIN) && theirs.ends_with("# From a generator\n"));
-        assert!(
-            CONTRACT.ends_with("app.openapi.json") && CONTRACT_RULES.contains("app.openapi.json")
-        );
     }
 }

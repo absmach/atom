@@ -3,6 +3,7 @@
 
 use super::rules::{required, searchable, shown, stamped, touched, Access, Rules};
 use super::{Kind, Screen, Screens};
+use crate::operations::Operation;
 use crate::schema::{Field, FieldType, Model, Scalar};
 use indexmap::IndexMap;
 
@@ -41,8 +42,9 @@ fn capital(s: &str) -> String {
         .unwrap_or_default()
 }
 
-/// The screens the models and rules call for, to start from.
-pub fn suggest(rules: &Rules) -> Screens {
+/// The screens the models, the rules and the app's own operations call for,
+/// to start from.
+pub fn suggest(rules: &Rules, operations: &[Operation]) -> Screens {
     let models: Vec<&Model> = rules
         .schema
         .models
@@ -53,7 +55,15 @@ pub fn suggest(rules: &Rules) -> Screens {
     // What is kept on another record's page needs no screens of its own.
     for m in models.iter().filter(|m| !rules.in_place(m)) {
         let parts = rules.parts(m);
-        Suggestion { rules, m, parts }.add(&mut screens);
+        let own = operations.iter().filter(|o| o.model == m.name);
+        let own = own.map(|o| o.action.as_str()).collect();
+        Suggestion {
+            rules,
+            m,
+            parts,
+            own,
+        }
+        .add(&mut screens);
     }
     Screens { screens }
 }
@@ -63,8 +73,14 @@ pub fn suggest(rules: &Rules) -> Screens {
 pub fn forms(rules: &Rules, model: &str) -> Screens {
     let mut screens = Vec::new();
     if let Some(m) = rules.schema.model(model) {
-        let parts = Vec::new();
-        Suggestion { rules, m, parts }.forms(&mut screens);
+        let (parts, own) = (Vec::new(), Vec::new());
+        Suggestion {
+            rules,
+            m,
+            parts,
+            own,
+        }
+        .forms(&mut screens);
     }
     Screens { screens }
 }
@@ -73,6 +89,8 @@ struct Suggestion<'a> {
     rules: &'a Rules<'a>,
     m: &'a Model,
     parts: Vec<String>,
+    /// The operations on a record.
+    own: Vec<&'a str>,
 }
 
 impl Suggestion<'_> {
@@ -80,12 +98,7 @@ impl Suggestion<'_> {
         let (rules, m) = (self.rules, self.m);
         let name = words(&m.name);
         let readers = rules.who(&m.name, "read", &rules.people());
-        let fields: Vec<String> = m
-            .fields
-            .values()
-            .filter(|f| shown(m, f))
-            .map(|f| f.name.clone())
-            .collect();
+        let fields = ordered(m);
         let inside = rules.parent(m).is_some();
         let mut columns: Vec<String> = fields
             .iter()
@@ -99,7 +112,6 @@ impl Suggestion<'_> {
             })
             .cloned()
             .collect();
-        columns.sort_by_key(|f| rank(&m.fields[f]));
         columns.truncate(COLUMNS);
         let mut changes = IndexMap::new();
         for action in ["update", "delete"] {
@@ -112,6 +124,12 @@ impl Suggestion<'_> {
         }
         if !rules.shares(&m.name).is_empty() {
             more.insert("share", readers.clone());
+        }
+        for action in &self.own {
+            let who = rules.who(&m.name, action, &readers);
+            if !who.is_empty() {
+                more.insert(action, who);
+            }
         }
         // A page of its own where a list or the parent's page falls short.
         let detail = !self.parts.is_empty()
@@ -162,12 +180,7 @@ impl Suggestion<'_> {
     fn forms(&self, out: &mut Vec<Screen>) {
         let (rules, m) = (self.rules, self.m);
         let name = words(&m.name);
-        let fields: Vec<String> = m
-            .fields
-            .values()
-            .filter(|f| shown(m, f))
-            .map(|f| f.name.clone())
-            .collect();
+        let fields = ordered(m);
         // The record it is kept on is the one whose page this is.
         let home = rules.parent(m).filter(|_| rules.in_place(m));
         let at_home = |f: &String| {
@@ -241,6 +254,8 @@ impl Suggestion<'_> {
                 let f = &m.fields[f];
                 !stamped(f)
                     && !touched(f)
+                    // Filled later, once: when it is decided, or returned.
+                    && !(f.once && f.optional)
                     && (f.default.is_none() || !matches!(f.ty, FieldType::Enum { .. }))
             })
             .collect();
@@ -282,6 +297,13 @@ impl Suggestion<'_> {
         }
         s
     }
+}
+
+/// The fields a person reads, what matters most first.
+fn ordered(m: &Model) -> Vec<String> {
+    let mut fields: Vec<&Field> = m.fields.values().filter(|f| shown(m, f)).collect();
+    fields.sort_by_key(|f| rank(f));
+    fields.into_iter().map(|f| f.name.clone()).collect()
 }
 
 /// What a list has room for: the name, the state, what it points to and
