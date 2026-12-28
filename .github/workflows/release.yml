@@ -1,12 +1,14 @@
-name: Proton release
+name: Atom release
 
-# A tag `proton-vX.Y.Z` builds Proton (the CLI and Studio) for Linux and
-# publishes the archives as a GitHub release. Atom's own `vX.Y.Z` tags are the
-# image workflow's. Run it by hand to get the archive as a build artifact
-# without a release.
+# A tag `vX.Y.Z`, or `vX.Y.Z-rc.N`, builds and publishes Atom: its image first,
+# then `studio` and Atom Studio for Linux as a GitHub release, and those for
+# macOS when a Mac was free to build them. Run by hand, or by a change to how it
+# is packed, it builds all of it and publishes nothing.
 on:
   push:
-    tags: ["proton-v*.*.*"]
+    branches: [v2]
+    paths: [.github/workflows/release.yml, proton/dist.sh, Dockerfile]
+    tags: ["v*.*.*"]
   workflow_dispatch:
 
 permissions:
@@ -54,10 +56,10 @@ jobs:
           # The tag must name the version in proton/Cargo.toml.
           crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' proton/Cargo.toml | head -1)
           case "$GITHUB_REF" in
-            refs/tags/proton-v*)
-              version=${GITHUB_REF#refs/tags/proton-v}
+            refs/tags/v*)
+              version=${GITHUB_REF#refs/tags/v}
               if [ "$version" != "$crate" ]; then
-                echo "::error::tag proton-v$version, but proton/Cargo.toml says $crate"
+                echo "::error::tag v$version, but proton/Cargo.toml says $crate"
                 exit 1
               fi
               ;;
@@ -74,7 +76,7 @@ jobs:
         working-directory: proton
         run: |
           set -euo pipefail
-          dir=dist/proton-${{ steps.version.outputs.version }}-linux-x86_64
+          dir=dist/atom-${{ steps.version.outputs.version }}-linux-x86_64
           if ldd "$dir/bin/atom-studio" | grep -q libz3; then echo "Z3 is not bundled" >&2; exit 1; fi
           "$dir/bin/studio" --version
           "$dir/bin/studio" check examples/projects
@@ -108,7 +110,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proton-linux-x86_64
+          name: atom-linux-x86_64
           path: |
             proton/dist/*.tar.gz
             proton/dist/*.sha256
@@ -116,12 +118,54 @@ jobs:
             proton/dist/*.AppImage
           if-no-files-found: error
 
-  # Paused: GitHub often has no Mac free, and the release waited for one. To
-  # resume, take the `if` away, and have `release` need it and name it in its
-  # notes.
+  # Each on a machine of its own kind: emulated, Rust builds for hours.
+  image:
+    name: Atom's image, ${{ matrix.arch }}
+    strategy:
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Build the image
+        run: |
+          docker build --target release --build-arg CARGO_BUILD_JOBS="$(nproc)" \
+            --build-arg ATOM_VERSION="${GITHUB_REF_NAME#v}" \
+            --build-arg ATOM_REVISION="$GITHUB_SHA" -t atom:built .
+
+      - name: Check that it starts
+        run: |
+          docker run -d --name atom -e DATABASE_URL=sqlite:///tmp/atom.db \
+            -e ADMIN_SECRET=release-check-Atom-1234 \
+            -e ATOM_KEY_ENCRYPTION_KEY="$(openssl rand -base64 32)" atom:built
+          for _ in $(seq 60); do
+            docker exec atom wget -q -O - http://127.0.0.1:8080/health/ready && exit 0
+            sleep 1
+          done
+          docker logs atom
+          exit 1
+
+      - name: Push it
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/check-release-tag.sh "$GITHUB_REF_NAME"
+          image=ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}-${{ matrix.arch }}
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag atom:built "$image"
+          docker push "$image"
+
   macos:
     name: macOS aarch64
-    if: false
     runs-on: macos-15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -144,7 +188,7 @@ jobs:
         run: |
           crate=$(sed -n 's/^version = "\(.*\)"$/\1/p' proton/Cargo.toml | head -1)
           case "$GITHUB_REF" in
-            refs/tags/proton-v*) version=${GITHUB_REF#refs/tags/proton-v} ;;
+            refs/tags/v*) version=${GITHUB_REF#refs/tags/v} ;;
             *) version=$crate-dev.${GITHUB_SHA::7} ;;
           esac
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -159,7 +203,7 @@ jobs:
         working-directory: proton
         run: |
           set -euo pipefail
-          dir=dist/proton-${{ steps.version.outputs.version }}-macos-aarch64
+          dir=dist/atom-${{ steps.version.outputs.version }}-macos-aarch64
           if otool -L "$dir/bin/atom-studio" | grep -q z3; then echo "Z3 is not bundled" >&2; exit 1; fi
           "$dir/bin/studio" --version
           "$dir/bin/studio" check examples/projects
@@ -188,7 +232,7 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: proton-macos-aarch64
+          name: atom-macos-aarch64
           path: |
             proton/dist/*.tar.gz
             proton/dist/*.sha256
@@ -197,16 +241,25 @@ jobs:
 
   release:
     name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/proton-v')
-    needs: linux
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, image]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      packages: write
     steps:
+      # Before Studio, which runs apps on it.
+      - name: Give both images one name
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image=ghcr.io/$GITHUB_REPOSITORY:${GITHUB_REF_NAME#v}
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools create -t "$image" "$image-amd64" "$image-arm64"
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: proton-*
-          merge-multiple: true
+          name: atom-linux-x86_64
           path: dist
 
       - name: Create the release
@@ -215,5 +268,24 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "Proton ${TAG#proton-v}" \
-            --notes "Proton for Linux x86_64: the \`studio\` command and Atom Studio. Install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`); it needs glibc 2.39 or newer and WebKitGTK 4.1. \`install.sh --setup\` also installs Docker and Node.js and pulls Atom's image."
+            --title "Atom ${TAG#v}" \
+            --notes "The \`studio\` command and Atom Studio, for Linux x86_64 and for macOS on Apple silicon, whose files may come a little later. The README has the one line that installs them. By hand, on Linux: install the .deb, run the AppImage, or unpack the archive and run \`./install.sh\` (into ~/.local, or \`./install.sh PREFIX\`); it needs glibc 2.39 or newer and WebKitGTK 4.1. On macOS: unpack its archive and run \`./install.sh\`, or open the .dmg; the app is not signed by Apple, so the first time use Open in its menu in Finder."
+
+  # GitHub often has no Mac free: the release does not wait for one.
+  release-macos:
+    name: Add macOS to the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [release, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: atom-macos-aarch64
+          path: dist
+
+      - name: Add its files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"

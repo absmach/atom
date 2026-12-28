@@ -14,33 +14,26 @@ change. Where a step needs code, write it [in TypeScript or Rust](#a-runtime-and
 
 ### 1. Install
 
-**Linux** (x86_64: Ubuntu 24.04, Debian 13, Fedora 40, or newer)
+**Linux** (x86_64: Ubuntu 24.04, Debian 13, Fedora 40, or newer) and **macOS**
+(Apple silicon, with [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) running)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
 ```
 
-**Windows**: the same, inside WSL 2. In PowerShell, run this, and then the Linux
-line in the Ubuntu window that opens:
+**Windows**: the same, inside WSL 2. In PowerShell, run this, and then the line
+above in the Ubuntu window that opens:
 
 ```powershell
 wsl --install -d Ubuntu-24.04
 ```
 
-**macOS**: there is no download yet, so this builds it, which takes a while. Start
-[Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/) first.
-
-```bash
-brew install z3 pkgconf rust node pnpm
-git clone -b v2 https://github.com/absmach/atom && cd atom
-make install dev
-export PATH="$HOME/.local/bin:$PATH" ATOM_IMAGE=ghcr.io/absmach/atom:latest
-cd ..
-```
-
 We test on Linux only. [What the installer does](proton/README.md#prebuilt-for-linux):
 it asks before it adds Docker, Node.js or WebKitGTK, and puts `studio` and
 `atom-studio` in `~/.local/bin`. If it added Docker, sign out and in once.
+
+The steps below need `v2.0.0-rc.4` or newer: `studio --version` says which you
+have. To update, run the installer again.
 
 ### 2. Make an app with your coding agent
 
@@ -292,7 +285,6 @@ and the proton server by itself.
 
 | Target | What it does |
 |---|---|
-| `make release` | Builds the image of the newest release tag and pushes it to ghcr.io under its version |
 | `make latest` | Builds the image of this checkout and pushes it as `ghcr.io/absmach/atom:latest` |
 | `make dev` | Builds the same image unoptimized, which is faster, and does not push it |
 | `make install` | Builds and installs Atom Studio and the CLI |

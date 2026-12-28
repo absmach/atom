@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install Proton into PREFIX (default ~/.local): bin/studio, bin/proton-server,
+# Install Atom Studio into PREFIX (default ~/.local): bin/studio, bin/proton-server,
 # bin/atom-studio, the Claude Code plugin in share/proton, and, on Linux,
 # Studio's icon and menu entry. Studio's pages are built into the programs.
 #
@@ -52,7 +52,7 @@ prefix=${prefix:-$HOME/.local}
 case "$(uname -s)" in
 Linux) os=linux ;;
 Darwin) os=macos ;;
-*) fail "Proton runs on Linux and macOS, not $(uname -s)" ;;
+*) fail "Atom Studio runs on Linux and macOS, not $(uname -s)" ;;
 esac
 case "$(uname -m)" in
 x86_64 | amd64) arch=x86_64 ;;
@@ -80,9 +80,8 @@ local_bin() {
 prebuilt() {
 	readme=https://github.com/absmach/atom/blob/v2/proton/README.md
 	case "$os-$arch" in
-	linux-x86_64) ;;
-	macos-*) fail "releases are for Linux only for now: $readme#macos says how to build from source, and which was the last for Apple silicon" ;;
-	*) fail "there is no prebuilt Proton for $os $arch: build it from source, as $readme says" ;;
+	linux-x86_64 | macos-aarch64) ;;
+	*) fail "there is no prebuilt Atom Studio for $os $arch: build it from source, as $readme says" ;;
 	esac
 }
 
@@ -95,7 +94,8 @@ download() {
 	trap 'rm -rf "$tmp"' EXIT
 	(
 		cd "$tmp"
-		curl -fSL "$base/$dir.tar.gz" -o "$dir.tar.gz"
+		curl -fSL "$base/$dir.tar.gz" -o "$dir.tar.gz" ||
+			fail "release $version has no files for $os $arch here: those for macOS can come some hours after the others"
 		curl -fsSL "$base/$dir.tar.gz.sha256" -o "$dir.tar.gz.sha256"
 		if command -v sha256sum >/dev/null 2>&1; then
 			sha256sum -c "$dir.tar.gz.sha256"
@@ -134,7 +134,7 @@ has_library() {
 	PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null | grep -q "$1"
 }
 
-# The package manager, and the names of what Proton needs in it.
+# The package manager, and the names of what Atom needs in it.
 packages() {
 	pm=
 	if [ "$os" = macos ]; then
@@ -185,7 +185,7 @@ setup() {
 	# Before anything is installed.
 	local_bin || prebuilt
 	packages
-	say "Setting Proton up on $os $arch${pm:+, with $pm}."
+	say "Setting Atom up on $os $arch${pm:+, with $pm}."
 	want=
 	later=
 	if [ "$os" = linux ] && ! has_library libwebkit2gtk-4.1.so.0; then
@@ -201,7 +201,7 @@ setup() {
 	[ "$pm" = apt-get ] && [ ! -d /etc/ssl/certs ] && want="$want ca-certificates"
 	new_docker=false
 	if ! has docker; then
-		if [ -n "$docker" ] && agree "Install Docker, which runs PostgreSQL and Atom for Proton?"; then
+		if [ -n "$docker" ] && agree "Install Docker, which runs PostgreSQL and Atom?"; then
 			want="$want $docker"
 			new_docker=true
 		else
@@ -216,7 +216,7 @@ setup() {
 		fi
 	fi
 	if [ -n "$want" ]; then
-		say "Proton needs:$want"
+		say "Atom needs:$want"
 		agree "Install them with $pm?" || fail "nothing installed; install them and run this again"
 		# shellcheck disable=SC2086 # the names are words
 		install_packages $want
@@ -258,7 +258,7 @@ setup() {
 	if [ -n "$later" ]; then
 		printf 'Still to do by hand:%b\n' "$later"
 	fi
-	say "Proton is set up. Studio is in $prefix/bin and, on Linux, in the applications menu."
+	say "Atom is set up. Studio is in $prefix/bin and, on Linux, in the applications menu."
 }
 
 refresh() {

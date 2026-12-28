@@ -60,15 +60,15 @@ signing in again to be in Docker's group:
 curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/proton/install.sh | sh -s -- --setup
 ```
 
-`--yes` answers its questions. Each `proton-vX.Y.Z` release of
+`--yes` answers its questions. Each `vX.Y.Z` release of
 [absmach/atom](https://github.com/absmach/atom/releases) has an archive for
 Linux x86_64 with the three programs, Z3 compiled in, and the plugin. It
 needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later) and
 WebKitGTK 4.1, and no Rust or Z3:
 
 ```sh
-tar xzf proton-X.Y.Z-linux-x86_64.tar.gz
-cd proton-X.Y.Z-linux-x86_64
+tar xzf atom-X.Y.Z-linux-x86_64.tar.gz
+cd atom-X.Y.Z-linux-x86_64
 ./install.sh                  # into ~/.local, or ./install.sh PREFIX
 ./install.sh --setup          # with what it needs, as above
 ./install.sh --uninstall      # remove it again
@@ -76,15 +76,16 @@ cd proton-X.Y.Z-linux-x86_64
 
 ### macOS
 
-Releases are for Linux only for now, and CI does not test macOS. The last with
-files for macOS 11 or newer on Apple silicon is `2.0.0-rc.2`: an archive,
-`proton-2.0.0-rc.2-macos-aarch64.tar.gz`, which `install.sh` installs as on Linux
-(its `--setup` installs Node.js with Homebrew and says where to get Docker
-Desktop), and a `.dmg` of Atom Studio's app with `studio` and
-`proton-server` inside. The app is signed for no Apple identity: the first
-time, open it with **Open** in its menu in Finder. From source, `brew install
-z3 pkgconf` and then `make install`, as above; `make dist` makes the
-`.dmg`. There is no Atom image for Apple silicon, which running an app needs.
+The same `install.sh --setup` works on Apple silicon, with macOS 11 or newer. It
+installs Node.js with Homebrew, and says where to get Docker Desktop. The files
+come with each release, some hours later when GitHub has no Mac free: an
+archive, `atom-X.Y.Z-macos-aarch64.tar.gz`, and a `.dmg` of Atom Studio's app
+with `studio` and `proton-server` inside. The app is not signed by Apple: the
+first time, open the one from the `.dmg` with **Open** in its menu in Finder.
+CI builds these files and checks that they start, but runs the tests on Linux only.
+
+For an Intel Mac, build from source: `brew install z3 pkgconf` and then `make
+install`, as above. `make dist` makes the `.dmg`.
 
 ### Z3
 
@@ -898,8 +899,8 @@ Atom and its database, on port 8080 (`ATOM_PORT`). Behind HTTPS, name the
 domain in the Caddyfile and set `ATOM_AUTH_COOKIE_SECURE=true`.
 
 Atom is the image of Proton's version, `ghcr.io/absmach/atom:2.0.0-rc.3`,
-or `ATOM_IMAGE`. `make release` at the repository's root builds that image
-from its release tag and publishes it;
+or `ATOM_IMAGE`. Proton's release builds and publishes that image, for x86_64
+and arm64, before its own files;
 `ghcr.io/absmach/atom:latest` is the main branch's Atom, older than Proton
 apps. In production Atom starts only when the app declares what Atom needs of it,
 such as who may make a tenant or manage its members, and leaves out the

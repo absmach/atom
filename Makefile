@@ -1,9 +1,6 @@
 # Atom and Atom Studio: build, publish, install. `make` lists the targets.
 
 IMAGE ?= ghcr.io/absmach/atom
-# What `make release` publishes: the newest release tag, vX.Y.Z or proton-vX.Y.Z.
-TAG ?= $(shell git describe --tags --abbrev=0 --match 'v[0-9]*' --match 'proton-v[0-9]*' 2>/dev/null)
-RELEASE = $(patsubst v%,%,$(patsubst proton-%,%,$(TAG)))
 # What `make up` runs: what `make latest` and `make dev` build.
 ATOM_IMAGE ?= $(IMAGE):latest
 
@@ -23,18 +20,11 @@ HEAD_BUILD = $(call build,$(shell git describe --tags --always --dirty),$(shell 
 COMPOSE = ATOM_IMAGE="$(ATOM_IMAGE)" docker compose --profile default
 
 .DEFAULT_GOAL := help
-.PHONY: help release latest dev install clean up down logs db run studio test \
+.PHONY: help latest dev install clean up down logs db run studio test \
 	test-atom test-proton test-web proto dist studio-build web-deps
 
 help: ## List the targets
 	@awk -F ':.*## ' '/^[a-z-]+:.*## / { printf "  make %-9s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
-
-# Built from the tag's files, whatever is checked out here.
-release: ## Build the newest release tag's image and push it to ghcr.io
-	scripts/check-release-tag.sh "$(TAG)"
-	git archive "$(TAG)" | $(call build,$(RELEASE),$$(git rev-parse "$(TAG)^{commit}")) \
-		--no-cache --target release -t "$(IMAGE):$(RELEASE)" -
-	docker push "$(IMAGE):$(RELEASE)"
 
 latest: ## Build this checkout's image and push it as :latest
 	$(HEAD_BUILD) --target release -t "$(IMAGE):latest" .

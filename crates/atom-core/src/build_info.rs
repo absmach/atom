@@ -1,6 +1,6 @@
 //! Build identity embedded by `build.rs`.
 //!
-//! `make latest` and `make release` supply these values from Git. Direct
+//! `make latest` and the release workflows supply these values from Git. Direct
 //! `cargo` builds fall back to the package version and an unknown revision.
 
 pub const VERSION: &str = env!("ATOM_VERSION");

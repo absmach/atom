@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Checks that a tag can be released: it is vX.Y.Z (Atom) or proton-vX.Y.Z,
-# maybe with a pre-release (Proton), and names the version in its own
-# Cargo.toml. Atom's are on the main branch.
+# Checks that a tag can be released: it is vX.Y.Z, or a pre-release such as
+# vX.Y.Z-rc.1, and names the version of Atom and of its tools. What is no
+# pre-release is on the main branch.
 set -euo pipefail
 
 tag="${1:-}"
@@ -10,19 +10,14 @@ fail() {
   exit 1
 }
 
-if [[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  manifest=Cargo.toml version="${tag#v}"
-elif [[ "${tag}" =~ ^proton-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-  manifest=proton/Cargo.toml version="${tag#proton-v}"
-else
-  fail "a release tag is vX.Y.Z or proton-vX.Y.Z"
-fi
-
+[[ "${tag}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || fail "a release tag is vX.Y.Z or vX.Y.Z-rc.N"
 git rev-parse --verify --quiet "refs/tags/${tag}" >/dev/null || fail "there is no such tag here"
-crate="$(git show "${tag}:${manifest}" | sed -n 's/^version = "\(.*\)"$/\1/p' | sed -n 1p)"
-[[ "${crate}" == "${version}" ]] || fail "${manifest} says ${crate}"
+for manifest in Cargo.toml proton/Cargo.toml; do
+  crate="$(git show "${tag}:${manifest}" | sed -n 's/^version = "\(.*\)"$/\1/p' | sed -n 1p)"
+  [[ "${crate}" == "${tag#v}" ]] || fail "${manifest} says ${crate}"
+done
 
-if [[ "${tag}" == v* ]]; then
+if [[ "${tag}" != *-* ]]; then
   git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null || fail "fetch origin/main first"
   git merge-base --is-ancestor "${tag}" refs/remotes/origin/main || fail "it is not merged into origin/main"
 fi

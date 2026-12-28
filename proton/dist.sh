@@ -3,27 +3,27 @@
 # install.sh --download fetches, and Studio's installers, a .deb and an
 # AppImage, or on macOS a .dmg. `make dist` builds, then runs this.
 #
-#   ./dist.sh [VERSION]     default: the last proton-v tag's
+#   ./dist.sh [VERSION]     default: the last tag's
 #
 # FEATURES=bundled as the build had it. TAURI names another Tauri CLI.
 set -eu
 cd "$(dirname "$0")"
 
-version=${1:-$(git describe --tags --match 'proton-v*' 2>/dev/null | sed 's/^proton-v//')}
+version=${1:-$(git describe --tags --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')}
 version=${version:-dev}
 tauri=${TAURI:-pnpm dlx @tauri-apps/cli@2.10.1}
 features=embed${FEATURES:+,$FEATURES}
 # As install.sh names them: linux or macos, x86_64 or aarch64.
 os=$(uname -s | tr A-Z a-z | sed 's/darwin/macos/')
 arch=$(uname -m | sed 's/arm64/aarch64/')
-name=proton-$version-$os-$arch
+name=atom-$version-$os-$arch
 
 rm -rf "dist/$name" "dist/$name.tar.gz" target/release/bundle
 mkdir -p "dist/$name/bin"
 install -m755 target/release/studio target/release/proton-server target/release/atom-studio "dist/$name/bin"
 cp -R plugin install.sh atom-studio.svg atom-studio.png "dist/$name/"
 cat >"dist/$name/README" <<README
-Proton $version
+Atom $version
 
 ./install.sh            installs into ~/.local (or ./install.sh PREFIX)
 ./install.sh --setup    also installs what it needs, Docker and Node.js, and pulls Atom
