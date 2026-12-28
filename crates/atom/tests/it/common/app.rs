@@ -237,6 +237,15 @@ impl World {
         names
     }
 
+    /// A token of the holder of `by` for `scopes` alone.
+    pub async fn token(&self, by: &str, scopes: Value) -> String {
+        let body = json!({ "name": format!("t-{}", Uuid::new_v4()), "scopes": scopes });
+        let made = self.send(Method::POST, "/access-tokens", by, Some(body));
+        let (status, made) = made.await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        made["token"].as_str().expect("token").to_string()
+    }
+
     pub async fn grant(&self, token: &str, body: Value) -> (StatusCode, Value) {
         self.send(Method::POST, "/app/grants", token, Some(body))
             .await

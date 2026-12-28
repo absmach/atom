@@ -117,6 +117,16 @@ impl AccessContext {
         }
     }
 
+    /// Whether the caller's token lets it do `target` on record `id` of
+    /// `model`. What the rules say of it is another question.
+    pub fn covers(&self, model: &str, target: &Target, id: &Value) -> bool {
+        match self.reach(model, target) {
+            Reach::All => true,
+            Reach::Records(ids) => ids.contains(id),
+            Reach::Nothing => false,
+        }
+    }
+
     /// The condition on record alias `t` that a scoped token adds: none,
     /// its records, or nothing.
     pub(crate) fn reach_sql(
@@ -2665,6 +2675,8 @@ SELECT"#,
             reach(&token, "publish"),
             Reach::Records(vec![Value::Int(7)])
         );
+        let covers = |t: &AccessContext, id| t.covers("Project", &publish, &Value::Int(id));
+        assert!(covers(&token, 7) && !covers(&token, 8));
         for other in ["read", "update", "archive"] {
             assert_eq!(reach(&token, other), Reach::Nothing, "{other}");
         }
@@ -2673,6 +2685,7 @@ SELECT"#,
         assert_eq!(scope.action, publish);
         token.scopes = Some([scope].into());
         assert_eq!(reach(&token, "publish"), Reach::All);
+        assert!(covers(&token, 8));
         assert_eq!(token.reach("Note", &publish), Reach::Nothing);
     }
 

@@ -21,7 +21,8 @@ use atom_core::db::{Database, DbTransaction};
 use atom_core::error::is_write_conflict;
 use atom_core::metrics::AppTimer;
 use futures_util::FutureExt as _;
-use proton_core::contract::{AccessContext, Reach};
+use proton_core::contract::AccessContext;
+use proton_core::list::Value;
 pub use proton_core::operations::Operation;
 use proton_core::policy::{Target, OPERATION};
 use serde::de::DeserializeOwned;
@@ -694,8 +695,9 @@ impl App {
             if let Some(ids) = keys::begin(&mut tx, caller.caller, key, request).await? {
                 // As for a write asked again: the state it changed is not
                 // asked about, the tenant and the token are.
+                let on = Value::Text(call.target.to_string());
                 let may = self.admit(&access, &of.model).is_ok()
-                    && access.reach(&of.model, &target) != Reach::Nothing;
+                    && access.covers(&of.model, &target, &on);
                 return match ids.first() {
                     Some(id) if may => Ok(Executed {
                         id: *id,

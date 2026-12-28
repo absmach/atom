@@ -2,7 +2,8 @@
 //! that name when the answer was lost. It is made once.
 
 use atom_core::db::{on_tx, DbTransaction};
-use proton_core::contract::{AccessContext, Reach};
+use proton_core::contract::AccessContext;
+use proton_core::list::Value;
 use proton_core::policy::{Action, Target};
 use uuid::Uuid;
 
@@ -85,16 +86,23 @@ pub(crate) fn digest(mut asked: serde_json::Value) -> String {
 
 impl App {
     /// Whether the tenant still admits the caller, and its token still allows
-    /// what `writes` do: else they are not told what they once wrote.
-    pub(super) fn may_ask_again(&self, ctx: &AccessContext, writes: &[Write]) -> bool {
-        writes.iter().all(|write| {
-            let action = Target::Action(match write {
-                Write::Create { .. } => Action::Create,
-                Write::Update { .. } | Write::Members { .. } => Action::Update,
-                Write::Delete { .. } => Action::Delete,
-            });
-            self.admit(ctx, write.model()).is_ok()
-                && ctx.reach(write.model(), &action) != Reach::Nothing
-        })
+    /// what `writes` do to the records they were made to, `ids`: else they
+    /// are not told what they once wrote.
+    pub(super) fn may_ask_again(
+        &self,
+        ctx: &AccessContext,
+        writes: &[Write],
+        ids: &[Uuid],
+    ) -> bool {
+        writes.len() == ids.len()
+            && writes.iter().zip(ids).all(|(write, id)| {
+                let action = Target::Action(match write {
+                    Write::Create { .. } => Action::Create,
+                    Write::Update { .. } | Write::Members { .. } => Action::Update,
+                    Write::Delete { .. } => Action::Delete,
+                });
+                self.admit(ctx, write.model()).is_ok()
+                    && ctx.covers(write.model(), &action, &Value::Text(id.to_string()))
+            })
     }
 }

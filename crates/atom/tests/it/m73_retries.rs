@@ -236,3 +236,73 @@ async fn an_answer_is_given_again_to_who_may_still_ask() {
     assert_eq!(shop.reserve(1, Some("a")).await.0, StatusCode::OK);
     assert_eq!(shop.now().await.0, 3);
 }
+
+/// A token for one record is not told what was done to another.
+#[tokio::test]
+#[ignore]
+async fn a_token_for_another_record_is_not_told() {
+    let shop = Shop::new(5).await;
+    let body = |model: &str| match model {
+        "Stock" => json!({ "model": model, "values": { "name": "tables", "left": 1 } }),
+        _ => json!({ "model": model, "values": { "stock": shop.chairs, "by": shop.ben_id } }),
+    };
+    let make = |model: &'static str| {
+        let made = shop.post("create", body(model));
+        async move { made.await.1["id"].clone() }
+    };
+    let (tables, mine, other) = (
+        make("Stock").await,
+        make("Reservation").await,
+        make("Reservation").await,
+    );
+    let token = |stock: Value, reservation: Value| {
+        let on = |model: &str, action: &str, id: &Value| json!({ "model": model, "action": action, "record_id": id });
+        let scopes = json!([
+            on("Stock", "update", &stock),
+            on("Reservation", "create", &reservation),
+            on("Reservation", "update", &reservation),
+            on("Reservation", "delete", &reservation),
+        ]);
+        let (w, ben) = (&shop.w, &shop.ben);
+        async move { w.token(ben, scopes).await }
+    };
+    let these = token(shop.chairs.clone(), mine.clone()).await;
+    let others = token(tables, other).await;
+
+    let mut create = body("Reservation");
+    create["retry_key"] = "create".into();
+    let take = json!({ "model": "Stock", "id": shop.chairs, "retry_key": "update", "values": { "left": { "add": -1 } } });
+    let guest = json!({ "model": "Reservation", "id": mine, "retry_key": "members", "field": "guests", "member": shop.ben_id });
+    let both = json!({ "retry_key": "write", "writes": [
+        { "op": "update", "model": "Stock", "id": shop.chairs, "values": { "left": { "add": -1 } } },
+        { "op": "update", "model": "Reservation", "id": mine, "values": { "stock": shop.chairs } },
+    ] });
+    let gone = json!({ "model": "Reservation", "id": mine, "retry_key": "delete" });
+    for (call, body, told) in [
+        // A new record is none the token names.
+        ("create", create, false),
+        ("update", take, true),
+        ("members", guest, true),
+        ("write", both, true),
+        ("delete", gone, true),
+    ] {
+        let first = shop.post(call, body.clone()).await;
+        assert!(first.0.is_success(), "{call}: {}", first.1);
+        let now = shop.now().await;
+        let again = |token: &str| {
+            let (mut body, token) = (body.clone(), token.to_string());
+            body["tenant_id"] = json!(shop.id);
+            let (w, path) = (&shop.w, format!("/app/{call}"));
+            async move { w.send(Method::POST, &path, &token, Some(body)).await }
+        };
+        let (status, says) = again(&others).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{call}: {says}");
+        match told {
+            true => assert_eq!(again(&these).await, first, "{call}"),
+            false => assert_eq!(again(&these).await.0, StatusCode::FORBIDDEN, "{call}"),
+        }
+        // A refusal is an event, and the write is not made again.
+        let then = shop.now().await;
+        assert_eq!((then.0, then.1), (now.0, now.1), "{call}");
+    }
+}

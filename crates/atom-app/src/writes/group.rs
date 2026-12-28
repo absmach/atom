@@ -161,8 +161,8 @@ impl App {
             let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
             if let Some((key, request)) = &named {
                 if let Some(ids) = keys::begin(&mut tx, caller.caller, key, request).await? {
-                    let written = Written { ids, tx: None };
-                    return Ok(self.may_ask_again(&ctx, writes).then_some(written));
+                    let may = self.may_ask_again(&ctx, writes, &ids);
+                    return Ok(may.then_some(Written { ids, tx: None }));
                 }
             }
             let mut made = Made(Vec::with_capacity(writes.len()));

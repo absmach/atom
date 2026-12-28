@@ -472,6 +472,28 @@ pub async fn a_token_gains_nothing_from_an_operation(shop: Shop) {
         );
     }
     assert_eq!(shop.now().await.1, 1);
+
+    // One for a single record is not told what was done to another, either.
+    let made = shop.reserve(1, Some("a")).await;
+    assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+    let other = shop.stocked(5, 100).await;
+    for (record, allowed) in [(shop.item, true), (other, false)] {
+        let on = |action| json!({ "model": "Item", "action": action, "record_id": record });
+        let make = json!({ "model": "Reservation", "action": "create" });
+        let scopes = json!([on("reserve"), on("read"), on("update"), make]);
+        let token = shop.w.token(&shop.ben, scopes).await;
+        let mut again = body.clone();
+        again["retry_key"] = "a".into();
+        let answer = shop.post(&token, "execute", again).await;
+        match allowed {
+            true => assert_eq!(answer, made),
+            false => assert_eq!(answer.0, StatusCode::FORBIDDEN, "{}", answer.1),
+        }
+        let mut new = body.clone();
+        new["id"] = json!(record);
+        let (status, says) = shop.post(&token, "execute", new).await;
+        assert_eq!(status, StatusCode::OK, "{says}");
+    }
 }
 
 /// REST, GraphQL and MCP run the same thing.
