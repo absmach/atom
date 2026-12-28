@@ -14,7 +14,8 @@ use proton_core::project::Project;
 use proton_core::verify::{Status, Verifier};
 use proton_core::Schema;
 use proton_z3::Z3;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -96,7 +97,7 @@ fn handle(root: &Path, msg: &Value) -> Option<Value> {
             let name = msg["params"]["name"].as_str().unwrap_or_default();
             let args = msg["params"]["arguments"].clone();
             let (text, is_error) = match call(root, name, &args) {
-                Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_default(), false),
+                Ok(v) => (brief(v).to_string(), false),
                 Err(e) => (format!("{e:#}"), true),
             };
             json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
@@ -252,10 +253,9 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 "skipped": count(Status::Skipped),
             });
             let all = args["all"].as_bool().unwrap_or(false);
-            let shown: Vec<Value> = findings
+            let shown: Vec<_> = findings
                 .iter()
                 .filter(|f| all || !matches!(f.status, Status::Proved | Status::Skipped))
-                .map(without_smt)
                 .collect();
             Ok(json!({ "summary": summary, "findings": shown }))
         }
@@ -268,23 +268,43 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                     &new, &findings, id,
                 )?)?);
             }
-            let changes: Vec<Value> = findings
+            let changes: Vec<_> = findings
                 .iter()
                 .filter(|f| f.status != Status::Proved)
-                .map(without_smt)
                 .collect();
             Ok(json!({ "unchanged": findings.len() - changes.len(), "changes": changes }))
         }
         "release" => {
             let base = args["base"].as_str();
             let report = crate::release::report(&at(root, args, "dir"), base, false)?;
-            Ok(serde_json::to_value(report)?)
+            let mut report = serde_json::to_value(report)?;
+            // Each is in `access` too, with its example.
+            for held in report["review"].as_array_mut().into_iter().flatten() {
+                held["finding"] = held["finding"]["id"].take();
+            }
+            Ok(report)
         }
         "matrix" => {
             let p = load(root, args, "dir")?;
-            Ok(serde_json::to_value(
-                Verifier::new(schema(&p)?, &z3).matrix(),
-            )?)
+            let matrix = Verifier::new(schema(&p)?, &z3).matrix();
+            // Roles that may do the same are said once.
+            let mut rights: BTreeMap<_, BTreeMap<_, BTreeMap<String, Vec<_>>>> = BTreeMap::new();
+            for c in &matrix.cells {
+                let when = match &c.condition {
+                    Some(condition) => condition.clone(),
+                    None => serde_json::to_value(c.kind)?
+                        .as_str()
+                        .unwrap_or_default()
+                        .into(),
+                };
+                let of = rights
+                    .entry(&c.model)
+                    .or_default()
+                    .entry(&c.target)
+                    .or_default();
+                of.entry(when).or_default().push(&c.role);
+            }
+            Ok(json!({ "roles": matrix.roles, "rights": rights }))
         }
         "explain" => {
             let p = load(root, args, "dir")?;
@@ -435,14 +455,40 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
     }
 }
 
-/// A finding without its SMT-LIB script, which is long and rarely useful to
-/// an agent.
-fn without_smt(f: &proton_core::verify::Finding) -> Value {
-    let mut v = serde_json::to_value(f).unwrap_or_default();
-    if let Some(o) = v.as_object_mut() {
-        o.remove("smt");
+/// What an agent reads of an answer: how each decision came about as lines of
+/// text, and no SMT-LIB script of a finding, which is long.
+fn brief(v: Value) -> Value {
+    match v {
+        Value::Object(o)
+            if o.contains_key("label") && o.get("value").is_some_and(Value::is_boolean) =>
+        {
+            let mut lines = Vec::new();
+            trace(&o, 0, &mut lines);
+            lines.join("\n").into()
+        }
+        Value::Object(mut o) => {
+            o.remove("smt");
+            Value::Object(o.into_iter().map(|(k, v)| (k, brief(v))).collect())
+        }
+        Value::Array(all) => all.into_iter().map(brief).collect(),
+        v => v,
     }
-    v
+}
+
+/// A line for a step of a decision, and for those it is made of. What `&&` and
+/// `||` put together was said by the line above.
+fn trace(step: &Map<String, Value>, depth: usize, lines: &mut Vec<String>) {
+    let label = step["label"].as_str().unwrap_or_default();
+    let parts = step.get("children").and_then(Value::as_array);
+    let whole = depth > 0 && parts.is_some() && !label.contains(": ");
+    let joined = whole && [" && ", " || "].iter().any(|by| label.contains(by));
+    if !joined {
+        let mark = if step["value"] == true { '✓' } else { '✗' };
+        lines.push(format!("{}{mark} {label}", "  ".repeat(depth)));
+    }
+    for part in parts.into_iter().flatten().filter_map(Value::as_object) {
+        trace(part, depth + usize::from(!joined), lines);
+    }
 }
 
 #[cfg(test)]
@@ -485,6 +531,19 @@ mod tests {
         assert_eq!(v["summary"]["refuted"], 14);
         assert!(v["findings"][0]["counterexample"].is_object());
         assert!(v["findings"][0].get("smt").is_none());
+        let step = &v["findings"][0]["counterexample"]["steps"][0];
+        let trace = step["decision"]["trace"].as_str().unwrap();
+        assert!(trace.lines().count() > 1, "{trace}");
+
+        let r = call_tool("matrix", json!({}));
+        let v: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
+        let read = v["rights"]["Project"]["read"].as_object().unwrap();
+        let roles: usize = read.values().map(|r| r.as_array().unwrap().len()).sum();
+        assert_eq!(
+            roles,
+            v["roles"].as_array().unwrap().len(),
+            "each role once"
+        );
 
         let r = call_tool("diff", json!({ "old": "../projects-fixed" }));
         let v: Value = serde_json::from_str(r["content"][0]["text"].as_str().unwrap()).unwrap();
@@ -510,6 +569,17 @@ mod tests {
     /// The answer of a tool on the project in `dir`, or why there is none.
     fn on(dir: &Path, name: &str, args: Value) -> Result<Value, String> {
         call(dir, name, &args).map_err(|e| format!("{e:#}"))
+    }
+
+    #[test]
+    fn a_decision_is_told_in_lines() {
+        let leaf = |label: &str, value| json!({ "label": label, "value": value });
+        let both = json!({ "label": "a && b", "value": false, "children": [leaf("a", true), leaf("b", false)] });
+        let step = json!({ "label": "read", "expected": true, "smt": "", "trace":
+            { "label": "allow: (a && b) || c", "value": false, "children": [both, leaf("c", false)] } });
+        let lines = "✗ allow: (a && b) || c\n  ✓ a\n  ✗ b\n  ✗ c";
+        let said = json!({ "label": "read", "expected": true, "trace": lines });
+        assert_eq!(brief(step), said);
     }
 
     #[test]
