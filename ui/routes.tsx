@@ -1,6 +1,6 @@
 import { createBrowserRouter, Navigate, type RouteObject } from "react-router";
 import { Console } from "@/components/app-shell/console";
-import { Page, PageError } from "@/components/app-shell/page";
+import { NoCode, Page, PageError } from "@/components/app-shell/page";
 import { NotFound } from "@/components/load-problem";
 
 type PageModule = { default: React.ComponentType };
@@ -14,7 +14,12 @@ function page(
   return {
     path,
     handle: { title },
-    lazy: async () => ({ Component: (await load()).default }),
+    lazy: async () => {
+      const module = await load().catch((cause) => {
+        throw new NoCode("The page could not be loaded.", { cause });
+      });
+      return { Component: module.default };
+    },
   };
 }
 
@@ -124,6 +129,15 @@ export const routes: RouteObject[] = [
     ],
   },
 ];
+
+/** Fetch the code of every page, so that opening one waits for its data only. */
+export function fetchPages(of: RouteObject[]) {
+  for (const route of of) {
+    // One that fails is told when its page is opened.
+    if (typeof route.lazy === "function") route.lazy().catch(() => {});
+    fetchPages(route.children ?? []);
+  }
+}
 
 export const router = createBrowserRouter(routes, {
   basename: import.meta.env.BASE_URL,

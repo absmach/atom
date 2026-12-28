@@ -63,7 +63,7 @@ function Section({
   children: React.ReactNode;
 }) {
   return (
-    <section className="grid gap-3">
+    <section className="grid animate-arrive gap-3">
       <h2 className="text-base font-semibold tracking-tight">{title}</h2>
       {children}
     </section>

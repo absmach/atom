@@ -92,8 +92,8 @@ export function TenantMembersPanel({ tenantId }: { tenantId: string }) {
       </div>
 
       {membersQuery.isFetching && !membersQuery.data ? (
-        <p className="rounded-lg border bg-background p-3 text-sm text-muted-foreground">
-          Loading members...
+        <p className="animate-wait rounded-lg border bg-background p-3 text-sm text-muted-foreground">
+          Loading members…
         </p>
       ) : membersQuery.isError ? (
         <p className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">

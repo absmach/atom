@@ -199,7 +199,10 @@ function ModelRecords({
         )}
       </div>
 
-      <div className="overflow-x-auto rounded-md border bg-card">
+      <div
+        aria-busy={isPlaceholderData}
+        className="overflow-x-auto rounded-md border bg-card"
+      >
         <Table>
           <TableHeader>
             <TableRow>
@@ -236,7 +239,11 @@ function ModelRecords({
                   colSpan={fields.length + 1}
                   className="h-24 text-center text-muted-foreground"
                 >
-                  {data ? "No records you may read." : "Loading…"}
+                  {data ? (
+                    "No records you may read."
+                  ) : (
+                    <span className="animate-wait">Loading…</span>
+                  )}
                 </TableCell>
               </TableRow>
             ) : null}

@@ -357,11 +357,13 @@ const ENDPOINT_PRESETS: EndpointPreset[] = [
 ];
 
 export function ApiEndpointsTable({
+  busy,
   rows,
   total,
   page,
   limit,
 }: {
+  busy: boolean;
   rows: ApiEndpointRow[];
   total: number;
   page: number;
@@ -497,6 +499,7 @@ export function ApiEndpointsTable({
   return (
     <>
       <DataTable
+        busy={busy}
         columns={columns}
         data={rows}
         limit={limit}

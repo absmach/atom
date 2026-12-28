@@ -65,6 +65,7 @@ export function CrudWorkspace({
       ) : null}
       {rows.data ? (
         <CrudTable
+          busy={rows.isPlaceholderData}
           filters={filters}
           limit={list.limit}
           page={list.page}

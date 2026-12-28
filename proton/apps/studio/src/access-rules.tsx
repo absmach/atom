@@ -183,7 +183,7 @@ export function Proofs() {
   if (error) return <Failure error={error} />;
   if (!data)
     return (
-      <p className="animate-pulse text-sm text-muted-foreground">
+      <p className="animate-wait text-sm text-muted-foreground">
         Proving the rules…
       </p>
     );

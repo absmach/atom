@@ -21,6 +21,7 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@atom/ui/sheet";
+import { Skeleton } from "@atom/ui/skeleton";
 import { useQuery } from "@tanstack/react-query";
 import {
   type ColumnDef,
@@ -39,6 +40,7 @@ import {
 import { CopyableId } from "@/components/copyable-id";
 import { StatusBadge } from "@/components/crud/status-badge";
 import { DisplayTimeCell } from "@/components/display-time";
+import { LoadProblem } from "@/components/load-problem";
 import { graphqlClient } from "@/lib/graphql/client";
 import { useNameMap } from "@/lib/reconcile/use-name-map";
 import { tenantQueryValue } from "@/lib/tenant/context";
@@ -160,7 +162,7 @@ export function AuditLogPage() {
     ],
   );
 
-  const { data } = useQuery({
+  const { data, error, isPlaceholderData, refetch } = useQuery({
     queryKey: ["audit-logs", variables],
     queryFn: ({ signal }) =>
       graphqlClient<AuditLogsResponse>({
@@ -281,14 +283,19 @@ export function AuditLogPage() {
 
   return (
     <>
-      <AuditRetentionStatus
-        error={retention.error}
-        status={retention.data?.systemStatus.auditRetention}
-      />
+      {error ? (
+        <LoadProblem
+          what="Audit logs"
+          error={error}
+          retry={() => void refetch()}
+        />
+      ) : null}
 
       <AuditTable
+        busy={isPlaceholderData}
+        failed={Boolean(error)}
         columns={columns}
-        data={items}
+        data={data && items}
         total={total}
         params={params}
         toolbar={
@@ -299,6 +306,12 @@ export function AuditLogPage() {
             defaultTo={params.to}
           />
         }
+      />
+
+      {/* Below the table, which it would push down when it comes. */}
+      <AuditRetentionStatus
+        error={retention.error}
+        status={retention.data?.systemStatus.auditRetention}
       />
 
       {/* ── Inspect sheet ── */}
@@ -360,15 +373,22 @@ function AuditRetentionStatus({
 
 type AuditTableParams = ReturnType<typeof useAuditParams>;
 
+const NO_ROWS: AuditLogItem[] = [];
+
 function AuditTable({
+  busy,
+  failed,
   columns,
   data,
   total,
   params,
   toolbar,
 }: {
+  busy: boolean;
+  failed: boolean;
   columns: ColumnDef<AuditLogItem>[];
-  data: AuditLogItem[];
+  /** Not there until the first answer. */
+  data?: AuditLogItem[];
   total: number;
   params: AuditTableParams;
   toolbar?: React.ReactNode;
@@ -404,7 +424,7 @@ function AuditTable({
   }
 
   const table = useReactTable({
-    data,
+    data: data ?? NO_ROWS,
     columns,
     rowCount: total,
     manualPagination: true,
@@ -430,7 +450,7 @@ function AuditTable({
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
-                className="h-9 w-full pl-9 sm:w-56"
+                className="w-full pl-9 sm:w-56"
                 placeholder="Filter by event…"
                 value={searchValue}
                 onChange={(e) => handleSearchChange(e.target.value)}
@@ -447,7 +467,7 @@ function AuditTable({
                 setParams({ "audit.outcome": v === NONE ? null : v })
               }
             >
-              <SelectTrigger className="h-9 w-full sm:w-36">
+              <SelectTrigger className="w-full sm:w-36">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -466,7 +486,7 @@ function AuditTable({
               value={from || undefined}
               onChange={(v) => setParams({ "audit.from": v || null })}
               placeholder="From"
-              className="h-9 w-52"
+              className="w-52"
             />
           </div>
           <div className="grid gap-1">
@@ -475,7 +495,7 @@ function AuditTable({
               value={to || undefined}
               onChange={(v) => setParams({ "audit.to": v || null })}
               placeholder="To"
-              className="h-9 w-52"
+              className="w-52"
             />
           </div>
 
@@ -483,7 +503,7 @@ function AuditTable({
             <Button
               variant="ghost"
               size="sm"
-              className="h-9 self-end text-xs"
+              className="self-end text-xs"
               onClick={clearFilters}
             >
               Clear
@@ -498,16 +518,21 @@ function AuditTable({
         </div>
       </div>
 
-      <DataTableRows
-        buildUrl={buildUrl}
-        limit={limit}
-        noResultsMessage="No audit logs found."
-        page={page}
-        pageCount={pageCount}
-        paramKey="audit"
-        rowCount={total}
-        table={table}
-      />
+      {data ? (
+        <DataTableRows
+          buildUrl={buildUrl}
+          busy={busy}
+          limit={limit}
+          noResultsMessage="No audit logs found."
+          page={page}
+          pageCount={pageCount}
+          paramKey="audit"
+          rowCount={total}
+          table={table}
+        />
+      ) : failed ? null : (
+        <Skeleton className="h-96" />
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { RouterProvider } from "react-router/dom";
 import { Providers } from "@/components/providers";
-import { router } from "@/routes";
+import { fetchPages, router, routes } from "@/routes";
 import "./globals.css";
 
 const root = document.getElementById("root");
@@ -15,3 +15,6 @@ createRoot(root).render(
     </Providers>
   </StrictMode>,
 );
+
+// Once the page that was asked for is there.
+addEventListener("load", () => setTimeout(fetchPages, 1000, routes));

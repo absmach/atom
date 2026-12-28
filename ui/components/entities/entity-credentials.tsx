@@ -885,7 +885,7 @@ export function EntityCredentials({
       ) : null}
 
       {isFetching && credentials.length === 0 ? (
-        <div className="text-sm text-muted-foreground">
+        <div className="animate-wait text-sm text-muted-foreground">
           Loading credentials…
         </div>
       ) : error ? (

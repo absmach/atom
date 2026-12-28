@@ -43,6 +43,7 @@ import { extractIds, useNameMap } from "@/lib/reconcile/use-name-map";
 export type { CrudTableProps };
 
 export function CrudTable({
+  busy,
   filters,
   resourceKey,
   rows,
@@ -287,6 +288,7 @@ export function CrudTable({
   return (
     <>
       <DataTable
+        busy={busy}
         columns={columns}
         data={rows}
         filters={filters ?? resource.filters}

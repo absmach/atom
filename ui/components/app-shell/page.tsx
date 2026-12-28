@@ -4,6 +4,7 @@ import {
   Outlet,
   ScrollRestoration,
   useMatches,
+  useNavigationType,
   useRouteError,
 } from "react-router";
 import { RouterNavigation } from "@/components/app-shell/router-navigation";
@@ -23,9 +24,19 @@ export function Page() {
   );
 }
 
-/** A page that broke, or whose code is gone since Atom was upgraded. */
+/** A page's code did not come: Atom was upgraded since, or the network failed.
+ * The browser does not ask for it again until everything is loaded anew. */
+export class NoCode extends Error {}
+
+/** A page that broke, or whose code did not come. */
 export function PageError() {
   const error = useRouteError();
+  // The first page after a load is a "POP", so this never goes round.
+  const anew = useNavigationType() !== "POP" && error instanceof NoCode;
+  React.useEffect(() => {
+    if (anew) window.location.reload();
+  }, [anew]);
+  if (anew) return null;
   return (
     <div className="flex min-h-[60vh] flex-col items-center justify-center gap-4 text-center">
       <h2 className="text-xl font-semibold">Something went wrong</h2>

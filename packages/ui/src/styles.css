@@ -62,6 +62,20 @@
       translate: 0 6px;
     }
   }
+  /* What stands in for something that loads: only once it takes a while, or
+     each quick answer would come with a flash. */
+  --animate-wait:
+    wait 1.6s 300ms ease-in-out infinite alternate, show 100ms 150ms backwards;
+  @keyframes wait {
+    to {
+      opacity: 0.5;
+    }
+  }
+  @keyframes show {
+    from {
+      opacity: 0;
+    }
+  }
 }
 
 /* The palette of Atom Studio, from the violet and coral of its logo: the
@@ -164,6 +178,14 @@
   html {
     @apply font-sans;
   }
+  /* What was asked for before stays, dimmed once the next takes a while. */
+  [aria-busy] {
+    transition: opacity 140ms;
+  }
+  [aria-busy="true"] {
+    opacity: 0.6;
+    transition-delay: 150ms;
+  }
   /* Not none: what waits for the end of a motion still hears of it. */
   @media (prefers-reduced-motion: reduce) {
     *,
@@ -171,6 +193,8 @@
     ::after {
       /* biome-ignore lint/complexity/noImportantStyles: a class would win */
       animation-duration: 0.01ms !important;
+      /* biome-ignore lint/complexity/noImportantStyles: a class would win */
+      animation-iteration-count: 1 !important;
       /* biome-ignore lint/complexity/noImportantStyles: a class would win */
       transition-duration: 0.01ms !important;
     }

@@ -114,7 +114,7 @@ export function ObjectAuditLog({
                   colSpan={3}
                   className="text-center text-muted-foreground text-sm"
                 >
-                  Loading…
+                  <span className="animate-wait">Loading…</span>
                 </TableCell>
               </TableRow>
             ) : (

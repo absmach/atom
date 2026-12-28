@@ -48,7 +48,7 @@ const ENDPOINTS_QUERY = `
 export function ApiEndpointsWorkspace() {
   const { search } = useNavigation();
   const page = Math.max(1, Number(search.get("endpoints.page")) || 1);
-  const { data, error, refetch } = useQuery({
+  const { data, error, isPlaceholderData, refetch } = useQuery({
     queryKey: ["api-endpoints", page],
     queryFn: async ({ signal }) => {
       const { apiEndpoints } = await graphqlClient<{
@@ -78,6 +78,7 @@ export function ApiEndpointsWorkspace() {
       ) : null}
       {data ? (
         <ApiEndpointsTable
+          busy={isPlaceholderData}
           limit={LIMIT}
           page={page}
           rows={data.items}

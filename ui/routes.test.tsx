@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { StrictMode } from "react";
 import {
@@ -10,7 +10,8 @@ import {
   RouterProvider,
 } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { routes } from "@/routes";
+import { NoCode, PageError } from "@/components/app-shell/page";
+import { fetchPages, routes } from "@/routes";
 
 /** The addresses in `file`, from the root, that people are sent to. */
 function links(file: string, pattern: RegExp) {
@@ -34,6 +35,65 @@ describe("the pages that emails and providers send people to", () => {
       expect(page?.path, path).not.toBe("*");
       expect(page?.path, path).toBeTruthy();
     }
+  });
+});
+
+it("fetches each page once, however deep, whatever becomes of one", () => {
+  const good = vi.fn(async () => ({}));
+  const bad = vi.fn(async () => {
+    throw new Error("offline");
+  });
+  fetchPages([
+    { path: "a", lazy: bad },
+    { path: "b", children: [{ path: "c", lazy: good }] },
+  ]);
+  expect(good).toHaveBeenCalledTimes(1);
+  expect(bad).toHaveBeenCalledTimes(1);
+});
+
+describe("a page whose code does not come", () => {
+  const reload = vi.fn();
+  beforeEach(() => {
+    reload.mockClear();
+    vi.stubGlobal("location", { ...window.location, reload });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  function open(path: string) {
+    const lazy = async () => {
+      throw new NoCode("The page could not be loaded.");
+    };
+    const router = createMemoryRouter(
+      [
+        {
+          ErrorBoundary: PageError,
+          HydrateFallback: () => null,
+          children: [
+            { path: "/", element: <p>Home</p> },
+            { path: "/gone", lazy },
+          ],
+        },
+      ],
+      { initialEntries: [path] },
+    );
+    render(<RouterProvider router={router} />);
+    return router;
+  }
+
+  it("is loaded anew when someone goes to it", async () => {
+    const router = open("/");
+    await screen.findByText("Home");
+    await act(() => router.navigate("/gone"));
+    await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  });
+
+  it("says so when that did not help", async () => {
+    open("/gone");
+    await screen.findByText("The page could not be loaded.");
+    expect(reload).not.toHaveBeenCalled();
   });
 });
 

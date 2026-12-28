@@ -110,6 +110,8 @@ export type DataTableProps<TData, TValue> = {
   sortOptions?: Array<{ label: string; value: string }>;
   /** Rendered in the top-right toolbar area (e.g. a Create button). */
   toolbar?: React.ReactNode;
+  /** The rows are of the page before, until the next one is there. */
+  busy?: boolean;
 };
 
 export function DataTable<TData, TValue>({
@@ -126,6 +128,7 @@ export function DataTable<TData, TValue>({
   serverFilters = NO_SERVER_FILTERS,
   sortOptions = [],
   toolbar,
+  busy,
 }: DataTableProps<TData, TValue>) {
   const { pathname, search: searchParams, navigate } = useNavigation();
 
@@ -424,6 +427,7 @@ export function DataTable<TData, TValue>({
 
       <DataTableRows
         buildUrl={buildUrl}
+        busy={busy}
         limit={limit}
         noResultsMessage={noResultsMessage}
         page={currentPage}
@@ -439,6 +443,7 @@ export function DataTable<TData, TValue>({
 /** The rows, with the footer that pages through them. */
 export function DataTableRows<TData>({
   buildUrl,
+  busy = false,
   limit,
   noResultsMessage,
   page,
@@ -448,6 +453,7 @@ export function DataTableRows<TData>({
   table,
 }: {
   buildUrl: (updates: Record<string, string | null>) => string;
+  busy?: boolean;
   limit: number;
   noResultsMessage: string;
   page: number;
@@ -459,7 +465,10 @@ export function DataTableRows<TData>({
   return (
     <>
       {/* Table */}
-      <div className="overflow-x-auto rounded-md border bg-card">
+      <div
+        aria-busy={busy}
+        className="overflow-x-auto rounded-md border bg-card"
+      >
         {/* min-w-max lets the table grow to its natural width so wide rows
             scroll horizontally instead of compressing columns under the pinned
             actions column. */}

@@ -342,7 +342,7 @@ function NoDatabase({ state }: { state: State }) {
   }, [dialect, isIdle, mutate]);
   if (dialect === "sqlite" && !make.error)
     return (
-      <p className="animate-pulse p-6 text-sm text-muted-foreground">
+      <p className="animate-wait p-6 text-sm text-muted-foreground">
         Making the database, with the sample data…
       </p>
     );

@@ -3,6 +3,7 @@ import type { CrudFilter, CrudSortOption } from "@/lib/crud/resources";
 export type Row = Record<string, unknown>;
 
 export type CrudTableProps = {
+  busy?: boolean;
   filters?: CrudFilter[];
   resourceKey: string;
   rows: Row[];
