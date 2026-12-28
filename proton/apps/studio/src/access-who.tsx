@@ -87,15 +87,19 @@ function Rule({ when, actions }: { when: string | null; actions: string[] }) {
 function Holds() {
   const checks = useRules<{ findings: Finding[] }>("checks").data?.findings;
   const tests = useRules<{ ok?: boolean[] }>("tests").data?.ok;
+  const are = (status: Finding["status"]) =>
+    checks?.filter((f) => f.status === status).length ?? 0;
   return (
     <p className="flex flex-wrap gap-4 text-sm">
       {checks ? (
         <Count
           view="proofs"
-          good={checks.filter((f) => f.status === "proved").length}
-          of={checks.length}
+          good={are("proved")}
+          of={checks.length - are("skipped")}
           one="check holds"
           many="checks hold"
+          skipped={are("skipped")}
+          open={!are("refuted")}
         />
       ) : null}
       {tests ? (
@@ -120,14 +124,19 @@ function Count({
   of,
   one,
   many,
+  skipped = 0,
+  open = false,
 }: {
   view: string;
   good: number;
   of: number;
   one: string;
   many: string;
+  skipped?: number;
+  /** Whether those that are not good are not known, rather than wrong. */
+  open?: boolean;
 }) {
-  const status: Status = good === of ? "good" : "bad";
+  const status: Status = good === of ? "good" : open ? "wait" : "bad";
   return (
     <Link
       href={`/access?view=${view}`}
@@ -135,6 +144,7 @@ function Count({
     >
       <StatusIcon status={status} />
       {good === of ? good : `${good} of ${of}`} {of === 1 ? one : many}
+      {skipped ? `, ${skipped} skipped` : null}
     </Link>
   );
 }

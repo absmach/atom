@@ -7,6 +7,13 @@ export const WIDTH = 250;
 export const HEADER = 30;
 export const ROW = 21;
 
+/** Below this zoom a field cannot be read: its text is 11.5 at 1. */
+export const READABLE = 0.6;
+
+/** How large to write a name of `letters` in a box, to be read at `zoom`. */
+export const nameSize = (letters: number, zoom: number) =>
+  Math.min(14 / zoom, (WIDTH - 20) / (letters * 0.62));
+
 export type View = { x: number; y: number; zoom: number };
 export type Size = { w: number; h: number };
 

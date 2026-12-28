@@ -2,7 +2,7 @@
 //! of each role, as far as it concerns people.
 
 use crate::atom;
-use crate::condition;
+use crate::condition::{self, GIVEN};
 use crate::schema::{Field, FieldType, Model, Origin, Scalar, Schema, Scope, Stamp, GRANT};
 use crate::verify::{CellKind, Matrix, NO_ROLE};
 use std::collections::{BTreeMap, BTreeSet};
@@ -42,8 +42,18 @@ pub struct May {
 
 /// The ways to be allowed, as words.
 pub fn either(ways: &[Vec<String>]) -> String {
-    let ways: Vec<String> = ways.iter().map(|w| w.join(" and ")).collect();
-    ways.join(", or ")
+    // Those that take a grant and nothing else are said together.
+    let grant = |way: &Vec<String>| match &way[..] {
+        [one] => one.strip_prefix(GIVEN).map(str::to_string),
+        _ => None,
+    };
+    let grants: Vec<String> = ways.iter().filter_map(grant).collect();
+    let others = ways.iter().filter(|w| grant(w).is_none());
+    let mut all: Vec<String> = others.map(|w| w.join(" and ")).collect();
+    if !grants.is_empty() {
+        all.push(format!("{GIVEN}{}", grants.join(" or ")));
+    }
+    all.join(", or ")
 }
 
 /// Who may do what, as far as it concerns people: a UI has no devices.
@@ -273,7 +283,7 @@ impl<'a> Rules<'a> {
         let holds = self.holds(model);
         let mut out = Vec::new();
         for share in values("grant") {
-            let clause = format!("granted(\"{share}\")");
+            let clause = format!("{GIVEN}{share}");
             let ways = |model: &str, action: &str| -> Vec<&Vec<String>> {
                 let of = |r: &&str| match self.access(model, action, r) {
                     Access::When(ways) => ways.as_slice(),
@@ -425,7 +435,7 @@ impl<'a> Rules<'a> {
         m.fields.values().find_map(|f| {
             // A grant on the record it is in covers it too.
             let inside = m.parents.contains(&f.name);
-            let granted = |w: &&Vec<String>| w.iter().any(|c| c.starts_with("granted("));
+            let granted = |w: &&Vec<String>| w.iter().any(|c| c.starts_with(GIVEN));
             let ways: Vec<_> = all.iter().filter(|w| !(inside && granted(w))).collect();
             let FieldType::Ref { target } = &f.ty else {
                 return None;

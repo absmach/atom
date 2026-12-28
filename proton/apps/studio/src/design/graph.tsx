@@ -16,6 +16,8 @@ import {
   curve,
   fit,
   HEADER,
+  nameSize,
+  READABLE,
   ROW,
   type Size,
   type View,
@@ -210,7 +212,7 @@ export function Graph({
                   strokeDasharray={e.implicit ? "5 4" : undefined}
                   markerEnd="url(#arrow)"
                 />
-                {view.zoom > 0.5 ? (
+                {view.zoom >= READABLE ? (
                   <text
                     x={line.middle.x}
                     y={line.middle.y}
@@ -227,7 +229,7 @@ export function Graph({
             <Box
               key={n.name}
               node={n}
-              plain={view.zoom <= 0.3}
+              zoom={view.zoom}
               selected={n.name === selected}
               onPointerDown={(e) => drag(e, n)}
               onOpen={() => onSelect(n.name)}
@@ -373,14 +375,13 @@ function Search({
 
 function Box({
   node: n,
-  plain,
+  zoom,
   selected,
   onPointerDown,
   onOpen,
 }: {
   node: Node;
-  /** Too small to read: the box alone. */
-  plain: boolean;
+  zoom: number;
   selected: boolean;
   onPointerDown: (e: React.PointerEvent) => void;
   onOpen: () => void;
@@ -418,13 +419,33 @@ function Box({
           selected ? "stroke-foreground" : "stroke-current",
         )}
       />
-      <path
-        d={`M1 ${HEADER}V8a7 7 0 0 1 7-7h${WIDTH - 16}a7 7 0 0 1 7 7V${HEADER}z`}
-        fill="currentColor"
-        opacity={0.15}
-      />
-      {plain ? null : (
+      {zoom < READABLE ? (
         <>
+          <rect
+            width={WIDTH}
+            height={n.h}
+            rx={8}
+            fill="currentColor"
+            opacity={0.15}
+          />
+          <text
+            x={WIDTH / 2}
+            y={n.h / 2}
+            textAnchor="middle"
+            dominantBaseline="central"
+            fontSize={nameSize(n.name.length, zoom)}
+            className="fill-foreground font-semibold"
+          >
+            {n.name}
+          </text>
+        </>
+      ) : (
+        <>
+          <path
+            d={`M1 ${HEADER}V8a7 7 0 0 1 7-7h${WIDTH - 16}a7 7 0 0 1 7 7V${HEADER}z`}
+            fill="currentColor"
+            opacity={0.15}
+          />
           <text
             x={10}
             y={20}

@@ -148,10 +148,12 @@ export const reading = {
       right(button(page, "Advanced")),
     ]);
     await open(page, "/access?view=roles");
-    await main.getByText("Booking", { exact: true }).scrollIntoViewIfNeeded();
+    // Its first row: the heading stays in sight by itself.
     await main
       .getByText("Booking", { exact: true })
-      .evaluate((e) => e.scrollIntoView());
+      .evaluate((e) =>
+        e.closest("tr").nextElementSibling.scrollIntoView({ block: "center" }),
+      );
     await shot("access-roles");
     await open(page, "/access?view=proofs");
     await page.waitForTimeout(2500);

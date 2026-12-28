@@ -8,7 +8,7 @@ import {
   type Model,
   type Node,
 } from "./model";
-import { fit, WIDTH, zoomAt } from "./view";
+import { fit, nameSize, WIDTH, zoomAt } from "./view";
 
 const field = (name: string, ty: FieldType, more = {}): Field => ({
   name,
@@ -61,6 +61,9 @@ describe("the model graph", () => {
     expect(v.x + (3000 + WIDTH) * v.zoom).toBeLessThanOrEqual(size.w);
     const near = zoomAt(v, 2, 100, 50);
     expect((100 - near.x) / near.zoom).toBeCloseTo((100 - v.x) / v.zoom);
+    // A name reads as well from afar, as long as it fits its box.
+    expect(nameSize(5, 0.5) * 0.5).toBe(14);
+    expect(nameSize(30, 0.2) * 30 * 0.62).toBeLessThan(WIDTH);
   });
 });
 

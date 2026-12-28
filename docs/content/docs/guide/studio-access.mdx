@@ -11,7 +11,7 @@ description: Ask about one person and one record, compare roles, read proofs and
 |---|---|---|
 | 1 | A model | What each role may do with its records. **Everyone** is anyone in the tenant, and a role is listed for what it may do beyond that |
 | 2 | **in some cases** | Opens the condition, where it is a long one |
-| 3 | Checks and tests | Whether the proofs and tests hold. Choose one to go there, or **Before a release** to check all there is |
+| 3 | Checks and tests | Whether the proofs and tests hold: green if all do, amber if the solver could not tell, red if a rule is broken. Choose one to go there, or **Before a release** to check all there is |
 | 4 | **Advanced** | The five views below |
 
 The page says what people may do themselves. Devices, services and what only an
@@ -91,7 +91,7 @@ hands it over.
 |---|---|
 | **Broken** | Read the example. Fix the rule, or the property if the requirement changed |
 | **Not known** | The solver ran out of time. Simplify the rule, or test it |
-| **Not asked** | Skipped by an annotation, or it does not apply. Read the reason |
+| **Skipped** | By an annotation, or it does not apply. Read the reason |
 | **Proved** | Nothing |
 
 [What each check proves](/guide/checks) goes through the built-in ones.

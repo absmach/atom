@@ -79,29 +79,39 @@ export function Roles() {
         />
         Also the fields with the same answers as their record
       </label>
-      <div className="overflow-x-auto rounded-lg border bg-card">
+      {/* The roles, the model and the action stay while the rest moves. */}
+      <div className="max-h-[calc(100dvh-10rem)] overflow-auto rounded-lg border bg-card *:data-[slot=table-container]:overflow-visible">
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>May</TableHead>
+              <TableHead className="sticky top-0 left-0 z-40 bg-card">
+                May
+              </TableHead>
               {data.roles.map((c) => (
-                <TableHead key={c}>{c}</TableHead>
+                <TableHead key={c} className="sticky top-0 z-30 bg-card">
+                  {c}
+                </TableHead>
               ))}
             </TableRow>
           </TableHeader>
           <TableBody>
             {[...models].map(([model, cells]) => (
               <React.Fragment key={model}>
-                <TableRow className="bg-muted/50 hover:bg-muted/50">
-                  <TableCell colSpan={data.roles.length + 1}>
-                    <span className="font-semibold">{model}</span>
+                <TableRow>
+                  <TableCell
+                    colSpan={data.roles.length + 1}
+                    className="sticky top-8 z-20 bg-muted"
+                  >
+                    <span className="sticky left-3 font-semibold">{model}</span>
                   </TableCell>
                 </TableRow>
                 {[...Map.groupBy(cells, (c) => c.target)]
                   .filter(([, of]) => all || !repeats(of, cells))
                   .map(([target, of]) => (
                     <TableRow key={target}>
-                      <TableCell>{target}</TableCell>
+                      <TableCell className="sticky left-0 z-10 border-r bg-card align-top">
+                        {target}
+                      </TableCell>
                       {data.roles.map((c, i) => (
                         <TableCell key={c} className="align-top">
                           <MatrixCell cell={of[i]} />
@@ -168,7 +178,7 @@ type Kind = Finding["status"];
 const KINDS: { kind: Kind; said: string; status: Status }[] = [
   { kind: "refuted", said: "Broken", status: "bad" },
   { kind: "unknown", said: "Not known", status: "wait" },
-  { kind: "skipped", said: "Not asked", status: "quiet" },
+  { kind: "skipped", said: "Skipped", status: "quiet" },
   { kind: "proved", said: "Proved", status: "good" },
 ];
 
@@ -191,7 +201,8 @@ export function Proofs() {
   const kinds = KINDS.filter((k) => by.has(k.kind));
   const shown = kinds.filter((k) => !only || !by.has(only) || k.kind === only);
   const spent = data.findings.reduce((n, f) => n + f.millis, 0);
-  const holds = by.get("proved")?.length === data.findings.length;
+  const asked = data.findings.length - (by.get("skipped")?.length ?? 0);
+  const proved = by.get("proved")?.length ?? 0;
   return (
     <div className="grid gap-5">
       <section
@@ -200,9 +211,9 @@ export function Proofs() {
       >
         <div className="flex items-center gap-2">
           <h2 className="grow font-semibold">
-            {holds
-              ? `All ${data.findings.length} checks are proved`
-              : `${by.get("proved")?.length ?? 0} of ${data.findings.length} checks are proved`}
+            {proved === asked
+              ? `All ${asked} checks are proved`
+              : `${proved} of ${asked} checks are proved`}
           </h2>
           <span className="text-xs text-muted-foreground">
             {isFetching

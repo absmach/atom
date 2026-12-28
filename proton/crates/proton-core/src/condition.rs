@@ -7,6 +7,10 @@
 /// Item.reserve`.
 pub const DURING: &str = "during ";
 
+/// Begins the clause of what was shared with the caller: `the caller was given
+/// alarm_reader`.
+pub const GIVEN: &str = "the caller was given ";
+
 /// The alternatives of a condition, each a list of clauses that must all
 /// hold.
 pub fn explain(condition: &str) -> Vec<Vec<String>> {
@@ -204,6 +208,9 @@ fn clause(c: &str) -> String {
     if let Some(name) = c.strip_prefix("context.operation == ") {
         return format!("{DURING}{}", name.trim_matches('"'));
     }
+    if let Some(grant) = c.strip_prefix("granted(") {
+        return format!("{GIVEN}{}", grant.trim_matches(['"', ')']));
+    }
     if let Some(list) = c.strip_suffix(".contains(principal)") {
         return format!("the caller is in {}", term(list));
     }
@@ -246,6 +253,16 @@ fn clause(c: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::screens::either;
+
+    #[test]
+    fn grants_are_said_together() {
+        let c = r#"granted("reader") || resource.author == principal || granted("editor") || (granted("guest") && resource.open)"#;
+        assert_eq!(
+            either(&explain(c)),
+            "author is the caller, or the caller was given guest and open, or the caller was given reader or editor"
+        );
+    }
 
     #[test]
     fn a_condition_reads_as_ways_and_clauses() {
