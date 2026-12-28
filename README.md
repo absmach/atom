@@ -71,11 +71,11 @@ Give them to your agent, once ([OpenCode and Pi](#coding-agents) too):
 
 ```bash
 # Claude Code
-claude plugin marketplace add absmach/atom@v2
+claude plugin marketplace add absmach/atom
 claude plugin install atom@absmach
 
 # Codex
-codex plugin marketplace add absmach/atom@v2
+codex plugin marketplace add absmach/atom
 codex plugin add atom@absmach
 codex mcp add proton -- proton mcp .
 ```
@@ -193,7 +193,7 @@ codex plugin remove proton@proton && codex plugin marketplace remove proton
 ### Claude Code
 
 ```bash
-claude plugin marketplace add absmach/atom@v2
+claude plugin marketplace add absmach/atom
 claude plugin install atom@absmach      # the skills and the proton MCP server
 claude mcp add --scope user --transport http atom http://localhost:8080/mcp \
   --header 'Authorization: Bearer ${ATOM_TOKEN}'
@@ -202,7 +202,7 @@ claude mcp add --scope user --transport http atom http://localhost:8080/mcp \
 ### Codex
 
 ```bash
-codex plugin marketplace add absmach/atom@v2
+codex plugin marketplace add absmach/atom
 codex plugin add atom@absmach           # the skills
 codex mcp add proton -- proton mcp .
 codex mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKEN
