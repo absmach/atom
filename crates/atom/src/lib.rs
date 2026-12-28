@@ -1,8 +1,8 @@
 //! Atom — identity and authorization service.
 //!
-//! Both the binary entry point (`src/main.rs`) and integration tests in
-//! `tests/` consume this crate as a library. Module visibility mirrors the
-//! historical `mod` layout from `main.rs`.
+//! [`program::Atom`] is how a program of your own runs it, with the code of
+//! its app's operations inside. The rest is open for the integration tests in
+//! `tests/` and may change with any release.
 
 // The modules that moved to the lower crates are re-exported at their old
 // paths, so `crate::config`, `atom::identity` and the rest read as before.
@@ -23,4 +23,5 @@ pub use atom_storage as storage;
 pub mod bootstrap;
 #[cfg(test)]
 mod contract_tests;
+pub mod program;
 pub mod runtime;

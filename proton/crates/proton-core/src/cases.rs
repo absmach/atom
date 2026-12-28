@@ -313,11 +313,22 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
             action,
             get("expect").and_then(Value::as_bool),
         ) else {
-            diags.push(
+            let mut d =
                 Diagnostic::new("P0406", "a case needs caller, model, id, action and expect")
                     .in_file(file)
-                    .at(path),
-            );
+                    .at(path);
+            if let (Some(named), None) = (named, action) {
+                d.message = format!("`{named}` is no action of the model of this case");
+                d = match named.split_once('.') {
+                    Some((of, field)) => {
+                        d.help(format!("for one field: action = {of:?}, field = {field:?}"))
+                    }
+                    None => {
+                        d.help("read, create, update, delete, or an action of the app's own on it")
+                    }
+                };
+            }
+            diags.push(d);
             continue;
         };
         if !schema.models.contains_key(model) {

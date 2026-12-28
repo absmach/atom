@@ -1,0 +1,198 @@
+//! Atom inside a program of your own.
+//!
+//! ```no_run
+//! use atom::program::{Atom, Context, Fault};
+//! use serde::Deserialize;
+//! use uuid::Uuid;
+//!
+//! #[derive(Deserialize)]
+//! struct Reserve {
+//!     quantity: i64,
+//! }
+//!
+//! async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
+//!     let item = ctx.get("Item", ctx.target()).await?;
+//!     let left = serde_json::json!({ "stock": { "add": -input.quantity } });
+//!     ctx.update("Item", ctx.target(), &left, item.revision()).await?;
+//!     Ok(ctx.target())
+//! }
+//!
+//! fn main() -> anyhow::Result<()> {
+//!     Atom::new().operation("Item.reserve", reserve).run()
+//! }
+//! ```
+//!
+//! That is the whole of Atom, set up by the same environment, with the code of
+//! the app's operations in it. The `atom` command is this program with none.
+
+use std::future::Future;
+use std::time::Duration;
+
+use anyhow::Context as _;
+use serde::de::DeserializeOwned;
+use tokio_util::sync::CancellationToken;
+use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
+
+pub use atom_app::operations::{Context, Fault, Input, Operations, Record};
+
+use crate::{config, runtime, shutdown};
+
+// Suppress Lapin's raw payload dump; our publisher logs the decoded event.
+const LAPIN_RETURNED_MESSAGE_FILTER: &str = "lapin::returned_messages=error";
+
+/// Atom, and the code of your own it runs.
+#[derive(Default)]
+pub struct Atom {
+    operations: Operations,
+}
+
+impl Atom {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `code` is the operation `proton.toml` gives the handler `native:<name>`.
+    /// Atom calls it in a transaction, and again from its start when another's
+    /// write came first: it does nothing that a rollback does not undo.
+    pub fn operation<I, F, Fut>(mut self, name: &str, code: F) -> Self
+    where
+        I: DeserializeOwned,
+        F: Fn(Context, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<Uuid, Fault>> + Send + 'static,
+    {
+        self.operations = self.operations.operation(name, code);
+        self
+    }
+
+    /// How long one call of an operation may take, its retries included: 5
+    /// seconds without this.
+    pub fn time_limit(mut self, time: Duration) -> Self {
+        self.operations = self.operations.time_limit(time);
+        self
+    }
+
+    /// How many operations run at once: 32 without this.
+    pub fn at_once(mut self, calls: usize) -> Self {
+        self.operations = self.operations.at_once(calls);
+        self
+    }
+
+    /// Serve until the process is told to stop. It reads the environment and
+    /// `.env`, sets up logging, and has an async runtime of its own: call it
+    /// from a plain `main`.
+    pub fn run(self) -> anyhow::Result<()> {
+        let executor = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()?;
+        let result = executor.block_on(serve(self.operations));
+        // Native HSM calls may outlive their request timeout. Do not hang forever
+        // while Tokio waits for its blocking pool after the drain deadline expires.
+        executor.shutdown_timeout(Duration::from_secs(1));
+        result
+    }
+}
+
+async fn serve(operations: Operations) -> anyhow::Result<()> {
+    dotenvy::dotenv().ok();
+    let cfg = config::Config::from_env()?;
+    init_tracing(&cfg.logging)?;
+    tracing::info!(
+        version = crate::build_info::VERSION,
+        revision = crate::build_info::REVISION,
+        "starting atom"
+    );
+    let drain_timeout = Duration::from_secs(cfg.http_server.shutdown_drain_timeout_secs);
+    let stop = CancellationToken::new();
+    let serving = runtime::run_with(cfg, operations, stop.clone(), drain_timeout);
+    tokio::pin!(serving);
+    tokio::select! {
+        result = &mut serving => result,
+        _ = shutdown::shutdown_signal() => {
+            stop.cancel();
+            // This outer deadline also covers a signal received during startup.
+            tokio::time::timeout(drain_timeout, serving)
+                .await
+                .context("Atom shutdown deadline exceeded")?
+        }
+    }
+}
+
+fn tracing_filter(level: &str) -> anyhow::Result<EnvFilter> {
+    let filter = EnvFilter::try_new(level)
+        .context("ATOM_LOG_LEVEL/RUST_LOG must be a valid tracing filter")?
+        .add_directive(
+            LAPIN_RETURNED_MESSAGE_FILTER
+                .parse()
+                .context("the static lapin tracing filter must be valid")?,
+        );
+    Ok(filter)
+}
+
+fn init_tracing(logging: &config::LoggingConfig) -> anyhow::Result<()> {
+    let filter = tracing_filter(&logging.level)?;
+
+    match logging.format {
+        config::LogFormat::Text => tracing_subscriber::fmt().with_env_filter(filter).init(),
+        config::LogFormat::Json => tracing_subscriber::fmt()
+            .json()
+            .with_env_filter(filter)
+            .init(),
+    }
+
+    Ok(())
+}
+
+#[cfg(test)]
+mod tracing_tests {
+    use super::*;
+    use std::{
+        io::Write,
+        sync::{Arc, Mutex},
+    };
+
+    #[derive(Clone)]
+    struct SharedWriter(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for SharedWriter {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("capture buffer lock").write(buf)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn tracing_suppresses_lapin_returned_message_byte_dump() {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let writer_output = Arc::clone(&output);
+        let subscriber = tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_env_filter(tracing_filter("warn").expect("valid tracing filter"))
+            .with_writer(move || SharedWriter(Arc::clone(&writer_output)))
+            .finish();
+
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(
+                target: "lapin::returned_messages",
+                data = ?[123_u8, 34, 101, 118, 101, 110, 116],
+                "Server returned us a message"
+            );
+            tracing::warn!(
+                target: "atom::events::publisher",
+                payload = %r#"{"event":"resource.create"}"#,
+                "AMQP broker returned an unroutable event"
+            );
+        });
+
+        let output = String::from_utf8(output.lock().expect("capture buffer lock").clone())
+            .expect("tracing output is UTF-8");
+        assert!(!output.contains("Server returned us a message"));
+        assert!(!output.contains("[123, 34, 101"));
+        assert!(output.contains("AMQP broker returned an unroutable event"));
+        assert!(output.contains(r#"{"event":"resource.create"}"#));
+    }
+}

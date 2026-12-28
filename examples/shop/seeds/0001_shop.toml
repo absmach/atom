@@ -1,0 +1,18 @@
+# A shop with an admin, Ana, and two customers.
+[fixtures]
+Shop = [{ id = 1, name = "Corner shop" }]
+Human = [
+  { id = 10, name = "Ana" },
+  { id = 11, name = "Ben" },
+  { id = 12, name = "Cleo" },
+]
+Membership = [
+  { id = 1, shop = 1, principal = "human:10", roles = ["admin"] },
+  { id = 2, shop = 1, principal = "human:11", roles = ["member"] },
+  { id = 3, shop = 1, principal = "human:12", roles = ["member"] },
+]
+Item = [
+  { id = 100, shop = 1, version = 1, name = "Chair", price = 4900, stock = 3 },
+  { id = 101, shop = 1, version = 1, name = "Lamp", price = 1900, stock = 40 },
+]
+Reservation = [{ id = 200, shop = 1, item = 101, owner = 12, quantity = 2, total = 3800 }]

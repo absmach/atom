@@ -2,7 +2,7 @@
 //! them is in `common::operations`, the same as for functions of Rust. On
 //! PostgreSQL and SQLite.
 
-use atom_app::operations::Operations;
+use atom_app::operations::{Context, Fault, Input, Operations};
 use serde_json::json;
 
 use crate::common::{
@@ -178,4 +178,29 @@ async fn a_script_that_runs_away_is_stopped() {
         assert_eq!(shop.now().await, before, "{how}");
     }
     assert_eq!(shop.reserve(1, None).await.0, 200);
+}
+
+/// Code moves from a script to Rust and its callers see nothing of it: a
+/// request sent again under its key is answered as it was, and not made anew.
+#[tokio::test]
+#[ignore]
+async fn a_key_outlives_the_code_that_answered() {
+    let mut shop = shop(5).await;
+    let (status, first) = shop.reserve(2, Some("moved")).await;
+    assert_eq!(status, 200, "{first}");
+    let now = shop.now().await;
+
+    let other = |_: Context, _: Input| async { Err(Fault::invalid("other code")) };
+    let names = ["reserve", "approve", "misbehave"];
+    let code = names.into_iter().fold(Operations::new(), |all, name| {
+        all.operation(&format!("operations/{name}.ts#{name}"), other)
+    });
+    shop.w.state = shop.w.state.with_operations(code);
+    assert_eq!(shop.reserve(2, Some("moved")).await, (status, first));
+    assert_eq!(shop.now().await, now);
+    let (status, says) = shop.reserve(2, None).await;
+    assert_eq!(
+        (status.as_u16(), &says["error"]),
+        (400, &json!("other code"))
+    );
 }

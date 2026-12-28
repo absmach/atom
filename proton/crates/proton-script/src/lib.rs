@@ -70,7 +70,18 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
             Ok(text) => text,
             Err(e) => {
                 let says = format!("{from} names {file}, which cannot be read: {e}");
-                diags.push(Diagnostic::new("P0194", says).in_file(&file));
+                let mut d = Diagnostic::new("P0194", says).in_file(&file);
+                let of = operations.iter().find_map(|of| match &of.handler {
+                    Handler::Script { file: f, export } if *f == file => Some((export, &of.name)),
+                    Handler::Script { .. } | Handler::Native(_) => None,
+                });
+                if let Some((export, name)) = of {
+                    d = d.help(format!(
+                        "write it, against the types in {TYPES_FILE}: export const {export}: \
+                         Operation<{name:?}> = async ({{ db, target, caller, fail }}, input) => {{ … }}"
+                    ));
+                }
+                diags.push(d);
                 exports.insert(file, None);
                 continue;
             }

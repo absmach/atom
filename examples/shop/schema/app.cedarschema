@@ -1,0 +1,34 @@
+// A shop. Customers take from the stock only by reserving, which is an
+// operation: its code is in operations/reserve.ts, and in server.rs once more.
+
+@tenant
+entity Shop {
+  @length("1,120") name: String,
+  @includes("member") admin: Role,
+  member: Role,
+};
+
+@check("stock >= 0 && price >= 0")
+entity Item in [Shop] {
+  shop: Shop,
+  // Counts the changes, so that nobody's is lost.
+  @revision version: Long,
+  @length("1,200") name: String,
+  // In cents.
+  price: Long,
+  stock: Long,
+};
+
+@indexes("shop, owner")
+@check("quantity > 0")
+entity Reservation in [Shop] {
+  shop: Shop,
+  item: Item,
+  owner: Human,
+  quantity: Long,
+  // What it cost when it was made.
+  total: Long,
+  @length("0,500") note?: String,
+};
+
+action "reserve" appliesTo { principal: [Human], resource: [Item] };

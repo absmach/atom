@@ -1,0 +1,278 @@
+// What Atom gives the operations of this app. Written from the schema and
+// proton.toml by `proton check`: do not edit it.
+//
+//   import type { Operation } from "./atom"
+//   export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, fail }, input) => { … }
+//
+// An operation runs in one transaction, as its caller: all that it writes
+// lasts, or none. It may run again from its start, so it keeps nothing outside
+// `db`. Wait for each read and write (`await`), one after another. Every
+// number is a bigint: 1n.
+
+/** The id of a record. */
+export type Id = string
+
+/** Another value for a number, or how much to add to the one it holds. */
+export type Change = bigint | { add: bigint }
+
+export interface Filter<M> {
+  field: keyof M & string
+  op: "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "in" | "is_null" | "not_null"
+  value?: string | bigint | boolean
+  /** For `in`. */
+  values?: (string | bigint | boolean)[]
+}
+
+export interface List<M> {
+  /** All of them hold. */
+  filters?: Filter<M>[]
+  sort?: { field: keyof M & string; desc?: boolean }
+  /** At most 1000; 50 without it. */
+  limit?: bigint | number
+  /** Where the page before ended: its last record's value of the sort, and id. */
+  after?: { sort?: string | bigint | boolean | null; id: Id }
+}
+
+/** The records of a model, as the caller may read and write them. */
+export interface Records<M, New, Values, Sets extends string> {
+  /** The record. One that is not there, or not the caller's to read, ends the operation. */
+  get(id: Id): Promise<M>
+  list(of?: List<M>): Promise<M[]>
+  /** Its id. */
+  create(values: New): Promise<Id>
+  /** With the revision it was read at, for a model that keeps one. */
+  update(id: Id, values: Values, revision?: bigint): Promise<void>
+  delete(id: Id, revision?: bigint): Promise<void>
+  addMember(id: Id, field: Sets, member: Id): Promise<void>
+  removeMember(id: Id, field: Sets, member: Id): Promise<void>
+}
+
+export interface Context {
+  db: Db
+  /** The record the operation was called on. */
+  target: Id
+  caller: { id: Id }
+  tenant: Id | null
+  /** `Item.reserve` */
+  operation: string
+  /** The time of this run, in seconds since 1970. */
+  now: bigint
+  /** Say no: the caller reads why, and nothing of the operation lasts. */
+  fail(why: string): never
+}
+
+/** The code of an operation. It answers with the id of the record that proton.toml names as `result`. */
+export type Operation<Name extends keyof Operations> = (
+  context: Context,
+  input: Operations[Name],
+) => Promise<Id>
+
+declare global {
+  /** To Atom's log. */
+  const console: { log(...of: unknown[]): void; error(...of: unknown[]): void }
+}
+
+/** What each operation takes. */
+export interface Operations {
+  "Item.reserve": {
+    note?: string | null
+    quantity: bigint
+  }
+}
+
+export interface Db {
+  Human: Records<Human, never, HumanValues, never>
+  Device: Records<Device, never, DeviceValues, never>
+  ServiceAccount: Records<ServiceAccount, never, ServiceAccountValues, never>
+  Workload: Records<Workload, never, WorkloadValues, never>
+  Application: Records<Application, never, ApplicationValues, never>
+  Agent: Records<Agent, never, AgentValues, never>
+  Item: Records<Item, NewItem, ItemValues, never>
+  Reservation: Records<Reservation, NewReservation, ReservationValues, never>
+  Shop: Records<Shop, never, ShopValues, never>
+  File: Records<File, NewFile, FileValues, never>
+}
+
+export interface Human {
+  id: Id
+  name: string
+  status: "active" | "inactive" | "suspended"
+  managed_by: string | null
+  alias: string | null
+  external_id: string | null
+  revision: bigint
+  tenant: Id | null
+}
+
+export interface HumanValues {
+  name?: string
+  alias?: string | null
+  external_id?: string | null
+}
+
+export interface Device {
+  id: Id
+  name: string
+  status: "active" | "inactive" | "suspended"
+  managed_by: string | null
+  alias: string | null
+  external_id: string | null
+  revision: bigint
+  tenant: Id | null
+}
+
+export interface DeviceValues {
+  name?: string
+  alias?: string | null
+  external_id?: string | null
+}
+
+export interface ServiceAccount {
+  id: Id
+  name: string
+  status: "active" | "inactive" | "suspended"
+  managed_by: string | null
+  alias: string | null
+  external_id: string | null
+  revision: bigint
+  tenant: Id | null
+}
+
+export interface ServiceAccountValues {
+  name?: string
+  alias?: string | null
+  external_id?: string | null
+}
+
+export interface Workload {
+  id: Id
+  name: string
+  status: "active" | "inactive" | "suspended"
+  managed_by: string | null
+  alias: string | null
+  external_id: string | null
+  revision: bigint
+  tenant: Id | null
+}
+
+export interface WorkloadValues {
+  name?: string
+  alias?: string | null
+  external_id?: string | null
+}
+
+export interface Application {
+  id: Id
+  name: string
+  status: "active" | "inactive" | "suspended"
+  managed_by: string | null
+  alias: string | null
+  external_id: string | null
+  revision: bigint
+  tenant: Id | null
+}
+
+export interface ApplicationValues {
+  name?: string
+  alias?: string | null
+  external_id?: string | null
+}
+
+export interface Agent {
+  id: Id
+  name: string
+  status: "active" | "inactive" | "suspended"
+  managed_by: string | null
+  alias: string | null
+  external_id: string | null
+  revision: bigint
+  tenant: Id | null
+}
+
+export interface AgentValues {
+  name?: string
+  alias?: string | null
+  external_id?: string | null
+}
+
+export interface Item {
+  id: Id
+  name: string
+  price: bigint
+  shop: Id
+  stock: bigint
+  version: bigint
+}
+
+export interface NewItem {
+  name: string
+  price: bigint
+  stock: bigint
+}
+
+export interface ItemValues {
+  name?: string
+  price?: Change
+  stock?: Change
+}
+
+export interface Reservation {
+  id: Id
+  item: Id
+  note: string | null
+  owner: Id
+  quantity: bigint
+  shop: Id
+  total: bigint
+}
+
+export interface NewReservation {
+  item: Id
+  note?: string | null
+  owner: Id
+  quantity: bigint
+  total: bigint
+}
+
+export interface ReservationValues {
+  item?: Id
+  note?: string | null
+  owner?: Id
+  quantity?: Change
+  total?: Change
+}
+
+export interface Shop {
+  id: Id
+  name: string
+  time_zone: string | null
+  alias: string | null
+  status: "active" | "inactive" | "frozen" | "deleted"
+  managed_by: string | null
+}
+
+export interface ShopValues {
+  name?: string
+  time_zone?: string | null
+  alias?: string | null
+}
+
+export interface File {
+  id: Id
+  alias: string | null
+  name: string | null
+  public: boolean
+  tenant: Id | null
+}
+
+export interface NewFile {
+  alias?: string | null
+  name?: string | null
+  public: boolean
+}
+
+export interface FileValues {
+  alias?: string | null
+  name?: string | null
+  public?: boolean
+}

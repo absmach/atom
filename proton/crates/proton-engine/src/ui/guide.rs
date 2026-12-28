@@ -392,6 +392,11 @@ way.
 - Ask for what a page shows: `fields` in a list keeps the rest out of the
   answer. The numbers of a dashboard come from `POST /atom/app/summary`, which
   counts in groups and adds up, in one request: never walk the pages for them.
+- An action of the app's own that `app.openapi.json` has under `/app/execute` is
+  an operation: `POST /atom/app/execute` does all of it at once. Send a
+  `retry_key`, a new UUID for each time the person asks and the same one when no
+  answer came, so that it is done once. Show the `error` of a 400: it is written
+  for the person. Do not do its steps from the page instead.
 - Code on a server of the UI's own reaches Atom at `$ATOM_URL`, without the
   prefix, and sends the `atom_token` cookie's value as `Authorization: Bearer`.
 - **Sign-in** is `POST /atom/auth/login` with `identifier` and `secret`. Atom

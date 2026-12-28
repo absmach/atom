@@ -1,0 +1,70 @@
+# Each case is one question. The people and items are those of seeds/.
+# `context.operation` is what Atom sets while an operation runs.
+seeds = true
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Item"
+id = 100
+action = "reserve"
+expect = true
+why = "Ben may reserve a chair"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+expect = false
+why = "but not change the stock by a request of his own"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+context = { operation = "Item.reserve" }
+expect = true
+why = "only while he reserves"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+field = "price"
+context = { operation = "Item.reserve" }
+expect = false
+why = "and never the price, whatever the code does"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Item"
+id = 100
+action = "update"
+field = "price"
+expect = true
+why = "Ana sets the price"
+
+[[case]]
+caller = "human:11"
+tenant = 1
+model = "Reservation"
+id = 200
+action = "read"
+expect = false
+why = "Ben does not see what Cleo reserved"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Reservation"
+id = 200
+action = "read"
+expect = true
+why = "Ana does"

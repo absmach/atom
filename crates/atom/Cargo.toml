@@ -95,6 +95,16 @@ storage-azure = ["atom-storage/storage-azure"]
 # The schema exporters live in the repository's `examples/`, where the docs
 # and the API-docs workflow run them from.
 [[example]]
+name = "load"
+path = "examples/load/main.rs"
+required-features = ["scripts"]
+
+# An app's operation as a function of Rust, in a program that is Atom.
+[[example]]
+name = "shop"
+path = "../../examples/shop/server.rs"
+
+[[example]]
 name = "export-graphql-schema"
 path = "../../examples/export-graphql-schema.rs"
 

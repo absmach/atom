@@ -52,10 +52,13 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
          storage annotations), schema/*.cedar the access policies, access.props.cedar the properties to \
          prove (never weaken them to make a proof pass), access.tests.toml the fixtures and expected \
          decisions, migrations/<dialect>/ the SQL migrations (editable), seeds/NNNN_name.toml seed data as fixtures ([fixtures] and [[grant]], as access.tests.toml has them, \
-         for any database, and [[generate]] blocks for many records; the seeds tool checks them). Any sample data goes there, never in a script or a database directly. \
+         for any database, and [[generate]] blocks for many records; the seeds tool checks them), \
+         [operations] in proton.toml and operations/*.ts the app's own code, which Atom runs in one transaction under the \
+         rules: for a step that reads and decides, or whose writes must all hold or none (`check` writes operations/atom.d.ts, \
+         its types). Any sample data goes there, never in a script or a database directly. \
          Use the proton MCP tools (check, prove, test, explain, matrix, list, advise, migrate, seeds, rls, materialize, cedar; ui_check, ui_prepare and ui_test for the app's own UI in ui/, which \
          ui/AGENTS.md describes) to check \
-         your work; in Claude Code the proton-cedar skill describes the format. Access lives in the \
+         your work; the proton-cedar skill describes the format, and proton-operations the code. Access lives in the \
          policies: never put row filters or access checks in SQL.\n",
     );
     let Some(p) = project else {
@@ -111,6 +114,21 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
                     m.name,
                     m.table,
                     fields.join(", ")
+                );
+            }
+            for of in &p.operations {
+                let input: Vec<String> = (of.input.iter())
+                    .map(|(name, i)| {
+                        format!("{name}{}: {}", if i.optional { "?" } else { "" }, i.ty)
+                    })
+                    .collect();
+                let _ = writeln!(
+                    s,
+                    "Operation {}({}) answers with a {}: {}",
+                    of.name,
+                    input.join(", "),
+                    of.result,
+                    of.handler
                 );
             }
             let _ = writeln!(

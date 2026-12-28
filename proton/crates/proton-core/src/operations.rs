@@ -110,6 +110,19 @@ impl std::fmt::Display for Handler {
     }
 }
 
+/// As `proton.toml` names it.
+impl std::fmt::Display for InputType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Long => "Long",
+            Self::String => "String",
+            Self::Bool => "Bool",
+            Self::Enum { name, .. } => name,
+            Self::Record { model } => model,
+        })
+    }
+}
+
 impl InputType {
     fn resolve(schema: &Schema, name: &str) -> Option<Self> {
         Some(match name {

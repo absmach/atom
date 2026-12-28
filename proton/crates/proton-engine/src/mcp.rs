@@ -29,7 +29,9 @@ is allowed or denied, `test` to run access.tests.toml, and `migrate` for the SQL
 in migrations/<dialect>/ (you may edit those files; row filters stay generated). Sample data goes in seeds/NNNN_name.toml, \
 as fixtures: call `seeds` after writing one, and never fill a database with a script. When you build \
 the app's own UI in ui/, follow ui/AGENTS.md and call `ui_test` for each screen you finish. Properties live in \
-access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\"). When the person says that something waits in Studio, call \
+access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\"). A step that reads and \
+decides, or whose writes must all hold or none, is an operation: code in operations/*.ts that Atom runs in one \
+transaction under the rules, declared in proton.toml; read operations/atom.d.ts, which `check` writes, before you write it. When the person says that something waits in Studio, call \
 `tasks`, do what it gives, and call `task_done`.";
 
 pub fn serve(root: PathBuf) -> Result<()> {
@@ -108,7 +110,7 @@ fn tools() -> Value {
     let dir = json!({ "type": "string", "description": "Project folder, relative to the server's project; default: the project itself" });
     let only_dir = json!({ "type": "object", "properties": { "dir": dir } });
     let mut all = json!([
-        { "name": "check", "description": "Compile the Cedar schema and policies. Returns problems with codes, places and hints, or a summary of models, scopes and rules, with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
+        { "name": "check", "description": "Compile the Cedar schema and policies, and read the app's operations (proton.toml, operations/*.ts), whose types it writes to operations/atom.d.ts. Returns problems with codes, places and hints, or a summary of models, scopes and rules, with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
         { "name": "prove", "description": "Prove the built-in properties (tenant isolation, writes imply reads, no self-granted access, no dead rules, no hidden field deciding a read) and the declared ones in access.props.cedar. Returns counts and every check that did not prove, with its counterexample. With keep: write that counterexample to access.tests.toml as a test, which fails until the rules are fixed.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "all": { "type": "boolean", "description": "Also list proved checks" }, "keep": { "type": "string", "description": "The id of a refuted check" } } } },
@@ -222,6 +224,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                     "warnings": proton_core::atom::warnings(s),
                     "tenant": s.tenant,
                     "roles": s.roles,
+                    "operations": p.operations,
                     "models": s.models.values().map(|m| json!({
                         "name": m.name,
                         "scope": m.scope,
