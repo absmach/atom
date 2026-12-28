@@ -248,6 +248,22 @@ function named(pid) {
   }
 }
 
+/** Where the threads of `pid` are, for the log of a run that no one can
+ * repeat. Another's child is read as root. */
+function stacks(pid) {
+  const gdb = ["gdb", "-p", pid, "-batch", "-ex", "thread apply all bt 30"];
+  if (process.getuid() !== 0) gdb.unshift("sudo", "-n");
+  try {
+    return execFileSync(gdb[0], gdb.slice(1), {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 60_000,
+    });
+  } catch (e) {
+    return `no stacks: ${e.message.split("\n")[0]}`;
+  }
+}
+
 /** The pid of the program the driver started. */
 function program() {
   const name = studio.split("/").pop().slice(0, 15);
@@ -469,6 +485,12 @@ try {
     left.length === 0,
     left.join(", "),
   );
+  if (left.length > 0) {
+    for (const l of left) console.log(`${l}:\n${stacks(l.split(" ")[1])}`);
+    await sleep(20_000);
+    const still = started.map(named).filter(Boolean);
+    console.log(`20 s later: ${still.join(", ") || "all ended"}`);
+  }
 } catch (e) {
   console.log(`FAILED: ${e.message.split("\n")[0]}`);
   failed++;
