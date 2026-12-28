@@ -6,6 +6,7 @@ import type * as React from "react";
 import { CopyableId } from "@/components/copyable-id";
 import { StatusBadge } from "@/components/crud/status-badge";
 import { DisplayTimeCell } from "@/components/display-time";
+import { ViewAs } from "@/components/entities/view-as";
 import { graphqlClient } from "@/lib/graphql/client";
 import { Action } from "@/lib/utils";
 
@@ -48,6 +49,9 @@ export function EntityInspectDetails({ row }: { row: Row | null }) {
 
   return (
     <div className="grid gap-3">
+      {row.kind === "human" && row.status === "active" ? (
+        <ViewAs id={id} name={String(row.name)} />
+      ) : null}
       <Field label="ID">
         <CopyableId id={id} />
       </Field>

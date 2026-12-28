@@ -4,6 +4,10 @@ export type Session = {
   tenantId: string | null;
   sessionId: string | null;
   expiresAt: string | null;
+  /** The superadmin who reads as this caller, if one does. */
+  viewer?: { entityId: string; name: string; as: string } | null;
+  /** Whether the caller may view as others. */
+  canViewAs?: boolean;
 };
 
 type Listener = () => void;
@@ -72,7 +76,57 @@ async function readSession(): Promise<Session | null> {
   const response = await ask("/auth/session");
   if (response.status === 401) return null;
   if (!response.ok) throw await failure(response);
-  return ((await response.json()) as { session: Session }).session;
+  const { session } = (await response.json()) as { session: Session };
+  // Once a viewing is over, the superadmin's own session is there again: no
+  // page goes on as if it were still the other's.
+  if (viewing && !session.viewer) window.location.reload();
+  viewing = Boolean(session.viewer);
+  return session;
+}
+
+let viewing = false;
+
+/** Read everything as someone for a while, in this whole browser. */
+export async function viewAs(entityId: string, reason: string) {
+  await sendForSession("/auth/view-as", { entity_id: entityId, reason });
+  changedWho();
+}
+
+/** Be oneself again. */
+export async function stopViewing() {
+  await signOut();
+  changedWho();
+}
+
+const WHO = "atom-viewing";
+
+/** Open the console anew, here and in the other tabs: another caller reads. */
+function changedWho() {
+  localStorage.setItem(WHO, String(Date.now()));
+  window.location.assign(`${import.meta.env.BASE_URL}home`);
+}
+
+/** Open this tab anew when another one starts or ends a viewing. */
+export function followViewing() {
+  const heard = (event: StorageEvent) => {
+    if (event.key === WHO) window.location.reload();
+  };
+  window.addEventListener("storage", heard);
+  return () => window.removeEventListener("storage", heard);
+}
+
+export type Viewing = {
+  viewer_id: string;
+  viewer_name: string;
+  reason: string;
+  created_at: string;
+};
+
+/** When the caller was viewed as, latest first. */
+export async function viewings(): Promise<Viewing[]> {
+  const response = await atomFetch("/auth/view-as");
+  if (!response.ok) throw await failure(response);
+  return ((await response.json()) as { items: Viewing[] }).items;
 }
 
 export async function signIn(identifier: string, secret: string) {

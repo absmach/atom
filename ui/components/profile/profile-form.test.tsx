@@ -16,6 +16,7 @@ vi.mock("@/lib/graphql/client", () => ({
 }));
 
 vi.mock("@/lib/auth/session", () => ({
+  viewings: async () => [],
   askEmailChange: mocks.askEmailChange,
 }));
 

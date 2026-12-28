@@ -2,23 +2,37 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { AppShell } from "@/components/app-shell/app-shell";
+import { ViewingBar } from "@/components/app-shell/viewing-bar";
 import { LoadProblem } from "@/components/load-problem";
 import { signInPath } from "@/lib/auth/after-sign-in";
-import { onSessionEnd, openSession, type Session } from "@/lib/auth/session";
-import { graphqlClient } from "@/lib/graphql/client";
+import {
+  followViewing,
+  onSessionEnd,
+  openSession,
+  type Session,
+} from "@/lib/auth/session";
+import { graphqlClient, isForbiddenError } from "@/lib/graphql/client";
 
 type Caller = { session: Session; name: string; kind?: string };
 
 const CALLER_QUERY = `query Caller($id: ID!) { entity(id: $id) { name kind } }`;
 const CALLER_KEY = ["caller"];
 
-async function openCaller(): Promise<Caller | null> {
+/** A person viewed as may not read even themselves: ending it goes on. */
+type Refused = { session: Session; refused: Error };
+
+async function openCaller(): Promise<Caller | Refused | null> {
   const session = await openSession();
   if (!session) return null;
-  const { entity } = await graphqlClient<{
-    entity: { name: string; kind: string };
-  }>({ query: CALLER_QUERY, variables: { id: session.entityId } });
-  return { session, ...entity };
+  try {
+    const { entity } = await graphqlClient<{
+      entity: { name: string; kind: string };
+    }>({ query: CALLER_QUERY, variables: { id: session.entityId } });
+    return { session, ...entity };
+  } catch (refused) {
+    if (!session.viewer) throw refused;
+    return { session, refused: refused as Error };
+  }
 }
 
 const CallerContext = React.createContext<Caller | null>(null);
@@ -45,9 +59,11 @@ export function Console() {
     [queryClient],
   );
 
+  React.useEffect(followViewing, []);
+
   if (caller.data === null)
     return <Navigate to={signInPath(pathname + search)} replace />;
-  if (caller.data)
+  if (caller.data && !("refused" in caller.data))
     return (
       <CallerContext.Provider value={caller.data}>
         <AppShell caller={caller.data}>
@@ -56,15 +72,31 @@ export function Console() {
       </CallerContext.Provider>
     );
   // Atom out of reach is no reason to sign in again.
-  if (caller.error)
+  const problem = caller.data?.refused ?? caller.error;
+  if (problem)
     return (
-      <main className="mx-auto w-full max-w-lg p-8">
-        <LoadProblem
-          what="The console"
-          error={caller.error}
-          retry={() => void caller.refetch()}
-        />
-      </main>
+      <>
+        {caller.data?.session.viewer ? (
+          <ViewingBar
+            name={caller.data.session.viewer.as}
+            until={caller.data.session.expiresAt}
+          />
+        ) : null}
+        <main className="mx-auto w-full max-w-lg p-8">
+          {caller.data?.session.viewer && isForbiddenError(problem) ? (
+            <p className="text-center text-sm text-muted-foreground">
+              {caller.data.session.viewer.as} may not open the console. Open the
+              app in this browser to see what they see.
+            </p>
+          ) : (
+            <LoadProblem
+              what="The console"
+              error={problem}
+              retry={() => void caller.refetch()}
+            />
+          )}
+        </main>
+      </>
     );
   return null;
 }

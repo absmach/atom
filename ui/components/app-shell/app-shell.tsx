@@ -34,6 +34,7 @@ import {
 import { TenantSwitcher } from "@/components/app-shell/tenant-switcher";
 import { ThemeToggle } from "@/components/app-shell/theme-toggle";
 import { UserNav } from "@/components/app-shell/user-nav";
+import { ViewingBar } from "@/components/app-shell/viewing-bar";
 import type { Session } from "@/lib/auth/session";
 import { GLOBAL_TENANT, tenantLabel } from "@/lib/tenant/context";
 
@@ -57,7 +58,7 @@ export function AppShell({
   const { pathname } = useNavigation();
   return (
     <TenantProvider>
-      {caller.session.expiresAt ? (
+      {caller.session.expiresAt && !caller.session.viewer ? (
         <SessionRefresh expiresAt={caller.session.expiresAt} />
       ) : null}
       <SidebarProvider open={open} onOpenChange={keep}>
@@ -67,6 +68,9 @@ export function AppShell({
           tenantId={caller.session.tenantId}
         />
         <SidebarInset className="wash min-w-0">
+          {caller.session.viewer ? (
+            <ViewingBar name={caller.name} until={caller.session.expiresAt} />
+          ) : null}
           <header className="flex h-12 shrink-0 items-center gap-2 px-3 lg:px-5">
             <SidebarTrigger />
             <Breadcrumb />
