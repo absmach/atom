@@ -1,0 +1,144 @@
+import { Button } from "@atom/ui/button";
+import { FileCode } from "lucide-react";
+import { Failure, useRules } from "../access-rules";
+import type { Goal } from "./source";
+
+type Takes = { optional?: boolean } & (
+  | { type: "Long" | "String" | "Bool" }
+  | { type: "Enum"; name: string; values: string[] }
+  | { type: "Record"; model: string }
+);
+
+/** One of the app's own operations. */
+export type Operation = {
+  /** `Item.reserve` */
+  name: string;
+  model: string;
+  input: Record<string, Takes>;
+  /** The model of the record it answers with. */
+  result: string;
+  handler: { script: { file: string; export: string } } | { native: string };
+  who: [role: string, when: string | null][];
+  /** What the rules allow while it runs. */
+  opens: [model: string, target: string][];
+};
+
+type Setting = { name: string; type: string; default?: unknown };
+
+export const useOperations = () =>
+  useRules<{ operations: Operation[]; settings: Setting[] }>("operations");
+
+const called = (t: Takes) =>
+  t.type === "Enum" ? t.name : t.type === "Record" ? t.model : t.type;
+
+/** `create Reservation`, or a field: `update stock of Item`. */
+function opened([model, target]: [string, string]) {
+  const [action, field] = target.split(" .");
+  return field ? `${action} ${field} of ${model}` : `${action} ${model}`;
+}
+
+/** What the app's own code does, and for whom. */
+export function Operations({ onOpen }: { onOpen: (goal: Goal) => void }) {
+  const { data, error } = useOperations();
+  if (error)
+    return (
+      <div className="p-5">
+        <Failure error={error} />
+      </div>
+    );
+  if (!data) return null;
+  return (
+    <div className="grid w-full max-w-4xl content-start gap-4 overflow-y-auto p-5 text-sm">
+      <header className="grid gap-1">
+        <h1 className="text-xl font-semibold tracking-tight">Operations</h1>
+        <p className="text-muted-foreground">
+          Steps of the app that run your own code, each whole or not at all.
+        </p>
+      </header>
+      {data.operations.length === 0 ? (
+        <p>
+          None yet, and most apps need none: people read and write records under
+          the rules. For a step that reads and then decides, such as taking from
+          a stock, ask your agent for an operation.
+        </p>
+      ) : null}
+      {data.operations.map((of) => (
+        <One key={of.name} of={of} onOpen={onOpen} />
+      ))}
+      {data.settings.length > 0 ? (
+        <section className="grid gap-1.5" aria-label="Settings">
+          <h2 className="font-semibold">Settings of the code</h2>
+          {data.settings.map((s) => (
+            <p key={s.name}>
+              <code>{s.name}</code>{" "}
+              <span className="text-muted-foreground">
+                {s.type},{" "}
+                {s.default === undefined || s.default === null
+                  ? "has to be set"
+                  : `${s.default} unless it is set`}
+              </span>
+            </p>
+          ))}
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
+  const code = "script" in of.handler ? of.handler.script : null;
+  const input = Object.entries(of.input);
+  return (
+    <section
+      aria-label={of.name}
+      className="grid gap-3 rounded-xl border bg-card p-4 shadow-card"
+    >
+      <header className="flex flex-wrap items-center gap-2">
+        <h2 className="grow font-semibold">{of.name}</h2>
+        {code ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() =>
+              onOpen({ file: code.file, path: `export ${code.export}` })
+            }
+          >
+            <FileCode /> {code.file}
+          </Button>
+        ) : (
+          <span className="text-muted-foreground">
+            In Rust, in the program that runs Atom
+          </span>
+        )}
+      </header>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+        <dt className="text-muted-foreground">Takes</dt>
+        <dd>
+          {input
+            .map(([k, t]) => `${k}${t.optional ? "?" : ""}: ${called(t)}`)
+            .join(", ") || "nothing"}
+        </dd>
+        <dt className="text-muted-foreground">Gives</dt>
+        <dd>{of.result}</dd>
+        <dt className="text-muted-foreground">For</dt>
+        <dd>
+          {of.who.length === 0 ? "nobody: no rule allows it to a person" : null}
+          {of.who.map(([role, when]) => (
+            <p key={`${role} ${when}`}>
+              {role}
+              {when ? (
+                <span className="text-muted-foreground"> where {when}</span>
+              ) : null}
+            </p>
+          ))}
+        </dd>
+        {of.opens.length > 0 ? (
+          <>
+            <dt className="text-muted-foreground">Its code may</dt>
+            <dd>{of.opens.map(opened).join(", ")}</dd>
+          </>
+        ) : null}
+      </dl>
+    </section>
+  );
+}

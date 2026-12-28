@@ -33,6 +33,7 @@ The card of a model has these parts.
 | **Fields** | Name and type. A `?` marks one that may be empty. Add and remove fields here |
 | **Refers to**, **Referred to by** | The references out and in. Choose one to go there |
 | **Rules** | Every policy about the model |
+| **Operations** | Your own code that is called on the model |
 | **Indexes** | What `@indexes` and `@unique` ask for |
 | **Properties not proved** | Proofs about this model that fail |
 
@@ -61,6 +62,12 @@ write over each other. Stop the agent or wait for it.
 
 The list of files also has the code in `operations/` and `proton.toml`. A type
 error in the code shows here too, if TypeScript is installed.
+
+## Operations
+
+**Advanced → Operations** lists the steps of the app that run
+[your own code](/guide/code): what each takes and gives, who may call it, and what
+the rules allow only while it runs. The file's name opens its code.
 
 ## Cedar
 

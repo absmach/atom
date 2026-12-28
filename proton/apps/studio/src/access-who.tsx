@@ -20,8 +20,12 @@ export function Who() {
         </h1>
         <Holds />
         <p className="basis-full text-sm text-muted-foreground">
-          What people may do themselves. Devices, services and what only an
-          operation may do are in{" "}
+          What people may do themselves. Devices, services and what only the
+          code of an{" "}
+          <Link href="/?view=operations" className="text-link hover:underline">
+            operation
+          </Link>{" "}
+          may do are in{" "}
           <Link href="/access?view=roles" className="text-link hover:underline">
             every role and field
           </Link>

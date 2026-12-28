@@ -14,16 +14,20 @@ import { Graph } from "./graph";
 import type { Design } from "./model";
 import { Card, ModelCard, Part } from "./model-card";
 import { NewModel } from "./model-edit";
+import { Operations } from "./operations";
 import { type Goal, Source } from "./source";
 
 type ViewProps = {
   project: Project;
   onShow: (model: string) => void;
+  /** Opens the code at a place. */
+  onOpen: (goal: Goal) => void;
   /** Opens and closes the code. */
   code?: React.ReactNode;
 };
 
 const VIEWS: Record<string, React.ComponentType<ViewProps>> = {
+  operations: Operations,
   cedar: GeneratedCedar,
   sql: GeneratedSql,
 };
@@ -62,6 +66,10 @@ export function ModelTab({ project }: { project: Project }) {
         <View
           project={project}
           onShow={show}
+          onOpen={(goal) => {
+            setGoal(goal);
+            showSource(true);
+          }}
           code={
             <Button
               size="sm"

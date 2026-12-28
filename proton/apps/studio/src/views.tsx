@@ -14,6 +14,7 @@ import type { Project } from "./project";
 const ADVANCED = {
   model: {
     all: "Every model",
+    operations: "Operations",
     cedar: "Generated Cedar",
     sql: "Generated SQL",
   },
@@ -41,8 +42,9 @@ const ADVANCED = {
 export const useView = () => useNavigation().search.get("view");
 
 function has(name: string, project: Project) {
-  // Only an app on Atom has callers of its own to ask as.
-  if (name === "ask") return project.runtime === "atom";
+  // Only an app on Atom has callers of its own to ask as, and code.
+  if (name === "ask" || name === "operations")
+    return project.runtime === "atom";
   // What changes the project's files is not for another program's page.
   return (
     !project.embedded ||

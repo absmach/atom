@@ -15,6 +15,7 @@ import { useWork } from "../work";
 import { place } from "./cedar";
 import { CodeFile } from "./code";
 import { useDrafts } from "./drafts";
+import { type Operation, useOperations } from "./operations";
 
 /** A place in the sources: a file's, or the first that has it. */
 export type Goal = { file: string | null; path: string };
@@ -168,6 +169,11 @@ export function Source({
                 problem={p}
                 onOpen={() => go({ file: p.file, path: p.path ?? "" })}
               />
+              {p.file?.startsWith("operations/") &&
+              !embedded &&
+              !inputs.some((f) => f.name === p.file) ? (
+                <Start file={p.file} onStarted={setChosen} />
+              ) : null}
             </li>
           ))}
         </ul>
@@ -213,6 +219,55 @@ export function Production({ missing }: { missing: Requirement[] }) {
           : ""}
       </p>
     </div>
+  );
+}
+
+/** A script that `proton.toml` names and is not there: with what it has to
+ * export, to go on from. */
+export function script(file: string, operations: Operation[]) {
+  const of = operations.flatMap((o) =>
+    "script" in o.handler && o.handler.script.file === file
+      ? [[o.handler.script.export, o.name]]
+      : [],
+  );
+  const typed = file.endsWith(".ts");
+  const up = "../".repeat(file.split("/").length - 2) || "./";
+  return [
+    ...(typed ? [`import type { Operation } from "${up}atom"\n`] : []),
+    ...of.map(
+      ([as, name]) =>
+        `export const ${as}${typed ? `: Operation<"${name}">` : ""} = async ({ fail }) => {\n  return fail("not written yet")\n}\n`,
+    ),
+  ].join("\n");
+}
+
+function Start({
+  file,
+  onStarted,
+}: {
+  file: string;
+  onStarted: (file: string) => void;
+}) {
+  const { data } = useOperations();
+  const start = useWork(
+    (text: string) =>
+      ask("/files", { method: "PUT", body: { name: file, text } }),
+    () => {
+      onStarted(file);
+      return `${file} is there`;
+    },
+  );
+  if (!data) return null;
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      className="mx-3 mb-2"
+      disabled={start.isPending}
+      onClick={() => start.mutate(script(file, data.operations))}
+    >
+      Start the file
+    </Button>
   );
 }
 

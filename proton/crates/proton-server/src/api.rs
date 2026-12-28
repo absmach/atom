@@ -21,7 +21,7 @@ use proton_engine::run::database::{Person, PASSWORD};
 use proton_engine::run::{self, gateway, Options, Runner};
 use proton_engine::studio::project::Open;
 use proton_engine::studio::run::{Console, Web};
-use proton_engine::studio::{checks, data, database, recent, why};
+use proton_engine::studio::{checks, data, database, operations as code, recent, why};
 use proton_engine::{explain, reset};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -100,6 +100,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/checks", get(proofs))
         .route("/matrix", get(matrix))
         .route("/types", get(types))
+        .route("/operations", get(operations))
         .route("/tests", get(tests))
         .route("/tests/answers", post(answers))
         .route("/tests/case", post(save_case))
@@ -153,6 +154,7 @@ pub fn embedded() -> Router<Arc<App>> {
         .route("/design", get(design::design))
         .route("/checks", get(proofs))
         .route("/matrix", get(matrix))
+        .route("/operations", get(operations))
         .route("/tests", get(tests))
         .route("/tests/answers", post(answers))
         .route("/explain", post(explained))
@@ -402,6 +404,18 @@ async fn types(State(app): Shared) -> Answer {
             return Ok(json!([]));
         }
         Ok(json!(*app.types(&open)?))
+    })
+    .await
+}
+
+/// The app's own operations, and the settings of their code.
+async fn operations(State(app): Shared) -> Answer {
+    work(app, |app| {
+        let open = app.open();
+        let (p, s) = compiled(&open)?;
+        let matrix = app.matrix(&open)?;
+        let shown = code::shown(&p.operations, &matrix, &Rules::new(s, &matrix));
+        Ok(json!({ "operations": shown, "settings": p.settings }))
     })
     .await
 }

@@ -103,7 +103,8 @@ export function GeneratedSql({ project }: { project: Project }) {
   );
 }
 
-function Choice({
+/** One of a few, each with what it is called. */
+export function Choice({
   label,
   value,
   of,
@@ -117,7 +118,7 @@ function Choice({
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger size="sm" aria-label={label}>
-        <SelectValue />
+        <SelectValue placeholder="Choose" />
       </SelectTrigger>
       <SelectContent>
         {of.map(([v, text]) => (

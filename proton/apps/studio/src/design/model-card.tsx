@@ -1,9 +1,11 @@
 import { Button } from "@atom/ui/button";
+import { Link as To } from "@atom/ui/navigation";
 import { X } from "lucide-react";
 import type * as React from "react";
 import { useEmbedded } from "../embedded";
 import { type Design, type Link, links, type Model, rules } from "./model";
 import { Fields, Indexes, RemoveModel } from "./model-edit";
+import { useOperations } from "./operations";
 
 /** A panel over the graph, at its right. */
 export function Card({
@@ -117,6 +119,7 @@ export function ModelCard({
           </ul>
         )}
       </Part>
+      <OwnCode model={m.name} />
       <Part title="Indexes">
         <Indexes key={m.name} model={m} />
       </Part>
@@ -133,6 +136,26 @@ export function ModelCard({
         </Part>
       ) : null}
     </Card>
+  );
+}
+
+/** The operations on the model, where it has some. */
+function OwnCode({ model }: { model: string }) {
+  const all = useOperations().data?.operations ?? [];
+  const own = all.filter((of) => of.model === model);
+  if (own.length === 0) return null;
+  return (
+    <Part title="Operations">
+      {own.map((of) => (
+        <To
+          key={of.name}
+          href="/?view=operations"
+          className="text-link hover:underline"
+        >
+          {of.name}
+        </To>
+      ))}
+    </Part>
   );
 }
 
