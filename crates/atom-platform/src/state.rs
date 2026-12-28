@@ -50,6 +50,11 @@ impl GrpcRuntimeStatus {
     }
 }
 
+tokio::task_local! {
+    /// Set while a request that may only read is served.
+    static READS_ONLY: ();
+}
+
 #[derive(Clone)]
 pub struct AppState {
     /// Backend-neutral database handle. Storage code that has not yet moved
@@ -57,6 +62,9 @@ pub struct AppState {
     /// [`AppState::pool`] rather than this field directly, so a repository
     /// migration to the façade never touches transport call sites.
     pub db: Database,
+    /// The same database over connections that cannot write, for requests
+    /// that only read as someone else. `None` when that is off.
+    reader: Option<Database>,
     /// Tracks database work that can outlive a request during runtime drain.
     pub background_tasks: tokio_util::task::TaskTracker,
     pub config: Config,
@@ -97,6 +105,7 @@ impl AppState {
         let grpc_status = GrpcRuntimeStatus::starting(config.grpc_addr.clone());
         AppState {
             db: db.into(),
+            reader: None,
             missing_app_requirements: 0,
             background_tasks: tokio_util::task::TaskTracker::new(),
             config,
@@ -165,9 +174,33 @@ impl AppState {
         self
     }
 
+    /// Opens the connections that cannot write ([`AppState::reading_only`]).
+    pub async fn with_reader(mut self) -> anyhow::Result<Self> {
+        self.reader = Some(self.db.read_only(&self.config.db_pool).await?);
+        Ok(self)
+    }
+
+    /// Does `work` with [`AppState::pool`] over connections that cannot
+    /// write; `None`, and no work done, when there are none.
+    pub async fn reading_only<F: std::future::Future>(&self, work: F) -> Option<F::Output> {
+        self.reader.as_ref()?;
+        Some(READS_ONLY.scope((), work).await)
+    }
+
     /// The database handle every repository and service takes as `&Database`.
     pub fn pool(&self) -> &Database {
-        &self.db
+        match &self.reader {
+            Some(reader) if READS_ONLY.try_with(|()| ()).is_ok() => reader,
+            _ => &self.db,
+        }
+    }
+
+    /// Closes every connection, once all work has ended.
+    pub async fn close(&self) {
+        if let Some(reader) = &self.reader {
+            reader.close().await;
+        }
+        self.db.close().await;
     }
 
     /// Opens a new top-level transaction through the façade, replacing the
@@ -175,7 +208,7 @@ impl AppState {
     /// now that mutation call sites hand transactions to backend-neutral
     /// commit helpers as [`crate::db::DbTransaction`].
     pub async fn begin(&self) -> Result<crate::db::DbTransaction<'static>, sqlx::Error> {
-        self.db.begin().await
+        self.pool().begin().await
     }
 
     pub async fn grpc_status(&self) -> GrpcRuntimeStatus {

@@ -63,6 +63,8 @@ pub struct Config {
     /// Rotating opaque refresh tokens (issue #100). Off by default; see
     /// [`RefreshTokenConfig`].
     pub refresh_tokens: RefreshTokenConfig,
+    /// `ATOM_VIEW_AS_ENABLED`: superadmins may read as a user. Off by default.
+    pub view_as_enabled: bool,
     /// UUID of the seeded admin entity. Defaults to the well-known seed UUID.
     pub admin_entity_id: Uuid,
     /// If set, the admin entity's password credential is created on first boot.
@@ -1192,6 +1194,7 @@ impl Config {
             ui_dir: ui_dir_from_env()?,
             app_without: comma_list("ATOM_APP_WITHOUT"),
             refresh_tokens,
+            view_as_enabled: env_bool("ATOM_VIEW_AS_ENABLED")?,
             admin_entity_id: env_parse("ADMIN_ENTITY_ID", ADMIN_ENTITY_ID)?,
             admin_secret: std::env::var("ADMIN_SECRET").ok(),
             service_secret: std::env::var("ATOM_SERVICE_SECRET").ok(),
@@ -1310,6 +1313,7 @@ impl Config {
             ui_dir: None,
             app_without: Vec::new(),
             refresh_tokens: RefreshTokenConfig::default_with(3600),
+            view_as_enabled: false,
             admin_entity_id: ADMIN_ENTITY_ID,
             admin_secret: None,
             service_secret: None,

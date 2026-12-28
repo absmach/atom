@@ -57,6 +57,7 @@ fn auth_context(entity_id: Uuid, cache: Arc<CacheClient>) -> AuthContext {
         session_id: None,
         credential_id: None,
         scoped: false,
+        viewer: None,
         cache: Some(cache),
     }
 }

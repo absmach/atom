@@ -132,6 +132,20 @@ pub async fn connect(url: &str, cfg: &DbPoolConfig) -> anyhow::Result<SqliteDb> 
 }
 
 impl SqliteDb {
+    /// A second pool over the same file whose connections cannot write.
+    pub async fn read_only(&self, connections: u32, cfg: &DbPoolConfig) -> anyhow::Result<Self> {
+        if self.location == SqliteLocation::Memory {
+            anyhow::bail!("an in-memory SQLite database has no second handle");
+        }
+        let options = (*self.pool.connect_options()).clone();
+        let options = options.pragma("query_only", "ON");
+        Ok(SqliteDb {
+            pool: open_pool(options, &self.location, connections, cfg).await?,
+            location: self.location.clone(),
+            _lock: self._lock.clone(),
+        })
+    }
+
     /// A second pool over the same database with its own connection limit,
     /// sharing this handle's ownership lock. Tests use it to prove a code path
     /// never needs a second connection while it holds one.

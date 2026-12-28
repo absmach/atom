@@ -79,5 +79,6 @@ mod m7_audit;
 mod m80_operations;
 #[cfg(feature = "scripts")]
 mod m81_script_operations;
+mod m82_view_as;
 mod sqlite_operations;
 mod stateless_runtime;

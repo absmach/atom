@@ -183,6 +183,12 @@ pub fn create_router(state: AppState) -> Router {
             "/auth/logout",
             post(identity::logout).layer(DefaultBodyLimit::max(auth_body_limit)),
         )
+        .route(
+            "/auth/view-as",
+            get(identity::viewings)
+                .post(identity::view_as)
+                .layer(DefaultBodyLimit::max(auth_body_limit)),
+        )
         .route("/auth/introspect", get(identity::introspect))
         .route("/auth/session", get(identity::current_session))
         .route("/auth/sessions/:id", get(identity::get_session))
@@ -417,6 +423,10 @@ pub fn create_router(state: AppState) -> Router {
     let app = app
         .with_state(state)
         .layer(Extension(graphql_schema))
+        .layer(middleware::from_fn_with_state(
+            rate_limit_state.clone(),
+            crate::view_as::middleware,
+        ))
         .layer(middleware::from_fn_with_state(
             rate_limit_state,
             rate_limit::middleware,

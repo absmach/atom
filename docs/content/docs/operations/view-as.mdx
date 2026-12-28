@@ -1,0 +1,84 @@
+---
+title: View as a user
+description: See what a user sees, for a few minutes, without being able to change anything.
+---
+
+A superadmin can read as one user, to see what they see: in the console, in the
+app, and through the API. Nothing can be written that way.
+
+It is for finding out what is wrong in a deployment. While you develop, the
+[Run tab](/guide/studio-run) of Atom Studio signs you in as any person of the
+sample data, who can write too.
+
+## Turn it on
+
+```bash
+ATOM_VIEW_AS_ENABLED=true
+```
+
+It is off by default. It lets superadmins read what the app's rules may deny
+them, and Proton's proofs do not cover that. `studio release` says so when the
+project's `compose.yaml` turns it on. An in-memory SQLite database cannot do it.
+
+## Who may
+
+Only a person who holds Atom's platform role `atom-admin` and is signed in. No
+other role, grant or rule of the app allows it. An access token, a service or an
+agent cannot ask, even a superadmin's. Nobody is viewed as another superadmin.
+
+## In the console
+
+Open a person under **People** with **Inspect**, press **View as**, and say why. The whole
+browser then reads as them, the app on the same domain too, and a bar at the top
+says so. **Stop** ends it, and so does signing out of the app. You are still
+signed in as yourself. Someone who may not open the console is viewed in the app.
+
+## Through the API
+
+```bash
+curl -X POST "$ATOM/auth/view-as" \
+  -H "Authorization: Bearer $SESSION_TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "entity_id": "<the user>", "reason": "ticket 7" }'
+```
+
+The answer's `token` goes where any other token does:
+
+```bash
+curl -X POST "$ATOM/app/list" \
+  -H "Authorization: Bearer $VIEW_TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "model": "Note" }'
+```
+
+It takes:
+
+- every read of the app API: `/app/models`, `/app/list`, `/app/get`,
+  `/app/summary`, `/app/check`, `/app/explain`, `/app/access`, `/app/members`,
+  `/app/grants` and `/app/holders`;
+- the same as GraphQL queries;
+- files, tenants, members, entities and the audit log, as far as the user may
+  read them.
+
+Everything else answers `403`: every write, `/app/execute`, whose code may do
+anything, custom endpoints, credentials and invitations. MCP and gRPC do not take
+the token at all. Beneath that, Atom serves these requests over database
+connections that cannot write.
+
+## When it ends
+
+After 15 minutes, and there is no refresh token. Earlier when `POST /auth/logout`
+is sent with the token, when the superadmin signs out or loses the role, or when
+the user is disabled. Atom asks on every request.
+
+## What is recorded
+
+The [audit log](/capabilities) has `view_as.start` with the reason, `view_as.end`,
+and a `view_as.request` for each request, refused ones too. The superadmin is the
+actor and the user the target. The user sees who viewed as them, when and why on
+their **Profile** page and at `GET /auth/view-as`.
+
+## A server of your own
+
+A server that checks Atom's tokens by itself, with the
+[public keys](/authentication/jwks), refuses these: their audience is your usual
+one followed by `#view-as`. To let support see its pages too, accept that audience,
+and only read. The token's `sub` is the user and `act.sub` the superadmin.

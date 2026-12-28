@@ -14,6 +14,9 @@ use crate::{
     error::{db_err, AppError},
 };
 
+/// The role of a superadmin: who runs all of Atom, whatever the app.
+pub const SUPERADMIN: &str = "atom-admin";
+
 /// One caller holding one platform role.
 #[derive(Debug, Clone, serde::Serialize, sqlx::FromRow)]
 pub struct PlatformRole {

@@ -4927,6 +4927,100 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /auth/view-as:
+    get:
+      tags: [Authentication]
+      operationId: viewings
+      summary: When a superadmin viewed as the caller, who and why, latest first
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The latest 50
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [viewer_id, viewer_name, reason, created_at]
+                      properties:
+                        viewer_id: { type: string, format: uuid }
+                        viewer_name: { type: string }
+                        reason: { type: string }
+                        created_at: { type: string, format: date-time }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Authentication]
+      operationId: viewAs
+      summary: Read as a user for 15 minutes, as a superadmin
+      description: >-
+        Only for a signed-in person who holds the platform role `atom-admin`,
+        and only where `ATOM_VIEW_AS_ENABLED` is on. The token reads what the
+        user reads, through the app API, GraphQL queries and the other reads,
+        and is refused everywhere else. It cannot be renewed; `POST
+        /auth/logout` with it ends it. A request with the session cookie gets
+        the token as a cookie too, which goes before the caller's own.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [entity_id, reason]
+              properties:
+                entity_id: { type: string, format: uuid }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        "201":
+          description: The token
+          headers:
+            Set-Cookie:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [token, entity_id, viewer_id, session_id, expires_at]
+                properties:
+                  token: { type: string }
+                  entity_id: { type: string, format: uuid }
+                  viewer_id: { type: string, format: uuid }
+                  session_id: { type: string, format: uuid }
+                  expires_at: { type: string, format: date-time }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
   /auth/introspect:
     get:
       tags: [Authentication]
@@ -7512,12 +7606,25 @@ components:
         session:
           type: object
           additionalProperties: false
-          required: [entityId, tenantId, sessionId, expiresAt]
+          required: [entityId, tenantId, sessionId, expiresAt, viewer, canViewAs]
           properties:
             entityId: { type: string, format: uuid }
             tenantId: { type: string, format: uuid, nullable: true }
             sessionId: { type: string, format: uuid, nullable: true }
             expiresAt: { type: string, format: date-time, nullable: true }
+            viewer:
+              type: object
+              nullable: true
+              description: The superadmin who reads as this caller, if one does.
+              additionalProperties: false
+              required: [entityId, name, as]
+              properties:
+                entityId: { type: string, format: uuid }
+                name: { type: string }
+                as: { type: string, description: The caller's own name. }
+            canViewAs:
+              type: boolean
+              description: Whether the caller may view as others.
 
     Session:
       type: object

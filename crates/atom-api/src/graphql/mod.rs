@@ -84,6 +84,13 @@ pub async fn graphql_handler(
         Err(err) => return graphql_error(err, &request_id),
     };
 
+    if auth.as_ref().is_some_and(|a| a.viewer.is_some()) {
+        let name = body.operation_name.as_deref();
+        if let Err(err) = crate::view_as::admit_graphql(&body.query, name) {
+            return graphql_error(err, &request_id);
+        }
+    }
+
     let mut req = Request::new(body.query).data(request_id.clone());
     if let Some(Extension(client)) = client {
         req = req.data(client);

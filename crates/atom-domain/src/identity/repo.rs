@@ -920,6 +920,16 @@ pub(crate) async fn refresh_session_in_tx(
     storage::extend_session(tx, id, entity_id, expires_at).await
 }
 
+/// Opens a session of `entity_id`'s in `tx`.
+pub(crate) async fn insert_session(
+    tx: &mut DbTransaction<'_>,
+    id: Uuid,
+    entity_id: Uuid,
+    expires_at: DateTime<Utc>,
+) -> Result<Session, AppError> {
+    storage::insert_session(tx, id, entity_id, expires_at).await
+}
+
 pub async fn get_session(pool: &Database, id: Uuid) -> Result<Session, AppError> {
     storage::get_session(pool, id).await
 }

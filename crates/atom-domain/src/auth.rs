@@ -30,6 +30,9 @@ use crate::{
 pub const AUTH_COOKIE_NAME: &str = "atom_token";
 /// A browser's refresh token. Only `/auth/refresh` reads it.
 pub const REFRESH_COOKIE_NAME: &str = "atom_refresh";
+/// A superadmin's browser while it reads as a user. It goes before the
+/// superadmin's own cookie, which is there again once this one is gone.
+pub const VIEW_COOKIE_NAME: &str = "atom_view";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthTokenSource {
@@ -46,6 +49,14 @@ pub struct Claims {
     pub tid: Option<String>,
     pub exp: usize,
     pub iat: usize,
+    /// Who reads as `sub`, in a viewing's token (RFC 8693, 4.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub act: Option<Act>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Act {
+    pub sub: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -61,6 +72,8 @@ pub struct AuthContext {
     /// every decision to the token's scopes (`credential_id`), read on each
     /// decision. A scoped token holding no scope allows nothing.
     pub scoped: bool,
+    /// The superadmin who reads as `entity_id` ([`crate::view_as`]).
+    pub viewer: Option<Uuid>,
     /// The cache backing this request's lookups (see `src/cache/mod.rs`).
     /// Carried here rather than threaded through every call site, since
     /// `AuthContext` is constructed in exactly a few places. `None` reproduces
@@ -117,6 +130,41 @@ pub fn encode_jwt(
     )
 }
 
+/// What the header of a viewing's token says it is, so that any other is told
+/// apart without reading further.
+const VIEWING_TYPE: &str = "view-as+jwt";
+
+/// Whom a viewing's token is for. Not the audience of other tokens: an app's
+/// own server that checks Atom's tokens by itself would take it for the
+/// user's, and write. It refuses one until it says that it takes these too.
+fn viewing_audience(audience: &str) -> String {
+    format!("{audience}#view-as")
+}
+
+/// The token of a viewing: `viewer` reads as `entity_id`.
+pub(crate) fn encode_viewing_jwt(
+    entity_id: Uuid,
+    viewer: Uuid,
+    session_id: Uuid,
+    tenant_id: Option<Uuid>,
+    signer: &JwtSigner,
+    expiry_secs: u64,
+    config: &Config,
+) -> Result<String, AppError> {
+    let mut claims = claims(
+        entity_id,
+        session_id,
+        tenant_id,
+        expiry_secs,
+        &config.jwt_issuer,
+        &viewing_audience(&config.jwt_audience),
+    )?;
+    claims.act = Some(Act {
+        sub: viewer.to_string(),
+    });
+    sign(&claims, VIEWING_TYPE, signer)
+}
+
 pub fn encode_jwt_with(
     entity_id: Uuid,
     session_id: Uuid,
@@ -126,12 +174,36 @@ pub fn encode_jwt_with(
     issuer: &str,
     audience: &str,
 ) -> Result<String, AppError> {
+    let claims = claims(
+        entity_id,
+        session_id,
+        tenant_id,
+        expiry_secs,
+        issuer,
+        audience,
+    )?;
+    sign(&claims, "JWT", signer)
+}
+
+fn sign(claims: &Claims, typ: &str, signer: &JwtSigner) -> Result<String, AppError> {
     let header = Header {
+        typ: Some(typ.into()),
         alg: Algorithm::ES256,
         kid: Some(signer.kid.clone()),
         ..Header::default()
     };
+    encode(&header, claims, &signer.key)
+        .map_err(|e| AppError::Internal(anyhow::anyhow!("encode jwt: {e}")))
+}
 
+fn claims(
+    entity_id: Uuid,
+    session_id: Uuid,
+    tenant_id: Option<Uuid>,
+    expiry_secs: u64,
+    issuer: &str,
+    audience: &str,
+) -> Result<Claims, AppError> {
     let now = usize::try_from(Utc::now().timestamp()).map_err(|_| {
         AppError::Internal(anyhow::anyhow!(
             "current time cannot be represented in JWT NumericDate"
@@ -147,7 +219,7 @@ pub fn encode_jwt_with(
             "JWT_EXPIRY_SECS is too large to represent the JWT expiration"
         ))
     })?;
-    let claims = Claims {
+    Ok(Claims {
         iss: issuer.to_string(),
         aud: audience.to_string(),
         sub: entity_id.to_string(),
@@ -155,10 +227,8 @@ pub fn encode_jwt_with(
         tid: tenant_id.map(|t| t.to_string()),
         iat: now,
         exp: expires_at,
-    };
-
-    encode(&header, &claims, &signer.key)
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("encode jwt: {e}")))
+        act: None,
+    })
 }
 
 fn decode_jwt(
@@ -348,6 +418,21 @@ fn jwt_auth_context(
     }
 }
 
+/// What `token`, a viewing's, says, once its signature, time and audience hold.
+pub(crate) async fn viewing_claims(state: &AppState, token: &str) -> Result<Claims, AppError> {
+    let keys = state.keys.read().await;
+    let config = &state.config;
+    let audience = viewing_audience(&config.jwt_audience);
+    decode_jwt(token, &keys, &config.jwt_issuer, &audience)
+}
+
+/// Whether `token` says it is a viewing's. Nothing is verified: it only
+/// chooses how the request is served, and a token that lies is refused there.
+pub fn says_viewing(token: &str) -> bool {
+    !token.starts_with("atom_")
+        && decode_header(token).is_ok_and(|header| header.typ.as_deref() == Some(VIEWING_TYPE))
+}
+
 async fn auth_from_jwt(state: &AppState, token: &str) -> Result<AuthContext, AppError> {
     let keys = state.keys.read().await;
     let claims = decode_jwt(
@@ -355,8 +440,20 @@ async fn auth_from_jwt(state: &AppState, token: &str) -> Result<AuthContext, App
         &keys,
         &state.config.jwt_issuer,
         &state.config.jwt_audience,
-    )?;
+    );
     drop(keys);
+    let claims = match claims {
+        Ok(claims) => claims,
+        // Last, since hardly any token is one: a viewing's, within a request
+        // that may read as someone else, which asked about it in full.
+        Err(error) => {
+            let viewed = crate::view_as::current().ok_or(error)?;
+            let sid = viewing_claims(state, token).await?.sid;
+            return (viewed.session_id.is_some_and(|s| s.to_string() == sid))
+                .then_some(viewed)
+                .ok_or_else(|| AppError::unauthorized("another viewing's token"));
+        }
+    };
 
     let entity_id: Uuid = claims
         .sub
@@ -669,6 +766,7 @@ async fn finish_api_key_auth(
         session_id: None,
         credential_id: Some(cred_id),
         scoped: snapshot.scoped,
+        viewer: None,
         cache: state.cache.clone(),
     })
 }
@@ -893,7 +991,8 @@ pub fn token_from_headers(
         return Ok(Some((token, AuthTokenSource::Authorization)));
     }
 
-    Ok(cookie(headers, AUTH_COOKIE_NAME).map(|token| (token, AuthTokenSource::Cookie)))
+    let token = cookie(headers, VIEW_COOKIE_NAME).or_else(|| cookie(headers, AUTH_COOKIE_NAME));
+    Ok(token.map(|token| (token, AuthTokenSource::Cookie)))
 }
 
 /// The value of the cookie `name`, when it has one.
@@ -1281,6 +1380,7 @@ mod tests {
             sid: session_id.to_string(),
             tid: None,
             iat: 1_700_000_000,
+            act: None,
             exp: 1_700_003_600,
         };
         let serialized_claims = serde_json::to_value(&claims).expect("serialize JWT claims");

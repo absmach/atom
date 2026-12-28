@@ -1,0 +1,185 @@
+//! What a superadmin may ask for while reading as a user
+//! ([`atom_domain::view_as`]): the routes and GraphQL fields listed here, and
+//! nothing else. One that is added to Atom is refused until it is listed.
+
+use async_graphql::parser::{
+    parse_query,
+    types::{DocumentOperations, OperationType, Selection},
+};
+use axum::{
+    body::Body,
+    extract::{MatchedPath, State},
+    http::{header, HeaderValue, Method, Request},
+    middleware::Next,
+    response::{IntoResponse, Response},
+};
+
+use crate::{
+    auth::{says_viewing, token_from_headers, AuthTokenSource},
+    error::AppError,
+    identity::handlers::clear_view_cookie,
+    state::AppState,
+};
+use atom_domain::view_as;
+
+/// The routes that only read. None answers with a credential, an invitation
+/// or a link that works without signing in, and none runs an app's own code.
+pub const READS: [(Method, &str); 28] = [
+    (Method::GET, "/health"),
+    (Method::GET, "/health/live"),
+    (Method::GET, "/health/ready"),
+    (Method::GET, "/system/health"),
+    (Method::GET, "/auth/public-config"),
+    (Method::GET, "/auth/session"),
+    (Method::POST, "/graphql"),
+    (Method::GET, "/app/models"),
+    (Method::POST, "/app/list"),
+    (Method::POST, "/app/get"),
+    (Method::POST, "/app/summary"),
+    (Method::POST, "/app/check"),
+    (Method::POST, "/app/explain"),
+    (Method::POST, "/app/access"),
+    (Method::GET, "/app/members"),
+    (Method::GET, "/app/grants"),
+    (Method::GET, "/app/holders"),
+    (Method::GET, "/files/:id"),
+    (Method::GET, "/tenants"),
+    (Method::GET, "/tenants/:id"),
+    (Method::GET, "/tenants/:id/my-roles"),
+    (Method::GET, "/tenants/:id/members"),
+    (Method::GET, "/memberships"),
+    (Method::GET, "/entities"),
+    (Method::GET, "/entities/:id"),
+    (Method::GET, "/entities/:id/owned"),
+    (Method::GET, "/audit-logs"),
+    (Method::GET, "/entities/:id/audit-logs"),
+];
+
+/// The same in GraphQL: the fields of a query.
+const FIELDS: [&str; 22] = [
+    "__typename",
+    "health",
+    "tenants",
+    "tenant",
+    "myTenantRoles",
+    "tenantMembers",
+    "memberships",
+    "entities",
+    "entity",
+    "ownedEntities",
+    "auditLogs",
+    "entityAuditLogs",
+    "appModels",
+    "appList",
+    "appGet",
+    "appSummary",
+    "appListGrants",
+    "appHolders",
+    "appListMembers",
+    "appCheck",
+    "appExplain",
+    "appAccess",
+];
+
+/// Ends the viewing, as it ends any session.
+const END: (Method, &str) = (Method::POST, "/auth/logout");
+
+fn refused() -> AppError {
+    AppError::Denied("you are viewing as someone else, which only reads".into())
+}
+
+/// Serves a request that comes with a viewing's token: only what is listed,
+/// recorded with both people, over connections that cannot write.
+pub async fn middleware(State(state): State<AppState>, req: Request<Body>, next: Next) -> Response {
+    let (token, source) = match token_from_headers(req.headers()) {
+        Ok(Some((token, source))) if says_viewing(token) => (token.to_string(), source),
+        _ => return next.run(req).await,
+    };
+    let auth = match view_as::authenticate(&state, &token).await {
+        Ok(auth) => auth,
+        Err(error) => {
+            let mut response = error.into_response();
+            // The superadmin's own session is there again without it.
+            if source == AuthTokenSource::Cookie {
+                if let Ok(cookie) = HeaderValue::from_str(&clear_view_cookie(&state.config)) {
+                    response.headers_mut().append(header::SET_COOKIE, cookie);
+                }
+            }
+            return response;
+        }
+    };
+    let route = req.extensions().get::<MatchedPath>().map(|p| p.as_str());
+    let method = match req.method() {
+        &Method::HEAD => Method::GET,
+        method => method.clone(),
+    };
+    let is = |(m, path): &(Method, &str)| *m == method && Some(*path) == route;
+    if is(&END) {
+        return view_as::ending(auth, next.run(req)).await;
+    }
+    let reads = READS.iter().any(is);
+    view_as::record(&state, &auth, method.as_str(), req.uri().path(), reads).await;
+    if !reads {
+        return refused().into_response();
+    }
+    match view_as::reading(&state, auth, next.run(req)).await {
+        Some(response) => response,
+        None => AppError::service_unavailable("there is no read-only database connection")
+            .into_response(),
+    }
+}
+
+/// Refuses a GraphQL request that is not a query of listed fields alone.
+pub fn admit_graphql(query: &str, operation_name: Option<&str>) -> Result<(), AppError> {
+    let doc = parse_query(query).map_err(|e| AppError::bad_request(e.to_string()))?;
+    let operation = match &doc.operations {
+        DocumentOperations::Single(op) => Some(op),
+        // The one that will run: a single one needs no name.
+        DocumentOperations::Multiple(map) => match operation_name {
+            Some(name) => map.get(name),
+            None if map.len() == 1 => map.values().next(),
+            None => None,
+        },
+    };
+    let listed = operation.is_some_and(|op| {
+        op.node.ty == OperationType::Query
+            && (op.node.selection_set.node.items.iter()).all(|item| match &item.node {
+                Selection::Field(f) => FIELDS.contains(&f.node.name.node.as_str()),
+                _ => false,
+            })
+    });
+    match listed {
+        true => Ok(()),
+        false => Err(refused()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::admit_graphql;
+
+    #[test]
+    fn only_queries_of_listed_fields_are_let_through() {
+        for ok in [
+            "{ appList(input: {}) }",
+            "query A($id: ID!) { entity(id: $id) { name } me: memberships { total } }",
+        ] {
+            assert!(admit_graphql(ok, None).is_ok(), "{ok}");
+        }
+        for no in [
+            "mutation { appCreate(input: {}) }",
+            "mutation { logout }",
+            "{ credentials(entityId: \"x\") { id } }",
+            "{ entity: accessTokens { items { id } } }",
+            "{ ...F } fragment F on QueryRoot { credentials(entityId: \"x\") { id } }",
+            "{ ... on QueryRoot { accessTokens { total } } }",
+            "query A { tenants { total } } query B { accessTokens { total } }",
+            "subscription { x }",
+        ] {
+            assert!(admit_graphql(no, None).is_err(), "{no}");
+        }
+        let two = "query A { tenants { total } } mutation B { logout }";
+        assert!(admit_graphql(two, Some("A")).is_ok());
+        assert!(admit_graphql(two, Some("B")).is_err());
+    }
+}

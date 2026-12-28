@@ -94,7 +94,10 @@
     {"name":"tenant_invitation.revoke","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"tenant_member.add","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
     {"name":"tenant_member.remove","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
-    {"name":"tenant_member.update","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"}
+    {"name":"tenant_member.update","targetKinds":["tenant"],"outcomeProfile":"operation","publicationProfile":"mutation"},
+    {"name":"view_as.end","targetKinds":["entity"],"outcomeProfile":"allow_only","publicationProfile":"mutation"},
+    {"name":"view_as.request","targetKinds":["entity"],"outcomeProfile":"decision","publicationProfile":"audit"},
+    {"name":"view_as.start","targetKinds":["entity"],"outcomeProfile":"allow_only","publicationProfile":"mutation"}
   ],
   "requiredDetails": {
     "audit.retention_cleanup": {"allow":["deleted_rows","cutoff","retention_days","batch_size"]},
@@ -108,7 +111,10 @@
     "certificate.revoke_entity": {"allow":["count","credential_ids","issuer_ids","reason"]},
     "database.query": {"allow":["sql","write","changed"],"deny":["sql","write"],"error":["sql","write"]},
     "entity.update": {"allow":["external_id"]},
-    "purge.cleanup": {"allow":["deleted_rows","cutoff","retention_days","batch_size"]}
+    "purge.cleanup": {"allow":["deleted_rows","cutoff","retention_days","batch_size"]},
+    "view_as.end": {"allow":["session_id"]},
+    "view_as.request": {"allow":["method","path","session_id"],"deny":["method","path","session_id"]},
+    "view_as.start": {"allow":["reason","session_id"]}
   },
   "detailSemantics": {
     "nullRequiredKeys": "A key listed as required remains required even when its JSON value is null.",

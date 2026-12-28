@@ -35,6 +35,7 @@ pub mod operation;
 pub mod platform_roles;
 pub mod purge;
 pub mod tenants;
+pub mod view_as;
 
 #[cfg(test)]
 extern crate self as atom;

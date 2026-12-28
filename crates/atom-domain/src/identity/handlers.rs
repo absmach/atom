@@ -1,7 +1,7 @@
 use axum::{
     body::HttpBody as _,
     extract::{FromRequest as _, Path, Query, Request, State},
-    http::{header, HeaderValue, StatusCode},
+    http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Redirect, Response},
     Form, Json,
 };
@@ -9,7 +9,10 @@ use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
 use crate::{
-    auth::{cookie, require_trusted_origin, AuthContext, AUTH_COOKIE_NAME, REFRESH_COOKIE_NAME},
+    auth::{
+        cookie, require_trusted_origin, token_from_headers, AuthContext, AuthTokenSource,
+        AUTH_COOKIE_NAME, REFRESH_COOKIE_NAME, VIEW_COOKIE_NAME,
+    },
     config::Config,
     error::AppError,
     models::session::{
@@ -18,6 +21,7 @@ use crate::{
         PublicAuthConfigResponse, ResendVerificationRequest, SignupRequest, VerifyEmailQuery,
     },
     state::AppState,
+    view_as,
 };
 
 use super::{repo, service};
@@ -287,11 +291,48 @@ pub async fn logout(
     State(state): State<AppState>,
     auth: AuthContext,
 ) -> Result<Response, AppError> {
+    if auth.viewer.is_some() {
+        // Only the viewing ends: the superadmin is still signed in.
+        view_as::end(&state, &auth).await?;
+        return with_cookies(
+            Json(serde_json::json!({"authenticated": false})).into_response(),
+            &[clear_view_cookie(&state.config)],
+        );
+    }
     super::sign_in::logout(&state, &auth).await?;
     with_cookies(
         Json(serde_json::json!({"authenticated": false})).into_response(),
         &clear_cookies(&state.config),
     )
+}
+
+/// `POST /auth/view-as`: a superadmin reads as a user for a few minutes. In a
+/// browser, all of Atom and the app is read as them until it ends.
+pub async fn view_as(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    auth: AuthContext,
+    Json(ask): Json<view_as::Ask>,
+) -> Result<Response, AppError> {
+    let viewing = view_as::start(&state, &auth, ask).await?;
+    let browser = matches!(
+        token_from_headers(&headers),
+        Ok(Some((_, AuthTokenSource::Cookie)))
+    );
+    let cookies = browser.then(|| view_cookie(&state.config, &viewing));
+    with_cookies(
+        (StatusCode::CREATED, Json(&viewing)).into_response(),
+        cookies.as_slice(),
+    )
+}
+
+/// `GET /auth/view-as`: when the caller was viewed as, by whom and why.
+pub async fn viewings(
+    State(state): State<AppState>,
+    auth: AuthContext,
+) -> Result<impl IntoResponse, AppError> {
+    let items = view_as::mine(&state, &auth).await?;
+    Ok(Json(serde_json::json!({ "items": items })))
 }
 
 pub async fn introspect(auth: AuthContext) -> Result<impl IntoResponse, AppError> {
@@ -317,6 +358,15 @@ pub async fn current_session(
         None
     };
 
+    let viewer = match auth.viewer {
+        Some(id) => Some(serde_json::json!({
+            "entityId": id,
+            "name": view_as::name(&state, id).await?,
+            "as": view_as::name(&state, auth.entity_id).await?,
+        })),
+        None => None,
+    };
+
     Ok(Json(serde_json::json!({
         "authenticated": true,
         "session": {
@@ -324,6 +374,8 @@ pub async fn current_session(
             "tenantId": auth.tenant_id,
             "sessionId": auth.session_id,
             "expiresAt": expires_at,
+            "viewer": viewer,
+            "canViewAs": view_as::offered(&state, &auth).await?,
         }
     })))
 }
@@ -353,6 +405,17 @@ fn auth_cookie(config: &Config, token: &str, expires_at: DateTime<Utc>) -> Strin
     format!(
         "{AUTH_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{attributes}"
     )
+}
+
+fn view_cookie(config: &Config, viewing: &view_as::Viewing) -> String {
+    let session = auth_cookie(config, &viewing.token, viewing.expires_at);
+    session.replacen(AUTH_COOKIE_NAME, VIEW_COOKIE_NAME, 1)
+}
+
+/// Has the browser forget the viewing, and be the superadmin's again.
+pub fn clear_view_cookie(config: &Config) -> String {
+    let [session, _] = clear_cookies(config);
+    session.replacen(AUTH_COOKIE_NAME, VIEW_COOKIE_NAME, 1)
 }
 
 /// Its path is `/`: a web server may have Atom under a prefix Atom does not

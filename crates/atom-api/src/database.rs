@@ -27,8 +27,6 @@ pub use atom_app::explore::{Query, Tables};
 const RECORDED: usize = 4000;
 /// The app's action for who may use the console.
 const MANAGE: &str = "manage_platform";
-/// The platform role of Atom's first administrator.
-const ADMIN: &str = "atom-admin";
 
 #[derive(Debug, Serialize)]
 #[serde(untagged)]
@@ -57,7 +55,7 @@ async fn admit(state: &AppState, auth: &AuthContext) -> Result<(), AppError> {
         proton::require(state.pool(), auth, Check::platform(auth, MANAGE)).await?;
     } else {
         let held = platform_roles::list(state.pool(), Some(auth.entity_id)).await?;
-        if !held.iter().any(|r| r.role == ADMIN) {
+        if !held.iter().any(|r| r.role == platform_roles::SUPERADMIN) {
             return Err(AppError::Forbidden);
         }
     }

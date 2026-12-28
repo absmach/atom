@@ -23,3 +23,4 @@ pub mod mcp;
 pub mod platform;
 pub mod rest;
 pub mod routes;
+pub mod view_as;

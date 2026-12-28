@@ -322,6 +322,25 @@ impl Database {
         }
     }
 
+    /// A second handle over the same database whose connections cannot
+    /// write, whatever is asked of them: the database itself refuses. An
+    /// in-memory SQLite database has one connection and no second handle.
+    pub async fn read_only(&self, cfg: &DbPoolConfig) -> anyhow::Result<Database> {
+        /// Few people view at a time.
+        const CONNECTIONS: u32 = 4;
+        match self {
+            Database::Postgres(pool) => {
+                let options = (*pool.connect_options()).clone();
+                let options = options.options([("default_transaction_read_only", "on")]);
+                let pool = pool_options(cfg).min_connections(0);
+                Ok(Database::Postgres(
+                    (pool.max_connections(CONNECTIONS)).connect_lazy_with(options),
+                ))
+            }
+            Database::Sqlite(db) => Ok(Database::Sqlite(db.read_only(CONNECTIONS, cfg).await?)),
+        }
+    }
+
     /// A second handle over the same database whose pool is capped at
     /// `max_connections`. Tests use `1` to prove a code path never borrows a
     /// second connection while it holds one.

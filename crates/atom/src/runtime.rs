@@ -123,6 +123,9 @@ pub async fn initialize_with(
         .with_operations(operations)
         .with_storage(storage);
     state.missing_app_requirements = missing;
+    if cfg.view_as_enabled {
+        state = state.with_reader().await.context("ATOM_VIEW_AS_ENABLED")?;
+    }
     atom_api::app::unready(&state).map_err(|e| anyhow::anyhow!(e))?;
     if cfg.events.enabled() {
         // Atom starts without the broker: the first delivery tick connects,
@@ -344,7 +347,7 @@ async fn serve_inner(
             }
         }
         certs::authority::key_provider::wait_for_idle().await;
-        state.pool().close().await;
+        state.close().await;
     };
     if tokio::time::timeout(drain_timeout, drain).await.is_err() {
         // Never wait past the deadline. The executable also bounds Tokio
