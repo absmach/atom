@@ -84,6 +84,8 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   turns: ["turns"],
   tasks: ["tasks"],
   outside: ["outside"],
+  // Forgotten, not asked again: see `useNews`.
+  release: [],
 };
 /**
  * The database's answers that the access rules shape, which project news
@@ -129,7 +131,7 @@ export function useNews() {
     listen(
       (news) => {
         // What a check before a release found is of the project as it was.
-        if (news.what === "project" || news.what === "all")
+        if (["project", "release", "all"].includes(news.what))
           client.resetQueries({ queryKey: ["release"] });
         if (news.what === "all") {
           client.invalidateQueries({

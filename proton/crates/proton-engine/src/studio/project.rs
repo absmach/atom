@@ -48,6 +48,9 @@ pub enum News {
     Outside,
     /// An agent changed the database.
     Database,
+    /// What only a check before a release reads: a client of the app, or what
+    /// a person agreed to.
+    Release,
     /// The project. Whoever keeps it reads it again: read here, it could be
     /// older than what was saved meanwhile.
     Project,
@@ -82,19 +85,35 @@ pub struct Watching {
     watched: Arc<Mutex<Vec<PathBuf>>>,
 }
 
+/// The files of the app's clients, wherever `proton.toml` has them.
+fn clients(dir: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let all = crate::clients::declared(dir).unwrap_or_default();
+    all.into_iter().map(|(_, file)| dir.join(file))
+}
+
 /// Watch each of the folders that are there and not watched yet.
 fn cover(dir: &Path, watcher: &Mutex<notify::RecommendedWatcher>, watched: &Mutex<Vec<PathBuf>>) {
     let mut watcher = watcher.lock().unwrap_or_else(|e| e.into_inner());
     let mut watched = watched.lock().unwrap_or_else(|e| e.into_inner());
-    let later = LATER.map(|n| (n, RecursiveMode::NonRecursive));
-    for (name, mode) in WATCHED.iter().chain(&later) {
-        let path = dir.join(name);
-        if !watched.contains(&path) && path.is_dir() && watcher.watch(&path, *mode).is_ok() {
+    let ours = WATCHED.map(|(name, mode)| (dir.join(name), mode));
+    let later = LATER.map(|name| dir.join(name)).into_iter();
+    let clients = clients(dir).filter_map(|f| Some(f.parent()?.to_path_buf()));
+    let alone = later
+        .chain(clients)
+        .map(|p| (p, RecursiveMode::NonRecursive));
+    for (path, mode) in ours.into_iter().chain(alone) {
+        if !watched.contains(&path) && path.is_dir() && watcher.watch(&path, mode).is_ok() {
             watched.push(path);
         }
     }
     // A folder that went takes its watch along, and may come back.
     watched.retain(|p| p.is_dir());
+}
+
+/// Whether `p` is a client of the app. Asked of each file that is nothing else,
+/// so `proton.toml` is read for the few that can be one.
+fn is_client(dir: &Path, p: &Path) -> bool {
+    p.extension().is_some_and(|x| x == "ts" || x == "go") && clients(dir).any(|c| c == p)
 }
 
 /// Tell of each change in `dir` until what this gives is dropped; `None`
@@ -112,6 +131,7 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
     let inputs = [
         "schema",
         "migrations",
+        "operations",
         "seeds",
         "proton.toml",
         "access.props.cedar",
@@ -128,6 +148,9 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
     let notes = dir.join(crate::ui::notes::FILE);
     let tasks = dir.join(crate::studio::tasks::FILE);
     let database = dir.join(crate::mcp::TOUCHED);
+    let approved = dir.join(crate::release::APPROVED);
+    // Reading the project writes it.
+    let types = dir.join(proton_script::TYPES_FILE);
     let root = dir.to_path_buf();
     let watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
         let Ok(ev) = res else { return };
@@ -142,7 +165,7 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
         // proves everything again.
         let input = |p: &Path| {
             let cedar = |x: &std::ffi::OsStr| x == "cedarschema" || x == "cedar";
-            inputs.iter().any(|i| p.starts_with(i))
+            inputs.iter().any(|i| p.starts_with(i)) && *p != types
                 || p.extension().is_some_and(cedar) && p.parent() == Some(root.as_path())
         };
         if ev.paths.iter().any(|p| input(p)) {
@@ -157,6 +180,12 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
             let _ = tx.send(Seen::Database);
         } else if ev.paths.iter().any(|p| outside::is_one(&root, p)) {
             let _ = tx.send(Seen::Outside);
+        } else if ev
+            .paths
+            .iter()
+            .any(|p| *p == approved || is_client(&root, p))
+        {
+            let _ = tx.send(Seen::Release);
         }
     })
     .ok()?;
@@ -169,19 +198,28 @@ pub fn watch(dir: &Path, tell: impl Fn(News) + Send + 'static) -> Option<Watchin
     let dir = dir.to_path_buf();
     let (held, list) = (Arc::downgrade(&watcher), watched.clone());
     std::thread::spawn(move || {
+        let cover = || {
+            let watcher = held.upgrade()?;
+            cover(&dir, &watcher, &list);
+            Some(())
+        };
         while let Ok(first) = rx.recv() {
             std::thread::sleep(BURST);
             let all: Vec<Seen> = std::iter::once(first).chain(rx.try_iter()).collect();
-            if all.contains(&Seen::Folder) {
-                let Some(watcher) = held.upgrade() else {
-                    return;
-                };
-                cover(&dir, &watcher, &list);
+            if all.contains(&Seen::Folder) && cover().is_none() {
+                return;
             }
             if all.contains(&Seen::Input) {
                 tell(News::Project);
+                // Reading it may have written a client in a folder of its own.
+                if cover().is_none() {
+                    return;
+                }
             } else if all.contains(&Seen::Ui) {
                 tell(News::Screens);
+            }
+            if all.contains(&Seen::Release) {
+                tell(News::Release);
             }
             if all.contains(&Seen::Notes) {
                 tell(News::Notes);
@@ -215,6 +253,8 @@ enum Seen {
     Tasks,
     Outside,
     Database,
+    /// Only what a check before a release reads.
+    Release,
     /// A folder that is watched came or went.
     Folder,
 }
@@ -442,6 +482,28 @@ mod tests {
         settle();
         std::fs::write(dir.join(proton_core::screens::FILE), "").unwrap();
         assert!(matches!(next(), News::Screens));
+        settle();
+        // The code of an operation is the project's, the types beside it are
+        // written for it.
+        std::fs::create_dir_all(dir.join("operations")).unwrap();
+        assert!(matches!(next(), News::Project));
+        settle();
+        std::fs::write(dir.join("operations/lend.ts"), "").unwrap();
+        assert!(matches!(next(), News::Project));
+        settle();
+        std::fs::write(dir.join(proton_script::TYPES_FILE), "").unwrap();
+        // A client is wherever the project says.
+        std::fs::create_dir_all(dir.join("web/src")).unwrap();
+        let client = "[clients]\ntypescript = \"web/src/atom.ts\"\n";
+        std::fs::write(dir.join("proton.toml"), client).unwrap();
+        assert!(matches!(next(), News::Project));
+        settle();
+        std::fs::write(dir.join("web/src/app.ts"), "").unwrap();
+        std::fs::write(dir.join("web/src/atom.ts"), "").unwrap();
+        assert!(matches!(next(), News::Release));
+        settle();
+        std::fs::write(dir.join(crate::release::APPROVED), "").unwrap();
+        assert!(matches!(next(), News::Release));
         settle();
         std::fs::write(dir.join("ui/node_modules/react/cjs/x.js"), "").unwrap();
         std::fs::write(dir.join("notes.txt"), "no input").unwrap();

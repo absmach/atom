@@ -101,6 +101,7 @@ export type News = {
     | "notes"
     | "review"
     | "made"
+    | "release"
     | "all";
   more: unknown;
 };

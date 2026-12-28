@@ -40,10 +40,13 @@ test("a verdict is gone once the project or the revision is another", async () =
   expect(ready()).toBeTruthy();
   act(() => server.tell({ what: "project" } as News));
   await waitFor(() => expect(ready()).toBeNull());
+  expect(screen.getByRole("status").textContent).toMatch(/project changed/);
   expect(server.ask).toHaveBeenCalledTimes(1);
 
   await check();
   await waitFor(() => expect(ready()).toBeTruthy());
   await userEvent.type(screen.getByRole("textbox"), "2");
   expect(ready()).toBeNull();
+  // Of another revision nothing was asked yet.
+  expect(screen.queryByRole("status")).toBeNull();
 });

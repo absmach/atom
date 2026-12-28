@@ -24,6 +24,7 @@ type Report = {
 /** Whether the project may go out, compared with a Git revision. */
 export function BeforeRelease() {
   const [base, setBase] = useState("main");
+  const [checked, setChecked] = useState<string | null>(null);
   // Asked for, not as one types: the proofs run. Of this revision only, and
   // forgotten when the project changes (see `useNews`).
   const { data, error, isFetching, refetch } = useQuery({
@@ -48,6 +49,7 @@ export function BeforeRelease() {
         className="flex max-w-md gap-2"
         onSubmit={(e) => {
           e.preventDefault();
+          setChecked(base);
           refetch();
         }}
       >
@@ -64,6 +66,11 @@ export function BeforeRelease() {
         <Failure error={error} />
       ) : data ? (
         <Found report={data} />
+      ) : checked === base && !isFetching ? (
+        <output className="flex items-center gap-2 text-sm">
+          <StatusIcon status="wait" />
+          The project changed. Check again.
+        </output>
       ) : null}
     </section>
   );

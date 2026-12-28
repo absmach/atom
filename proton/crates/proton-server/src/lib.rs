@@ -351,6 +351,7 @@ impl Server {
                 }
                 News::Outside => app.tell("outside", Value::Null),
                 News::Database => app.touched(),
+                News::Release => app.tell("release", Value::Null),
                 News::Project => app.reload(),
             }
         });
