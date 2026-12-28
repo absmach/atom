@@ -21,6 +21,16 @@ pub enum Val {
     Roles(Vec<String>),
 }
 
+impl From<&Lit> for Val {
+    fn from(l: &Lit) -> Self {
+        match l {
+            Lit::Bool(b) => Self::Bool(*b),
+            Lit::Int(i) => Self::Int(*i),
+            Lit::Str(s) => Self::Str(s.clone()),
+        }
+    }
+}
+
 /// Reference to a record.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Ent {

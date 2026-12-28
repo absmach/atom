@@ -202,8 +202,14 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
                         ),
                     }
                 }
-                // A missing value is filled in for the tables, except a
-                // reference: no placeholder points at a real record.
+                // As the tables have it.
+                for f in m.fields.values() {
+                    if let (Some(default), false) = (&f.default, row.contains_key(&f.name)) {
+                        rec.insert(f.name.clone(), default.into());
+                    }
+                }
+                // Any other missing value is filled in for the tables, except
+                // a reference: no placeholder points at a real record.
                 for f in m
                     .fields
                     .values()
@@ -474,6 +480,7 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
             }),
         }
     }
+    diags.extend(strangers(schema, &suite.world).map(|d| d.in_file(file)));
     if diags.is_empty() {
         suite.world.link_sets(schema);
         Ok(suite)
@@ -481,6 +488,42 @@ pub fn parse(schema: &Schema, file: &str, text: &str) -> Result<Suite, Vec<Diagn
         Err(diags)
     }
 }
+
+/// Members of a tenant whose own record says another. Atom lets a caller who
+/// has a tenant work in that one alone, whatever else they are a member of.
+fn strangers<'a>(
+    schema: &'a Schema,
+    world: &'a World,
+) -> impl Iterator<Item = Diagnostic> + use<'a> {
+    let tenant = |of: &Ent| match world
+        .get(of)?
+        .get(schema.tenant_field(schema.model(&of.model)?)?)
+    {
+        Some(Val::Int(tenant)) => Some(*tenant),
+        _ => None,
+    };
+    let all = world.records.get(MEMBERSHIP).into_iter().flatten();
+    let all = all.filter(|_| schema.runtime == crate::Runtime::Atom);
+    all.filter_map(move |(id, rec)| {
+        let member = rec.values().find_map(|v| match v {
+            Val::Ent(e) => Some(e),
+            _ => None,
+        })?;
+        let model = MEMBERSHIP.to_string();
+        let (home, here) = (tenant(member)?, tenant(&Ent { model, id: *id })?);
+        let says = format!(
+            "{MEMBERSHIP}#{id}: {}#{} has the tenant {home}, so Atom refuses them in {here}",
+            member.model, member.id
+        );
+        (home != here).then(|| {
+            Diagnostic::new("P0412", says)
+                .at(format!("fixtures.{MEMBERSHIP}"))
+                .help("leave out `tenant` on a caller who is in several")
+        })
+    })
+}
+
+const MEMBERSHIP: &str = "Membership";
 
 /// `v` as a value of a field of type `ty`, if it is one.
 pub fn value(schema: &Schema, ty: &FieldType, v: &Value) -> Option<Val> {
@@ -903,6 +946,47 @@ pub fn run(schema: &Schema, suite: &Suite) -> Vec<CaseResult> {
 mod tests {
     use super::*;
     use crate::schema::{compile, Source};
+
+    /// A record that leaves out a field with a default has it, for the rules
+    /// as for the tables.
+    #[test]
+    fn a_fixture_has_the_defaults() {
+        let source = |name: &str, text: &str| Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let model = "@tenant entity Shop { admin: Role };\n\
+            entity Status enum [\"open\", \"done\"];\n\
+            entity Task in [Shop] { shop: Shop, @default(\"open\") status: Status, title?: String };";
+        let rules = "permit (principal, action == Action::\"read\", resource is Task)\n\
+            when { resource.status == Status::\"open\" && principal in resource.shop.admin };";
+        let sources = [source("a.cedarschema", model), source("a.cedar", rules)];
+        let compiled = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        let schema = compiled.schema.expect("compiles");
+        let cases = r#"
+            [fixtures]
+            Shop = [{ id = 1 }]
+            Human = [{ id = 7 }]
+            Membership = [{ id = 1, shop = 1, principal = "human:7", roles = ["admin"] }]
+            Task = [{ id = 1, shop = 1 }, { id = 2, shop = 1, status = "done" }]
+            [[list]]
+            caller = "human:7"
+            tenant = 1
+            model = "Task"
+            expect = [1]
+        "#;
+        let suite = parse(&schema, "t", cases).unwrap();
+        assert!(!suite.world.records["Task"][&1].contains_key("title"));
+        let found = run_lists(&schema, &suite).remove(0);
+        assert!(found.passed, "{found:?}");
+
+        // A caller with a tenant of their own is a member of no other.
+        let at =
+            |tenant: i64| cases.replace("{ id = 7 }", &format!("{{ id = 7, tenant = {tenant} }}"));
+        assert!(parse(&schema, "t", &at(1)).is_ok());
+        let two = at(2).replace("[{ id = 1 }]", "[{ id = 1 }, { id = 2 }]");
+        assert_eq!(parse(&schema, "t", &two).unwrap_err()[0].code, "P0412");
+    }
 
     /// A rule for one operation holds inside it alone, on a built-in action,
     /// and the name is the runtime's: an action cannot declare it.

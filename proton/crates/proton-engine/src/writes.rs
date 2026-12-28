@@ -13,7 +13,7 @@ use proton_core::contract::{AccessContext, Caller, Plan};
 use proton_core::eval::{Ent, Evaluator, Record, Request, Val, World};
 use proton_core::list::Value;
 use proton_core::policy::{Action, FieldAction};
-use proton_core::schema::{Field, FieldType, Lit, Model, Stamp};
+use proton_core::schema::{Field, FieldType, Model, Stamp};
 use proton_core::write::{self, Values};
 use proton_core::Schema;
 use serde::Serialize;
@@ -327,11 +327,7 @@ impl On<'_> {
         }
         for f in m.fields.values() {
             let Some(default) = &f.default else { continue };
-            rec.entry(f.name.clone()).or_insert(match default {
-                Lit::Bool(b) => Val::Bool(*b),
-                Lit::Int(i) => Val::Int(*i),
-                Lit::Str(s) => Val::Str(s.clone()),
-            });
+            rec.entry(f.name.clone()).or_insert(default.into());
         }
         stamp(m, &mut rec, Stamp::Created, self.req.now);
         stamp(m, &mut rec, Stamp::Updated, self.req.now);
