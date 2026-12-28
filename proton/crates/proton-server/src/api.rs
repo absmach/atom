@@ -167,7 +167,9 @@ pub async fn work<T: Serialize + Send + 'static>(
     let done = tokio::task::spawn_blocking(move || {
         Ok::<_, anyhow::Error>(serde_json::to_value(work(&app)?)?)
     });
-    Ok(Json(done.await??))
+    let done = done.await;
+    crate::WORKED.notify_one();
+    Ok(Json(done??))
 }
 
 pub fn compiled(open: &Open) -> Result<(&Project, &Schema)> {

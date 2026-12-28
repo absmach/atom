@@ -40,7 +40,8 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use tokio::sync::broadcast;
+use std::time::Duration;
+use tokio::sync::{broadcast, Notify};
 
 /// The window that shows a project, of a program with windows of its own. A
 /// page can ask it for another project, but never names a folder it was not
@@ -57,12 +58,28 @@ pub trait Windows: Send + Sync {
 /// and what takes long runs on the blocking pool: two workers, not one per
 /// core, which only kept memory and threads.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    proton_engine::memory::share_heaps();
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("proton-server")
         .enable_all()
-        .build()
+        .build()?;
+    runtime.spawn(give_back_when_quiet());
+    Ok(runtime)
+}
+
+/// Something was worked out: see [`give_back_when_quiet`].
+static WORKED: Notify = Notify::const_new();
+
+/// Give the system its memory back once nothing was asked for a while. glibc
+/// keeps a heap for nearly each thread, with all that a proof or a page once
+/// took. Fewer heaps would hold less, and have the threads wait for each other.
+async fn give_back_when_quiet() {
+    const QUIET: Duration = Duration::from_secs(2);
+    loop {
+        WORKED.notified().await;
+        while tokio::time::timeout(QUIET, WORKED.notified()).await.is_ok() {}
+        let _ = tokio::task::spawn_blocking(proton_engine::memory::give_back).await;
+    }
 }
 
 struct App {
