@@ -134,6 +134,32 @@ What was decided from this:
   have nothing to do with one another. So a record that an operation only reads may change before it
   commits: the guide says to write with the revision that was read, and to hold limits with `@check`.
 
+## A caller in 1,000 tenants
+
+Measured on 28 December 2026, median times in milliseconds. Atom used to ask about the audit log and the
+API endpoints for each tenant in turn, and now asks for all of them in one query.
+
+| | SQLite | PostgreSQL |
+| --- | ---: | ---: |
+| One page of 100 tenants | 14 | 40 |
+| All pages, as the typed clients fetch them | 150 | 452 |
+| `/audit-logs`, before and after | 44, 10 | 340, 12 |
+| `/api-endpoints`, before and after | 46, 12 | 364, 13 |
+
+Listing the tenants stays as it is. The query has a parameter for each tenant, and SQLite takes 32,766,
+PostgreSQL 65,535. More than 1,000 were not measured.
+
+## Studio's memory under load
+
+Checks of changed rules with six clients asking for other pages, on an app of 24 models, 28 December 2026:
+
+| | Other requests a second | A check beside them | Memory after |
+| --- | ---: | ---: | ---: |
+| glibc's own heaps | 1,230 | 15 ms | 160 MB |
+| Two heaps for all threads | 270 | 63 ms | 99 MB |
+| Four | 536 | 12 ms | 119 MB |
+| **glibc's own, given back after 2 quiet seconds** | 1,180 | 15 ms | 75 MB |
+
 ## Upgrade and restore, at 1,000,000 records
 
 A small app was installed, filled, upgraded by a migration that adds a column, changes a length

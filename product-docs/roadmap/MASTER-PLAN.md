@@ -82,7 +82,18 @@ publishers, verify that a late result from the first cannot overwrite the second
 All five steps are built. An app declares its operations in `proton.toml` and supplies their code: scripts
 that the standard image runs, or functions of a Rust program with Atom inside. Both register in one way.
 [Your own code](../../docs/content/docs/guide/code.mdx) is the guide, `examples/shop` the example. Left to
-do: show an app's operations in Studio, and try them with an app that somebody uses.
+do: show an app's operations in Studio.
+
+Tried on 28 December 2026 with Magistrala, whose 24 models run on PostgreSQL, on a copy of it: an operation
+took the place of a check that its rules could not make. It held for refused callers, for one key sent
+20 times at once and for agents over MCP. What it taught:
+
+- An operation that only reads that there is *no* record, as "nothing is linked to it", can pass while
+  another request makes one: 48 of 150 such pairs, sent at once, both went through. Both have to change
+  one record. The guide and the skill say so. `SERIALIZABLE` stays ruled out, for what the
+  [baseline](../development/runtime-baseline.md#code-of-an-apps-own) found.
+- Since rc.3, JSON is written as it is read. A client that still sends it as text is not refused: the
+  text is stored as a string. This belongs in the notes of the next release.
 
 1. **Prototype the transaction** (done). A function reads stored values, computes and writes on one
    transaction, with its events. Rust, scripts and `/app/write` were
@@ -147,6 +158,10 @@ and its events. Check simple lists and single reads against their M78 budgets.
   beside loading the project, and TypeScript checks the file in 1.5 s.
 - A client in Rust waits for a need: Rust code of an app runs in Atom, as an operation.
 - GraphQL types per model and tool inputs for agents wait for one too.
+- Opened again and closed on 28 December 2026 after a review: which fields take a relative change, a
+  revision, a sort or a filter is decided in `api.rs` alone, so the clients offer nothing that Atom
+  refuses. A field of another model does not compile in Go, and a large number is no `number` in
+  TypeScript. The types of scripts ask for a revision where Atom does.
 
 **Exit test.** A small client discovers, queries, edits and handles a conflict without hand-written
 wire types. A wrong field fails while developing. CI finds a client that is out of date.
@@ -159,7 +174,10 @@ MCP. It has no lenient mode. Wider access and weakened checks wait for `access.a
 covers one change against one baseline. What does not hold, nobody can approve.
 
 - `proton prove --keep` and `proton diff --keep` write a counterexample as a test (done).
-- Left: replay it against a running Atom.
+- It loads each operation as Atom does, asks for the migrations of the configured database, and names
+  the operations whose code changed (done).
+- Left: replay a counterexample against a running Atom, and call an operation in a test. Until then the
+  report says of each that its code loads and that nothing calls it.
 - `proton deploy` still runs no tests or proofs. The guide puts `proton release` before it.
 
 **Exit tests on a clean CI worker**
