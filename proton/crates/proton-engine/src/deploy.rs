@@ -43,6 +43,9 @@ pub struct Written {
 /// leaves out on purpose (`ATOM_APP_WITHOUT`).
 pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result<Written> {
     let p = crate::operations::load(dir).with_context(|| format!("reading {}", dir.display()))?;
+    if let Some(d) = crate::operations::stops(&p) {
+        bail!("Atom would not start with it: {d}");
+    }
     let schema = p
         .schema
         .as_ref()
@@ -668,6 +671,41 @@ mod tests {
             assert!(refused.contains(says), "{says}: {refused}");
         }
         assert!(!dir.join("deploy/compose.yml").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn it_deploys_only_operations_that_have_their_code() {
+        let dir = example("operations");
+        let append = |file: &str, text: &str| {
+            let was = std::fs::read_to_string(dir.join(file)).unwrap();
+            std::fs::write(dir.join(file), format!("{was}\n{text}\n")).unwrap();
+        };
+        append(
+            "schema/app.cedarschema",
+            "action \"settle\" appliesTo { principal: [Human], resource: [Booking] };",
+        );
+        append(
+            "proton.toml",
+            "[operations.\"Booking.settle\"]\nresult = \"Booking\"\nhandler = \"operations/settle.ts#settle\"",
+        );
+        let deploy = || write(&dir, &dir.join("deploy"), "dist", &[]);
+        let refused = |why: &str| {
+            let says = format!("{:#}", deploy().expect_err(why));
+            assert!(says.contains("operations/settle.ts"), "{why}: {says}");
+            assert!(!dir.join("deploy").exists(), "{why}");
+        };
+        refused("there is no such file");
+        std::fs::create_dir_all(dir.join("operations")).unwrap();
+        let script = |text: &str| std::fs::write(dir.join("operations/settle.ts"), text).unwrap();
+        script("export const settle = async (");
+        refused("it cannot be read");
+        script("export const other = async ({ target }) => target");
+        refused("it does not export it");
+        script("export const settle = async ({ target }) => target");
+        // A test that is wrong does not stop Atom.
+        append("access.tests.toml", "[[nonsense");
+        deploy().unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -252,12 +252,7 @@ fn inputs(dir: &Path) -> Vec<(String, String)> {
 /// a change to a comment or to the layout of the sources.
 fn check(dir: &Path) -> Result<(Dialect, String)> {
     let p = operations::load(dir)?;
-    if let Some(d) = p.diagnostics.iter().find(|d| {
-        !matches!(
-            d.file.as_deref(),
-            Some("access.tests.toml" | "access.props.cedar")
-        )
-    }) {
+    if let Some(d) = operations::stops(&p) {
         bail!("{d}");
     }
     let Some(schema) = &p.schema else {

@@ -2,6 +2,7 @@
 //! what is wrong with it, and the types it is written against.
 
 use anyhow::{Context as _, Result};
+use proton_core::diag::Diagnostic;
 use proton_core::operations::{self, Handler, Operation};
 use proton_core::project::{self, Project};
 use proton_core::schema::Schema;
@@ -31,6 +32,17 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
         p.diagnostics.extend(wrong);
     }
     Ok(p)
+}
+
+/// What keeps Atom from starting the project: whatever is wrong with it, but
+/// for its tests and properties, which Atom does not read.
+pub fn stops(p: &Project) -> Option<&Diagnostic> {
+    p.diagnostics.iter().find(|d| {
+        !matches!(
+            d.file.as_deref(),
+            Some("access.tests.toml" | "access.props.cedar")
+        )
+    })
 }
 
 /// [`load`], for who works on the project: the types follow its models.
