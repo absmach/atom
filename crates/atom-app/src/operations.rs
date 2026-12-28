@@ -308,23 +308,26 @@ impl Context {
                 ..ListQuery::default()
             },
         );
-        let found = self.read(q).await?.pop();
+        let found = self.read(Ok(q)).await?.pop();
         found.ok_or(Fault::NotFound)
     }
 
     /// The records of `model` the caller may read, as `/app/list` has them:
     /// `of` is its request, such as `json!({ "filters": [...], "limit": 50 })`.
     pub async fn list(&self, model: &str, of: impl Serialize) -> Result<Vec<Record>, Fault> {
-        let mut q = object(of)?;
-        q.insert("model".into(), model.into());
-        let q = serde_json::from_value(Json::Object(q));
-        let q = q.map_err(|e| Fault::broken(format!("the list of {model}: {e}")))?;
+        let q = object(of).and_then(|mut q| {
+            q.insert("model".into(), model.into());
+            let q = serde_json::from_value(Json::Object(q));
+            q.map_err(|e| Fault::broken(format!("the list of {model}: {e}")))
+        });
         self.read(q).await
     }
 
-    async fn read(&self, q: ListQuery) -> Result<Vec<Record>, Fault> {
+    /// `q`, or why there is none: that ends the run as a failed read does.
+    async fn read(&self, q: Result<ListQuery, Fault>) -> Result<Vec<Record>, Fault> {
         self.in_run(|app, run| {
             Box::pin(async move {
+                let q = q?;
                 let (items, _) = app.page_in(&mut run.tx, &run.access, &q, false).await?;
                 let ids = items
                     .iter()
@@ -344,11 +347,11 @@ impl Context {
 
     /// Create a record of `model`; its id.
     pub async fn create(&self, model: &str, values: impl Serialize) -> Result<Uuid, Fault> {
-        self.write(Write::Create {
+        let write = object(values).map(|values| Write::Create {
             model: model.into(),
-            values: object(values)?,
-        })
-        .await
+            values,
+        });
+        self.write(write).await
     }
 
     /// Update a record. `revision` is the one it was read at, for a model that
@@ -360,12 +363,13 @@ impl Context {
         values: impl Serialize,
         revision: impl Into<Option<i64>>,
     ) -> Result<(), Fault> {
-        let write = Write::Update {
+        let expected_revision = revision.into();
+        let write = object(values).map(|values| Write::Update {
             model: model.into(),
             id: Named::Id(id),
-            expected_revision: revision.into(),
-            values: object(values)?,
-        };
+            expected_revision,
+            values,
+        });
         self.write(write).await.map(drop)
     }
 
@@ -380,7 +384,7 @@ impl Context {
             id: Named::Id(id),
             expected_revision: revision.into(),
         };
-        self.write(write).await.map(drop)
+        self.write(Ok(write)).await.map(drop)
     }
 
     /// Add `member` to the set `field` of a record.
@@ -421,12 +425,14 @@ impl Context {
             member: Named::Id(member),
             remove,
         };
-        self.write(write).await.map(drop)
+        self.write(Ok(write)).await.map(drop)
     }
 
-    async fn write(&self, write: Write) -> Result<Uuid, Fault> {
+    /// `write`, or why there is none: that ends the run as a refused one does.
+    async fn write(&self, write: Result<Write, Fault>) -> Result<Uuid, Fault> {
         self.in_run(|app, run| {
             Box::pin(async move {
+                let write = write?;
                 if run.writes.len() == MAX_WRITES {
                     let says = format!("an operation makes at most {MAX_WRITES} writes");
                     return Err(Fault::broken(says));

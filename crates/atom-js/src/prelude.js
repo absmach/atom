@@ -16,6 +16,9 @@ export default (call, log, about, input) => {
   // The operation says no.
   class Refusal extends Error {}
   let refused
+  // The first read or write that failed, here or in Atom: nothing lasts then,
+  // whatever the code makes of it. What is not there is an answer.
+  let failed
 
   // A value as Atom takes it: a whole number has 64 bits, and text no half of
   // a character. Whether a field takes a fraction is for Atom to say.
@@ -49,13 +52,17 @@ export default (call, log, about, input) => {
 
   const open = new Set()
   const ask = async (says, method, ...of) => {
-    const args = of.map((value, n) => plain(value === undefined ? null : value, `argument ${n + 1} of ${says}`))
+    if (failed) throw failed.error
     const under = { says }
     open.add(under)
     try {
+      const args = of.map((value, n) => plain(value === undefined ? null : value, `argument ${n + 1} of ${says}`))
       const [value, code, message] = await call(method, args)
       if (code) throw new AtomError(code, message)
       return value
+    } catch (error) {
+      if (!(error instanceof AtomError && error.code === "not_found")) failed ??= { error }
+      throw error
     } finally {
       open.delete(under)
     }
@@ -99,10 +106,16 @@ export default (call, log, about, input) => {
     },
   })
 
+  const wrong = (e) => {
+    if (e instanceof AtomError) return { code: e.code, message: e.message }
+    return { broken: e instanceof Error ? `${e}\n${e.stack ?? ""}` : `it threw ${String(e)}` }
+  }
+
   return async (handler) => {
     try {
       const id = await handler(context, input)
       if (refused) return { refused: refused.message }
+      if (failed) return wrong(failed.error)
       if (open.size) {
         const [first] = open
         return { broken: `it answered before ${first.says} was done: write \`await\` before each read and write` }
@@ -111,8 +124,7 @@ export default (call, log, about, input) => {
       return { id }
     } catch (e) {
       if (refused) return { refused: refused.message }
-      if (e instanceof AtomError) return { code: e.code, message: e.message }
-      return { broken: e instanceof Error ? `${e}\n${e.stack ?? ""}` : `it threw ${String(e)}` }
+      return wrong(e)
     }
   }
 }

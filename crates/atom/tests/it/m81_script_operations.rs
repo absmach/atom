@@ -3,6 +3,7 @@
 //! PostgreSQL and SQLite.
 
 use atom_app::operations::{Context, Fault, Input, Operations};
+use axum::http::StatusCode;
 use serde_json::json;
 
 use crate::common::{
@@ -48,6 +49,15 @@ import type { Context, Operation } from "./atom"
 
 let calls = 0
 
+const caught = async (what: () => Promise<unknown>) => {
+  try {
+    await what()
+  } catch (e) {
+    return e
+  }
+  throw new Error("nothing went wrong")
+}
+
 export const misbehave: Operation<"Item.misbehave"> = async (context: Context, { how }) => {
   const { db, target, caller, fail } = context
   if (calls++ > 0) throw new Error("the call before left something behind")
@@ -62,6 +72,36 @@ export const misbehave: Operation<"Item.misbehave"> = async (context: Context, {
         code = (e as { code: string }).code
       }
       return code === "forbidden" ? made : fail("not refused")
+    }
+    // Its own mistakes, and it carries on.
+    case "no_values":
+      await caught(() => db.Reservation.create(5 as any))
+      return made
+    case "no_change":
+      await caught(() => db.Item.update(target, 5 as any, item.version))
+      return made
+    case "no_query":
+      await caught(() => db.Item.list({ limit: "all" as any }))
+      return made
+    case "too_large":
+      await caught(() => db.Item.update(target, { stock: 2n ** 63n }, item.version))
+      return made
+    case "too_large_then_more":
+      await caught(() => db.Item.update(target, { stock: 2n ** 63n }, item.version))
+      await caught(() => db.Item.get(target))
+      return made
+    case "a_function":
+      await caught(() => db.Item.update(target, { name: (() => "x") as any }, item.version))
+      return made
+    case "no_id":
+      await caught(() => db.Item.get("chair"))
+      return made
+    case "no_revision":
+      await caught(() => db.Item.update(target, { stock: 1n }, "one" as any))
+      return made
+    case "not_there": {
+      const e = await caught(() => db.Item.get("6f0ed02c-3f49-4b6f-a3a6-94b8a6b6f2a1"))
+      return (e as { code: string }).code === "not_found" ? made : fail("another error")
     }
     case "second_fails":
       await db.Item.update(target, { stock: { add: -1000n } }, item.version)
@@ -148,6 +188,7 @@ holds!(
     many_race_for_the_last_ones,
     a_call_sent_again_is_made_once,
     nothing_lasts_of_what_failed,
+    a_caught_mistake_undoes_all,
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,
@@ -188,6 +229,24 @@ async fn a_script_that_runs_away_is_stopped() {
             "{how}"
         );
         assert_eq!(shop.now().await, before, "{how}");
+    }
+    assert_eq!(shop.reserve(1, None).await.0, 200);
+}
+
+/// What is wrong before Atom is even asked counts as much as what Atom refuses.
+#[tokio::test]
+#[ignore]
+async fn a_mistake_that_never_reached_atom_undoes_all() {
+    let shop = shop(5).await;
+    for (how, status) in [
+        ("too_large", 400),
+        ("too_large_then_more", 400),
+        ("a_function", 500),
+        ("no_id", 500),
+        ("no_revision", 500),
+    ] {
+        let status = StatusCode::from_u16(status).expect("a status");
+        shared::leaves_nothing(&shop, how, status).await;
     }
     assert_eq!(shop.reserve(1, None).await.0, 200);
 }

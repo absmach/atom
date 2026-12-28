@@ -65,6 +65,25 @@ async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
             assert!(ctx.get("Item", item).await.is_err());
             Ok(made)
         }
+        // Its own mistakes, and it carries on.
+        "no_values" => {
+            assert!(ctx.create("Reservation", 5).await.is_err());
+            Ok(made)
+        }
+        "no_change" => {
+            assert!(ctx.update("Item", item, 5, version).await.is_err());
+            Ok(made)
+        }
+        "no_query" => {
+            let query = json!({ "limit": "all" });
+            assert!(ctx.list("Item", query).await.is_err());
+            Ok(made)
+        }
+        "not_there" => {
+            let none = ctx.get("Item", Uuid::new_v4()).await;
+            assert!(matches!(none, Err(Fault::NotFound)));
+            Ok(made)
+        }
         "second_fails" => {
             let take = json!({ "stock": { "add": -1000 } });
             ctx.update("Item", item, take, version).await?;
@@ -113,6 +132,7 @@ holds!(
     many_race_for_the_last_ones,
     a_call_sent_again_is_made_once,
     nothing_lasts_of_what_failed,
+    a_caught_mistake_undoes_all,
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,

@@ -339,6 +339,28 @@ pub async fn a_call_sent_again_is_made_once(shop: Shop) {
     assert_eq!(shop.now().await.0, 0);
 }
 
+/// `Item.misbehave` ends with `status`, and nothing it did is left.
+pub async fn leaves_nothing(shop: &Shop, how: &str, status: StatusCode) {
+    let before = shop.now().await;
+    let input = json!({ "how": how });
+    let (is, says) = shop.call("Item.misbehave", shop.item, input).await;
+    assert_eq!(is, status, "{how}: {says}");
+    assert_eq!(shop.now().await, before, "{how}");
+}
+
+/// Code that catches its own mistake and answers as if all were well has made
+/// a reservation before: that does not last either.
+pub async fn a_caught_mistake_undoes_all(shop: Shop) {
+    for how in ["no_values", "no_change", "no_query"] {
+        leaves_nothing(&shop, how, StatusCode::INTERNAL_SERVER_ERROR).await;
+    }
+    // A record that is not there is an answer, and no mistake.
+    let input = json!({ "how": "not_there" });
+    let (status, made) = shop.call("Item.misbehave", shop.item, input).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(shop.now().await.1, 1);
+}
+
 /// Whatever goes wrong, and whatever the code makes of it, nothing lasts.
 pub async fn nothing_lasts_of_what_failed(shop: Shop) {
     let before = shop.now().await;
