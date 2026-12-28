@@ -191,9 +191,13 @@ type ScopeDraft = {
   recordId: string;
 };
 
+// A count is enough, and `crypto.randomUUID` is not there over plain HTTP.
+let drafts = 0;
+const nextDraft = () => `scope-${++drafts}`;
+
 function emptyScopeDraft(): ScopeDraft {
   return {
-    id: crypto.randomUUID(),
+    id: nextDraft(),
     model: "",
     action: "read",
     tenantId: "",
@@ -206,7 +210,7 @@ function draftsFromScopes(scopes: AccessTokenScope[]): ScopeDraft[] {
     return [emptyScopeDraft()];
   }
   return scopes.map((scope) => ({
-    id: crypto.randomUUID(),
+    id: nextDraft(),
     model: scope.model,
     action: scope.action,
     tenantId: scope.tenantId ?? "",
