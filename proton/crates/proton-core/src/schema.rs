@@ -1370,6 +1370,19 @@ impl Resolver {
                 );
             }
         }
+        if let (FieldType::Scalar { scalar }, Some(Lit::Int(d))) = (&field.ty, &field.default) {
+            let most = scalar.most();
+            if d.unsigned_abs() > most as u64 {
+                self.diags.push(
+                    err(
+                        "P0126",
+                        format!("default {d} must be between -{most} and {most}"),
+                    )
+                    .at(format!("{path}.default"))
+                    .help("a field of @type(\"bigint\") holds more"),
+                );
+            }
+        }
         if matches!(field.ty, FieldType::Ref { .. } | FieldType::PrincipalRef) {
             field.column = format!("{}_id", field.column);
         }
@@ -2826,6 +2839,25 @@ mod tests {
             }
         ));
         assert_eq!(f["done"].column, "is_done");
+    }
+
+    /// The clients read a number as the type of its field says, so a default is
+    /// held to that as a write is.
+    #[test]
+    fn a_default_is_a_number_its_field_holds() {
+        let codes = |field: &str| -> Vec<&str> {
+            let c = compile(&src(&format!("@global entity A {{ {field} }};")));
+            c.diagnostics.iter().map(|d| d.code).collect()
+        };
+        for (ty, most) in [("int", EXACT), ("money", EXACT), ("bigint", i64::MAX)] {
+            for d in [most, -most] {
+                let field = format!("@type(\"{ty}\") @default(\"{d}\") n: Long");
+                assert!(codes(&field).is_empty(), "{field}");
+            }
+        }
+        for d in [EXACT + 1, -EXACT - 1, i64::MIN] {
+            assert_eq!(codes(&format!("@default(\"{d}\") n: Long")), ["P0126"]);
+        }
     }
 
     #[test]

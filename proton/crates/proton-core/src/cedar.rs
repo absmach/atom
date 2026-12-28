@@ -477,6 +477,17 @@ fn limit_sums(
                             at = &schema.models[target];
                         }
                     }
+                    match at.fields.get(last).and_then(|f| f.default.as_ref()) {
+                        Some(Lit::Int(i)) if i.unsigned_abs() > limit as u64 => {
+                            return Err((
+                                format!("`{sum}` adds `{last}`, whose default can leave 64 bits"),
+                                Some(format!(
+                                    "a default added here must be between -{limit} and {limit}"
+                                )),
+                            ))
+                        }
+                        _ => {}
+                    }
                     let l = limits
                         .entry((at.name.clone(), last.clone()))
                         .or_insert(limit);
@@ -1967,6 +1978,25 @@ mod tests {
             "permit (principal is User, action == Action::\"read.budget\", resource is Project) when { resource.owner == principal };",
         );
         assert!(errs(&text).is_empty(), "{:?}", errs(&text));
+    }
+
+    /// A number of the schema counts in a sum as one of the policy does.
+    #[test]
+    fn a_default_that_a_rule_adds_up_leaves_room_for_the_sum() {
+        let codes = |default: i64| -> Vec<&str> {
+            let of = |name: &str, text: String| crate::Source {
+                name: name.into(),
+                text,
+            };
+            let models = format!(
+                "entity User; @global entity Box {{ @type(\"bigint\") @default(\"{default}\") a: Long, b: Long }};"
+            );
+            let rule = "permit (principal is User, action == Action::\"read\", resource is Box) when { resource.a + resource.b > 0 };";
+            let c = crate::compile(&[of("app.cedarschema", models), of("app.cedar", rule.into())]);
+            c.diagnostics.iter().map(|d| d.code).collect()
+        };
+        assert_eq!(codes(i64::MAX / 2), [""; 0]);
+        assert_eq!(codes(i64::MAX / 2 + 1), ["P0216"]);
     }
 
     #[test]

@@ -20,7 +20,7 @@
 use crate::contract::{bind, column_type, missing, AccessContext, Bind, ColumnType, Plan, Source};
 use crate::list::{self, Value};
 use crate::policy::{Action, FieldAction, Target};
-use crate::schema::{Field, FieldType, Lit, Model, Runtime, Schema, Scope, Stamp};
+use crate::schema::{Field, FieldType, Lit, Model, Runtime, Schema, Scope, Stamp, EXACT};
 use crate::sql::{self, ident, kind_column, Dialect};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -211,20 +211,26 @@ fn refuse_unmatched(m: &Model, values: &Values) -> Result<(), String> {
 /// rule can add up.
 fn refuse_beyond(schema: &Schema, m: &Model, values: &Values) -> Result<(), String> {
     for (name, v) in values {
-        let (Some(scalar), Some(Value::Int(i))) = (m.fields.get(name).and_then(number), v) else {
-            continue;
-        };
-        let rule = schema.limits.get(&(m.name.clone(), name.clone()));
-        let most = rule.map_or(scalar.most(), |l| scalar.most().min(*l));
-        if i.unsigned_abs() > most as u64 {
-            let more = match rule {
-                None => ". A field of @type(\"bigint\") holds more",
-                Some(_) => "",
-            };
-            return Err(format!("`{name}` must be between -{most} and {most}{more}"));
+        if let (Some(f), Some(Value::Int(i))) = (m.fields.get(name), v) {
+            beyond(schema, m, f, *i).map_or(Ok(()), Err)?;
         }
     }
     Ok(())
+}
+
+/// Why field `f` of `m` does not take the number `i`, if it does not: it is
+/// beyond what the field holds, or what a rule can add up. The database holds
+/// any of 64 bits, so whoever writes one asks this.
+pub fn beyond(schema: &Schema, m: &Model, f: &Field, i: i64) -> Option<String> {
+    let holds = number(f)?.most();
+    let rule = schema.limits.get(&(m.name.clone(), f.name.clone()));
+    let most = rule.map_or(holds, |l| holds.min(*l));
+    let more = match most == EXACT {
+        true => ". A field of @type(\"bigint\") holds more",
+        false => "",
+    };
+    let why = format!("`{}` must be between -{most} and {most}{more}", f.name);
+    (i.unsigned_abs() > most as u64).then_some(why)
 }
 
 /// What kind of number `f` is, if it is one.

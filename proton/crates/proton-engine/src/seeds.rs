@@ -13,6 +13,7 @@ use proton_core::cases::{self, Suite};
 use proton_core::eval::Val;
 use proton_core::schema::{FieldType, Runtime, Schema, GRANT};
 use proton_core::sql::{ident, Dialect};
+use proton_core::write::beyond;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -138,7 +139,7 @@ fn suites(texts: &[Text], schema: &Schema) -> Result<Vec<Suite>, Vec<String>> {
             known.entry(model.clone()).or_default().extend(recs.keys());
         }
         errors.extend(
-            dangling(schema, &suite, &known)
+            unfit(schema, &suite, &known)
                 .into_iter()
                 .map(|e| format!("{name}: {e}")),
         );
@@ -151,19 +152,20 @@ fn suites(texts: &[Text], schema: &Schema) -> Result<Vec<Suite>, Vec<String>> {
     }
 }
 
-/// The references of `suite` to no record `known` has, and the required
-/// fields its records leave out: a test fills those in, a seed may not.
-fn dangling(
-    schema: &Schema,
-    suite: &Suite,
-    known: &BTreeMap<String, BTreeSet<i64>>,
-) -> Vec<String> {
+/// The references of `suite` to no record `known` has, the required fields its
+/// records leave out, and the numbers their fields do not hold: a test may
+/// have those, and a seed may not, whose records the app serves.
+fn unfit(schema: &Schema, suite: &Suite, known: &BTreeMap<String, BTreeSet<i64>>) -> Vec<String> {
     let has = |model: &str, id: i64| known.get(model).is_some_and(|ids| ids.contains(&id));
     let mut out = Vec::new();
     for (model, recs) in &suite.world.records {
         let m = &schema.models[model];
         for (id, rec) in recs {
             for f in m.fields.values() {
+                if let Some(Val::Int(n)) = rec.get(&f.name) {
+                    let why = beyond(schema, m, f, *n);
+                    out.extend(why.map(|why| format!("{model}#{id}: {why}")));
+                }
                 let to: Vec<(String, i64)> = match (&f.ty, rec.get(&f.name)) {
                     (FieldType::Ref { target }, Some(Val::Int(to))) => vec![(target.clone(), *to)],
                     (FieldType::PrincipalRef, Some(Val::Ent(e))) => vec![(e.model.clone(), e.id)],
@@ -647,6 +649,53 @@ mod tests {
                 "seeds/0001_shop.toml: Note#3 leaves out `title`",
                 "seeds/0001_shop.toml: a grant names Human#17, which no seed holds",
             ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Written or generated, a number is one its field holds: the app serves it.
+    #[test]
+    fn a_seed_holds_numbers_its_fields_do() {
+        let (dir, _) = project("numbers");
+        std::fs::write(
+            dir.join("schema/app.cedarschema"),
+            r#"@tenant entity Shop { admin: Role };
+               entity Item in [Shop] { shop: Shop, price: Long, @type("bigint") serial: Long };"#,
+        )
+        .unwrap();
+        let schema = proton_core::project::load(&dir).unwrap().schema.unwrap();
+        let (most, large) = (9007199254740991i64, 9007199254740992i64);
+        let wrong = |price: i64, generated: i64| {
+            let text = format!(
+                r#"[fixtures]
+                Shop = [{{ id = 1, name = "Acme", alias = "acme" }}]
+                Item = [{{ id = 2, shop = 1, price = {price}, serial = {} }}]
+                [[generate]]
+                model = "Item"
+                count = 1
+                fields = {{ price = {{ from = {generated}, to = {generated} }} }}"#,
+                i64::MAX
+            );
+            std::fs::write(dir.join("seeds/0001_shop.toml"), text).unwrap();
+            assert_eq!(
+                sql(&dir, Dialect::Sqlite).is_err(),
+                price.max(generated) > most
+            );
+            problems(&dir, &schema)
+        };
+        assert_eq!(wrong(most, most), [""; 0]);
+        let written = wrong(large, most);
+        assert_eq!(
+            written,
+            [format!(
+                "seeds/0001_shop.toml: Item#2: `price` must be between -{most} and {most}. \
+                 A field of @type(\"bigint\") holds more"
+            )]
+        );
+        let generated = wrong(most, large);
+        assert!(
+            matches!(&generated[..], [one] if one.contains("`price` must be")),
+            "{generated:?}"
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }
