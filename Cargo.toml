@@ -2,7 +2,8 @@
 resolver = "2"
 members = ["crates/*"]
 # Proton is its own workspace (its CLI, prover and Studio need Z3 and GUI
-# libraries Atom does not); Atom builds only proton-core, by path.
+# libraries Atom does not); Atom builds only
+# proton-core and proton-script, by path.
 exclude = ["proton"]
 
 [workspace.package]
@@ -20,11 +21,14 @@ atom-callout = { path = "crates/atom-callout" }
 atom-core = { path = "crates/atom-core" }
 atom-domain = { path = "crates/atom-domain" }
 atom-files = { path = "crates/atom-files" }
+atom-js = { path = "crates/atom-js" }
 atom-pki = { path = "crates/atom-pki" }
 atom-platform = { path = "crates/atom-platform" }
 atom-proto = { path = "crates/atom-proto" }
 atom-storage = { path = "crates/atom-storage" }
 proton-core = { path = "proton/crates/proton-core" }
+proton-script = { path = "proton/crates/proton-script" }
+rquickjs = { version = "0.15", default-features = false, features = ["std", "futures", "loader"] }
 axum = { version = "0.7", features = ["json", "macros"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "service", "tokio"] }
 async-graphql = { version = "=7.2.1", default-features = false }

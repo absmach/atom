@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/proton-core", "crates/proton-harness", "crates/proton-z3", "crates/proton-engine", "crates/proton-cli", "crates/proton-server", "apps/desktop"]
-default-members = ["crates/proton-core", "crates/proton-harness", "crates/proton-z3", "crates/proton-engine", "crates/proton-cli", "crates/proton-server"]
+members = ["crates/proton-core", "crates/proton-script", "crates/proton-harness", "crates/proton-z3", "crates/proton-engine", "crates/proton-cli", "crates/proton-server", "apps/desktop"]
+default-members = ["crates/proton-core", "crates/proton-script", "crates/proton-harness", "crates/proton-z3", "crates/proton-engine", "crates/proton-cli", "crates/proton-server"]
 
 [workspace.package]
 version = "2.0.0-rc.3"
@@ -11,6 +11,7 @@ repository = "https://github.com/absmach/proton"
 
 [workspace.dependencies]
 proton-core = { path = "crates/proton-core" }
+proton-script = { path = "crates/proton-script" }
 proton-harness = { path = "crates/proton-harness" }
 proton-z3 = { path = "crates/proton-z3" }
 proton-engine = { path = "crates/proton-engine" }

@@ -18,6 +18,7 @@ atom-callout = { workspace = true }
 atom-core = { workspace = true }
 atom-domain = { workspace = true }
 atom-files = { workspace = true }
+atom-js = { workspace = true, optional = true }
 atom-pki = { workspace = true }
 atom-platform = { workspace = true }
 atom-proto = { workspace = true }
@@ -74,7 +75,10 @@ rmp-serde = { workspace = true }
 # inlined no-ops and the metrics crates are not linked at all. At runtime, leave
 # the feature on but set ATOM_METRICS_ENABLED=false to skip recorder install and
 # the /metrics route (façade calls fall through to the global no-op recorder).
-default = ["metrics", "storage-s3"]
+default = ["metrics", "scripts", "storage-s3"]
+# Runs the TypeScript of an app's operations. Without it an app's operations are
+# functions of the program that runs Atom.
+scripts = ["dep:atom-js"]
 metrics = ["atom-api/metrics"]
 # File storage adapters, implemented in atom-storage. `storage-object-store` is the `object_store`-backed
 # adapter with the local filesystem and in-memory stores; each provider adds its

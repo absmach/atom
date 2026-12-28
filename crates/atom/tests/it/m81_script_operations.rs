@@ -1,0 +1,181 @@
+//! An app's named operations, as scripts of its project. What must hold of
+//! them is in `common::operations`, the same as for functions of Rust. On
+//! PostgreSQL and SQLite.
+
+use atom_app::operations::Operations;
+use serde_json::json;
+
+use crate::common::{
+    app::World,
+    operations::{self as shared, Shop},
+};
+
+const RESERVE: &str = r#"
+import type { Operation } from "./atom"
+import { total } from "./shared/price"
+
+export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, fail }, input) => {
+  if (input.quantity <= 0n) fail("quantity must be more than 0")
+  const item = await db.Item.get(target)
+  await db.Item.update(target, { stock: { add: -input.quantity } }, item.version)
+  return db.Reservation.create({
+    item: target,
+    owner: caller.id,
+    quantity: input.quantity,
+    total: total(item.price, input.quantity),
+    note: input.note,
+  })
+}
+"#;
+
+const PRICE: &str = r#"
+export function total(price: bigint, quantity: bigint): bigint {
+  return price * quantity
+}
+"#;
+
+const APPROVE: &str = r#"
+import type { Operation } from "./atom"
+
+export const approve: Operation<"Draft.approve"> = async ({ db, target }, input) => {
+  await db.Draft.update(target, { state: "approved" }, input.revision)
+  return target
+}
+"#;
+
+const MISBEHAVE: &str = r#"
+import type { Context, Operation } from "./atom"
+
+let calls = 0
+
+export const misbehave: Operation<"Item.misbehave"> = async (context: Context, { how }) => {
+  const { db, target, caller, fail } = context
+  if (calls++ > 0) throw new Error("the call before left something behind")
+  const made = await db.Reservation.create({ item: target, owner: caller.id, quantity: 1n, total: 1n })
+  const item = await db.Item.get(target)
+  switch (how) {
+    case "swallow": {
+      let code
+      try {
+        await db.Item.update(target, { price: 0n }, item.version)
+      } catch (e) {
+        code = (e as { code: string }).code
+      }
+      return code === "forbidden" ? made : fail("not refused")
+    }
+    case "second_fails":
+      await db.Item.update(target, { stock: { add: -1000n } }, item.version)
+      return made
+    case "stranger":
+      return "6f0ed02c-3f49-4b6f-a3a6-94b8a6b6f2a1"
+    case "broken":
+      throw new Error("a secret of the code")
+    case "hidden":
+      return item.cost == null ? fail("hidden") : made
+    case "missing":
+      return (await db.Item.get("6f0ed02c-3f49-4b6f-a3a6-94b8a6b6f2a1")).id
+    case "endless":
+      for (;;) await db.Item.list({ limit: 1 })
+    case "stall":
+      return new Promise(() => {})
+    case "spin":
+      for (;;) {}
+    case "hoard": {
+      const all: string[][] = []
+      for (;;) all.push(new Array(100000).fill("x"))
+    }
+    case "deep": {
+      const down = (n: number): number => 1 + down(n + 1)
+      return String(down(0))
+    }
+    case "no_wait":
+      db.Item.update(target, { stock: { add: -1n } }, item.version)
+      return made
+    case "half":
+      await db.Item.update(target, { stock: 0.5 as unknown as bigint }, item.version)
+      return made
+    case "caught":
+      try {
+        fail("no")
+      } catch {}
+      return made
+    default:
+      return (globalThis as any)[how] === undefined ? fail("nothing") : made
+  }
+}
+"#;
+
+async fn shop(stock: i64) -> Shop {
+    let settings = shared::settings(|name| format!("operations/{name}.ts#{name}"));
+    let files = [
+        ("operations/reserve.ts", RESERVE),
+        ("operations/shared/price.ts", PRICE),
+        ("operations/approve.ts", APPROVE),
+        ("operations/misbehave.ts", MISBEHAVE),
+    ];
+    let db =
+        crate::common::pool_for("Item", shared::MODELS, shared::RULES, &settings, &files).await;
+    let app = atom_app::atom_project().expect("app");
+    let code = atom_js::with_scripts(app, Operations::new().time_limit(shared::TIME));
+    let code = code.await.unwrap_or_else(|e| panic!("{e}"));
+    Shop::new(World::start(db).await, code, stock).await
+}
+
+macro_rules! holds {
+    ($($what:ident),* $(,)?) => {$(
+        #[tokio::test]
+        #[ignore]
+        async fn $what() {
+            shared::$what(shop(5).await).await;
+        }
+    )*};
+}
+
+holds!(
+    only_the_operation_changes_the_stock,
+    input_is_what_the_contract_says,
+    many_race_for_the_last_ones,
+    a_call_sent_again_is_made_once,
+    nothing_lasts_of_what_failed,
+    a_draft_is_approved_as_it_was_read,
+    a_token_gains_nothing_from_an_operation,
+    every_interface_runs_it,
+);
+
+/// A script that runs away is stopped, one that reaches for more than it is
+/// given finds nothing, and the next one runs.
+#[tokio::test]
+#[ignore]
+async fn a_script_that_runs_away_is_stopped() {
+    let shop = shop(5).await;
+    let before = shop.now().await;
+    for (how, status, says) in [
+        (
+            "spin",
+            503,
+            "the operation took too long: nothing of it lasts",
+        ),
+        ("hoard", 500, "internal error"),
+        ("deep", 500, "internal error"),
+        ("no_wait", 500, "internal error"),
+        ("half", 400, "stock is 0.5, which is no whole number"),
+        ("caught", 400, "no"),
+        // None of these is there.
+        ("process", 400, "nothing"),
+        ("require", 400, "nothing"),
+        ("fetch", 400, "nothing"),
+        ("os", 400, "nothing"),
+        ("std", 400, "nothing"),
+        ("Deno", 400, "nothing"),
+    ] {
+        let input = json!({ "how": how });
+        let (is, answer) = shop.call("Item.misbehave", shop.item, input).await;
+        assert_eq!(
+            (is.as_u16(), &answer["error"]),
+            (status, &json!(says)),
+            "{how}"
+        );
+        assert_eq!(shop.now().await, before, "{how}");
+    }
+    assert_eq!(shop.reserve(1, None).await.0, 200);
+}

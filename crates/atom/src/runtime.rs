@@ -39,6 +39,11 @@ pub async fn initialize_with(
         .await
         .context("load Atom's Proton app")?
         .map_err(|err| atom_app::StartError::Load(err.to_string()))?;
+    // Scripts are registered as the program's own functions are.
+    #[cfg(feature = "scripts")]
+    let operations = atom_js::with_scripts(app, operations)
+        .await
+        .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;
     operations
         .check(app)
         .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;

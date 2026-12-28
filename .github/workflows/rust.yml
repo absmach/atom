@@ -131,8 +131,8 @@ jobs:
       - name: Check Proton compiler in its own workspace
         working-directory: proton
         run: |
-          cargo fmt -p proton-core --check
-          cargo test --locked -p proton-core
+          cargo fmt -p proton-core -p proton-script --check
+          cargo test --locked -p proton-core -p proton-script
 
       - name: cargo fmt
         run: cargo fmt --check

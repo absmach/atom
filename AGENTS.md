@@ -146,6 +146,10 @@ crates/
   │  http_server.rs, connection_limit.rs
   atom-app/          — loads and migrates the app, builds access context, runs plans,
   │                     handles records, grants and token scopes on both databases
+  │  operations.rs     runs the app's own code (`[operations]` in proton.toml) in one
+  │                     transaction; `Operations::operation` is the one way to register it
+  atom-js/           — runs the TypeScript of operations in QuickJS (feature `scripts`),
+  │                     registered as a program's Rust functions are
   atom-domain/       — identity and tenancy, one crate because they call each other:
   │  auth.rs           token verification, Bearer/cookie extraction, AuthContext
   │  identity/         handlers, service (writes auth.login audit events), access
@@ -187,7 +191,7 @@ crates/
      contract_tests.rs  cross-crate contract tests (wire formats, schemas, enums)
      tests/it/         all integration tests, one binary (`cargo test --test it`)
 migrations/          — Atom kernel migrations for PostgreSQL and migrations/sqlite/
-proton/              — crates/proton-core, crates/proton-z3, crates/proton-engine (what Proton and Studio do with a project, no UI code), crates/proton-cli (the `proton` command), crates/proton-server (its local HTTP API), crates/proton-harness (agent turns), apps/studio (its pages, React), apps/desktop (its window, Tauri)
+proton/              — crates/proton-core, crates/proton-script (checks an app's TypeScript and makes it JavaScript, writes its types), crates/proton-z3, crates/proton-engine (what Proton and Studio do with a project, no UI code), crates/proton-cli (the `proton` command), crates/proton-server (its local HTTP API), crates/proton-harness (agent turns), apps/studio (its pages, React), apps/desktop (its window, Tauri)
 ui/                  — Atom web console, a static app Atom serves at /console/ (also read ui/AGENTS.md)
 packages/            — React components the console and Atom Studio share; one pnpm workspace with ui/
 ```

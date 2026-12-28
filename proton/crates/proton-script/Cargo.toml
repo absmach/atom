@@ -1,0 +1,13 @@
+[package]
+name = "proton-script"
+description = "The TypeScript of an app's operations: checked, made JavaScript, and typed by the app's schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+proton-core = { workspace = true }
+# The last release that builds with the compiler of Atom's image.
+oxc = { version = "=0.102.0", features = ["codegen", "semantic", "transformer"] }
+

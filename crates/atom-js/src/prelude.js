@@ -1,0 +1,114 @@
+// What the code of an operation has beside JavaScript itself. `call` reads and
+// writes through Atom and answers [value], or [null, code, message]; `log`
+// writes to Atom's log. Answers how it went, never throws.
+(call, log, about, input) => {
+  const LEAST = -(2n ** 63n)
+  const MOST = 2n ** 63n - 1n
+
+  // Atom refused a read or write. Nothing of the operation lasts then.
+  class AtomError extends Error {
+    constructor(code, message) {
+      super(message)
+      this.name = "AtomError"
+      this.code = code
+    }
+  }
+  // The operation says no.
+  class Refusal extends Error {}
+  let refused
+
+  // A value as Atom takes it: a number is whole, and has 64 bits.
+  const plain = (value, name) => {
+    switch (typeof value) {
+      case "bigint":
+        if (value < LEAST || value > MOST) throw new AtomError("invalid", `${name} is beyond 64 bits`)
+        return value
+      case "number":
+        if (!Number.isSafeInteger(value)) throw new AtomError("invalid", `${name} is ${value}, which is no whole number`)
+        return BigInt(value)
+      case "string":
+      case "boolean":
+      case "undefined":
+        return value
+      case "object":
+        if (value === null) return null
+        if (Array.isArray(value)) return value.map((of, n) => plain(of, `${name}[${n}]`))
+        return Object.fromEntries(
+          Object.entries(value)
+            .filter(([, of]) => of !== undefined)
+            .map(([key, of]) => [key, plain(of, key)]),
+        )
+      default:
+        throw new TypeError(`${name} is a ${typeof value}`)
+    }
+  }
+
+  const open = new Set()
+  const ask = async (says, method, ...of) => {
+    const args = of.map((value, n) => plain(value === undefined ? null : value, `argument ${n + 1} of ${says}`))
+    const under = { says }
+    open.add(under)
+    try {
+      const [value, code, message] = await call(method, args)
+      if (code) throw new AtomError(code, message)
+      return value
+    } finally {
+      open.delete(under)
+    }
+  }
+
+  const db = {}
+  for (const model of about.models) {
+    const of = (method) => (...args) => ask(`db.${model}.${method}`, method, model, ...args)
+    db[model] = Object.freeze({
+      get: of("get"),
+      list: (query) => ask(`db.${model}.list`, "list", model, query ?? {}),
+      create: of("create"),
+      update: of("update"),
+      delete: of("delete"),
+      addMember: of("addMember"),
+      removeMember: of("removeMember"),
+    })
+  }
+
+  const text = (of) =>
+    of.map((v) => {
+      if (typeof v === "string") return v
+      if (v instanceof Error) return `${v}`
+      return JSON.stringify(v, (_, of) => (typeof of === "bigint" ? `${of}n` : of)) ?? String(v)
+    }).join(" ")
+  globalThis.console = Object.freeze({
+    log: (...of) => log(false, text(of)),
+    error: (...of) => log(true, text(of)),
+  })
+
+  const context = Object.freeze({
+    db: Object.freeze(db),
+    target: about.target,
+    caller: Object.freeze({ id: about.caller }),
+    tenant: about.tenant,
+    operation: about.operation,
+    now: about.now,
+    fail: (why) => {
+      refused ??= new Refusal(String(why))
+      throw refused
+    },
+  })
+
+  return async (handler) => {
+    try {
+      const id = await handler(context, input)
+      if (refused) return { refused: refused.message }
+      if (open.size) {
+        const [first] = open
+        return { broken: `it answered before ${first.says} was done: write \`await\` before each read and write` }
+      }
+      if (typeof id !== "string") return { broken: `it answered with a ${typeof id}, not the id of a record` }
+      return { id }
+    } catch (e) {
+      if (refused) return { refused: refused.message }
+      if (e instanceof AtomError) return { code: e.code, message: e.message }
+      return { broken: e instanceof Error ? `${e}\n${e.stack ?? ""}` : `it threw ${String(e)}` }
+    }
+  }
+}
