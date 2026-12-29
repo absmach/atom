@@ -1,6 +1,6 @@
 # Atom v2 roadmap
 
-This is the active plan for Atom and Proton, updated 28 December 2026, and the one place that says
+This is the active plan for Atom and Proton, updated 29 December 2026, and the one place that says
 what is done and what is next. For shipping behavior see the
 [product guide](../../docs/content/docs/index.mdx). The order gives priority and dependencies,
 without promising dates.
@@ -36,11 +36,12 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
+| Next | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Planned. A stable release waits for its first three steps |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
 | Done | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Done, 29 December 2026: `POST /auth/view-as`, off by default, and **View as** in the console. [How it works](../../docs/content/docs/operations/view-as.mdx) |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
-| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records and several sort fields wait for a need |
+| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Sets in a list are next. Related records and several sort fields wait for a need |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | Done, 28 December 2026: `studio client` writes typed clients in TypeScript and Go, `studio openapi` describes the API for the rest |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `studio migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
@@ -51,9 +52,61 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
 
-Start the M73 prototype, M79 and the first app alongside M78. M74 needs baseline measurements for
-the paths it changes. Larger scale runs and further optimization continue throughout. M75 waits
-for M73 and M74 to settle. M77 builds on M73. M77 takes how history names both people from M81.
+What comes next, in this order: M82, sets in a list ([M74](#m74--one-query-model), step 7), calls to
+operations in tests ([M79](#m79--release-gate)), then the first app with someone new and the playground.
+M77 builds on M73, and takes how history names both people from M81. Larger scale runs and further
+optimization continue throughout.
+
+## M82 · Know who acted, and see it at once
+
+Two reviews on 29 December 2026 went over Atom and Studio, and over what changed since rc.4. Nothing they
+found is against another release candidate. They found places where a page shows or does something as
+another person than it says, and two where Studio is slower or larger than it has to be. The first three
+steps are defects, and a stable release waits for them.
+
+1. **An open page never becomes the superadmin's.** When a [viewing](#m81--view-as-a-user-in-production)
+   ends, the browser drops its cookie, or Atom takes it away as it refuses the next request. The request
+   after that is the superadmin's own, who may write. The console opens itself anew then. An app's page on
+   the same domain does not: it still shows the user's records, and its next button writes as the
+   superadmin. Proposed: the browser keeps the ended viewing, and is refused, until the superadmin stops
+   it, signs out or opens the console.
+2. **A call without an answer can be finished.** The form that calls an operation keeps the retry key in
+   the page. Whoever leaves the page, or makes another call in between, gets a new key for the same call,
+   and one that had gone through is done twice. Keep a call without an answer, with its key and what was
+   asked, while Studio is open on that database. Offer to call it again as it was, or to start a new one.
+3. **A result names its call.** The result stays when the caller, the record or an input changes, and one
+   that comes late shows under the new inputs. Show it with what was asked, or clear it.
+4. **Two people side by side.** Opening the app as Ben turns the tab that is open as Ana into Ben, since
+   both are at `localhost` and share its cookie. Only the guide says so. Give each person an address of
+   their own, such as `ana.localhost`. Chromium finds it, and only the run's own gateway refuses it today.
+   Try Firefox and Safari first.
+5. **The same person everywhere.** Run and the canvas share whom the app is viewed as. The form of an
+   operation starts with the first caller, and Data has a choice of its own. Both start with the shared one.
+6. **A changed rule runs in about a second.** With `examples/shop` on SQLite it takes 2.9 s until the app
+   runs with it. Atom itself starts in 0.14 s. `docker compose up` takes 1.3 s of the rest, where
+   `docker restart` takes 0.5 s, stopping included. Restart the container when only the project's files
+   changed. Compose stays for PostgreSQL, the app's own services, and changed ports or settings. The first
+   start runs Atom twice, so that it makes its tables before the passwords go in: once is enough if they go
+   in while it runs.
+7. **The window gives its memory back.** One that was open for two hours held 390 MB of its own at rest,
+   where the server alone goes back to 120 MB. The cause is not known, and that build has been replaced, so
+   measure the current one first. CI adds up shared pages several times and would not notice: count what each
+   process has of its own.
+8. **From a rule to what it changed.** Take one app through with two people: what each should see, what each
+   sees, the same operation as each of them, and what was written. Then view it read-only as one of them. At
+   every step the page says who acted, what ran and what changed. Fix where it does not, and add nothing
+   else. It is also what to show someone first, so the guide and the playground follow the same path.
+
+Signing in as a sample person in Studio, who may write, and viewing as a user in production, which only
+reads, stay two things with two names.
+
+**Exit tests.** A page of the app that is open when a viewing ends by time, by **Stop** and by the
+superadmin's sign-out can write nothing. An operation commits and its answer is lost: leave the page, come
+back, call it again, and the same key made one write. Run an operation, then change the caller and the
+record: no success shows until it runs again, and none when the first answer comes late. Two people are open
+in two tabs and stay themselves after a reload. A changed rule holds in the running app within 1.5 s on
+SQLite, with its log going on. A window that did its work and rested for a minute is within a budget of its
+own memory.
 
 ## M80 · Try the app as anyone
 
@@ -221,6 +274,10 @@ and revoked access separately. Compare ordinary writes with the M78 baseline.
    filtering, grouping, sorting or counting.
 6. **Bulk changes.** Start with bounded, atomic changes on top of M73. Report input errors per item
    only where doing so reveals nothing about inaccessible records.
+7. **Sets in a list.** `fields` refuses a field that holds a set, such as whom a record is shared with, so a
+   page that shows them asks `/app/members` once for each record. With 200 records that took 197 ms, where
+   the list itself took 6 ms. Return them with the list, in one statement on both databases, under the
+   set's own read rule and with a limit for each record.
 
 **Exit tests.** Compare rows, masks, order, cursors, totals and denials across REST, GraphQL and MCP
 for the relevant shapes on both databases and against the evaluator. For a fixed query, the statement
@@ -356,6 +413,10 @@ Run it through MCP with each agent's own credentials.
 - A person who is a member of two tenants belongs to neither, so nobody in them can read that person's
   name, and an operation cannot read its own caller. An app keeps a copy of the name meanwhile. Seen in the
   library app that an agent built on 28 December 2026.
+- Sessions that ended stay in the database for good, where old refresh tokens and history are removed. Who
+  viewed a user is told from a record that goes with its session, so it needs a life of its own first.
+- The first script of Studio's pages has 445 of the 450 KB it may have. The next thing added to it has to
+  load when it is needed.
 
 ## Waiting for a decision
 
@@ -363,6 +424,14 @@ Run it through MCP with each agent's own credentials.
   give out. Proposed: an optional `grant_access` action that sees the template. Open: must an app
   declare it, at least where owners share their own records?
 - **Callers who are not signed in.** Whether an app may have them at all.
+- **Custom API endpoints.** Whether they go. They give a GraphQL request an address of its own, which an
+  operation does better: typed, proved and in one transaction. That is about 4,800 lines with their page and
+  tests. No app we know of uses them. Proposed: ask the deployments, then remove them.
+- **Proton without Atom.** Whether it still serves projects that do not run on Atom. If not, its own
+  row-level security, `studio materialize` and the second runtime, which 31 places ask about, go, and four
+  examples move to Atom. The part of `studio rls` for Atom stays.
+- **GraphQL.** The console and other products use it, so it stays for now. Proposed: new features come to
+  REST and MCP first, and GraphQL goes once the console has moved.
 - **Who may create a caller.** Parked on 27 December 2026, to be weighed with the rest. Making a person,
   device or service in a tenant asks for `update` on the tenant. Whoever adds devices can then also
   change or disable any caller in it. The record, its app fields, membership and first key are separate requests,
@@ -381,13 +450,14 @@ In order. Show the need and compare with the simplest alternative before promoti
 
 1. **Delivery without a broker.** Signed webhooks with retry, replay and duplicate suppression. Check at
    delivery what the receiver may see.
-2. **Live updates.** A notice that prompts an authorized read, compared with polling. Test revocation,
-   deletion and reconnect.
+2. **Live updates.** A notice that something changed, which prompts an authorized read, compared with
+   polling. No records in it: every receiver's rules would have to be asked for each change. Test
+   revocation, deletion and reconnect.
 3. **Sign-in.** MFA, passkeys and recovery. Enterprise federation is separate.
 4. **Recurring work** through a scoped worker, before any scheduler of Atom's own.
 5. **Files and search.** Resumable transfer, full text and vectors under field and row rules.
 6. **Packaging.** Optional builds without PKI, files, broker auth or callouts. Deployment profiles. A
-   verified move between databases. Linux on ARM64. Other systems stay paused.
+   verified move between databases. A release builds for Linux on ARM64 and for macOS already.
 
 ## Left until something needs it
 
@@ -396,6 +466,9 @@ In order. Show the need and compare with the simplest alternative before promoti
 - Update rules that compare the old value with the new one. `@once` covers the case at hand.
 - Cedar's validation time grows with models × rules: 3.1 s for 400 models. Return to it above 200.
 - A workflow language, more database engines, live schema swaps and stored access.
+- What was measured on 29 December 2026 and is good enough: the statements a read takes (0.5 ms
+  at the median on SQLite), Atom's memory (about 120 MB under load), the speed of Studio's pages (12 ms from
+  tab to tab), and the size of the largest files. Studio and the console stay two programs.
 - [What a hosted product cannot use yet](#what-a-hosted-product-cannot-use-yet).
 
 ## What a hosted product cannot use yet
