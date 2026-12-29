@@ -1328,6 +1328,7 @@ fn run(cli: Cli) -> Result<bool> {
                     } else {
                         Vec::new()
                     },
+                    filters: Vec::new(),
                 });
             }
             let q = ListQuery {
@@ -1340,6 +1341,7 @@ fn run(cli: Cli) -> Result<bool> {
                 }),
                 joins,
                 fields,
+                related: Vec::new(),
                 limit,
                 after: None,
             };

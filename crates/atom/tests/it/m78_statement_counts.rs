@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 #[path = "../../examples/load/statements.rs"]
-mod statements;
+pub mod statements;
 #[path = "../../examples/load/world.rs"]
 mod world;
 

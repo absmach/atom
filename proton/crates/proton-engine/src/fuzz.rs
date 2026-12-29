@@ -966,7 +966,7 @@ pub(crate) mod tests {
 
     /// Apps for what the examples do not have: records six models deep,
     /// teams in teams, folders in a set of folders and in a project, and sums.
-    pub(crate) const SMALL: [(&str, &str, &str); 8] = [
+    pub(crate) const SMALL: [(&str, &str, &str); 9] = [
         (
             "chain",
             r#"@tenant entity Org { name: String, admin: Role };
@@ -1031,6 +1031,27 @@ pub(crate) mod tests {
                unless { resource.owner has org && resource.owner.org == resource.org };
                permit (principal, action == Action::"delete", resource is Doc)
                when { resource.readers.contains(resource.owner) && resource.origin == resource.org };"#,
+        ),
+        // Records that belong to others, by a reference and in a set that only
+        // some may see.
+        (
+            "shelves",
+            r#"@tenant entity Org { name: String, admin: Role };
+               entity User;
+               entity Tag { org: Org, name: String };
+               entity Shelf {
+                 org: Org, name: String, owner: User, tags: Set<Tag>,
+                 @reverse("shelf") books: Set<Book>,
+               };
+               entity Book { org: Org, name?: String, open: Bool, lent: Bool, shelf: Shelf };"#,
+            r#"permit (principal, action == Action::"read", resource is Tag);
+               permit (principal, action == Action::"read", resource is Shelf);
+               permit (principal, action == Action::"read.tags", resource is Shelf)
+               when { resource.owner == principal };
+               permit (principal, action == Action::"read", resource is Book)
+               when { resource.open || resource.shelf.owner == principal };
+               permit (principal, action == Action::"read.shelf", resource is Book)
+               unless { resource.lent };"#,
         ),
         // Every kind of write, each allowed to some and refused to others.
         (
@@ -1125,7 +1146,7 @@ pub(crate) mod tests {
 
     #[test]
     fn random_worlds_of_small_apps_decide_alike_in_sql() {
-        small_worlds(None, 40, 1);
+        small_worlds(None, 40, 8);
     }
 
     #[test]

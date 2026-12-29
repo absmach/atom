@@ -14,6 +14,7 @@ use crate::api::{self, Kind};
 use crate::policy::{Action, Target};
 use crate::schema::{FieldType, Model, Schema, EXACT};
 use crate::sql::{self, ident, kind_column, Dialect};
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeSet;
@@ -36,6 +37,17 @@ pub enum Strategy {
 }
 pub const MAX_LIMIT: u32 = 1000;
 
+/// How many related records come with each record, unless the query says.
+pub const RELATED_LIMIT: u32 = 10;
+/// The most records one query may ask for, its related ones included.
+pub const MAX_RECORDS: u64 = 10_000;
+/// How many references a field may follow, and how deep related records nest.
+pub const MAX_STEPS: usize = 4;
+/// How many times one query may ask for related records, at all its levels.
+pub const MAX_RELATED: usize = 20;
+/// The column that says whose a related record is: no field has such a name.
+pub const PARENT: &str = "#parent";
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct ListQuery {
     pub model: String,
@@ -47,17 +59,123 @@ pub struct ListQuery {
     pub search: Option<String>,
     #[serde(default)]
     pub sort: Option<Sort>,
-    /// Reference fields whose records come along.
+    /// Reference fields whose records come along, `service.owner` over two.
     #[serde(default)]
     pub joins: Vec<String>,
     /// The fields to return, another record's as `service.name`, which joins
     /// it; none for all. The id and the field of the sort always come, for the next page.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<String>,
+    /// Records that belong to each record, a few of each.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<Related>,
     #[serde(default)]
     pub limit: Option<u32>,
     #[serde(default)]
     pub after: Option<Cursor>,
+}
+
+/// Records that belong to each record of a list: those in a set of it, or
+/// those that reference it. What is asked of them holds for each record on
+/// its own: the first three of each, say.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Related {
+    /// The set or the reverse: `tags`, or `service.staff` where a reference
+    /// leads to the record that has it.
+    pub field: String,
+    /// What the answer calls them; `field` without it.
+    #[serde(default, rename = "as", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<Filter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<Sort>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub joins: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub related: Vec<Related>,
+    /// How many for each record: [`RELATED_LIMIT`] without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+impl Related {
+    /// Its name in the answer.
+    pub fn called(&self) -> &str {
+        self.name.as_deref().unwrap_or(&self.field)
+    }
+
+    /// Where the ids of the records that have it are, in the rows of a list.
+    pub fn owners(&self) -> String {
+        match self.field.rsplit_once('.') {
+            Some((path, _)) => format!("{path}.id"),
+            None => "id".into(),
+        }
+    }
+
+    /// The model of the records that have it, for a list of `model`, and that
+    /// of those it brings.
+    pub fn models<'a>(
+        &self,
+        schema: &'a Schema,
+        model: &str,
+    ) -> Result<(&'a Model, &'a Model), String> {
+        let mut at =
+            (schema.models.get(model)).ok_or_else(|| format!("unknown model `{model}`"))?;
+        let (path, field) = match self.field.rsplit_once('.') {
+            Some((path, field)) => (Some(path), field),
+            None => (None, self.field.as_str()),
+        };
+        for step in path.into_iter().flat_map(|p| p.split('.')) {
+            at = &schema.models[referenced(at, step)?];
+        }
+        let brings = match (at.reverses.get(field), at.fields.get(field).map(|f| &f.ty)) {
+            (Some(r), _) => &r.target,
+            (_, Some(FieldType::Many { target, .. })) => target,
+            (_, None) => return Err(format!("{} has no field `{field}`", at.name)),
+            _ => {
+                return Err(format!(
+                    "{}.{field} is no set and no reverse: `related` brings the records of one",
+                    at.name
+                ))
+            }
+        };
+        Ok((at, &schema.models[brings]))
+    }
+
+    /// What it asks of the records of `model`.
+    pub fn of(&self, model: &str) -> ListQuery {
+        ListQuery {
+            model: model.into(),
+            filters: self.filters.clone(),
+            search: self.search.clone(),
+            sort: self.sort.clone(),
+            joins: self.joins.clone(),
+            fields: self.fields.clone(),
+            related: self.related.clone(),
+            limit: Some(self.limit.unwrap_or(RELATED_LIMIT)),
+            after: None,
+        }
+    }
+}
+
+/// How many records `related` may bring for one record, itself included, how
+/// deep they nest, and how many times they are asked for.
+fn size(related: &[Related]) -> (u64, usize, usize) {
+    let (mut most, mut deep, mut times) = (1u64, 0, related.len());
+    for r in related {
+        let limit = r.limit.unwrap_or(RELATED_LIMIT).clamp(1, MAX_LIMIT);
+        let (each, under, more) = size(&r.related);
+        most = most.saturating_add(each.saturating_mul(limit.into()));
+        deep = deep.max(under + 1);
+        times += more;
+    }
+    (most, deep, times)
 }
 
 /// The records a caller may read, in groups and added up: how many, and of
@@ -258,11 +376,17 @@ pub struct Filter {
     pub value: Option<Value>,
     #[serde(default)]
     pub values: Vec<Value>,
+    /// For `has`: what one and the same related record must be, all of it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<Filter>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Op {
+    /// There is a record at the end of the path that the caller may read and
+    /// that passes `filters`.
+    Has,
     Eq,
     Ne,
     Lt,
@@ -304,6 +428,32 @@ impl ListQuery {
     /// How many records a page holds.
     fn page(&self) -> u32 {
         self.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT)
+    }
+
+    /// The most records it can bring, its related ones included.
+    pub fn most(&self) -> u64 {
+        size(&self.related).0.saturating_mul(self.page().into())
+    }
+
+    /// Refuses more related records than one query may ask for, before any is
+    /// read.
+    fn bounded(&self) -> Result<(), String> {
+        let (_, deep, times) = size(&self.related);
+        if deep > MAX_STEPS {
+            return Err(format!("related records nest {MAX_STEPS} deep at most"));
+        }
+        if times > MAX_RELATED {
+            return Err(format!(
+                "a query asks for related records {MAX_RELATED} times at most, not {times}"
+            ));
+        }
+        let most = self.most();
+        if times > 0 && most > MAX_RECORDS {
+            return Err(format!(
+                "this may bring {most} records, and {MAX_RECORDS} is the most: ask for smaller limits"
+            ));
+        }
+        Ok(())
     }
 
     /// What `after` holds for the page that follows `items`: none when they
@@ -358,6 +508,14 @@ pub struct ListSql {
     pub reached: BTreeSet<String>,
 }
 
+/// The model that the reference `field` of `m` leads to.
+fn referenced<'a>(m: &'a Model, field: &str) -> Result<&'a str, String> {
+    match &column_of(m, field)?.ty {
+        FieldType::Ref { target } => Ok(target),
+        _ => Err(format!("{}.{field} is not a reference to join", m.name)),
+    }
+}
+
 /// A field with a column of its own (lists live in join tables).
 fn column_of<'a>(m: &'a Model, field: &str) -> Result<&'a crate::schema::Field, String> {
     let f = m
@@ -409,7 +567,7 @@ fn children<'a>(
     )
 }
 
-/// The lookups from `m` (as `t`) along `hops`, each into the records the
+/// The lookups from `m` (as the alias `from`) along `hops`, each into the records the
 /// caller may read, by a field they may read: references, sets (some
 /// member) and reverses (some record that references this one). Each is
 /// `(guard, "EXISTS (SELECT … AND (read)")`, which `close` ends; with the
@@ -417,7 +575,7 @@ fn children<'a>(
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn walk<'a>(
     schema: &'a Schema,
-    m: &'a Model,
+    (m, from): (&'a Model, &str),
     hops: &[&str],
     tag: &str,
     roles: Option<&BTreeSet<String>>,
@@ -425,7 +583,7 @@ fn walk<'a>(
     outsider: &dyn Fn(&Model) -> bool,
     reached: &mut BTreeSet<String>,
 ) -> Result<(Vec<(Option<String>, String)>, &'a Model, String), String> {
-    let (mut at, mut alias) = (m, "t".to_string());
+    let (mut at, mut alias) = (m, from.to_string());
     let mut opens: Vec<(Option<String>, String)> = Vec::new();
     for (k, seg) in hops.iter().enumerate() {
         let next = format!("{tag}_{k}");
@@ -563,7 +721,7 @@ fn search(
             let (last, hops) = segs.split_last().expect("split gives one at least");
             let (opens, at, alias) = walk(
                 schema,
-                m,
+                (m, "t"),
                 hops,
                 &format!("s{i}_{k}"),
                 roles,
@@ -813,7 +971,25 @@ pub fn list_using(
     d: Dialect,
     strategy: Strategy,
 ) -> Result<ListSql, String> {
-    build(schema, q, None, roles, member, d, strategy)
+    q.bounded()?;
+    build(schema, q, None, None, roles, member, d, strategy)
+}
+
+/// The records that `r` brings for each of the records of `owner` whose ids
+/// are in the parameter `parents`, a JSON array: as a list of them, each with
+/// the id of the record it belongs to as [`PARENT`].
+#[allow(clippy::too_many_arguments)]
+pub fn related_using(
+    schema: &Schema,
+    (owner, field): (&Model, &str),
+    q: &ListQuery,
+    roles: Option<&BTreeSet<String>>,
+    member: Option<bool>,
+    d: Dialect,
+    strategy: Strategy,
+) -> Result<ListSql, String> {
+    let under = Some((owner, field));
+    build(schema, q, None, under, roles, member, d, strategy)
 }
 
 /// The groups of `of`, as `sql`, found as a list finds its records.
@@ -825,13 +1001,68 @@ pub fn summary_using(
     d: Dialect,
     strategy: Strategy,
 ) -> Result<ListSql, String> {
-    build(schema, &of.records(), Some(of), roles, member, d, strategy)
+    build(
+        schema,
+        &of.records(),
+        Some(of),
+        None,
+        roles,
+        member,
+        d,
+        strategy,
+    )
 }
 
+/// What makes a record of `m` one of those in `field` of `owner`, whose id
+/// is `own_p.id`; and what the caller must be allowed to see of the owner, as
+/// `own_r`, for a set that only some may read.
+fn belongs(
+    schema: &Schema,
+    (owner, field): (&Model, &str),
+    m: &Model,
+    roles: Option<&BTreeSet<String>>,
+    d: Dialect,
+) -> (String, Option<String>) {
+    if let Some(r) = owner.reverses.get(field) {
+        let link = format!("t.{} = own_p.id", ident(&m.fields[&r.field].column));
+        return match sql::field_guard(schema, &m.name, &r.field, roles, d, "t") {
+            Some(g) => (format!("{link} AND ({g})"), None),
+            None => (link, None),
+        };
+    }
+    let FieldType::Many {
+        through,
+        self_column,
+        target_column,
+        ..
+    } = &owner.fields[field].ty
+    else {
+        unreachable!("`Related::models` finds sets and reverses only")
+    };
+    let (table, own, its) = (
+        ident(&schema.models[through].table),
+        ident(self_column),
+        ident(target_column),
+    );
+    let link = match d {
+        Dialect::Postgres => format!(
+            "EXISTS (SELECT 1 FROM {table} own_s WHERE own_s.{own} = own_p.id AND own_s.{its} = t.id)"
+        ),
+        // From the set to its members: SQLite would try every record.
+        Dialect::Sqlite => {
+            format!("t.id IN (SELECT own_s.{its} FROM {table} own_s WHERE own_s.{own} = own_p.id)")
+        }
+    };
+    let guard = sql::field_guard(schema, &owner.name, field, roles, d, "own_r");
+    (link, guard)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build(
     schema: &Schema,
     q: &ListQuery,
     summary: Option<&Summary>,
+    under: Option<(&Model, &str)>,
     roles: Option<&BTreeSet<String>>,
     member: Option<bool>,
     d: Dialect,
@@ -843,189 +1074,118 @@ fn build(
         .ok_or_else(|| format!("unknown model `{}`", q.model))?;
     let outsider = |m: &Model| member == Some(false) && m.scope != crate::schema::Scope::Global;
     let mut params = Vec::new();
-    let mut cols = Vec::new();
+    let mut cols: Vec<(String, Column)> = Vec::new();
     let mut compared = Vec::new();
     let mut reached = BTreeSet::new();
     columns(schema, m, roles, d, "t", "", &mut cols);
 
-    // A field of another record brings that record: nobody says it twice.
-    let of = |f: &'_ String| f.split_once('.').map(|(j, _)| j.to_string());
-    let mut followed = q.joins.clone();
-    for j in q.fields.iter().filter_map(of) {
-        if !followed.contains(&j) {
-            followed.push(j);
+    // A field of another record brings that record: nobody says it twice. So
+    // does a related record of another one, which is found by that one's id.
+    let owners: Vec<String> = q.related.iter().map(Related::owners).collect();
+    let mut followed: Vec<&str> = Vec::new();
+    let paths = |of: &'_ [String]| -> Vec<String> {
+        (of.iter().filter_map(|f| f.rsplit_once('.')))
+            .map(|(path, _)| path.to_string())
+            .collect()
+    };
+    let (asked, owned) = (paths(&q.fields), paths(&owners));
+    for path in q.joins.iter().chain(&asked).chain(&owned) {
+        // Each record on the way comes before the one it leads to.
+        for end in path.match_indices('.').map(|(i, _)| i).chain([path.len()]) {
+            if !followed.contains(&&path[..end]) {
+                followed.push(&path[..end]);
+            }
         }
     }
     let mut joins = String::new();
-    for (i, j) in followed.iter().enumerate() {
-        let f = column_of(m, j)?;
-        let FieldType::Ref { target } = &f.ty else {
-            return Err(format!("{}.{j} is not a reference to join", m.name));
-        };
-        let n = &schema.models[target];
-        reached.insert(target.clone());
+    let mut joined: IndexMap<&str, (&Model, String, bool)> = IndexMap::new();
+    joined.insert("", (m, "t".into(), false));
+    for (i, path) in followed.into_iter().enumerate() {
+        if path.split('.').count() > MAX_STEPS {
+            return Err(format!("`{path}` follows more than {MAX_STEPS} references"));
+        }
+        let (before, j) = path.rsplit_once('.').unwrap_or(("", path));
+        let (from, parent, unsure) = joined[before].clone();
+        let n = &schema.models[referenced(from, j)?];
+        reached.insert(n.name.clone());
         let a = format!("j{}", i + 1);
-        let mut read = sql::filter_on(schema, target, &Target::Action(Action::Read), roles, d, &a);
+        let read = Target::Action(Action::Read);
+        let mut read = sql::filter_on(schema, &n.name, &read, roles, d, &a);
         if outsider(n) {
             read = format!("1 = 0 AND ({read})");
         }
         // Hidden, a reference leads nowhere: else the record would say it.
-        let hidden = sql::field_guard(schema, &m.name, j, roles, d, "t");
+        let hidden = sql::field_guard(schema, &from.name, j, roles, d, &parent);
         if let Some(g) = &hidden {
             read = format!("({g}) AND ({read})");
         }
         joins.push_str(&format!(
-            "\nLEFT JOIN {} {a} ON {a}.id = t.{} AND ({read})",
+            "\nLEFT JOIN {} {a} ON {a}.id = {parent}.{} AND ({read})",
             ident(&n.table),
-            ident(&f.column)
+            ident(&from.fields[j].column)
         ));
+        let unsure = unsure || hidden.is_some();
         let own = cols.len();
-        columns(schema, n, roles, d, &a, &format!("{j}."), &mut cols);
+        columns(schema, n, roles, d, &a, &format!("{path}."), &mut cols);
         for (_, c) in &mut cols[own..] {
-            c.masked |= hidden.is_some();
+            c.masked |= unsure;
         }
+        joined.insert(path, (n, a, unsure));
     }
 
-    if !q.fields.is_empty() {
-        for name in &q.fields {
-            if !cols.iter().any(|(_, c)| c.name == *name) {
-                return Err(format!("{} has no field `{name}` to return", m.name));
-            }
+    for name in &q.fields {
+        if !cols.iter().any(|(_, c)| c.name == *name) {
+            return Err(format!("{} has no field `{name}` to return", m.name));
         }
-        let sorted = q.sort.as_ref().map(|s| &s.field);
-        cols.retain(|(_, c)| {
-            let asked = |f: &String| c.name == *f || c.name.strip_suffix("_kind") == Some(f);
-            c.name == "id" || Some(&c.name) == sorted || q.fields.iter().any(asked)
-        });
+    }
+    let sorted = q.sort.as_ref().map(|s| &s.field);
+    // Whether the record at `path`, or one it leads to, is asked for whole.
+    let in_full = |path: &str| {
+        let on = |j: &String| {
+            j.strip_prefix(path)
+                .is_some_and(|r| r.is_empty() || r.starts_with('.'))
+        };
+        path.is_empty() || q.joins.iter().any(on)
+    };
+    cols.retain(|(_, c)| {
+        let asked = |f: &String| c.name == *f || c.name.strip_suffix("_kind") == Some(f);
+        c.name == "id"
+            || Some(&c.name) == sorted
+            || owners.contains(&c.name)
+            || match q.fields.is_empty() {
+                true => in_full(c.name.rsplit_once('.').map_or("", |(path, _)| path)),
+                false => q.fields.iter().any(asked),
+            }
+    });
+    for (i, r) in q.related.iter().enumerate() {
+        r.models(schema, &m.name)?;
+        let name = r.called();
+        let taken = q.related[..i].iter().any(|o| o.called() == name);
+        if name.is_empty() || taken || cols.iter().any(|(_, c)| c.name == name) {
+            return Err(format!(
+                "`{name}` would name two things in a {}: give the related records another name with `as`",
+                m.name
+            ));
+        }
     }
 
     // Beside the read rule, which goes in where the records are found.
     let mut wh = Vec::new();
+    let mut asking = Asking {
+        schema,
+        roles,
+        d,
+        outsider: &outsider,
+        params: &mut params,
+        compared: &mut compared,
+        reached: &mut reached,
+    };
+    let belongs = under.map(|of| belongs(schema, of, m, roles, d));
+    if let Some((link, _)) = &belongs {
+        wh.push(link.clone());
+    }
     for (i, f) in q.filters.iter().enumerate() {
-        // A path (`customer.region`) follows references: each to a record the
-        // caller may read, by a field they may read.
-        let segs: Vec<&str> = f.field.split('.').collect();
-        let (last, hops) = segs.split_last().expect("split gives one at least");
-        let (opens, at, alias) = walk(
-            schema,
-            m,
-            hops,
-            &format!("f{i}"),
-            roles,
-            d,
-            &outsider,
-            &mut reached,
-        )?;
-        // A set's members are compared by id, in its join table: `members`
-        // with `eq` has the member, `is_null` has none.
-        let set = match at.fields.get(*last).map(|f| &f.ty) {
-            Some(FieldType::Many {
-                through,
-                self_column,
-                target_column,
-                ..
-            }) => Some((
-                format!(
-                    "SELECT 1 FROM {} f{i}_set WHERE f{i}_set.{} = {alias}.id",
-                    ident(&schema.models[through].table),
-                    ident(self_column)
-                ),
-                format!("f{i}_set.{}", ident(target_column)),
-            )),
-            // A reverse is compared by the ids of the records the caller may
-            // read in it.
-            _ => at.reverses.get(*last).map(|r| {
-                reached.insert(r.target.clone());
-                (
-                    children(schema, r, &format!("f{i}_set"), &alias, roles, d, &outsider).1,
-                    format!("f{i}_set.id"),
-                )
-            }),
-        };
-        // A record's id is no field, and anyone who reads the record reads it.
-        let col = match &set {
-            Some((_, col)) => col.clone(),
-            None if *last == "id" => format!("{alias}.id"),
-            None => {
-                let field = column_of(at, last)?;
-                let compares = api::kind(field, true).is_some_and(Kind::compares);
-                if !compares && !matches!(f.op, Op::IsNull | Op::NotNull) {
-                    return Err(format!(
-                        "{}.{last} is JSON, which is compared with nothing: ask whether it is_null",
-                        at.name
-                    ));
-                }
-                format!("{alias}.{}", ident(&field.column))
-            }
-        };
-        let p = format!("f{i}");
-        // What the value is compared with: the field, or a member's id.
-        let target = match (&set, at.fields.get(*last).map(|f| &f.ty)) {
-            (Some(_), Some(FieldType::Many { target, .. })) => target.clone(),
-            (Some(_), _) => at.reverses[*last].target.clone(),
-            (None, _) => at.name.clone(),
-        };
-        let column = Column {
-            name: p.clone(),
-            model: target,
-            field: if set.is_some() {
-                "id".into()
-            } else {
-                last.to_string()
-            },
-            masked: false,
-        };
-        let mut one = |v: &Value, name: String| {
-            compared.push((name.clone(), column.clone()));
-            params.push((name.clone(), v.clone()));
-            format!(":{name}")
-        };
-        let need = |v: &Option<Value>| {
-            v.clone()
-                .ok_or_else(|| format!("the filter on `{}` needs a value", f.field))
-        };
-        let cond = match f.op {
-            Op::IsNull => format!("{col} IS NULL"),
-            Op::NotNull => format!("{col} IS NOT NULL"),
-            Op::In => {
-                if f.values.is_empty() {
-                    "1 = 0".to_string()
-                } else {
-                    let ps: Vec<String> = f
-                        .values
-                        .iter()
-                        .enumerate()
-                        .map(|(k, v)| one(v, format!("{p}_{k}")))
-                        .collect();
-                    format!("{col} IN ({})", ps.join(", "))
-                }
-            }
-            op => {
-                let v = need(&f.value)?;
-                let sym = match op {
-                    Op::Eq => "=",
-                    Op::Ne => "<>",
-                    Op::Lt => "<",
-                    Op::Le => "<=",
-                    Op::Gt => ">",
-                    _ => ">=",
-                };
-                format!("{col} {sym} {}", one(&v, p.clone()))
-            }
-        };
-        let cond = match (&set, f.op) {
-            (None, _) => cond,
-            (Some((link, _)), Op::IsNull) => format!("NOT EXISTS ({link})"),
-            (Some((link, _)), Op::NotNull) => format!("EXISTS ({link})"),
-            (Some((link, _)), _) => format!("EXISTS ({link} AND {cond})"),
-        };
-        // Only where the caller may read the field: otherwise the filter
-        // would tell them something about the hidden value.
-        let cond = match sql::field_guard(schema, &at.name, last, roles, d, &alias) {
-            Some(g) => format!("({g}) AND ({cond})"),
-            None => cond,
-        };
-        wh.push(close(opens, cond));
+        wh.push(asking.condition((m, "t"), f, &format!("f{i}"), 0)?);
     }
 
     // The conditions where a search finds few through related records.
@@ -1052,8 +1212,23 @@ fn build(
     // the order of the sort: a page is read from it, however many there are.
     // A summary reads them all, in any order.
     let sorted = q.sort.as_ref().map(|s| s.field.as_str());
-    let in_order = (sorted.is_some() || summary.is_some())
+    let in_order = under.is_none()
+        && (sorted.is_some() || summary.is_some())
         && sql::held_in(m, roles).is_some_and(|own| crate::advise::orders_held(m, &own, sorted));
+
+    // The records of one owner are found by the reference to it and then
+    // sorted, unless an index has them in that order. Otherwise a database may
+    // walk an index of all records in the order of the sort, looking for the
+    // few of this owner, and again for the next one.
+    let by_owner = under.is_some_and(|(owner, field)| {
+        let to = owner.reverses.get(field).map(|r| r.field.as_str());
+        !matches!((to, sorted), (Some(to), Some(by)) if crate::advise::orders_held(m, to, Some(by)))
+    });
+    let key = |expr: &str| match (by_owner, d) {
+        (false, _) => expr.to_string(),
+        (true, Dialect::Postgres) => format!("GREATEST({expr})"),
+        (true, Dialect::Sqlite) => format!("+({expr})"),
+    };
 
     // What a sort by an optional field that an index holds is read in: the
     // records with a value, then those without (see [`Part`]).
@@ -1064,7 +1239,7 @@ fn build(
             let (dir, cmp) = if s.desc { (" DESC", "<") } else { ("", ">") };
             let cursor = q.after.as_ref();
             (
-                format!("t.id{dir}"),
+                format!("{}{dir}", key("t.id")),
                 cursor.map(|_| format!("t.id {cmp} :after_id")),
             )
         }
@@ -1092,10 +1267,14 @@ fn build(
             // index on it then gives the order.
             let always = !masked && !field.optional;
             let order = match always {
-                true => format!("{expr}{dir}, t.id{dir}"),
-                false => format!("({expr}) IS NULL, {expr}{dir}, t.id{dir}"),
+                true => format!("{}{dir}, t.id{dir}", key(&expr)),
+                false => format!("({expr}) IS NULL, {}{dir}, t.id{dir}", key(&expr)),
             };
-            if !masked && field.optional && (in_order || crate::advise::orders(m, &s.field)) {
+            if !masked
+                && field.optional
+                && !by_owner
+                && (in_order || crate::advise::orders(m, &s.field))
+            {
                 let after = |on: String, cursor: Option<String>| match cursor {
                     Some(c) => vec![on, c],
                     None => vec![on],
@@ -1142,7 +1321,7 @@ fn build(
             (order, cursor)
         }
         None => (
-            "t.id".to_string(),
+            key("t.id"),
             q.after.as_ref().map(|_| "t.id > :after_id".to_string()),
         ),
     };
@@ -1270,16 +1449,37 @@ fn build(
         })
         .collect();
     let limit = q.page();
-    let select = cols
-        .iter()
-        .map(|c| c.0.clone())
-        .collect::<Vec<_>>()
-        .join(",\n  ");
+    let select = |of: &dyn Fn(&Column) -> bool| {
+        (cols.iter().filter(|(_, c)| of(c)))
+            .map(|c| c.0.clone())
+            .collect::<Vec<_>>()
+            .join(",\n  ")
+    };
+    // SQLite finds the ids of related records first, then reads them.
+    let (of_page, from) = match (&under, d) {
+        (Some(_), Dialect::Sqlite) => (
+            select(&|c| c.name == "id" || Some(c.name.as_str()) == sorted),
+            format!("{table} t"),
+        ),
+        _ => (select(&|_| true), format!("{table} t{joins}")),
+    };
     let page = |wh: &[String], order: &str, limit: &str| {
         format!(
-            "SELECT {select}\nFROM {table} t{joins}\nWHERE {}\nORDER BY {order}\nLIMIT {limit}",
+            "SELECT {of_page}\nFROM {from}\nWHERE {}\nORDER BY {order}\nLIMIT {limit}",
             conds(wh)
         )
+    };
+    // The order of a page, by the columns of `x`.
+    let outer = match &q.sort {
+        Some(s) if s.field == "id" => {
+            format!("x.\"id\"{}", if s.desc { " DESC" } else { "" })
+        }
+        Some(s) => {
+            let f = format!("x.{}", ident(&s.field));
+            let dir = if s.desc { " DESC" } else { "" };
+            format!("({f}) IS NULL, {f}{dir}, x.\"id\"{dir}")
+        }
+        None => "x.\"id\"".into(),
     };
     let sql = match ways.as_slice() {
         [(_, wh, order)] => page(wh, order, &limit.to_string()),
@@ -1310,28 +1510,52 @@ fn build(
                     }
                 })
                 .collect();
-            let outer = match &q.sort {
-                Some(s) if s.field == "id" => {
-                    format!("x.\"id\"{}", if s.desc { " DESC" } else { "" })
-                }
-                Some(s) => {
-                    let f = format!("x.{}", ident(&s.field));
-                    let dir = if s.desc { " DESC" } else { "" };
-                    format!("({f}) IS NULL, {f}{dir}, x.\"id\"{dir}")
-                }
-                None => "x.\"id\"".into(),
-            };
             // Both parts may fill the page.
             let limit = match parts.len() {
                 1 => String::new(),
                 _ => format!("\nLIMIT {limit}"),
             };
             format!(
-                "{with}SELECT * FROM ({}) x\nORDER BY {outer}{limit}",
+                "SELECT * FROM ({}) x\nORDER BY {outer}{limit}",
                 each.join("\nUNION ALL\n")
             )
         }
     };
+    // The page of each owner in turn: what belongs to one is found by an
+    // index, and reading stops at its limit.
+    let sql = match belongs {
+        None => sql,
+        Some((_, guard)) => {
+            let owners = owners_sql(schema, d);
+            let seen = match (guard, under) {
+                (Some(g), Some((owner, _))) => format!(
+                    "\nJOIN {} own_r ON own_r.id = own_p.id AND ({g})",
+                    ident(&owner.table)
+                ),
+                _ => String::new(),
+            };
+            let parent = ident(PARENT);
+            match d {
+                Dialect::Postgres => format!(
+                    "SELECT own_p.id AS {parent}, x.*\nFROM {owners} own_p{seen}\nCROSS JOIN LATERAL (\n{sql}\n) x\nORDER BY own_p.id, {outer}"
+                ),
+                Dialect::Sqlite => format!(
+                    "SELECT x.* FROM (\nSELECT own_p.id AS {parent}, {}\nFROM {owners} own_p{seen}\nCROSS JOIN {table} t{joins}\nWHERE t.id IN (SELECT \"id\" FROM (\n{sql}\n))\n) x\nORDER BY x.{parent}, {outer}",
+                    select(&|_| true)
+                ),
+            }
+        }
+    };
+    if under.is_some() {
+        let own = Column {
+            name: PARENT.into(),
+            model: m.name.clone(),
+            field: "id".into(),
+            masked: false,
+        };
+        cols.insert(0, (String::new(), own));
+    }
+    let sql = with + &sql;
     Ok(ListSql {
         sql,
         count_sql,
@@ -1340,6 +1564,183 @@ fn build(
         compared,
         reached,
     })
+}
+
+/// The ids in the parameter `parents`, a JSON array of them as text, as a
+/// table of one column `id`.
+fn owners_sql(schema: &Schema, d: Dialect) -> String {
+    use crate::schema::Runtime;
+    let (id, from) = match (schema.runtime, d) {
+        (Runtime::Atom, Dialect::Postgres) => ("CAST(v AS uuid)", PG_IDS),
+        (Runtime::Proton, Dialect::Postgres) => ("CAST(v AS bigint)", PG_IDS),
+        (Runtime::Atom, Dialect::Sqlite) => ("unhex(replace(value, '-', ''))", LITE_IDS),
+        (Runtime::Proton, Dialect::Sqlite) => ("CAST(value AS integer)", LITE_IDS),
+    };
+    format!("(SELECT {id} AS id FROM {from})")
+}
+const PG_IDS: &str = "json_array_elements_text(CAST(:parents AS json)) v";
+const LITE_IDS: &str = "json_each(:parents)";
+
+/// What a query asks of records, and what it takes to ask it.
+struct Asking<'a, 'q> {
+    schema: &'a Schema,
+    roles: Option<&'q BTreeSet<String>>,
+    d: Dialect,
+    outsider: &'q dyn Fn(&Model) -> bool,
+    params: &'q mut Vec<(String, Value)>,
+    compared: &'q mut Vec<(String, Column)>,
+    reached: &'q mut BTreeSet<String>,
+}
+
+impl<'a> Asking<'a, '_> {
+    /// `f` as a condition on a record of `m.0` under the alias `m.1`. Its
+    /// parameters and aliases begin with `tag`; `deep` is how many `has` it
+    /// is in.
+    fn condition(
+        &mut self,
+        m: (&'a Model, &str),
+        f: &Filter,
+        tag: &str,
+        deep: usize,
+    ) -> Result<String, String> {
+        let (schema, roles, d) = (self.schema, self.roles, self.d);
+        // A path (`customer.region`) follows references: each to a record the
+        // caller may read, by a field they may read.
+        let segs: Vec<&str> = f.field.split('.').collect();
+        if f.op == Op::Has {
+            if deep == MAX_STEPS {
+                return Err(format!("`has` nests {MAX_STEPS} deep at most"));
+            }
+            let (opens, at, alias) =
+                walk(schema, m, &segs, tag, roles, d, self.outsider, self.reached)?;
+            let mut all = vec!["1 = 1".to_string()];
+            for (k, one) in f.filters.iter().enumerate() {
+                let tag = format!("{tag}h{k}");
+                all.push(self.condition((at, &alias), one, &tag, deep + 1)?);
+            }
+            return Ok(close(opens, all.join(" AND ")));
+        }
+        let (last, hops) = segs.split_last().expect("split gives one at least");
+        let (opens, at, alias) = walk(schema, m, hops, tag, roles, d, self.outsider, self.reached)?;
+        // A set's members are compared by id, in its join table: `members`
+        // with `eq` has the member, `is_null` has none.
+        let set = match at.fields.get(*last).map(|f| &f.ty) {
+            Some(FieldType::Many {
+                through,
+                self_column,
+                target_column,
+                ..
+            }) => Some((
+                format!(
+                    "SELECT 1 FROM {} {tag}_set WHERE {tag}_set.{} = {alias}.id",
+                    ident(&schema.models[through].table),
+                    ident(self_column)
+                ),
+                format!("{tag}_set.{}", ident(target_column)),
+            )),
+            // A reverse is compared by the ids of the records the caller may
+            // read in it.
+            _ => at.reverses.get(*last).map(|r| {
+                self.reached.insert(r.target.clone());
+                (
+                    children(
+                        schema,
+                        r,
+                        &format!("{tag}_set"),
+                        &alias,
+                        roles,
+                        d,
+                        self.outsider,
+                    )
+                    .1,
+                    format!("{tag}_set.id"),
+                )
+            }),
+        };
+        // A record's id is no field, and anyone who reads the record reads it.
+        let col = match &set {
+            Some((_, col)) => col.clone(),
+            None if *last == "id" => format!("{alias}.id"),
+            None => {
+                let field = column_of(at, last)?;
+                let compares = api::kind(field, true).is_some_and(Kind::compares);
+                if !compares && !matches!(f.op, Op::IsNull | Op::NotNull) {
+                    return Err(format!(
+                        "{}.{last} is JSON, which is compared with nothing: ask whether it is_null",
+                        at.name
+                    ));
+                }
+                format!("{alias}.{}", ident(&field.column))
+            }
+        };
+        // What the value is compared with: the field, or a member's id.
+        let target = match (&set, at.fields.get(*last).map(|f| &f.ty)) {
+            (Some(_), Some(FieldType::Many { target, .. })) => target.clone(),
+            (Some(_), _) => at.reverses[*last].target.clone(),
+            (None, _) => at.name.clone(),
+        };
+        let column = Column {
+            name: tag.into(),
+            model: target,
+            field: if set.is_some() {
+                "id".into()
+            } else {
+                last.to_string()
+            },
+            masked: false,
+        };
+        let mut one = |v: &Value, name: String| {
+            self.compared.push((name.clone(), column.clone()));
+            self.params.push((name.clone(), v.clone()));
+            format!(":{name}")
+        };
+        let need = |v: &Option<Value>| {
+            v.clone()
+                .ok_or_else(|| format!("the filter on `{}` needs a value", f.field))
+        };
+        let cond = match f.op {
+            Op::IsNull => format!("{col} IS NULL"),
+            Op::NotNull => format!("{col} IS NOT NULL"),
+            Op::In => {
+                if f.values.is_empty() {
+                    "1 = 0".to_string()
+                } else {
+                    let ps: Vec<String> = f
+                        .values
+                        .iter()
+                        .enumerate()
+                        .map(|(k, v)| one(v, format!("{tag}_{k}")))
+                        .collect();
+                    format!("{col} IN ({})", ps.join(", "))
+                }
+            }
+            op => {
+                let v = need(&f.value)?;
+                let sym = match op {
+                    Op::Eq => "=",
+                    Op::Ne => "<>",
+                    Op::Lt => "<",
+                    Op::Le => "<=",
+                    Op::Gt => ">",
+                    _ => ">=",
+                };
+                format!("{col} {sym} {}", one(&v, tag.into()))
+            }
+        };
+        let cond = match (&set, f.op) {
+            (None, _) => cond,
+            (Some((link, _)), Op::IsNull) => format!("NOT EXISTS ({link})"),
+            (Some((link, _)), Op::NotNull) => format!("EXISTS ({link})"),
+            (Some((link, _)), _) => format!("EXISTS ({link} AND {cond})"),
+        };
+        // Only where the caller may read the field: otherwise the filter
+        // would tell them something about the hidden value.
+        let cond = match sql::field_guard(schema, &at.name, last, roles, d, &alias) {
+            Some(g) => format!("({g}) AND ({cond})"),
+            None => cond,
+        };
+        Ok(close(opens, cond))
+    }
 }
 
 /// A part of a sorted list, in an order that an index gives.

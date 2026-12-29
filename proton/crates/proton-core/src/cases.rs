@@ -741,6 +741,9 @@ fn reach(
     match ty {
         Some(FieldType::Many { .. }) => members(schema, world, ev, &to, rest, f),
         _ if rest.is_empty() => match f {
+            End::Filter(h) if h.op == crate::list::Op::Has => {
+                members(schema, world, ev, &to, rest, f)
+            }
             End::Filter(f) => holds(rec.get(*seg).unwrap_or(&Val::Null), f),
             End::Word(w) => {
                 let field = &schema.models[model].fields[*seg];
@@ -768,6 +771,13 @@ fn members(
     if rest.is_empty() {
         let End::Filter(f) = f else { return false };
         return match f.op {
+            Op::Has => to.iter().any(|(m, i)| {
+                let rec = world.records.get(m).and_then(|r| r.get(i));
+                rec.is_some_and(|rec| {
+                    ev.decide(m, Action::Read, *i).allowed
+                        && (f.filters.iter()).all(|f| passes(schema, world, ev, m, *i, rec, f))
+                })
+            }),
             Op::IsNull => to.is_empty(),
             Op::NotNull => !to.is_empty(),
             _ => to.iter().any(|(_, i)| holds(&Val::Int(*i), f)),
@@ -803,6 +813,8 @@ fn holds(v: &Val, f: &crate::list::Filter) -> bool {
     match f.op {
         Op::IsNull => *v == Val::Null,
         Op::NotNull => *v != Val::Null,
+        // Asked of the records at the end of a path, never of a value.
+        Op::Has => false,
         Op::In => f.values.iter().any(|w| cmp(w) == Some(Ordering::Equal)),
         Op::Eq => one(|o| o.is_eq()),
         Op::Ne => one(|o| o.is_ne()),

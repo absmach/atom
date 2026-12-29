@@ -2,7 +2,8 @@
 //! world, every model, and a spread of list requests (page sizes, sorts each
 //! way on every column, filters on values the world holds), the rows of
 //! every page, cursor by cursor, and the totals of [`Strategy::Plain`] and
-//! [`Strategy::Candidates`] are compared.
+//! [`Strategy::Candidates`] are compared. The related records of each record
+//! are compared with a list of them on their own.
 
 use crate::sandbox::{Sandbox, V};
 use anyhow::{Context, Result};
@@ -219,6 +220,7 @@ fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
                 op,
                 value: None,
                 values: Vec::new(),
+                filters: Vec::new(),
             });
             out.push(q);
         }
@@ -243,6 +245,7 @@ fn requests(db: &mut dyn Db, m: &Model) -> Result<Vec<ListQuery>> {
                     op,
                     value: Some(v.clone()),
                     values: Vec::new(),
+                    filters: Vec::new(),
                 });
                 // Sorted on another column, so the filter and the sort meet.
                 q.sort = (columns(m).into_iter().find(|g| *g != f && sorts(m, g))).map(|g| Sort {
@@ -418,6 +421,129 @@ fn sorted(
     Ok(Some(rows.into_iter().filter_map(|mut r| r.pop()).collect()))
 }
 
+/// The related records of `m`'s records that differ from what lists of them
+/// say, by `strategy`: for each set and reverse, the first two of each
+/// record, in the order of a field. `None` for what the caller sees none of.
+fn owned(
+    db: &mut dyn Db,
+    schema: &Schema,
+    m: &Model,
+    roles: &std::collections::BTreeSet<String>,
+    member: bool,
+    caller: &[(String, V)],
+    strategy: Strategy,
+) -> Result<Vec<(String, String, String)>> {
+    let d = db.dialect();
+    let (roles, member) = (Some(roles), Some(member));
+    let ids = |rows: Rows| -> Vec<V> { rows.into_iter().map(|mut r| r.remove(0)).collect() };
+    let run = |db: &mut dyn Db, l: ListSql, parents: &[V]| -> Result<Rows> {
+        let mut params = caller.to_vec();
+        params.extend(l.params.iter().map(|(n, v)| (n.clone(), from_value(v))));
+        let text: Vec<_> = (parents.iter().filter_map(to_value))
+            .map(|v| match v {
+                Value::Int(i) => i.to_string(),
+                Value::Text(t) => t,
+                Value::Bool(b) => b.to_string(),
+            })
+            .collect();
+        params.push(("parents".into(), V::Text(serde_json::to_string(&text)?)));
+        db.rows(&l.sql, &params)
+    };
+    let one = |field: &str, op, value| Filter {
+        field: field.into(),
+        op,
+        value,
+        values: Vec::new(),
+        filters: Vec::new(),
+    };
+    let all = |model: &str, filters| ListQuery {
+        model: model.into(),
+        filters,
+        limit: Some(list::MAX_LIMIT),
+        ..Default::default()
+    };
+    let list = |q: &ListQuery| {
+        list::list_using(schema, q, roles, member, d, Strategy::Plain).map_err(anyhow::Error::msg)
+    };
+    let mut out = Vec::new();
+    let sets = m.fields.values().filter_map(|f| match &f.ty {
+        FieldType::Many { target, .. } => Some((&f.name, target)),
+        _ => None,
+    });
+    let reverses = m.reverses.iter().map(|(n, r)| (n, &r.target));
+    let fields: Vec<_> = sets.chain(reverses).collect();
+    if fields.is_empty() {
+        return Ok(out);
+    }
+    let owners = ids(run(db, list(&all(&m.name, Vec::new()))?, &[])?);
+    if owners.is_empty() {
+        return Ok(out);
+    }
+    for (field, target) in fields {
+        let of = &schema.models[target];
+        let sort = (columns(of).into_iter().find(|f| sorts(of, f))).map(|f| Sort {
+            field: f.into(),
+            desc: true,
+        });
+        let mut q = all(target, Vec::new());
+        q.sort = sort;
+        let mut two = q.clone();
+        two.limit = Some(2);
+        let l = list::related_using(schema, (m, field), &two, roles, member, d, strategy)
+            .map_err(anyhow::Error::msg)?;
+        let got = run(db, l, &owners)?;
+        // Whose set the caller may see, and what is in it by its own table.
+        let seen = match m.reverses.contains_key(field) {
+            true => owners.clone(),
+            false => {
+                let filled = all(&m.name, vec![one(field, Op::NotNull, None)]);
+                ids(run(db, list(&filled)?, &[])?)
+            }
+        };
+        for owner in &owners {
+            let its: Vec<V> = (got.iter().filter(|r| r[0] == *owner))
+                .map(|r| r[1].clone())
+                .collect();
+            let mut right = q.clone();
+            let mut members = None;
+            match m.reverses.get(field) {
+                Some(r) => right.filters.push(one(&r.field, Op::Eq, to_value(owner))),
+                None => {
+                    let FieldType::Many {
+                        through,
+                        self_column,
+                        target_column,
+                        ..
+                    } = &m.fields[field].ty
+                    else {
+                        unreachable!("only sets are left")
+                    };
+                    let sql = format!(
+                        "SELECT {} FROM {} WHERE {} = :own",
+                        ident(target_column),
+                        ident(&schema.models[through].table),
+                        ident(self_column)
+                    );
+                    members = Some(ids(db.rows(&sql, &[("own".into(), owner.clone())])?));
+                }
+            }
+            let mut right = ids(run(db, list(&right)?, &[])?);
+            right.retain(|id| {
+                seen.contains(owner) && members.as_ref().is_none_or(|of| of.contains(id))
+            });
+            right.truncate(2);
+            if its != right {
+                out.push((
+                    format!("{field} of {owner:?}"),
+                    format!("{right:?}"),
+                    format!("{strategy:?}: {its:?}"),
+                ));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// How many requests were compared, how many of them the strategies run
 /// differently (the rest fall back to the same SQL), and those whose results
 /// differ.
@@ -486,6 +612,20 @@ pub fn differences(db: &mut dyn Db, schema: &Schema, suite: &Suite) -> Result<Co
                 true => qs.len(),
                 false => SIZES.len(),
             };
+            for by in [Strategy::Plain, Strategy::Candidates] {
+                for (what, a, b) in owned(db, schema, m, &roles, req.member, &params, by)? {
+                    out.push(ListDiff {
+                        seed: 0,
+                        caller: caller.clone(),
+                        tenant,
+                        model: m.name.clone(),
+                        query: String::new(),
+                        what,
+                        plain: a,
+                        candidates: b,
+                    });
+                }
+            }
             for q in &qs[..tried] {
                 compared.requests += 1;
                 let text = |s| {

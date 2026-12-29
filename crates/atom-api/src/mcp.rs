@@ -376,6 +376,7 @@ const TOOLS: &[Tool] = &[
                 "sort": object_schema(json!({"field":{"type":"string"},"desc":{"type":"boolean"}}), &["field"]),
                 "joins": names("Reference fields whose records come along."),
                 "fields": names("The fields to return, `customer.name` for another record's. All without it."),
+                "related": related(),
                 "limit": {"type":"integer","minimum":1},
                 "after": object_schema(json!({"id":uuid("From the `next` of the page before."),"sort":{}}), &["id"]),
                 "total": {"type":"boolean"}
@@ -424,7 +425,8 @@ const TOOLS: &[Tool] = &[
                 "model": {"type":"string","description":"Model name from app_models."},
                 "id": uuid("Record id."),
                 "joins": names("Reference fields whose records come along."),
-                "fields": names("The fields to return. All without it.")
+                "fields": names("The fields to return. All without it."),
+                "related": related()
                 }),
                 &["model", "id"],
             )
@@ -937,7 +939,26 @@ fn names(description: &str) -> Value {
 }
 
 fn filters() -> Value {
-    json!({ "type": "array", "items": object_schema(json!({"field":{"type":"string"},"op":{"enum":["eq","ne","lt","le","gt","ge","in","is_null","not_null"]},"value":{},"values":{"type":"array"}}), &["field","op"]) })
+    json!({ "type": "array", "items": object_schema(json!({"field":{"type":"string"},"op":{"enum":["eq","ne","lt","le","gt","ge","in","is_null","not_null","has"]},"value":{},"values":{"type":"array"},"filters":{"type":"array","items":{"type":"object"},"description":"For `has`: what one and the same record of a set or a reverse must be, all of it."}}), &["field","op"]) })
+}
+
+/// Records that come with each record. Nested ones take the same.
+fn related() -> Value {
+    json!({
+        "type": "array",
+        "description": "Records that belong to each record: of a set, or of a reverse. Prefer it to a list for each record.",
+        "items": object_schema(json!({
+            "field": {"type":"string","description":"The set or the reverse, `service.staff` through a reference."},
+            "as": {"type":"string","description":"Its name in the answer."},
+            "filters": filters(),
+            "search": {"type":"string"},
+            "sort": object_schema(json!({"field":{"type":"string"},"desc":{"type":"boolean"}}), &["field"]),
+            "joins": names("Reference fields whose records come along."),
+            "fields": names("The fields to return. All without it."),
+            "related": {"type":"array","items":{"type":"object"},"description":"Records that belong to these, asked for in the same way."},
+            "limit": {"type":"integer","minimum":1,"description":"How many for each record. Defaults to 10."}
+        }), &["field"])
+    })
 }
 
 fn retry_key() -> Value {

@@ -404,14 +404,47 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
         "type": "object", "required": ["field", "op"], "additionalProperties": false,
         "properties": {
             "field": { "type": "string" },
-            "op": { "type": "string", "enum": ["eq", "ne", "lt", "le", "gt", "ge", "in", "is_null", "not_null"] },
+            "op": { "type": "string", "enum": ["eq", "ne", "lt", "le", "gt", "ge", "in", "is_null", "not_null", "has"] },
             "value": { "type": ["string", "integer", "boolean"] },
-            "values": { "type": "array", "items": {}, "description": "For `in`" } } } });
+            "values": { "type": "array", "items": {}, "description": "For `in`" },
+            "filters": { "type": "array", "items": { "type": "object" }, "description": "For `has`: what one and the same record of a set or a reverse must be, all of it" } } } });
     let some =
         |says: &str| json!({ "type": "array", "items": { "type": "string" }, "description": says });
     let returned = "The fields to return, `customer.name` for a joined record's; all without it. The id always comes, and in a list the field of the sort";
     let after = json!({ "type": ["object", "null"], "required": ["id"], "additionalProperties": false,
         "properties": { "id": uuid, "sort": {} } });
+    // Those of a set or a reverse, by the models that have one.
+    let has: Vec<String> = (names.iter())
+        .filter_map(|n| {
+            let m = &schema.models[*n];
+            let sets = m
+                .fields
+                .values()
+                .filter(|f| matches!(f.ty, FieldType::Many { .. }));
+            let all: Vec<&str> = (sets.map(|f| f.name.as_str()))
+                .chain(m.reverses.keys().map(|r| r.as_str()))
+                .collect();
+            (!all.is_empty()).then(|| format!("{n} ({})", all.join(", ")))
+        })
+        .collect();
+    let has = match has.is_empty() {
+        true => "No model has any".to_string(),
+        false => format!("There are: {}", has.join("; ")),
+    };
+    let related = json!({ "type": "array", "description": format!("Records that belong to each record, a few of each, under their name. {has}"),
+        "items": {
+            "type": "object", "required": ["field"], "additionalProperties": false,
+            "properties": {
+                "field": { "type": "string", "description": "`tags`, or `service.staff` through a reference" },
+                "as": { "type": "string", "description": "Its name in the answer; `field` without it" },
+                "filters": filters,
+                "search": { "type": "string" },
+                "sort": { "type": "object", "required": ["field"], "additionalProperties": false,
+                    "properties": { "field": { "type": "string" }, "desc": { "type": "boolean" } } },
+                "joins": some("Reference fields whose records come along"),
+                "fields": some("The fields to return. The id always comes"),
+                "related": { "type": "array", "items": { "type": "object" }, "description": "Records that belong to these, asked for in the same way" },
+                "limit": { "type": "integer", "minimum": 1, "default": 10, "description": "How many for each record" } } } });
     let list = json!({
         "type": "object", "additionalProperties": false, "required": ["model"],
         "properties": {
@@ -424,6 +457,7 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
                 "properties": { "field": { "type": "string", "description": "A field of the model, or `id`" }, "desc": { "type": "boolean" } } },
             "joins": some("Reference fields whose records come along, as `customer.name`"),
             "fields": some(returned),
+            "related": related,
             "limit": { "type": "integer", "minimum": 1 },
             "after": described(&after, "The `next` of the page before") }
     });
@@ -449,7 +483,8 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
     gone["required"] = json!(["model", "id"]);
     let mut one = record(json!({
         "joins": some("Reference fields whose records come along, as `customer.name`"),
-        "fields": some(returned) }));
+        "fields": some(returned),
+        "related": related }));
     let summary = json!({
         "type": "object", "additionalProperties": false, "required": ["model"],
         "properties": {

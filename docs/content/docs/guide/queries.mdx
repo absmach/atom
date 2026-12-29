@@ -31,6 +31,7 @@ for it. A field that the caller may not read is `null`.
 | `search` | Text to find in the fields marked `@search` |
 | `sort` | One field, but not a JSON one: it has no order. `desc` turns it around |
 | `joins` | References to follow |
+| `related` | [Records that belong to each record](#bring-related-records), a few of each |
 | `fields` | The fields to return, such as `"title"` and `"service.name"`. All without it. The id always comes, and so does the field of the sort |
 | `limit` | How many |
 | `after` | The `next` of the page before |
@@ -58,6 +59,10 @@ the `app_list` tool.
 | `lt`, `le`, `gt`, `ge` | `{"field": "startsAt", "op": "ge", "value": 1893456000}` |
 | `in` | `{"field": "status", "op": "in", "values": ["confirmed", "completed"]}` |
 | `is_null`, `not_null` | `{"field": "note", "op": "not_null"}` |
+| `has` | `{"field": "bookings", "op": "has", "filters": […]}` |
+
+`has` is for a set or a reverse: one and the same record in it has to pass all
+of its `filters`.
 
 For one record, filter on `id`. A filter on a hidden field finds nothing. When
 Ana asks for the bookings with Ben's email, she gets:
@@ -74,6 +79,51 @@ With `"joins": ["service"]`, the fields of the service come with each booking,
 as `"service.name"`. The service has to pass its own read rule. If it does not,
 its fields are `null` and the booking still comes. They are also `null` when the
 caller may not read the reference itself. To get only some of them, name those in `fields`: `"service.name"` follows the reference by itself.
+
+A path can take up to four references: `"service.owner.name"`.
+
+## Bring related records
+
+The other way round, a service has many bookings. Name them in the model, which
+adds no column:
+
+```cedar
+entity Service in [Tenant] {
+  tenant: Tenant, name: String,
+  @reverse("service") bookings: Set<Booking>,
+};
+```
+
+Then one request brings the services and the next three bookings of each:
+
+```json
+{
+  "model": "Service",
+  "fields": ["name"],
+  "related": [{
+    "field": "bookings",
+    "fields": ["startsAt", "customer.name"],
+    "sort": {"field": "startsAt"},
+    "limit": 3
+  }]
+}
+```
+
+```json
+{"items": [{
+  "id": "00000000-0000-4000-8000-0000000000a1",
+  "name": "Haircut",
+  "bookings": [{"id": "00000000-0000-4000-8000-00000000012c", "startsAt": 1893492000, "customer.name": "Ana"}]
+}], "next": null}
+```
+
+A related record passes its own read rule, as in a list of its own. The records
+of a set, such as `tags`, come in the same way. `related` takes `filters`,
+`search`, `sort`, `joins`, `fields` and a `limit` for each record, which is 10
+without it, and `related` of its own. `as` gives the list another name.
+
+Each level is one statement for the whole page. A request can bring 10,000
+records at most, counted from its limits, and nest them four deep.
 
 ## Totals and reports
 

@@ -45,9 +45,9 @@ impl tracing::field::Visit for Summary {
     fn record_debug(&mut self, _: &tracing::field::Field, _: &dyn std::fmt::Debug) {}
 }
 
-/// Once in a process, before anything is counted.
+/// Before anything is counted. Once does for a process.
 pub fn watch() {
-    tracing_subscriber::registry().with(Statements).init();
+    let _ = tracing_subscriber::registry().with(Statements).try_init();
 }
 
 /// The statements of the whole process between two moments.

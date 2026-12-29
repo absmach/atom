@@ -15,6 +15,7 @@ mod models;
 pub mod operations;
 mod postgres;
 mod readable;
+mod related;
 mod scopes;
 mod sight;
 mod sqlite;
@@ -35,8 +36,8 @@ use std::path::{Path, PathBuf};
 use atom_core::db::{Database, DatabaseKind, DbTransaction};
 use atom_core::metrics::AppTimer;
 use proton_core::contract::{self, AccessContext, Plan};
-use proton_core::list::{Filter, Op, Strategy, Value};
-pub use proton_core::list::{ListQuery, Summary};
+use proton_core::list::{Strategy, Value};
+pub use proton_core::list::{Filter, ListQuery, Op, Related, Sort, Summary};
 use proton_core::migrate::Snapshot;
 use proton_core::sql::{self, Dialect};
 use proton_core::{Diagnostic, Runtime, Schema, Source};
@@ -556,7 +557,12 @@ impl App {
         let plan = AppTimer::start(tx.kind(), "list_plan")
             .finish(self.list_plan(q, ctx, tx.kind()))
             .map_err(ListError::Plan)?;
-        let items = run(tx, &plan, "list_sql").await?;
+        // Planned before anything is read: what it may not ask is refused
+        // whether or not there are records.
+        let (s, d) = (&self.schema, dialect(tx.kind()));
+        let related = contract::related_plans(s, q, ctx, d, self.lists).map_err(ListError::Plan)?;
+        let mut items = run(tx, &plan, "list_sql").await?;
+        related::bring(tx, related, &mut items).await?;
         let count = if total {
             Some(self.count_in(tx, q, ctx).await?)
         } else {
@@ -697,6 +703,7 @@ fn only(id: uuid::Uuid, q: ListQuery) -> ListQuery {
             op: Op::Eq,
             value: Some(Value::Text(id.to_string())),
             values: Vec::new(),
+            filters: Vec::new(),
         }],
         limit: Some(1),
         ..q

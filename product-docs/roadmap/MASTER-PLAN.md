@@ -36,12 +36,13 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
+| Now | [M83](#m83--graphql-for-each-app) · GraphQL for each app | A nested screen is one typed request, made from the app's own models, and the generic `appList` kind of GraphQL is gone | In progress since 29 December 2026 |
 | Next | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Planned. A stable release waits for its first three steps |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
 | Done | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Done, 29 December 2026: `POST /auth/view-as`, off by default, and **View as** in the console. [How it works](../../docs/content/docs/operations/view-as.mdx) |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
-| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Sets in a list are next. Related records and several sort fields wait for a need |
+| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records come with M83, the ids in a set are next. Several sort fields wait for a need |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | Done, 28 December 2026: `studio client` writes typed clients in TypeScript and Go, `studio openapi` describes the API for the rest |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `studio migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
@@ -52,10 +53,46 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
 
-What comes next, in this order: M82, sets in a list ([M74](#m74--one-query-model), step 7), calls to
+What comes next, in this order: M83, M82, sets in a list ([M74](#m74--one-query-model), step 7), calls to
 operations in tests ([M79](#m79--release-gate)), then the first app with someone new and the playground.
 M77 builds on M73, and takes how history names both people from M81. Larger scale runs and further
 optimization continue throughout.
+
+## M83 · GraphQL for each app
+
+GraphQL in Atom knew nothing of the app: `appList(input: JSON)` answers JSON, so nobody got types or nested
+records from it. Each app gets a GraphQL of its own instead, made from its models, at `/app/graphql`. Atom's own
+GraphQL, for users, tenants and keys, stays at `/graphql` for the console.
+
+1. **Related records in the engine.** A field to return may follow references several steps, as
+   `item.owner.name`. `related` brings the records of a set or a reverse with each record, with a filter, a
+   sort, a limit and related records of its own. It works in `/app/list`, `/app/get` and MCP as well. Every
+   level is one statement however many records there are, all read in one snapshot. Each level passes the rules
+   of its own model, and a filter can ask for one related record that meets several conditions (`has`).
+   **Done.** Measured in a debug build, over 300,000 records: a page of 50 records takes 22 ms, and with the
+   first 10 related ones of each 41 to 48 ms on PostgreSQL and 46 to 77 ms on SQLite, where 50 lists took more
+   than a second. One record with 200,000 related ones, of which the caller may read five, takes 57 ms and
+   281 ms, as a list of them does. The random worlds of `studio fuzz` compare related records with lists.
+2. **Reads.** `items(filter, search, sort, first, after)` and `item(id)`, with types, enums, filters and
+   sorts from the one description of the models that the clients come from. One request becomes one tree for
+   the engine: no field asks the database by itself.
+3. **Writes and operations.** Create, update, delete and changes to a set are typed, and so is each
+   operation (`itemReserve`). They are the same calls as over REST: retry keys, revisions, events, history and
+   callouts included. The answer can read the record that was written.
+4. **The generic fields go**, from `appModels` to `appExecute`. The MCP tools that ran on them call the same
+   functions directly. Sharing, checks, summaries and groups of writes stay on REST and MCP.
+
+Limits: a request reads 10,000 records at most, counted from its limits before it runs, and follows four
+steps in one direction. A superadmin who views as a user can read here and not write.
+
+Left for later: `related` in the TypeScript and Go clients, summaries and sharing in GraphQL, and
+subscriptions, which wait for [live updates](#candidates).
+
+**Exit tests.** On both databases: a nested answer equals what separate lists give each caller, record by
+record, hidden fields, limits and order included. The number of statements stays the same for 1 and 200
+records. A token for some models, a person outside the tenant and a viewing are refused what REST refuses.
+A project of 400 models starts as fast as before. A nested read of 50 records with 10 related ones each
+costs no more than twice the two lists.
 
 ## M82 · Know who acted, and see it at once
 
@@ -266,18 +303,16 @@ and revoked access separately. Compare ordinary writes with the M78 baseline.
 2. **Field selection** (done). `fields` in a list and in `/app/get`. What is not asked for is not read,
    and its rule not checked.
 3. **Several sort fields**, with index advice. Waits for an app that needs it.
-4. **Related records**, a few per parent, read from one snapshot. `joins` follows a reference. The other
-   way takes a second list with an `in` filter today, without a limit per parent. No shipped app
-   needs more. To decide first: whether it takes a declared `@reverse` or any reference, and where
-   the records go in the answer.
+4. **Related records**, a few per parent, read from one snapshot: step 1 of
+   [M83](#m83--graphql-for-each-app). They come through a declared `@reverse` or a set, beside the record's own
+   fields.
 5. **Grouping and aggregates** (done, `/app/summary`: count, sum, average, least and most) over records the caller may read. A hidden field cannot be learned by
    filtering, grouping, sorting or counting.
 6. **Bulk changes.** Start with bounded, atomic changes on top of M73. Report input errors per item
    only where doing so reveals nothing about inaccessible records.
-7. **Sets in a list.** `fields` refuses a field that holds a set, such as whom a record is shared with, so a
-   page that shows them asks `/app/members` once for each record. With 200 records that took 197 ms, where
-   the list itself took 6 ms. Return them with the list, in one statement on both databases, under the
-   set's own read rule and with a limit for each record.
+7. **Sets in a list.** `related` brings the members that the caller may read as records. The ids alone, as
+   `/app/members` gives them under the set's own read rule, still take one request for each record: with 200
+   records that took 197 ms, where the list itself took 6 ms. Return them with the list too.
 
 **Exit tests.** Compare rows, masks, order, cursors, totals and denials across REST, GraphQL and MCP
 for the relevant shapes on both databases and against the evaluator. For a fixed query, the statement
@@ -292,7 +327,7 @@ and its events. Check simple lists and single reads against their M78 budgets.
   again when the models change. With 200 models, writing both costs nothing that can be measured
   beside loading the project, and TypeScript checks the file in 1.5 s.
 - A client in Rust waits for a need: Rust code of an app runs in Atom, as an operation.
-- GraphQL types per model and tool inputs for agents wait for one too.
+- Tool inputs for agents wait for one too. GraphQL types per model come with [M83](#m83--graphql-for-each-app).
 - Opened again and closed on 28 December 2026 after a review: which fields take a relative change, a
   revision, a sort or a filter is decided in `api.rs` alone, so the clients offer nothing that Atom
   refuses. A field of another model does not compile in Go, and a large number is no `number` in
@@ -425,13 +460,12 @@ Run it through MCP with each agent's own credentials.
   declare it, at least where owners share their own records?
 - **Callers who are not signed in.** Whether an app may have them at all.
 - **Custom API endpoints.** Whether they go. They give a GraphQL request an address of its own, which an
-  operation does better: typed, proved and in one transaction. That is about 4,800 lines with their page and
+  operation does better: typed, proved and in one transaction. They cannot reach the app's records once the
+  generic fields are gone (M83). That is about 4,800 lines with their page and
   tests. No app we know of uses them. Proposed: ask the deployments, then remove them.
 - **Proton without Atom.** Whether it still serves projects that do not run on Atom. If not, its own
   row-level security, `studio materialize` and the second runtime, which 31 places ask about, go, and four
   examples move to Atom. The part of `studio rls` for Atom stays.
-- **GraphQL.** The console and other products use it, so it stays for now. Proposed: new features come to
-  REST and MCP first, and GraphQL goes once the console has moved.
 - **Who may create a caller.** Parked on 27 December 2026, to be weighed with the rest. Making a person,
   device or service in a tenant asks for `update` on the tenant. Whoever adds devices can then also
   change or disable any caller in it. The record, its app fields, membership and first key are separate requests,

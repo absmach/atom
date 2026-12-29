@@ -228,7 +228,7 @@ paths:
       summary: List a model of the Proton app, as the caller may read it
       description: >
         Takes Proton's list query (`model`, `filters`, `search`, `sort`, `joins`,
-        `fields`, `limit`, `after`) and `tenant_id`. A tenant-bound caller defaults to its
+        `fields`, `related`, `limit`, `after`) and `tenant_id`. A tenant-bound caller defaults to its
         home tenant and cannot select another. A global caller must select
         a tenant for scoped models. A caller with no active membership in
         the tenant (and no platform role that admits it) is refused (403). Returns the records the caller may read, with the fields
@@ -259,9 +259,10 @@ paths:
                     additionalProperties: false
                     properties:
                       field: { type: string }
-                      op: { type: string, enum: [eq, ne, lt, le, gt, ge, in, is_null, not_null] }
+                      op: { type: string, enum: [eq, ne, lt, le, gt, ge, in, is_null, not_null, has] }
                       value: { description: "A string, integer or boolean" }
                       values: { type: array, items: {}, description: "For `in`" }
+                      filters: { type: array, items: { type: object }, description: "For `has`: what one and the same related record must be, all of it" }
                 search: { type: string, description: "Words to find, ten at most: each must be in some field the app marks `@search` that the caller may read. A model with none is not searched (400)" }
                 sort:
                   type: object
@@ -271,8 +272,9 @@ paths:
                   properties:
                     field: { type: string }
                     desc: { type: boolean }
-                joins: { type: array, items: { type: string }, description: "Reference fields whose records come along" }
-                fields: { type: array, items: { type: string }, description: "The fields to return, `customer.name` for a joined record's; all without it. The id always comes, and in a list the field of the sort" }
+                joins: { type: array, items: { type: string }, description: "Reference fields whose records come along, `customer.region` over two" }
+                fields: { type: array, items: { type: string }, description: "The fields to return, `customer.name` for a joined record's, four references away at most; all without it. The id always comes, and in a list the field of the sort" }
+                related: { type: array, items: { $ref: "#/components/schemas/AppRelated" } }
                 limit: { type: integer, minimum: 1 }
                 after:
                   type: object
@@ -389,8 +391,9 @@ paths:
                 tenant_id: { type: string, format: uuid }
                 model: { type: string }
                 id: { type: string, format: uuid }
-                joins: { type: array, items: { type: string }, description: "Reference fields whose records come along" }
-                fields: { type: array, items: { type: string }, description: "The fields to return, `customer.name` for a joined record's; all without it. The id always comes, and in a list the field of the sort" }
+                joins: { type: array, items: { type: string }, description: "Reference fields whose records come along, `customer.region` over two" }
+                fields: { type: array, items: { type: string }, description: "The fields to return, `customer.name` for a joined record's, four references away at most; all without it. The id always comes, and in a list the field of the sort" }
+                related: { type: array, items: { $ref: "#/components/schemas/AppRelated" } }
       responses:
         "200":
           description: The record
@@ -6289,6 +6292,32 @@ components:
             format: byte
 
   schemas:
+    AppRelated:
+      type: object
+      description: >
+        Records that belong to each record of the answer: those of a set or a
+        `@reverse`, a few of each. They come as a list under `as`, each as its
+        own rules let the caller read it. One request brings 10,000 records at
+        most, by its limits, and nests them four deep.
+      additionalProperties: false
+      required: [field]
+      properties:
+        field: { type: string, description: "The set or the reverse: `tags`, or `service.staff` where a reference leads to the record that has it" }
+        as: { type: string, description: "Its name in the answer; `field` without it" }
+        filters: { type: array, items: { type: object }, description: "As in a list" }
+        search: { type: string }
+        sort:
+          type: object
+          nullable: true
+          required: [field]
+          additionalProperties: false
+          properties:
+            field: { type: string }
+            desc: { type: boolean }
+        joins: { type: array, items: { type: string } }
+        fields: { type: array, items: { type: string } }
+        related: { type: array, items: { $ref: "#/components/schemas/AppRelated" } }
+        limit: { type: integer, minimum: 1, default: 10, description: "How many for each record" }
     RecordAccess:
       type: object
       required: [found, actions, fields]

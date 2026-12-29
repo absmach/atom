@@ -5,7 +5,7 @@
 use crate::operation::callout;
 use atom_app::operations::{Call, Fault};
 use atom_app::{
-    GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Summary, Unmade, Write,
+    GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Related, Summary, Unmade, Write,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -57,12 +57,12 @@ async fn record(
 #[serde(deny_unknown_fields)]
 pub struct ListRequest {
     #[serde(default)]
-    tenant_id: Option<Uuid>,
+    pub(crate) tenant_id: Option<Uuid>,
     /// Also count every record the caller may read, filters applied.
     #[serde(default)]
-    total: bool,
+    pub(crate) total: bool,
     #[serde(flatten)]
-    query: ListQuery,
+    pub(crate) query: ListQuery,
 }
 
 /// Who asks: the caller, and its token when the token is scoped, so plans
@@ -206,15 +206,18 @@ pub async fn summary(
 #[serde(deny_unknown_fields)]
 pub struct GetRequest {
     #[serde(default)]
-    tenant_id: Option<Uuid>,
-    model: String,
-    id: Uuid,
+    pub(crate) tenant_id: Option<Uuid>,
+    pub(crate) model: String,
+    pub(crate) id: Uuid,
     /// Reference fields whose records come along.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    joins: Vec<String>,
+    pub(crate) joins: Vec<String>,
     /// The fields to return; none for all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    fields: Vec<String>,
+    pub(crate) fields: Vec<String>,
+    /// Records that belong to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) related: Vec<Related>,
 }
 
 /// `POST /app/get`: one record, as a list has it. One the caller may not read
@@ -227,6 +230,7 @@ pub async fn get(state: &AppState, auth: &AuthContext, req: GetRequest) -> Resul
         model: req.model,
         joins: req.joins,
         fields: req.fields,
+        related: req.related,
         ..ListQuery::default()
     };
     let found = app()?
@@ -487,43 +491,43 @@ pub async fn check(
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CreateRequest {
-    tenant_id: Option<Uuid>,
-    model: String,
-    values: serde_json::Map<String, Value>,
+    pub(crate) tenant_id: Option<Uuid>,
+    pub(crate) model: String,
+    pub(crate) values: serde_json::Map<String, Value>,
     /// See [`WriteRequest`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    retry_key: Option<String>,
+    pub(crate) retry_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateRequest {
-    tenant_id: Option<Uuid>,
-    model: String,
-    id: Uuid,
+    pub(crate) tenant_id: Option<Uuid>,
+    pub(crate) model: String,
+    pub(crate) id: Uuid,
     /// The revision of the record that the caller read, for a model that keeps
     /// one: when someone else wrote it since, nothing is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_revision: Option<i64>,
-    values: serde_json::Map<String, Value>,
+    pub(crate) expected_revision: Option<i64>,
+    pub(crate) values: serde_json::Map<String, Value>,
     /// See [`WriteRequest`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    retry_key: Option<String>,
+    pub(crate) retry_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeleteRequest {
-    tenant_id: Option<Uuid>,
-    model: String,
-    id: Uuid,
+    pub(crate) tenant_id: Option<Uuid>,
+    pub(crate) model: String,
+    pub(crate) id: Uuid,
     /// The revision of the record that the caller read, for a model that keeps
     /// one: when someone else wrote it since, nothing is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_revision: Option<i64>,
+    pub(crate) expected_revision: Option<i64>,
     /// See [`WriteRequest`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    retry_key: Option<String>,
+    pub(crate) retry_key: Option<String>,
 }
 
 /// `POST /app/create`: create a record where the caller's rules allow it.
@@ -775,16 +779,16 @@ async fn make(
 #[serde(deny_unknown_fields)]
 pub struct ExecuteRequest {
     /// One of the app's own: `Item.reserve`.
-    operation: String,
+    pub(crate) operation: String,
     #[serde(default)]
-    tenant_id: Option<Uuid>,
+    pub(crate) tenant_id: Option<Uuid>,
     /// The record it is called on.
-    id: Uuid,
+    pub(crate) id: Uuid,
     #[serde(default)]
-    input: serde_json::Map<String, Value>,
+    pub(crate) input: serde_json::Map<String, Value>,
     /// See [`WriteRequest`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    retry_key: Option<String>,
+    pub(crate) retry_key: Option<String>,
 }
 
 /// The event of a call of an operation.
@@ -916,22 +920,22 @@ fn at_write(at: usize, e: AppError) -> AppError {
 #[serde(deny_unknown_fields)]
 pub struct MemberRequest {
     #[serde(default)]
-    tenant_id: Option<Uuid>,
-    model: String,
-    id: Uuid,
+    pub(crate) tenant_id: Option<Uuid>,
+    pub(crate) model: String,
+    pub(crate) id: Uuid,
     /// The revision of the record that the caller read, for a model that keeps
     /// one: when someone else wrote it since, nothing is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    expected_revision: Option<i64>,
+    pub(crate) expected_revision: Option<i64>,
     /// A set field of the model: `publishers`.
-    field: String,
-    member: Uuid,
+    pub(crate) field: String,
+    pub(crate) member: Uuid,
     /// Remove the member, in place of adding it.
     #[serde(default)]
-    remove: bool,
+    pub(crate) remove: bool,
     /// See [`WriteRequest`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    retry_key: Option<String>,
+    pub(crate) retry_key: Option<String>,
 }
 
 #[derive(Deserialize, Serialize)]

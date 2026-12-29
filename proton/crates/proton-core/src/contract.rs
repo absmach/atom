@@ -11,9 +11,10 @@
 
 use crate::list::{self, ListQuery, Strategy, Summary, Value};
 use crate::policy::{Action, FieldAction, Target};
-use crate::schema::{FieldType, Scalar, Schema};
+use crate::schema::{FieldType, Model, Scalar, Schema};
 use crate::sql::{self, Dialect};
 use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -314,6 +315,58 @@ pub fn list_plan_using(
     list_or_count(schema, q, ctx, d, Shape::Rows, strategy)
 }
 
+/// The related records of a list, as plans that run after it: one for each
+/// time they are asked for, whatever the number of records.
+#[derive(Clone, Debug, Serialize)]
+pub struct RelatedPlan {
+    /// What each record calls them.
+    pub name: String,
+    /// Where the ids of the records they belong to are, in the rows before.
+    pub owners: String,
+    pub model: String,
+    /// Its rows say whose they are, in the column [`list::PARENT`].
+    pub plan: Plan,
+    pub related: Vec<RelatedPlan>,
+}
+
+impl Plan {
+    /// This plan of related records, for the records with these ids.
+    pub fn of(mut self, ids: &[Json]) -> Self {
+        let parents = Source::Query {
+            name: "parents".into(),
+        };
+        for b in self.binds.iter_mut().filter(|b| b.source == parents) {
+            b.value = Some(Value::Text(Json::from(ids).to_string()));
+        }
+        self
+    }
+}
+
+/// The plans for `q.related`, all levels of them: whatever a list may not ask
+/// is refused before it reads anything.
+pub fn related_plans(
+    schema: &Schema,
+    q: &ListQuery,
+    ctx: &AccessContext,
+    d: Dialect,
+    strategy: Strategy,
+) -> Result<Vec<RelatedPlan>, String> {
+    let one = |r: &list::Related| {
+        let (owner, model) = r.models(schema, &q.model)?;
+        let field = r.field.rsplit('.').next().expect("split gives one");
+        let q = r.of(&model.name);
+        let shape = Shape::Related(owner, field);
+        Ok(RelatedPlan {
+            name: r.called().into(),
+            owners: r.owners(),
+            model: model.name.clone(),
+            plan: list_or_count(schema, &q, ctx, d, shape, strategy)?,
+            related: related_plans(schema, &q, ctx, d, strategy)?,
+        })
+    };
+    q.related.iter().map(one).collect()
+}
+
 /// How many records of `q.model` the caller may read in all, filters
 /// applied: a plan returning one row of one count.
 pub fn count_plan(
@@ -518,6 +571,8 @@ enum Shape<'a> {
     Count,
     /// Or their groups: the query is of their records.
     Groups(&'a Summary),
+    /// The rows of each record that they belong to, by its field.
+    Related(&'a Model, &'a str),
 }
 
 /// `sql` with each placeholder (`$n` or `?n`, outside quoted strings) moved
@@ -581,6 +636,7 @@ fn list_or_count(
                 op: list::Op::In,
                 value: None,
                 values: ids.clone(),
+                filters: Vec::new(),
             });
             narrowed = n;
             &narrowed
@@ -589,6 +645,16 @@ fn list_or_count(
     };
     let member = Some(ctx.admitted(schema));
     let l = match shape {
+        Shape::Related(owner, field) => {
+            // Asked for by name, as a joined record is: refused, not empty.
+            if reach == Reach::Nothing {
+                return Err(format!("the token does not allow reading `{}`", q.model));
+            }
+            let of = (owner, field);
+            let mut l = list::related_using(schema, of, q, Some(&roles), member, d, strategy)?;
+            l.params.push(("parents".into(), Value::Text("[]".into())));
+            l
+        }
         Shape::Groups(of) => {
             let of = Summary {
                 filters: q.filters.clone(),
@@ -606,15 +672,13 @@ fn list_or_count(
     }
     let scoped_out = reach == Reach::Nothing;
     let text = match (shape, scoped_out) {
-        (Shape::Rows | Shape::Groups(_), false) => l.sql.clone(),
         (Shape::Count, false) => l.count_sql.clone(),
-        (Shape::Rows | Shape::Groups(_), true) => {
-            format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql)
-        }
+        (_, false) => l.sql.clone(),
         (Shape::Count, true) => format!(
             "SELECT count(*) AS count FROM ({}) scoped WHERE 1 = 0",
             l.count_sql
         ),
+        (_, true) => format!("SELECT * FROM ({}) scoped WHERE 1 = 0", l.sql),
     };
     let text = &text;
     let (sql, binds) = bind(text, d, |name| {
@@ -1271,6 +1335,11 @@ fn query_type(
     }
     let field = match name {
         "after_id" => return Ok(ColumnType::Id),
+        "parents" => {
+            return Ok(ColumnType::Scalar {
+                scalar: Scalar::Text,
+            })
+        }
         _ if q.search.is_some()
             && name
                 .strip_prefix('s')
