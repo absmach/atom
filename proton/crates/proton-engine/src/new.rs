@@ -15,7 +15,7 @@ macro_rules! example {
     };
 }
 
-const EXAMPLE: [(&str, &str); 10] = example!(
+const EXAMPLE: [(&str, &str); 11] = example!(
     "proton.toml",
     "schema/core.cedarschema",
     "schema/core.cedar",
@@ -25,6 +25,7 @@ const EXAMPLE: [(&str, &str); 10] = example!(
     "access.props.cedar",
     "seeds/0001_team.toml",
     "migrations/sqlite/0001_init.sql",
+    "migrations/sqlite/0002_one_index_a_tenant.sql",
     "migrations/sqlite/schema.json",
 );
 /// How many of them every app needs.
