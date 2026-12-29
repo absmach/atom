@@ -57,7 +57,7 @@ cargo test --locked --workspace -- --ignored   # needs Docker: Postgres and a br
 Studio is a page served by `proton-server`. Build the page with
 `pnpm --fail-if-no-match --filter atom-studio-web build` at the root, then run it in a window with
 `cargo run -p proton-desktop -- ../examples/proton-app` (`atom-studio`), or
-in a browser with `cargo run -p studio-cli -- serve ../examples/proton-app`.
+in a browser with `cargo run -p atom-cli -- serve ../examples/proton-app`.
 `make studio` at the root does both builds and opens the window, and
 `make install` installs Studio and the CLI.
 `pnpm --filter @atom/canvas sample` serves a host of the canvas without React.

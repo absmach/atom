@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "playwright/test";
 
 /**
- * The console as an Atom serves it: `studio run` prints the address of one on
+ * The console as an Atom serves it: `atom run` prints the address of one on
  * a development database, whose administrator these tests sign in as.
  */
 export default defineConfig({

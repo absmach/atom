@@ -1,4 +1,4 @@
-//! `studio mcp`: the Model Context Protocol over stdio, so coding agents
+//! `atom mcp`: the Model Context Protocol over stdio, so coding agents
 //! check, prove, diff and explain a project while they edit it. Messages are
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.

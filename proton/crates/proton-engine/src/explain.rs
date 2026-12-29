@@ -1,5 +1,5 @@
 //! One decision against the test fixtures, decided by the evaluator (with its
-//! trace) and by Cedar. Shared by `studio explain`, Studio and the MCP server.
+//! trace) and by Cedar. Shared by `atom explain`, Studio and the MCP server.
 
 use anyhow::{bail, ensure, Context, Result};
 use proton_core::cases::{self, Suite};

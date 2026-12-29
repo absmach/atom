@@ -2,9 +2,9 @@
 // start it, sign in, make a record, and see it as another person and not as a
 // stranger.
 //
-//   node scripts/first-hour.mjs [path of studio]
+//   node scripts/first-hour.mjs [path of atom]
 //
-// Needs Docker. Runs the image in ATOM_IMAGE, or the one `studio deploy`
+// Needs Docker. Runs the image in ATOM_IMAGE, or the one `atom deploy`
 // names. It works on a copy, and leaves nothing behind.
 
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const root = resolve(import.meta.dirname, "..");
-const studio = resolve(process.argv[2] ?? join(root, "proton/target/debug/studio"));
+const cli = resolve(process.argv[2] ?? join(root, "proton/target/debug/atom"));
 const port = process.env.ATOM_PORT ?? "18099";
 const atom = `http://127.0.0.1:${port}`;
 
@@ -109,7 +109,7 @@ async function firstHour() {
 let started = false;
 try {
   cpSync(join(root, "examples/proton-app"), project, { recursive: true });
-  run(studio, ["deploy", project]);
+  run(cli, ["deploy", project]);
   started = true;
   compose("up", "-d");
   await ready();

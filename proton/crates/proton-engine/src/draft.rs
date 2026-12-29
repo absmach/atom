@@ -418,7 +418,7 @@ mod tests {
         a_database_follows(Dialect::Sqlite, db::memory().unwrap());
     }
 
-    /// Needs Docker: `cargo test -p studio-cli -- --ignored`.
+    /// Needs Docker: `cargo test -p atom-cli -- --ignored`.
     #[test]
     #[ignore]
     fn a_postgres_database_follows_a_draft() {

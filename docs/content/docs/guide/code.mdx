@@ -15,7 +15,7 @@ it is called and what it may do are the same in both.
 |---|---|---|
 | You write | TypeScript, in `operations/` of your project | A Rust program with Atom inside |
 | You run | The standard Atom image | Your own binary |
-| To change it | Save the file: `studio run` starts Atom again | Build and start your program |
+| To change it | Save the file: `atom run` starts Atom again | Build and start your program |
 | A newer Atom | Pull the image | Change the version, build, test |
 | It can use | JavaScript itself and the app's records | Any crate |
 
@@ -68,7 +68,7 @@ request that sends it is refused. So a customer cannot change the stock with
 
 > **Important** That rule opens the whole record: while the operation runs, every
 > field without a rule of its own may be changed. Give the others one, so that a
-> mistake in the code cannot set a price. `studio prove` says when a caller could
+> mistake in the code cannot set a price. `atom prove` says when a caller could
 > give themselves access this way, also from one operation to the next.
 
 ```cedar
@@ -77,7 +77,7 @@ when { principal in resource.shop.admin };
 ```
 
 Test it as any rule, with `context = { operation = "Item.reserve" }` in a case
-of `access.tests.toml`. `studio prove` covers it too.
+of `access.tests.toml`. `atom prove` covers it too.
 
 ## Write it in TypeScript
 
@@ -100,10 +100,10 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
 }
 ```
 
-`studio check` writes `operations/atom.d.ts` from your models, so an editor knows
+`atom check` writes `operations/atom.d.ts` from your models, so an editor knows
 every field. It checks the types too, with the TypeScript that is installed
 (`npm install -g typescript`), whatever your `tsconfig.json` leaves out, and so
-does `studio release`, which also wants `operations/atom.d.ts` to be as the
+does `atom release`, which also wants `operations/atom.d.ts` to be as the
 models are. Atom runs the code without that check.
 
 In Studio, **Code** on the **Model** tab has the files of `operations/` and
@@ -216,7 +216,7 @@ uuid = "1"
 
 With `handler = "native:Item.reserve"` in `proton.toml`, start your program as you
 would start `atom-server`: it reads the same environment, and serves the same APIs. It
-needs the project in `ATOM_APP_DIR`. For `studio run` and `studio deploy`, build
+needs the project in `ATOM_APP_DIR`. For `atom run` and `atom deploy`, build
 an image of it and name that in `ATOM_IMAGE`.
 
 On SQLite, give your build the flags that Atom's own has, in
@@ -261,8 +261,8 @@ let settings: Settings = ctx.settings()?;
 
 | Where Atom runs | Set it in |
 |---|---|
-| `studio run`, Studio | `.env` beside `proton.toml`, or the shell. Atom starts again when the file changes |
-| `studio deploy` | `deploy/.env`. The command names those that are missing |
+| `atom run`, Studio | `.env` beside `proton.toml`, or the shell. Atom starts again when the file changes |
+| `atom deploy` | `deploy/.env`. The command names those that are missing |
 | Your own setup | The environment of the process |
 
 Atom reads them once, as it starts. An empty variable counts as not set. While one
@@ -275,7 +275,7 @@ says which, and not what it held.
 - **Not for what people change in the app**, or what differs by tenant. That is a
   field of a record.
 - **Rules cannot read a setting.**
-- **A default is part of your code.** [`studio release`](/guide/verification) says when one
+- **A default is part of your code.** [`atom release`](/guide/verification) says when one
   changed, and asks a person when a rule names an operation that reads it.
 
 ## Move from one to the other

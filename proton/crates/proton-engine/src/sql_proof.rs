@@ -73,7 +73,7 @@ impl Check<'_, '_> {
         tests
     }
 
-    /// Why this rule is left to `studio fuzz`, if it is.
+    /// Why this rule is left to `atom fuzz`, if it is.
     fn only_tested(&self) -> Option<String> {
         let tests = self.tests();
         let like = |p: &Pred| matches!(p, Pred::Context { like: true, .. });

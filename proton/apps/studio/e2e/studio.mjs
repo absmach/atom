@@ -1,10 +1,10 @@
-// Studio in a browser, against `studio serve` on a copy of an example
+// Studio in a browser, against `atom serve` on a copy of an example
 // project: how it is opened, each tab, a database made from nothing, and a
 // window opened again where the last was left.
 //
-//   node e2e/studio.mjs <studio> <project> [chromium]
+//   node e2e/studio.mjs <atom> <project> [chromium]
 //
-// <studio> is the `studio` program, beside the `proton-server` it runs;
+// <atom> is the `atom` program, beside the `proton-server` it runs;
 // the pages are Studio's `dist`, built first. Without [chromium], the one
 // Playwright installed is used.
 
@@ -24,9 +24,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-const [studio, example, executablePath] = process.argv.slice(2);
-if (!studio || !example) {
-  console.error("usage: node e2e/studio.mjs <studio> <project> [chromium]");
+const [cli, example, executablePath] = process.argv.slice(2);
+if (!cli || !example) {
+  console.error("usage: node e2e/studio.mjs <atom> <project> [chromium]");
   process.exit(2);
 }
 const pages = resolve(dirname(fileURLToPath(import.meta.url)), "../dist");
@@ -100,10 +100,10 @@ const check = (what, ok, more = "") => {
   );
 };
 
-/** `studio serve` on a project, and the address it prints. */
+/** `atom serve` on a project, and the address it prints. */
 function serve(cwd = dir) {
   return new Promise((ok, fail) => {
-    const p = spawn(resolve(studio), ["serve", "."], { cwd, env });
+    const p = spawn(resolve(cli), ["serve", "."], { cwd, env });
     let said = "";
     const take = (d) => {
       said += d;
@@ -113,7 +113,7 @@ function serve(cwd = dir) {
     p.stdout.on("data", take);
     p.stderr.on("data", take);
     p.on("exit", (code) =>
-      fail(new Error(`studio serve ended (${code}): ${said}`)),
+      fail(new Error(`atom serve ended (${code}): ${said}`)),
     );
   });
 }

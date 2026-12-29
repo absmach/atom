@@ -1,4 +1,4 @@
-//! `studio release`: whether the project may go out, compared with what is
+//! `atom release`: whether the project may go out, compared with what is
 //! out: a Git revision. One report for the command, a build pipeline, Studio
 //! and coding agents.
 //!

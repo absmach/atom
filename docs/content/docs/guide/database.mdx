@@ -11,14 +11,14 @@ Pages, totals and sorting are right because hidden records were never there.
 
 | When | What happens |
 |---|---|
-| You run `studio check` | Cedar checks the types of the rules. Proton turns each into a tree of conditions |
+| You run `atom check` | Cedar checks the types of the rules. Proton turns each into a tree of conditions |
 | Atom starts | The same again, from the project's folder. A rule that does not compile stops the start |
 | A request comes | Atom reads who asks, their membership and their roles. Proton fills those in and writes the SQL |
 | The database runs it | It decides, record by record, and returns what is allowed |
 
 Cedar's own engine answers no request. The database does, so a rule and a
-filter are one query. `studio prove` shows that the SQL says what the rule says,
-and `studio fuzz` compares it with Cedar's own engine. [What is proved and what
+filter are one query. `atom prove` shows that the SQL says what the rule says,
+and `atom fuzz` compares it with Cedar's own engine. [What is proved and what
 is tested](/guide/checks#what-a-proof-takes-for-granted).
 
 ## Follow one rule
@@ -81,7 +81,7 @@ becomes part of the text of a query.
 Print it for your own project:
 
 ```bash
-studio sql . --as member
+atom sql . --as member
 ```
 
 ## What each form becomes
@@ -98,7 +98,7 @@ studio sql . --as member
 | `if a then b else c` | `(a AND b) OR (NOT a AND c)` |
 | `@grant("staff")` | A lookup in the table `grants`, on the record and on what it is in |
 
-Some of Cedar does not compile, and `studio check` says so with `P0212`:
+Some of Cedar does not compile, and `atom check` says so with `P0212`:
 
 | Not in a rule | Write instead |
 |---|---|
@@ -109,10 +109,10 @@ Some of Cedar does not compile, and `studio check` says so with `P0212`:
 
 ## Lists
 
-`studio list` prints the whole query behind `POST /app/list`.
+`atom list` prints the whole query behind `POST /app/list`.
 
 ```bash
-studio list . --model Booking --as member \
+atom list . --model Booking --as member \
   --filter "status = 'confirmed'" --sort startsAt --limit 20
 ```
 
@@ -142,8 +142,8 @@ The second is what `--strategy candidates` prints, and `plain` the first.
 Compare both on your own data:
 
 ```bash
-studio list . --model Booking --as member --strategy candidates
-studio list . --model Booking --as member --strategy plain
+atom list . --model Booking --as member --strategy candidates
+atom list . --model Booking --as member --strategy plain
 ```
 
 </details>
@@ -174,13 +174,13 @@ and foreign keys that hold the tenant.
 | Writers at once | Many | One, others wait |
 | An index without a pause | `--concurrent-indexes` | Not available |
 
-The rules and the answers are the same. `studio test --sql` and
-`studio test --pg` compare each with the evaluator.
+The rules and the answers are the same. `atom test --sql` and
+`atom test --pg` compare each with the evaluator.
 
 ## Make it fast
 
 ```bash
-studio advise .
+atom advise .
 ```
 
 It names the indexes that the rules lean on and the schema does not declare,
@@ -191,14 +191,14 @@ A list that is sorted wants an index too, on the tenant and the field it is
 sorted by: `@indexes("marketplace, startsAt")`. With it, any page of a million
 records takes less than a millisecond. Without it, the database sorts them all
 for every page. Where people read only what is their own, put its owner between
-the two: `@indexes("marketplace, customer, startsAt")`. `studio advise` cannot
+the two: `@indexes("marketplace, customer, startsAt")`. `atom advise` cannot
 name these: it knows your rules, not your screens.
 
 A search looks through the names of people, devices and other callers without
 being told to, but such a name has an index only where the model declares it:
 `@search name: String`. Without it, PostgreSQL reads every record, even where
 other fields have an index. On 958,000 devices a search with its total took
-2.8 seconds, and 60 ms with it. `studio advise` names the models.
+2.8 seconds, and 60 ms with it. `atom advise` names the models.
 
 It also names a condition that many `permit`s of a model repeat, such as *while
 the shop is open*, and writes the one `forbid` that says it for all of them. A
@@ -218,12 +218,12 @@ permit that you add later then has it too.
 
 The rules hold for what goes through Atom. A program with a database login of its
 own, such as a reporting tool, goes around Atom, and reads every table its login
-may read. On PostgreSQL, `studio rls` puts the rules on the tables themselves for
+may read. On PostgreSQL, `atom rls` puts the rules on the tables themselves for
 such a login:
 
 ```bash
 psql "$ADMIN_URL" -c "CREATE ROLE reporting LOGIN PASSWORD '...'"
-studio rls --to reporting > rls.sql
+atom rls --to reporting > rls.sql
 psql -v ON_ERROR_STOP=1 "$DATABASE_URL" -f rls.sql
 ```
 
@@ -260,7 +260,7 @@ then the login reads by the old rules. A database has one such login: applied fo
 another, the script takes the first one's access away. `DROP SCHEMA atom_rls CASCADE` undoes it,
 and leaves the login without access.
 
-`studio test --pg` tries it on your test records: every caller, in every tenant, on
+`atom test --pg` tries it on your test records: every caller, in every tenant, on
 every record, against the rules.
 
 <details>

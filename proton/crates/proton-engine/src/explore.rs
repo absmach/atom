@@ -939,7 +939,7 @@ mod tests {
         assert_eq!(read(&mut c, slow, 0, 3).unwrap().rows.len(), 3);
     }
 
-    /// Needs Docker: `cargo test -p studio-cli -- --ignored`.
+    /// Needs Docker: `cargo test -p atom-cli -- --ignored`.
     #[test]
     #[ignore]
     fn a_postgres_database_is_looked_around_in() {

@@ -160,7 +160,7 @@ mod tests {
 
     impl Folder {
         fn new(name: &str) -> Self {
-            let dir = format!("studio-clients-{name}-{}", std::process::id());
+            let dir = format!("atom-clients-{name}-{}", std::process::id());
             let dir = Self(std::env::temp_dir().join(dir));
             let _ = fs::remove_dir_all(&dir.0);
             dir.write("schema/a.cedarschema", MODELS);

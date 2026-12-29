@@ -85,7 +85,7 @@ they read. The data in a named volume stays.
 > **Important** A service can be given any file of your machine, and an agent
 > may write `compose.yaml`. So nothing of it runs before you agree to it, once
 > for each change: with **Run them** in Studio, or
-> `studio run --accept-services`.
+> `atom run --accept-services`.
 
 | In `compose.yaml` | Is |
 |---|---|
@@ -110,10 +110,10 @@ they read. The data in a named volume stays.
 ## From the command line
 
 ```bash
-studio run                  # Ctrl+C stops everything it started
-studio run --fresh          # with a new database
-studio run --built          # with the UI built as for production
-studio run --accept-services  # with compose.yaml as it is now
+atom run                    # Ctrl+C stops everything it started
+atom run --fresh            # with a new database
+atom run --built            # with the UI built as for production
+atom run --accept-services    # with compose.yaml as it is now
 ```
 
 <details>
@@ -138,7 +138,7 @@ studio run --accept-services  # with compose.yaml as it is now
 with `make dev`:
 
 ```bash
-ATOM_IMAGE=ghcr.io/absmach/atom:latest studio run
+ATOM_IMAGE=ghcr.io/absmach/atom:latest atom run
 ```
 
 </details>

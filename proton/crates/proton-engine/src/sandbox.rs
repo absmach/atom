@@ -2625,7 +2625,7 @@ mod tests {
         }
     }
 
-    /// The same on PostgreSQL. Needs Docker: `cargo test -p studio-cli -- --ignored`.
+    /// The same on PostgreSQL. Needs Docker: `cargo test -p atom-cli -- --ignored`.
     #[test]
     #[ignore]
     fn list_cases_find_in_postgres_what_the_evaluator_finds() {

@@ -12,10 +12,10 @@ typescript = "ui/src/atom.ts"
 go = "server/atom/atom.go"
 ```
 
-`studio check`, `studio run` and Studio write the files again when the models
-change. `studio client` does only that. Commit them, and do not edit them.
+`atom check`, `atom run` and Studio write the files again when the models
+change. `atom client` does only that. Commit them, and do not edit them.
 
-For another language, use the API's own description: `studio openapi`.
+For another language, use the API's own description: `atom openapi`.
 
 ## Read
 
@@ -126,8 +126,8 @@ method of its own goes through `atom.call("GET", "/entities")`.
 
 ## In CI
 
-`studio client --check` writes nothing, and fails when a file is older than the
-models. `studio release` checks the same.
+`atom client --check` writes nothing, and fails when a file is older than the
+models. `atom release` checks the same.
 
 A whole program in each language is in
 [`examples/shop/clients`](https://github.com/absmach/atom/tree/v2/examples/shop/clients).

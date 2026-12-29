@@ -4,9 +4,9 @@
 //! canvas, and in [`studio`] what Studio does on top of them. The command
 //! line, `proton-server` and Studio's window are programs over it.
 
-/// The name of the command line, whose crate is `studio-cli`: messages take it
+/// The name of the command line, whose crate is `atom-cli`: messages take it
 /// from here.
-pub const CLI: &str = "studio";
+pub const CLI: &str = "atom";
 
 pub mod agent;
 pub mod catalog;

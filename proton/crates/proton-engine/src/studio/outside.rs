@@ -1,5 +1,5 @@
 //! The agents that run outside Studio, in a terminal of the person's own, and
-//! have Proton's tools: each one's `studio mcp` keeps a file in `.proton/`,
+//! have Proton's tools: each one's `atom mcp` keeps a file in `.proton/`,
 //! named after the agent, and holds its lock for as long as it runs. The lock
 //! goes with the process however that ends, so what is held is there.
 
@@ -40,7 +40,7 @@ impl Drop for Here {
 
 /// Say that the agent which calls itself `name` works on the project in
 /// `dir`. Nothing where there is no project yet, or for an agent that Studio
-/// or `studio agent` started, whose work is shown as it is.
+/// or `atom agent` started, whose work is shown as it is.
 pub fn here(dir: &Path, name: &str) -> Option<Here> {
     // Settings are not in every project, but Studio leaves its folder in each.
     let project = dir.join("proton.toml").is_file() || dir.join(FOLDER).is_dir();

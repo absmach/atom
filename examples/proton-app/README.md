@@ -59,8 +59,8 @@ check in every app, as a new Proton app starts with: the platform, the
 marketplace as the tenant, the callers' credentials and files. Platform
 administrators (`atom-admin`) run the platform, the marketplace's admins run
 it, and each caller manages its own credentials. So Atom starts the app in
-production as it is, with no `ATOM_APP_STRICT=false`; `studio check` says what
-an app leaves out, and `studio deploy` refuses it.
+production as it is, with no `ATOM_APP_STRICT=false`; `atom check` says what
+an app leaves out, and `atom deploy` refuses it.
 
 ```bash
 ATOM_APP_DIR=examples/proton-app cargo run

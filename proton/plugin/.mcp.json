@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "proton": {
-      "command": "${PROTON_BIN:-studio}",
+      "command": "${PROTON_BIN:-atom}",
       "args": ["mcp", "."]
     }
   }

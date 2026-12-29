@@ -10,7 +10,7 @@ Two different things are called an agent here.
 | Works on | The files of the project | The records of the app |
 | Runs | On your machine | Anywhere |
 | Is allowed | What you allow it | What the app's rules allow it |
-| Connects with | `studio mcp`, in Studio by itself | `POST /mcp`, with its own token |
+| Connects with | `atom mcp`, in Studio by itself | `POST /mcp`, with its own token |
 
 ## A coding agent
 
@@ -27,8 +27,8 @@ proofs. Tests that an agent wrote from its own rules only repeat them.
 Without a window:
 
 ```bash
-studio agent run "Let owners add a note to a booking"
-studio agent undo
+atom agent run "Let owners add a note to a booking"
+atom agent undo
 ```
 
 [Work with a coding agent](/guide/studio-agents) shows turns and undo.
@@ -37,10 +37,10 @@ studio agent undo
 
 | Step | Command |
 |---|---|
-| Suggest screens from the rules | `studio ui plan` |
+| Suggest screens from the rules | `atom ui plan` |
 | Read and change `ui/screens.toml` | |
-| Write what the builder needs | `studio ui prepare` |
-| Compare the screens with the rules, in a browser | `studio ui test` |
+| Write what the builder needs | `atom ui prepare` |
+| Compare the screens with the rules, in a browser | `atom ui test` |
 
 Add tests of your own for sending forms. See [Build the UI](/guide/studio-ui).
 

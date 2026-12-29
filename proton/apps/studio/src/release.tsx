@@ -102,8 +102,8 @@ function Found({ report: r }: { report: Report }) {
       {r.review.length && !r.approved ? (
         <p className="text-muted-foreground">
           To agree, run{" "}
-          <code>studio release --base {r.base?.slice(0, 12)} --approve</code>{" "}
-          and commit <code>access.approved.toml</code>.
+          <code>atom release --base {r.base?.slice(0, 12)} --approve</code> and
+          commit <code>access.approved.toml</code>.
         </p>
       ) : null}
       <Lines title="Who gained and who lost" status="quiet" lines={access} />

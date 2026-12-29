@@ -147,7 +147,7 @@ ul{padding-left:20px;margin:0 0 12px}li{margin-bottom:6px}
 <h2>Studio: a desktop app beside your agent</h2>
 <div class="grid">
 <div class="col">
-<p>Atom Studio is a desktop app on Tauri, made of the same React pages as Atom's console; <code>studio serve</code> opens it in a browser too. It reads the project with Proton's own crates and reloads whenever a file in the folder changes, whoever changed it.</p>
+<p>Atom Studio is a desktop app on Tauri, made of the same React pages as Atom's console; <code>atom serve</code> opens it in a browser too. It reads the project with Proton's own crates and reloads whenever a file in the folder changes, whoever changed it.</p>
 <ul id="views"></ul>
 </div>
 <div class="col">
@@ -162,7 +162,7 @@ ul{padding-left:20px;margin:0 0 12px}li{margin-bottom:6px}
 <section class="band" id="agents"><div class="wrap">
 <h2>Built for agents to write, and people to check</h2>
 <div class="col">
-<p><code>studio mcp</code> serves the project over the Model Context Protocol; each call reads the files again, so the agent sees its own edits. The Claude Code plugin adds the <code>proton-cedar</code> skill, which teaches the format, the annotations and the check, prove, fix loop.</p>
+<p><code>atom mcp</code> serves the project over the Model Context Protocol; each call reads the files again, so the agent sees its own edits. The Claude Code plugin adds the <code>proton-cedar</code> skill, which teaches the format, the annotations and the check, prove, fix loop.</p>
 </div>
 <div class="scroll"><table class="stack">
 <thead><tr><th>Tool</th><th>What it gives the agent</th></tr></thead>
@@ -186,7 +186,7 @@ ul{padding-left:20px;margin:0 0 12px}li{margin-bottom:6px}
 cd proton
 make install
 atom-studio examples/projects</pre></div>
-<p class="meta" style="margin-top:12px">Then <code>studio prove examples/projects</code>, <code>studio test examples/projects --sql</code>, or <code>studio list examples/projects --model Project --sort=-budget</code>.</p>
+<p class="meta" style="margin-top:12px">Then <code>atom prove examples/projects</code>, <code>atom test examples/projects --sql</code>, or <code>atom list examples/projects --model Project --sort=-budget</code>.</p>
 </div>
 </div></section>
 
@@ -212,7 +212,7 @@ atom-studio examples/projects</pre></div>
 <div class="col">
 <p>The SQL that Proton checks must be the SQL the running app executes. So Atom stops deciding access to app data on its own and runs the plans Proton generates instead: list queries, single-record decisions and writes, all with the caller supplied by Atom. Proton's built-in models (<code>User</code>, <code>Device</code>, the tenant, <code>Membership</code>) stop being tables Proton generates and become views of Atom's identity tables. Then a rule like "staff of this business may confirm a booking" is written once in Cedar, proved in Studio, tested against SQLite and Postgres, and enforced by the same query in production.</p>
 </div>
-<div class="note"><b>Checked in the code, not assumed.</b> Atom is about 117k lines of Rust. Its authorization engine (<code>src/authz</code>) is about 18.9k lines, called from 14 GraphQL resolver files and from tenants, identity, certificates, files, broker auth and gRPC. Proton's list SQL does not check tenant membership: the sandbox checks it before running the query (<code>sql.rs:7</code>, <code>sandbox.rs:215</code>). On Booking, <code>studio prove</code> runs 114 checks: 104 proved, 10 refuted, and 3 of the refuted ones disagree on replay through the evaluator and through Cedar. proton-core does not depend on SQLite, so it links into Atom next to sqlx without a library conflict.</div>
+<div class="note"><b>Checked in the code, not assumed.</b> Atom is about 117k lines of Rust. Its authorization engine (<code>src/authz</code>) is about 18.9k lines, called from 14 GraphQL resolver files and from tenants, identity, certificates, files, broker auth and gRPC. Proton's list SQL does not check tenant membership: the sandbox checks it before running the query (<code>sql.rs:7</code>, <code>sandbox.rs:215</code>). On Booking, <code>atom prove</code> runs 114 checks: 104 proved, 10 refuted, and 3 of the refuted ones disagree on replay through the evaluator and through Cedar. proton-core does not depend on SQLite, so it links into Atom next to sqlx without a library conflict.</div>
 </div></section>
 
 <section class="band" id="ap-today"><div class="wrap">
@@ -412,7 +412,7 @@ ORDER BY d.name LIMIT 50</pre>
 <h2>The final test: Magistrala and its EE rules engine on Atom with Proton</h2>
 <div class="col">
 <p>Magistrala's model (workspaces, users, devices, nested groups, channels with publishers and subscribers) and Magistrala EE's rules engine and alarms, written as a Proton app in Atom (<code>examples/magistrala</code>): two Cedar schema files, two rule files, two migrations (the core, then what adding the EE models changes). 70 checks: 67 proved, 3 skipped with a stated reason (operators assign alarms to themselves). 25 test cases through Cedar, the evaluator and SQL (groups six levels deep among them), 45 lists.</p>
-<p>Then the whole thing over HTTP on a real Postgres (<code>run-scenario.sh</code>, 59 steps, all as expected, on the stack as of this round): a workspace and its people; devices and the rules engine made through Atom's own API, each with a token; operators shape nested groups and channels, connect devices; the broker's question asked as the devices themselves (<code>/app/check</code>, <code>publish</code>); a grant of the plant group showing its line's channels; a rule and the alarms the rules engine raises; an alarm assigned, acknowledged and resolved, its cause never rewritten; who may publish on a channel and who may read it (<code>/app/holders</code>, equal to each person's own check); personal access tokens that read the workspace's channels and nothing else (an Atom scoped token naming <code>app:Channel</code>), or one channel only (an <code>object</code> limit); every change to an alarm audited, refusals too; deletions; another workspace seeing nothing; every grant audited. The 25 cases also run on Postgres now (<code>studio test --pg</code>, UUID ids), agreeing with the evaluator on every one.</p>
+<p>Then the whole thing over HTTP on a real Postgres (<code>run-scenario.sh</code>, 59 steps, all as expected, on the stack as of this round): a workspace and its people; devices and the rules engine made through Atom's own API, each with a token; operators shape nested groups and channels, connect devices; the broker's question asked as the devices themselves (<code>/app/check</code>, <code>publish</code>); a grant of the plant group showing its line's channels; a rule and the alarms the rules engine raises; an alarm assigned, acknowledged and resolved, its cause never rewritten; who may publish on a channel and who may read it (<code>/app/holders</code>, equal to each person's own check); personal access tokens that read the workspace's channels and nothing else (an Atom scoped token naming <code>app:Channel</code>), or one channel only (an <code>object</code> limit); every change to an alarm audited, refusals too; deletions; another workspace seeing nothing; every grant audited. The 25 cases also run on Postgres now (<code>atom test --pg</code>, UUID ids), agreeing with the evaluator on every one.</p>
 <h3>What it found, and what was fixed</h3>
 </div>
 <div class="scroll"><table class="stack">
@@ -421,7 +421,7 @@ ORDER BY d.name LIMIT 50</pre>
 <tr><td>Magistrala needs actions beyond read, create, update and delete: <code>publish</code>, <code>subscribe</code>.</td><td>An app declares its own actions in Cedar (<code>action "publish" appliesTo ...</code>); rules, grants, proofs, checks and tests take them.</td></tr>
 <tr><td>Rules and alarms are written, not only read: Proton had no writes.</td><td>Create, update, delete and connect (add to a set) as plans: one statement that writes only where the rules allow.</td></tr>
 <tr><td>Adding the EE templates changed the allowed values of the grant columns; the migration left that to a person, so new grants failed.</td><td>A list of allowed values that only grows is altered in the migration (Postgres) or the table rebuilt (SQLite).</td></tr>
-<tr><td><code>studio migrate</code> refused while the tests named models still to come.</td><td>Writing a migration needs only the models.</td></tr>
+<tr><td><code>atom migrate</code> refused while the tests named models still to come.</td><td>Writing a migration needs only the models.</td></tr>
 <tr><td>The prover treated a field locked by a lone <code>forbid</code> as open, and called the lock a dead rule.</td><td>Fixed: the marketplace went from 14 refutations to none, all of them false.</td></tr>
 <tr><td>Deleting a channel or device that is connected failed on the join table.</td><td>A join row goes with either record it joins.</td></tr>
 <tr><td>Atom today has <code>authz/explain</code>; Proton could only say yes or no.</td><td><code>/app/explain</code>: the tenant guard and every allow and deny, with whether it holds.</td></tr>
@@ -429,7 +429,7 @@ ORDER BY d.name LIMIT 50</pre>
 <tr><td>Group nesting was followed four levels deep; Magistrala's groups are unbounded. A test six levels deep failed.</td><td>A model nested in itself is followed by a recursive lookup, to any depth.</td></tr>
 <tr><td>Magistrala lists a channel's connections and a client's members; Proton could answer only for one caller at a time.</td><td><code>/app/holders</code>: the members whose rules allow an action on a record, one query per distinct role set, paged.</td></tr>
 <tr><td>Magistrala's personal access tokens scope an entity type and an operation to a domain; scoped tokens were refused on <code>/app</code>.</td><td>A token's ceiling names <code>app:&lt;Model&gt;</code>, or single records; every plan lets through only what it names. Lists can also filter by id.</td></tr>
-<tr><td><code>studio test --pg</code> failed on Atom apps: integer fixture ids against UUID columns, roles as JSON.</td><td>The fixtures take UUIDs and arrays on Postgres; all 25 cases agree there too.</td></tr>
+<tr><td><code>atom test --pg</code> failed on Atom apps: integer fixture ids against UUID columns, roles as JSON.</td><td>The fixtures take UUIDs and arrays on Postgres; all 25 cases agree there too.</td></tr>
 </tbody></table></div>
 <div class="col" style="margin-top:16px">
 <h3>Against Magistrala today</h3>
@@ -614,10 +614,10 @@ const sqlcards=[
 ['Index advice','The indexes the rules lean on, read off them: compared fields after the tenant column, both columns of a membership join table. Studio writes them as @indexes; the next migration creates them.']];
 const checks=[
 ['Counterexamples','replayed through the evaluator and Cedar\'s authorizer','every refuted proof'],
-['SQL row filters','every test case, on SQLite and Postgres with typed parameters','studio test --sql / --pg'],
-['List queries','every model listed for each caller and tenant: same records, hidden fields NULL','studio test --sql'],
-['Row-level security','the test cases and a sweep of every caller over every record, as an application role','studio test --pg'],
-['Access tables','each caller\'s table against the evaluator, and a trigger following a write','studio test --sql / --pg']];
+['SQL row filters','every test case, on SQLite and Postgres with typed parameters','atom test --sql / --pg'],
+['List queries','every model listed for each caller and tenant: same records, hidden fields NULL','atom test --sql'],
+['Row-level security','the test cases and a sweep of every caller over every record, as an application role','atom test --pg'],
+['Access tables','each caller\'s table against the evaluator, and a trigger following a write','atom test --sql / --pg']];
 const views=[
 'Source and model: Cedar sources beside a model graph that also edits fields and models',
 'Cedar: the effective schema and policies Proton generated',

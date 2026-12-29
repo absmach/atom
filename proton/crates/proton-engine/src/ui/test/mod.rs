@@ -1,4 +1,4 @@
-//! `studio ui test`: open each screen as a person of each role, in a browser,
+//! `atom ui test`: open each screen as a person of each role, in a browser,
 //! and compare what they see with the plan and with what Atom allows them.
 
 pub(crate) mod api;
@@ -265,7 +265,7 @@ fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
     }
 }
 
-/// `studio ui test` in a shell.
+/// `atom ui test` in a shell.
 pub fn print(report: &Report) {
     for v in &report.visits {
         let mark = match (v.problems.is_empty(), v.path.is_empty()) {

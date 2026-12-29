@@ -8,7 +8,7 @@ could exist. A solver, Z3, searches for a request that breaks the property. If
 there is none, the property is proved.
 
 ```bash
-studio prove
+atom prove
 ```
 
 ```text
@@ -20,7 +20,7 @@ studio prove
 | **proved** | No request can break it | Nothing |
 | **refuted** | Here is one that does | Read the example |
 | **unknown** | The solver gave up in time | Make the rule simpler, or test it |
-| **skipped** | An annotation leaves it out, or `studio fuzz` tests it instead | Read the reason |
+| **skipped** | An annotation leaves it out, or `atom fuzz` tests it instead | Read the reason |
 
 ## Built-in proofs
 
@@ -182,15 +182,15 @@ from your text to the answer:
 
 | Link | How it is held |
 |---|---|
-| What Proton reads in your rules is what Cedar reads | Tested: `studio test` asks Cedar about your cases, `studio fuzz` about random records |
+| What Proton reads in your rules is what Cedar reads | Tested: `atom test` asks Cedar about your cases, `atom fuzz` about random records |
 | The SQL says what Proton read, for PostgreSQL and SQLite | Proved: `sql_is_the_rule` |
-| Finding grants, the faster ways to run a list, a request attribute matched with a pattern, and a rule that tells more than ten roles apart | Tested: `studio fuzz` |
+| Finding grants, the faster ways to run a list, a request attribute matched with a pattern, and a rule that tells more than ten roles apart | Tested: `atom fuzz` |
 | Lists from stored access (`@materialize`), and what a [scoped token](/guide/operations#access-tokens) takes away | Tested by Proton's own tests, not on your app |
 
 The proofs take this for granted:
 
 - The roles and memberships in the database are right.
-- The database has the keys and checks of the model. `studio check --database`
+- The database has the keys and checks of the model. `atom check --database`
   [compares a running one](/guide/migrations#a-running-database).
 - Requests go through Atom, or through the same generated SQL.
 - Someone who is not a member of the tenant is refused before any query, unless

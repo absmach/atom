@@ -28,9 +28,9 @@ The pictures are taken by a script, with numbers on what the text explains.
 After Studio changes, take them again:
 
 ```bash
-cd proton && cargo build -p studio-cli
+cd proton && cargo build -p atom-cli
 cd apps/studio && pnpm build
-node e2e/shots.mjs ../../target/debug/studio "$(which chromium)" [name...]
+node e2e/shots.mjs ../../target/debug/atom "$(which chromium)" [name...]
 ```
 
 It needs Docker. Without names it takes every picture.

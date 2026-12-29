@@ -701,7 +701,7 @@ mod tests {
     }
 
     /// The SQL loads into the tables Proton makes. Needs Docker:
-    /// `cargo test -p studio-cli -- --ignored`.
+    /// `cargo test -p atom-cli -- --ignored`.
     #[test]
     #[ignore]
     fn postgres_takes_the_sql() {

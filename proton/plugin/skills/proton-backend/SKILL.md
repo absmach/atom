@@ -78,7 +78,7 @@ In TypeScript and Go, let Proton write the client: `[clients]` in `proton.toml`
 with `go = "server/atom/atom.go"` or `typescript = "server/src/atom.ts"`, then
 the `check` tool. It has this app's models as types, so a wrong field does not
 compile, and it is written again when they change. For another language,
-`studio openapi` writes the description of the app's API. An Atom that answers `/app/access` with a `subject_id` is newer than
+`atom openapi` writes the description of the app's API. An Atom that answers `/app/access` with a `subject_id` is newer than
 2.0.0-rc.2; before it, send the actions with `/authz/check/bulk`.
 
 - Aim at **one request for a page**, whatever the page holds. Ask when it
@@ -151,8 +151,8 @@ and write that down.
 ## 7. Running it beside Atom
 
 Your server, and what it needs (Redis, a broker, a database of its own), go in
-`compose.yaml` beside `proton.toml`, a Docker Compose file that `studio run`,
-Studio's **Run** and `studio deploy` all start with the app. Do not write a
+`compose.yaml` beside `proton.toml`, a Docker Compose file that `atom run`,
+Studio's **Run** and `atom deploy` all start with the app. Do not write a
 script that starts them.
 
 - Reach Atom at `http://atom:8080`, or gRPC at `atom:8081`, by name. Do not add

@@ -544,7 +544,7 @@ mod tests {
         }
     }
 
-    /// Needs Docker: `cargo test -p studio-cli -- --ignored docker`. Leaves
+    /// Needs Docker: `cargo test -p atom-cli -- --ignored docker`. Leaves
     /// nothing in Docker.
     #[test]
     #[ignore]

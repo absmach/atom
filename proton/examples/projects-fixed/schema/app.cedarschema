@@ -1,5 +1,5 @@
-// The projects example after fixing what `studio prove` found. Compare the
-// two with `studio diff examples/projects examples/projects-fixed`.
+// The projects example after fixing what `atom prove` found. Compare the
+// two with `atom diff examples/projects examples/projects-fixed`.
 
 // The tenant. Its Role attributes are the roles; @includes nests them.
 @tenant

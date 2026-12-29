@@ -2,9 +2,9 @@
 // seeds and the small UI in `shots/`, running, with a number on each part the
 // guide's text speaks of. Run it again when what they show changes.
 //
-//   node e2e/shots.mjs <studio> <chromium> [name...]
+//   node e2e/shots.mjs <atom> <chromium> [name...]
 //
-// <studio> is the `studio` program beside its `proton-server`; the pages are
+// <atom> is the `atom` program beside its `proton-server`; the pages are
 // Studio's `dist`, built first. It needs Docker, takes about two minutes, and
 // writes docs/public/shots/<name>.webp: all of them, or those named.
 
@@ -25,9 +25,9 @@ import { chromium } from "playwright-core";
 import { LOOK, shot } from "./shots/shot.mjs";
 import { changing, newApp, reading, run } from "./shots/tour.mjs";
 
-const [studio, executablePath, ...only] = process.argv.slice(2);
-if (!studio || !executablePath) {
-  console.error("usage: node e2e/shots.mjs <studio> <chromium> [name...]");
+const [cli, executablePath, ...only] = process.argv.slice(2);
+if (!cli || !executablePath) {
+  console.error("usage: node e2e/shots.mjs <atom> <chromium> [name...]");
   process.exit(2);
 }
 const here = dirname(fileURLToPath(import.meta.url));
@@ -54,10 +54,10 @@ const env = {
 };
 mkdirSync(env.HOME);
 
-/** `studio serve` on a folder, and the address it prints. */
+/** `atom serve` on a folder, and the address it prints. */
 function serve(cwd) {
   return new Promise((ok, fail) => {
-    const p = spawn(resolve(studio), ["serve", "."], { cwd, env });
+    const p = spawn(resolve(cli), ["serve", "."], { cwd, env });
     let said = "";
     const take = (d) => {
       said += d;
@@ -66,7 +66,7 @@ function serve(cwd) {
     };
     p.stdout.on("data", take);
     p.stderr.on("data", take);
-    p.on("exit", (code) => fail(new Error(`studio serve: ${code} ${said}`)));
+    p.on("exit", (code) => fail(new Error(`atom serve: ${code} ${said}`)));
   });
 }
 

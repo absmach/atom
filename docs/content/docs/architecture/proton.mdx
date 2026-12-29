@@ -19,8 +19,8 @@ tenants, callers and memberships, and Atom runs the app's plans.
 
 <Mermaid chart={`flowchart LR
   subgraph write[While you write]
-    cedar[Models and rules<br/>in Cedar] --> check[studio check, test, prove<br/>types, examples, proofs]
-    cedar --> mig[studio migrate<br/>tables and indexes]
+    cedar[Models and rules<br/>in Cedar] --> check[atom check, test, prove<br/>types, examples, proofs]
+    cedar --> mig[atom migrate<br/>tables and indexes]
   end
   subgraph start[When Atom starts]
     load[Compile the project:<br/>each rule is a tree of conditions]
@@ -43,7 +43,7 @@ Proton wrote. [From a rule to SQL](/guide/database) follows one rule through all
 <Mermaid chart={`flowchart LR
   subgraph author[Authoring: Proton tools]
     studio[Atom Studio]
-    cli[studio CLI]
+    cli[atom CLI]
     agent[Coding agent over MCP]
   end
 
@@ -67,7 +67,7 @@ Proton wrote. [From a rule to SQL](/guide/database) follows one rule through all
   studio --> app
   cli --> app
   agent --> app
-  cli -- studio migrate --> migs
+  cli -- atom migrate --> migs
   app -- ATOM_APP_DIR --> atomapp
   atomapp --> core
   atomapp -- app migrations, entities view --> db
@@ -80,7 +80,7 @@ Two moments matter:
 
 1. **Authoring.** You edit the app folder in Studio (or with the CLI, or an
    agent does). Proton compiles it on every change, runs the tests and proofs,
-   and `studio migrate` writes the next SQL migration into the folder. The
+   and `atom migrate` writes the next SQL migration into the folder. The
    migrations are files in the repository: reviewed, edited if needed,
    committed.
 2. **Running.** Atom compiles the same folder at startup with its copy of
@@ -98,7 +98,7 @@ my-app/
   access.tests.toml            fixtures and expected decisions (optional)
   access.props.cedar           properties to prove (optional)
   migrations/
-    postgres/0001_init.sql     written by `studio migrate`, then yours
+    postgres/0001_init.sql     written by `atom migrate`, then yours
     postgres/schema.json       the model the migrations were written from
     sqlite/...                 the same for SQLite
   operations/*.ts              code of the app's own, which Atom runs (optional)
@@ -204,12 +204,12 @@ a place.
 
 | Output | When | Where |
 |---|---|---|
-| Cedar schema (with actions, roles, tenant references) | every compile | in memory; `studio cedar` prints it |
-| Tables, indexes, foreign keys | `studio migrate` | `migrations/<dialect>/NNNN_*.sql` |
-| The model the migrations reflect | `studio migrate` | `migrations/<dialect>/schema.json` |
-| `principal_info` view of all callers | `studio migrate`, Atom only | in the migration |
+| Cedar schema (with actions, roles, tenant references) | every compile | in memory; `atom cedar` prints it |
+| Tables, indexes, foreign keys | `atom migrate` | `migrations/<dialect>/NNNN_*.sql` |
+| The model the migrations reflect | `atom migrate` | `migrations/<dialect>/schema.json` |
+| `principal_info` view of all callers | `atom migrate`, Atom only | in the migration |
 | A plan per request | each request, at runtime | `contract::list_plan` |
-| Test results, proofs, access matrix | Studio, `studio test`, `studio prove` | reports only |
+| Test results, proofs, access matrix | Studio, `atom test`, `atom prove` | reports only |
 
 The migration for the example app starts with the caller registry and the
 tenant, then one table per caller kind, then the app's own tables:
@@ -328,7 +328,7 @@ no Proton tool at runtime.
   stop startup and the error lists the affected actions and operations.
   Passing this check says the actions exist. The app's policies still decide
   whether a caller may perform them.
-- **`studio check` warns of two more.** Neither keeps Atom from starting. When
+- **`atom check` warns of two more.** Neither keeps Atom from starting. When
   no rule permits `delete` on a kind of caller, nobody can delete one. A rule
   for `create` on a caller or on the tenant model does nothing: Atom asks for
   `update` on the tenant a caller is made in, and for `create_tenant` on
@@ -439,7 +439,7 @@ folded in before the SQL is made: for a caller without `member` the rule folds
 to false, and the list is empty. The plan names each value to bind
 (`:caller`, `:caller_kind`, `:tenant`, filter values) with its type, and each
 column with its type, so Atom binds and decodes without guessing.
-`studio list --model Booking --as member my-app` prints the same SQL; without
+`atom list --model Booking --as member my-app` prints the same SQL; without
 `--as` the roles stay parameters (`:role_member`).
 
 ### Starting from what the caller holds
@@ -471,13 +471,13 @@ however many there are. A record is looked for among them last: one that a role
 or a field already lets through costs no lookup.
 
 Both ways list the same records, page by page, with the same fields and
-totals: `studio fuzz` runs both on random worlds of an app, on SQLite and
+totals: `atom fuzz` runs both on random worlds of an app, on SQLite and
 Postgres, with page sizes, sorts and filters, page by page through the
 cursor. On a copy of Magistrala with 300,000 devices, the first page for a
 caller whose 1,000 devices come last took 40 ms checking in order and
 2 ms starting from the caller's grants; for a caller with no access, 38 ms and
 1 ms. `ATOM_APP_LISTS=plain` makes Atom check in order again;
-`studio list --strategy plain` prints that SQL.
+`atom list --strategy plain` prints that SQL.
 
 PostgreSQL's JIT is off on Atom's connections (`ATOM_DB_JIT=false`). The
 planner prices the tenant-wide half as a scan of the whole tenant whether it
@@ -539,21 +539,21 @@ private data.
 | What | Where |
 |---|---|
 | Cedar validates every policy against the schema | every compile |
-| Fixtures through Cedar, the evaluator and the generated SQL agree: the SQL decides while the app runs, and Cedar is what it is held to | `studio test --sql`, Studio's Tests |
-| The same on random records, and that nothing allowed is outside the tenant of the request, by the records themselves | `studio fuzz` |
-| The statements that create, change and delete, and those that change a set, write exactly the record the rules allow | `studio fuzz` |
-| The SQL of every rule, for PostgreSQL and SQLite and each set of roles, is true exactly where the rule allows: proved, with a parser of its own and SQL's handling of `NULL`. Grant lookups, the faster lists and patterns on request attributes are tested, by the line above; lists from `@materialize` and the scopes of a token by Proton's own tests | `studio prove`, Studio's Proofs |
-| Built-in properties (no self-granted access, no hidden read) and declared ones, proved for every record and caller | `studio prove`, Studio's Proofs |
-| Who may do what, per role and without one, the app's own actions included | `studio matrix`, Studio's Matrix |
-| Access gained or lost between two versions | `studio diff` |
-| The migrations still match the model | `studio check --migrations`; tests refuse to run on migrations behind the model |
-| A running database still has the columns, keys and checks the proofs go by, and PostgreSQL has checked them for the records already there | `studio check --database` |
+| Fixtures through Cedar, the evaluator and the generated SQL agree: the SQL decides while the app runs, and Cedar is what it is held to | `atom test --sql`, Studio's Tests |
+| The same on random records, and that nothing allowed is outside the tenant of the request, by the records themselves | `atom fuzz` |
+| The statements that create, change and delete, and those that change a set, write exactly the record the rules allow | `atom fuzz` |
+| The SQL of every rule, for PostgreSQL and SQLite and each set of roles, is true exactly where the rule allows: proved, with a parser of its own and SQL's handling of `NULL`. Grant lookups, the faster lists and patterns on request attributes are tested, by the line above; lists from `@materialize` and the scopes of a token by Proton's own tests | `atom prove`, Studio's Proofs |
+| Built-in properties (no self-granted access, no hidden read) and declared ones, proved for every record and caller | `atom prove`, Studio's Proofs |
+| Who may do what, per role and without one, the app's own actions included | `atom matrix`, Studio's Matrix |
+| Access gained or lost between two versions | `atom diff` |
+| The migrations still match the model | `atom check --migrations`; tests refuse to run on migrations behind the model |
+| A running database still has the columns, keys and checks the proofs go by, and PostgreSQL has checked them for the records already there | `atom check --database` |
 
 ## Running your app
 
 ```bash
 # in Proton: write the next migration after changing the app
-studio migrate path/to/my-app
+atom migrate path/to/my-app
 
 # in Atom: a fresh database, and the app
 ATOM_APP_DIR=path/to/my-app DATABASE_URL=postgres://.../my_db cargo run -p atom
@@ -629,7 +629,7 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   model and optional `tenant_id`. Extra fields are rejected before callouts.
 - **An update must leave a record its rule still allows.** `/app/update`
   checks the update rule on the record before the change and again after it,
-  in the same transaction, as `studio rls` does (`UPDATE USING … WITH
+  in the same transaction, as `atom rls` does (`UPDATE USING … WITH
   CHECK`): time off whose end would come before its start is refused, and so
   is an update that takes a record out of its editor's own reach, such as an
   owner handing a business to someone else. Such a hand-over needs a rule
@@ -677,7 +677,7 @@ by path. A change to the compiler and the runtime that uses it is one commit.
 |---|---|---|
 | Role | Authoring: compile, check, prove, generate | Runtime: sign-in, tenants, memberships, serving the app |
 | Core | `proton/crates/proton-core`: the compiler, pure, no I/O | depends on it by path |
-| Tools | `studio` CLI, `proton-z3` prover, `proton-server`, `proton-harness`, Atom Studio (pages in `proton/apps/studio`, the window in `proton/apps/desktop`) | none of them: Atom never links Z3 or Studio |
+| Tools | `atom` CLI, `proton-z3` prover, `proton-server`, `proton-harness`, Atom Studio (pages in `proton/apps/studio`, the window in `proton/apps/desktop`) | none of them: Atom never links Z3 or Studio |
 | App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
 | Application operations | none | REST, the app's GraphQL and MCP share `crates/atom-api/src/app.rs` |
 
@@ -703,7 +703,7 @@ down too: `proton_core::explore` holds the catalog SQL and statement rules that
 Atom and Proton both run.
 
 Studio reads a project through `proton-server`, the same in its window and in
-a browser (`studio serve`): on `127.0.0.1` only, with a new token at each
+a browser (`atom serve`): on `127.0.0.1` only, with a new token at each
 start, refusing other hosts, origins, and files outside the project.
 
 `proton-harness` runs a coding agent's turn and knows nothing of Proton: one

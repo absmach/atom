@@ -29,7 +29,7 @@ switch Atom to the app, and import the existing data.
 - **Test cases:** all 59 agree across Cedar, the evaluator, SQLite and
   Postgres. All 100 lists match the evaluator, and hidden fields stay hidden.
 - **Migrations:** on both databases they give the tables Cedar describes
-  (`studio check --migrations`).
+  (`atom check --migrations`).
 - **Scenario:** 76 of 76 steps, over HTTP on Postgres. It covers:
   - groups, channels and connections;
   - what the broker asks (may this device publish or subscribe);
@@ -68,7 +68,7 @@ make dev                        # the image ghcr.io/absmach/atom:latest, for the
 ### 2. Check the app
 
 ```sh
-N=$ATOM/proton/target/release/studio   # cd proton && cargo build --release -p studio-cli
+N=$ATOM/proton/target/release/atom   # cd proton && cargo build --release -p atom-cli
 $N prove examples/magistrala
 $N test examples/magistrala --sql
 docker run -d --name atom-magistrala-pg -e POSTGRES_USER=atom -e POSTGRES_PASSWORD=atom \

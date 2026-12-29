@@ -1,8 +1,8 @@
-//! `studio deploy`: the files that run the app in production with Docker
+//! `atom deploy`: the files that run the app in production with Docker
 //! Compose. PostgreSQL, Atom on the project's folder, which applies the
 //! migrations as it starts, and the app's UI, built with the commands of
 //! `ui/ui.toml` and served by Caddy, which forwards `/atom/` to Atom as
-//! `studio run` does, with the services of the project's own `compose.yaml`,
+//! `atom run` does, with the services of the project's own `compose.yaml`,
 //! which stays where they are written. Nothing is started: the files are written for a person
 //! to read, keep and run.
 
@@ -313,7 +313,7 @@ fn own(all: &Value, dir: &Path, project: &str) -> Result<Own> {
         }
     }
     let here = format!("{}/", dir.canonicalize()?.display());
-    // Without the name it has beside `studio run`, and with its files where
+    // Without the name it has beside `atom run`, and with its files where
     // the deployment finds them.
     let plain = |said: &Value| {
         let mut said = said.as_object().cloned().unwrap_or_else(Map::new);

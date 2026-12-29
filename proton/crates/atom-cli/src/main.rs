@@ -2,7 +2,7 @@ use proton_core::sql::Dialect;
 use proton_engine::CLI;
 use proton_engine::{
     clients, draft, drift, explain, mcp, migrations, new, on_database, report, reset, run as app,
-    sandbox, seeds, ui, update as newest, waiting,
+    sandbox, seeds, ui, waiting,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -418,21 +418,6 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
-    /// Install the newest release in place of this one, with Atom's image of
-    /// that version, close every open Studio, and bring along what the coding
-    /// agents on this machine were told of it. An app in production stays as
-    /// it is until you deploy it again.
-    Update {
-        /// Only say whether there is a newer one.
-        #[arg(long, conflicts_with = "agents")]
-        check: bool,
-        /// Only the coding agents.
-        #[arg(long)]
-        agents: bool,
-        /// Change the settings of the agents without asking.
-        #[arg(long, short)]
-        yes: bool,
-    },
 }
 
 #[derive(Subcommand)]
@@ -522,84 +507,6 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
-}
-
-fn update(check: bool, only_agents: bool, yes: bool) -> Result<bool> {
-    if only_agents {
-        return update_agents(yes);
-    }
-    let found = newest::find()?;
-    let Some(version) = &found.newest else {
-        println!("{} is the newest release", found.current);
-        return if check { Ok(true) } else { update_agents(yes) };
-    };
-    println!("{version} is out; this is {}", found.current);
-    if let Some(how) = found.by_hand {
-        println!("To update: {how} ({})", newest::PAGE);
-        return Ok(true);
-    }
-    if check {
-        println!("`{CLI} update` installs it");
-        return Ok(true);
-    }
-    // It ends with the agents, by the program it installed.
-    let prefix = newest::prefix()?;
-    newest::install(version)?;
-    let open = newest::studios::open(&prefix).len();
-    if open > 0 {
-        println!("Closing Atom Studio, which is open ({open})");
-        for pid in newest::studios::close(&prefix) {
-            println!("still open: close it yourself (process {pid})");
-        }
-    }
-    Ok(true)
-}
-
-/// Nothing when no agent was told of an older one.
-fn update_agents(yes: bool) -> Result<bool> {
-    let stale = newest::agents::stale();
-    if stale.is_empty() {
-        return Ok(true);
-    }
-    println!("Coding agents on this machine are set up for an older one:");
-    for s in &stale {
-        println!("  {}", s.what);
-    }
-    if !yes && !says_yes("Change their settings?") {
-        println!("Left as they are. `{CLI} update --agents` changes them");
-        return Ok(true);
-    }
-    let mut all = true;
-    for s in &stale {
-        match newest::agents::refresh(s) {
-            Ok(()) => println!("done: {}", s.what),
-            Err(e) => {
-                eprintln!("not done: {}: {e:#}", s.what);
-                all = false;
-            }
-        }
-    }
-    println!("Start the agents again to use it.");
-    Ok(all)
-}
-
-/// Asked on the terminal itself, as the installer may be read from a pipe.
-/// Nobody to ask is no, and so is `ATOM_ASK=no`.
-fn says_yes(question: &str) -> bool {
-    use std::io::{BufRead as _, Write as _};
-    if std::env::var_os("ATOM_ASK").is_some_and(|a| a == "no") {
-        return false;
-    }
-    let mut open = std::fs::OpenOptions::new();
-    let Ok(mut terminal) = open.read(true).write(true).open("/dev/tty") else {
-        return false;
-    };
-    let mut answer = String::new();
-    write!(terminal, "{question} [Y/n] ").is_ok()
-        && std::io::BufReader::new(terminal)
-            .read_line(&mut answer)
-            .is_ok_and(|n| n > 0)
-        && matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes")
 }
 
 #[derive(Subcommand)]
@@ -1848,10 +1755,12 @@ fn run(cli: Cli) -> Result<bool> {
             Ok(true)
         }
         Cmd::Guide { name } => {
-            println!("{}", new::guide(&name)?.trim());
+            let of = GUIDES.iter().find(|g| g.0 == name).context("no guide")?.1;
+            // Its head is for the program that lists skills.
+            let text = of.splitn(3, "---\n").last().unwrap_or(of);
+            println!("{}", text.trim());
             Ok(true)
         }
-        Cmd::Update { check, agents, yes } => update(check, agents, yes),
         Cmd::Seeds { dir, sql } => {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;

@@ -205,7 +205,7 @@ SQLite with 1,000,000 orders, 100,000 people and 2,000 tenants.
 | A field added in a file, to it being shown | 360 ms |
 | A rule changed, to all 846 checks proved again | 0.2 s, was 7.1 s |
 
-`studio prove` on this project went from 4.4 s to 0.6 s: models with alike rules ask the solver the
+`atom prove` on this project went from 4.4 s to 0.6 s: models with alike rules ask the solver the
 same (2,464 questions, 87 of them different), and Cedar and the tables that try its answers were set up again for each example.
 
 | Console | Time |

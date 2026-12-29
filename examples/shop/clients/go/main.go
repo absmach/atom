@@ -1,4 +1,4 @@
-// A morning in the shop, from a program of its own. With `studio run
+// A morning in the shop, from a program of its own. With `atom run
 // examples/shop` going, and the address it prints:
 //
 //	go run . http://localhost:8080

@@ -37,7 +37,7 @@ function NoToken({ refused }: { refused: boolean }) {
           {refused
             ? "The address this page was opened with belongs to an earlier run of Proton. "
             : "Only the address Proton prints opens this Studio, so that no other page on this machine can. "}
-          Run <code className="font-mono text-foreground">studio serve</code> in
+          Run <code className="font-mono text-foreground">atom serve</code> in
           the project&apos;s folder and open the address it prints, or paste it
           here.
         </p>

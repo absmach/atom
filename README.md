@@ -46,10 +46,10 @@ wsl --install -d Ubuntu-24.04
 ```
 
 We test on Linux only. [The installer](proton/README.md#prebuilt-for-linux) asks
-before it adds Docker, Node.js, TypeScript or WebKitGTK, and puts `studio` and
+before it adds Docker, Node.js, TypeScript or WebKitGTK, and puts `atom` and
 `atom-studio` in `~/.local/bin`. If it added Docker, sign out and in once.
 
-The steps below need `v2.0.0-rc.4` or newer (`studio --version`). To update, run
+The steps below need `v2.0.0-rc.5` or newer (`atom --version`). To update, run
 the installer again; to remove, run it with `sh -s -- --uninstall`.
 
 ### 2. Make an app with your coding agent
@@ -62,7 +62,7 @@ and starts the agent on it. Change the last line to say what you want.
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash
-studio new my-app && cd my-app &&
+atom new my-app && cd my-app &&
 claude "Make this a library: members borrow books, and librarians manage them."
 ```
 
@@ -71,7 +71,7 @@ claude "Make this a library: members borrow books, and librarians manage them."
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 command -v codex >/dev/null || curl -fsSL https://chatgpt.com/codex/install.sh | sh
-studio new my-app && cd my-app &&
+atom new my-app && cd my-app &&
 codex "Make this a library: members borrow books, and librarians manage them."
 ```
 
@@ -80,7 +80,7 @@ codex "Make this a library: members borrow books, and librarians manage them."
 ```bash
 export PATH="$HOME/.local/bin:$HOME/.opencode/bin:$PATH"
 command -v opencode >/dev/null || curl -fsSL https://opencode.ai/install | bash
-studio new my-app && cd my-app &&
+atom new my-app && cd my-app &&
 opencode --prompt "Make this a library: members borrow books, and librarians manage them."
 ```
 
@@ -95,8 +95,8 @@ A new project works before any agent touches it: a team, its notes, two people
 and a plain UI. In its folder:
 
 ```bash
-studio run          # prints the address, and who can sign in
-atom-studio .       # see and change it by hand; in a browser: studio serve .
+atom run          # prints the address, and who can sign in
+atom-studio .       # see and change it by hand; in a browser: atom serve .
 ```
 
 To go on with the same agent from Studio, choose **My own terminal** in its
@@ -115,7 +115,7 @@ somebody, or their coding agent, adds one action to the rule for members:
 ```
 
 All 7 access tests still pass, and so do all 131 proofs: none of them is about who
-deletes an item. `studio release --base HEAD` compares the rules themselves:
+deletes an item. `atom release --base HEAD` compares the rules themselves:
 
 ```text
 ~ Item gained: some requests gained `delete` access  [diff.Item.delete.gained]
@@ -178,7 +178,7 @@ from a sentence), **proton-cedar** (writes and fixes models and access rules),
 **proton-backend** (connects a server of your own), and two MCP servers:
 
 - **proton** works on the project in the current folder: it checks, proves
-  and tests it. It runs the `studio` command, so [install it](#1-install) first and
+  and tests it. It runs the `atom` command, so [install it](#1-install) first and
   have `~/.local/bin` on your PATH.
 - **atom** works on a running Atom, as the owner of the token in
   `ATOM_TOKEN`. [Mint one](docs/content/docs/operations/mcp.mdx#1-mint-a-token-for-the-agent)
@@ -199,7 +199,7 @@ claude mcp add --scope user --transport http atom http://localhost:8080/mcp \
 ```bash
 codex plugin marketplace add absmach/atom
 codex plugin add atom@absmach           # the skills
-codex mcp add proton -- studio mcp .
+codex mcp add proton -- atom mcp .
 codex mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKEN
 ```
 
@@ -208,7 +208,7 @@ codex mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_T
 ```bash
 mkdir -p ~/.config/opencode/skills
 ln -sfn ~/.local/share/proton/plugin/skills/* ~/.config/opencode/skills/
-opencode mcp add --global proton -- studio mcp .
+opencode mcp add --global proton -- atom mcp .
 opencode mcp add --global atom --url http://localhost:8080/mcp \
   --header 'Authorization=Bearer {env:ATOM_TOKEN}'
 ```
@@ -217,7 +217,7 @@ opencode mcp add --global atom --url http://localhost:8080/mcp \
 
 ```bash
 pi install ~/.local/share/proton/plugin # the skills
-pi mcp add proton -- studio mcp .
+pi mcp add proton -- atom mcp .
 pi mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKEN
 ```
 

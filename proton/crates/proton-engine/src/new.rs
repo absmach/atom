@@ -1,4 +1,4 @@
-//! `studio new`: a project to start from. Without a tenant it is the example
+//! `atom new`: a project to start from. Without a tenant it is the example
 //! `first-app` with a UI, which runs as it is; with one, only what every app
 //! needs.
 

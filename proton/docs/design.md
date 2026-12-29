@@ -421,16 +421,16 @@ Priority: **P0** first usable version, **P1** next, **P2** later.
 | U6 | **Matrix** and **explain playground** (principal, roles, agent cap, action, record; decision as a tree of sub-expression values) | P0 |
 | U7 | **Sandbox** panel: SQLite or Postgres, apply, seed, run as, parity status | P0 / P1 |
 | U8 | Live update when files change on disk, whether a person or an agent edited them | P0 |
-| U9 | A desktop app (done: `apps/desktop`, Tauri, on `proton-server`; `studio serve` opens the same pages in a browser on this machine) | P0 |
+| U9 | A desktop app (done: `apps/desktop`, Tauri, on `proton-server`; `atom serve` opens the same pages in a browser on this machine) | P0 |
 | U10 | Browser-only playground: compiler, solver and both databases running client-side | P2 |
 
 ### 3.8 Interfaces for agents and tools
 
 | ID | Requirement | P |
 |---|---|---|
-| A1 | CLI: `studio check \| build \| sql \| migrate \| access {prove, diff, explain, check, matrix, suggest} \| sandbox \| studio`, all with `--json` | P0 |
+| A1 | CLI: `atom check \| build \| sql \| migrate \| access {prove, diff, explain, check, matrix, suggest} \| sandbox \| studio`, all with `--json` | P0 |
 | A2 | One typed command API shared by CLI, HTTP, desktop and WASM | P0 |
-| A3 | MCP server (`studio mcp`, stdio): `check`, `prove`, `diff`, `matrix`, `explain`, `test`, `list`, `advise`, `migrate`, `rls`, `materialize`, `cedar` (done); `suggest` later | P1 |
+| A3 | MCP server (`atom mcp`, stdio): `check`, `prove`, `diff`, `matrix`, `explain`, `test`, `list`, `advise`, `migrate`, `rls`, `materialize`, `cedar` (done); `suggest` later | P1 |
 | A4 | Exit codes for CI: refuted, unknown, unapproved widening and compile errors each fail distinctly | P0 |
 
 ---
@@ -623,7 +623,7 @@ is the module split; the prototype already follows it inside `proton-core`.
 | `proton-solver` | Native `Solver` implementations: Z3 and cvc5 as processes | verify, `easy-smt` |
 | `proton-sandbox` | sqlx connections, apply, seed, run as, parity | engine, `sqlx` |
 | `proton-host` | Files, watching, HTTP + WebSocket server, serves Studio | engine, solver, sandbox |
-| `studio-cli` | The `studio` binary | engine, host |
+| `atom-cli` | The `atom` binary | engine, host |
 | `proton-wasm` | Browser build of the engine (P2) | engine |
 | `apps/desktop`, `apps/studio` | Atom Studio: React pages on `proton-server`, in a Tauri window | engine, solver, sandbox |
 
@@ -760,7 +760,7 @@ lines, excluding tests.
 | Milestone | Delivers | Done when |
 |---|---|---|
 | M0 Skeleton | Workspace, crates, CI (fmt, clippy, tests, Z3 and cvc5 installed), examples | CI green |
-| M1 Schema | S1–S10, V10, D1–D2; `studio check`, `build`, `sql` | Three examples compile; DDL applies on SQLite and Postgres; golden tests |
+| M1 Schema | S1–S10, V10, D1–D2; `atom check`, `build`, `sql` | Three examples compile; DDL applies on SQLite and Postgres; golden tests |
 | M2 Policy | P1–P8, P10; evaluator; `access explain` | Explain traces match the brief's examples |
 | M3 Prove | V1–V5, V7, V9 with the first four built-ins; `access prove`, `access diff` | The brief's self-granted `owner` counterexample is found, decoded and fixed; diff lists the brief's member-delete widening |
 | M4 Check | C1–C3, V3 save-as-case, V4 remaining built-ins, mutation tests | Every mutated example is caught |
@@ -782,7 +782,7 @@ counterexamples out, visible in Studio. Later milestones split and harden it.
 |---|---|
 | `proton-core` | diagnostics, Cedar front end (schema and policy files), resolver, prelude, Cedar generation, validation and translation, Policy IR, evaluator, Cedar authorizer, SQL generator, SMT encoder, properties, diff, matrix, cases. Pure: takes sources, returns results; a `Solver` trait abstracts the solver |
 | `proton-z3` | `Solver` implemented with the `z3` crate, linked to the system libz3; the `bundled` feature compiles Z3 in for a binary that needs no install |
-| `studio-cli` | `proton` binary: `check`, `sql`, `list`, `advise`, `rls`, `materialize`, `migrate`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the SQLite and Postgres sandboxes |
+| `atom-cli` | `atom` binary: `check`, `sql`, `list`, `advise`, `rls`, `materialize`, `migrate`, `prove`, `diff`, `matrix`, `explain`, `test`, `cedar`, `mcp`; the SQLite and Postgres sandboxes |
 | `apps/studio`, `apps/desktop` | Atom Studio (React pages in a Tauri window): the views, the model graph, the agent terminal, the database panel |
 
 **Encoding choices.** Every entity is an integer id; every field read along a
@@ -816,7 +816,7 @@ which is what makes counterexamples readable.
 - `resource` alone is the record itself, so a device can be allowed to read
   its own row: `principal == resource`.
 
-**Deviations from §7, to revisit.** Role inheritance in `studio diff` uses
+**Deviations from §7, to revisit.** Role inheritance in `atom diff` uses
 the new version's `@includes` for both sides. The resolver still works on an
 internal table (the former TOML shape): `cedar_src` reads the Cedar schema's
 JSON form, annotations included, into it, and the built-in models are kept
@@ -824,7 +824,7 @@ in that form.
 
 **Desktop app.** Studio is React pages, `apps/studio`, in a Tauri window,
 `apps/desktop`; `proton-server` reads the project with Proton's crates in process and reloads
-when any file in the folder changes. `make install` puts `studio` and
+when any file in the folder changes. `make install` puts `atom` and
 `atom-studio` in `~/.local/bin` and the coding agents' plugin in
 `~/.local/share/proton/plugin`. Panels (Source, the model graph, the
 current view, the agent) resize and swap from the lines between them; the
@@ -840,7 +840,7 @@ the agent runs, the source editor is read-only. Every request Studio hands
 the agent starts with a brief on the project (files, data model, rules,
 database in use). Opening another folder is still on the `tauri` branch.
 
-**Postgres sandbox.** `studio test --pg` creates the generated Postgres
+**Postgres sandbox.** `atom test --pg` creates the generated Postgres
 tables in a fresh schema, loads the fixtures and runs every case through the
 generated filter with typed parameters (`$1::bigint`), as an application
 would. The server is `--pg-url`, or a `postgres:18.4-alpine` container that
@@ -864,7 +864,7 @@ column equal to the caller), a part that holds for the whole tenant becomes
 a condition on the request alone that sends the list back to reading the
 tenant in order, and the whole rule is checked again on what the `SELECT`s
 find. A rule with a part that has no such start is checked on every record
-in order (`Strategy::Plain`), as before. `studio fuzz` lists every model
+in order (`Strategy::Plain`), as before. `atom fuzz` lists every model
 both ways for each caller and tenant of random worlds, with page sizes,
 sorts and filters, cursor by cursor, and compares rows and totals. The
 SQLite sandbox lists every model for each
@@ -885,7 +885,7 @@ models, an access table filled by the read filter for every principal and
 refreshed by triggers on the tables the rule reads (a full refresh; rules
 reading `context.now` or the clock are refused).
 
-**Migrations.** `studio migrate` writes the difference between the tables
+**Migrations.** `atom migrate` writes the difference between the tables
 of the last migration (`migrations/<dialect>/schema.json`) and the tables
 the schema gives now as the next SQL file: new tables, columns and indexes
 as statements, SQLite's table rebuilds marked `-- review:`, losses as comments. The files
@@ -917,7 +917,7 @@ access.cedar ──────────────────────�
 ```
 
 **What Proton adds to the project's schema** (the *effective* schema, shown
-by `studio cedar`):
+by `atom cedar`):
 
 | Proton | Cedar |
 |---|---|
@@ -929,7 +929,7 @@ by `studio cedar`):
 | built-in models | `User`, `Device`, `Product`, `Membership` with their fields |
 
 Policy ids are `<file> policy <n>` (or the policy's `@id`), so Cedar's
-decision reasons and every diagnostic point at the source. `studio cedar
+decision reasons and every diagnostic point at the source. `atom cedar
 [dir] --out dir` writes the effective `schema.cedarschema` and the
 `policies.cedar` set for other Cedar tools.
 
@@ -937,7 +937,7 @@ decision reasons and every diagnostic point at the source. `studio cedar
 Policy IR; anything outside the fragment (string functions, `like`, IP and
 decimal extensions, attributes of the principal, entity literals other than
 enum values) is a compile error. Agreement is checked three ways: every counterexample is
-replayed through Cedar's authorizer as well as the evaluator; `studio test`
+replayed through Cedar's authorizer as well as the evaluator; `atom test`
 runs every case through Cedar, the evaluator and SQLite; and a test decides
 every caller, record and action of the example fixtures with both.
 

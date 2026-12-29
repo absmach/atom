@@ -5,7 +5,7 @@ item and a period; an admin approves or refuses. It is a larger example than
 [the shop](../shop/): two operations, and loans that may not meet in time.
 
 ```sh
-studio run examples/lending
+atom run examples/lending
 ```
 
 Everyone signs in with `atom-development`: Ada and Al are Acme's admins, Mia and
