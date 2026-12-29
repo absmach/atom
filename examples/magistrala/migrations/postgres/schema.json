@@ -267,10 +267,6 @@
         [
           "human_external_id_live",
           "CREATE UNIQUE INDEX \"human_external_id_live\" ON \"human\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
-        ],
-        [
-          "human_tenant_id_list",
-          "CREATE INDEX \"human_tenant_id_list\" ON \"human\" (\"tenant_id\", id);"
         ]
       ]
     },
@@ -339,10 +335,6 @@
         [
           "service_account_external_id_live",
           "CREATE UNIQUE INDEX \"service_account_external_id_live\" ON \"service_account\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
-        ],
-        [
-          "service_account_tenant_id_list",
-          "CREATE INDEX \"service_account_tenant_id_list\" ON \"service_account\" (\"tenant_id\", id);"
         ]
       ]
     },
@@ -411,10 +403,6 @@
         [
           "workload_external_id_live",
           "CREATE UNIQUE INDEX \"workload_external_id_live\" ON \"workload\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
-        ],
-        [
-          "workload_tenant_id_list",
-          "CREATE INDEX \"workload_tenant_id_list\" ON \"workload\" (\"tenant_id\", id);"
         ]
       ]
     },
@@ -483,10 +471,6 @@
         [
           "application_external_id_live",
           "CREATE UNIQUE INDEX \"application_external_id_live\" ON \"application\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
-        ],
-        [
-          "application_tenant_id_list",
-          "CREATE INDEX \"application_tenant_id_list\" ON \"application\" (\"tenant_id\", id);"
         ]
       ]
     },
@@ -555,10 +539,6 @@
         [
           "agent_external_id_live",
           "CREATE UNIQUE INDEX \"agent_external_id_live\" ON \"agent\" (\"external_id\", COALESCE(\"tenant_id\", '00000000-0000-0000-0000-000000000000'::uuid)) WHERE \"deleted_at\" IS NULL;"
-        ],
-        [
-          "agent_tenant_id_list",
-          "CREATE INDEX \"agent_tenant_id_list\" ON \"agent\" (\"tenant_id\", id);"
         ]
       ]
     },
@@ -785,10 +765,6 @@
         [
           "device_group_id_parent",
           "CREATE INDEX \"device_group_id_parent\" ON \"device\" (\"group_id\");"
-        ],
-        [
-          "device_tenant_id_list",
-          "CREATE INDEX \"device_tenant_id_list\" ON \"device\" (\"tenant_id\", id);"
         ],
         [
           "device_name_search",
@@ -1108,7 +1084,8 @@
   ],
   "files": {
     "0001_init.sql": "f213ea43f663629f",
-    "0002_search_devices_by_name.sql": "3b49b5956ee98e94"
+    "0002_search_devices_by_name.sql": "3b49b5956ee98e94",
+    "0003_one_index_a_tenant.sql": "c8801cea54a526b7"
   },
   "principal_view": "CREATE VIEW \"principal_info\" AS\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"human\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"device\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"service_account\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"workload\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"application\" t\nUNION ALL\nSELECT t.id, t.\"kind\", t.\"name\", t.\"status\", t.\"managed_by\", t.\"alias\", t.\"external_id\", t.\"tenant_id\" AS tenant_id, t.\"created_at\", t.\"deleted_at\" FROM \"agent\" t;\n"
 }

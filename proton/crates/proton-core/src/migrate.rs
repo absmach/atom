@@ -56,8 +56,9 @@ impl Snapshot {
 
     /// What the model has that these migrations do not give yet: the
     /// changes the next migration would hold, a remade view of callers
-    /// included. Empty when the migrations are up to date, which is what a
-    /// runtime checks before it serves the model.
+    /// included. Empty when the model can be served, which is what a runtime
+    /// checks before it does: an index that the model no longer has is in
+    /// nobody's way, and the next migration drops it.
     pub fn behind(&self, schema: &crate::Schema) -> Vec<Change> {
         let mut changes = diff(
             &self.tables,
@@ -69,6 +70,10 @@ impl Snapshot {
             changes.push(run(
                 view.unwrap_or_else(|| "DROP VIEW principal_info".into())
             ));
+        }
+        let drops = |c: &Change| !c.commented && c.sql.starts_with("DROP INDEX ");
+        if changes.iter().all(drops) {
+            changes.clear();
         }
         changes
     }
@@ -738,6 +743,20 @@ mod tests {
         snap.tables = crate::sql::tables(&s, Dialect::Postgres);
         snap.principal_view = crate::sql::principal_view(&s, Dialect::Postgres);
         assert_eq!(snap.behind(&s), vec![], "the migrations give the model");
+        // An index that the model had, as an older Proton made it: it can be
+        // served, and the next migration drops it.
+        let mut older = snap.clone();
+        let human = older.tables.iter_mut().find(|t| t.name == "human");
+        human.unwrap().indexes.push((
+            "human_old".into(),
+            r#"CREATE INDEX "human_old" ON "human" ("tenant_id", id);"#.into(),
+        ));
+        assert_eq!(older.behind(&s), vec![]);
+        let next = diff(&older.tables, &snap.tables, Dialect::Postgres);
+        assert_eq!(next[0].sql, r#"DROP INDEX "human_old";"#);
+        // Beside a change that Atom waits for, all of them are told.
+        let first = &older.behind(&compile("entity Human { phone?: String };"));
+        assert!(first.contains(&next[0]) && first.len() > 1, "{first:?}");
         let more = compile("entity Human { phone?: String };");
         let behind = snap.behind(&more);
         assert!(

@@ -626,7 +626,7 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
         cons.push(format!("UNIQUE ({}, id)", ident(tc)));
         origins.insert(
             cons[cons.len() - 1].clone(),
-            Origin::Automatic("keeps references within one tenant"),
+            Origin::Automatic("lists the records of a tenant, and keeps references within it"),
         );
     }
     if let (true, Some(c), None) = (atom, &m.soft_delete, m.deleted()) {
@@ -696,8 +696,9 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
         origins.insert(ix.clone(), Origin::Automatic(what));
     }
     indexes.extend(beside);
-    // What finding records by their parents, their tenant, or the owners of
-    // a set member needs, unless a declared index already leads with it.
+    // What finding records by their parents or the owners of a set member
+    // needs, unless a declared index already leads with it. Those of a tenant
+    // are found by its key with the id, above.
     let leads = |col: &str, ixs: &[(String, String)]| {
         // `ON table (col`: the first column, not one inside an expression.
         let lead = format!(" ({}", ident(col));
@@ -715,16 +716,6 @@ fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Orig
             )
         })
         .collect();
-    if let Scope::Tenant { field } = &m.scope {
-        if m.fields[field].optional {
-            let c = m.fields[field].column.clone();
-            auto.push((
-                format!("{}_{c}_list", m.table),
-                vec![c, "id".into()],
-                "lists the records of a tenant",
-            ));
-        }
-    }
     // A reference another model's `@reverse` names: a list filter or a
     // search looks the records up by it.
     for r in schema.models.values().flat_map(|o| o.reverses.values()) {
