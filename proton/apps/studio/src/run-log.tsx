@@ -113,12 +113,21 @@ export function useLog() {
 const BLOCK = 100;
 const DRAWN = 10;
 
+/** What of the log is looked at, which outlives the log's tab. */
+export type Look = { shown: Shown; find: string; drawn: number };
+export const LOOK: Look = { shown: "all", find: "", drawn: DRAWN };
+
 /** The run's log, which follows its end. */
-export function Log({ kept }: { kept: Kept }) {
+export function Log({
+  kept,
+  look: { shown, find, drawn },
+  onLook,
+}: {
+  kept: Kept;
+  look: Look;
+  onLook: (change: Partial<Look>) => void;
+}) {
   const all = kept.lines;
-  const [shown, setShown] = React.useState<Shown>("all");
-  const [find, setFind] = React.useState("");
-  const [drawn, setDrawn] = React.useState(DRAWN);
   const every = shown === "all" && !find.trim();
   const seen = every ? all : only(all, shown, find);
   // Blocks begin at the same lines while the log grows and loses its first,
@@ -168,10 +177,13 @@ export function Log({ kept }: { kept: Kept }) {
           aria-label="Find in the log"
           placeholder="Find"
           value={find}
-          onChange={(e) => setFind(e.target.value)}
+          onChange={(e) => onLook({ find: e.target.value })}
           className="h-8 w-40"
         />
-        <Select value={shown} onValueChange={(v) => setShown(v as Shown)}>
+        <Select
+          value={shown}
+          onValueChange={(v) => onLook({ shown: v as Shown })}
+        >
           <SelectTrigger size="sm" aria-label="Lines shown" className="w-48">
             <SelectValue />
           </SelectTrigger>
@@ -219,7 +231,7 @@ export function Log({ kept }: { kept: Kept }) {
                 onClick={() => {
                   const b = box.current;
                   if (b) above.current = b.scrollHeight - b.scrollTop;
-                  setDrawn(drawn + DRAWN);
+                  onLook({ drawn: drawn + DRAWN });
                 }}
               >
                 Show earlier lines · {earlier}

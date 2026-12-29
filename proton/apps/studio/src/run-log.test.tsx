@@ -1,7 +1,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import * as React from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { Log, only, read, take } from "./run-log";
+import { type Kept, LOOK, Log, only, read, take } from "./run-log";
 
 const LINES = [
   '2026-12-22T01:45:59.815107Z  INFO atom: starting atom version="1.0.0"',
@@ -10,6 +11,12 @@ const LINES = [
   "  VITE v7.3.8  ready in 105 ms",
   "npm error code ENOENT",
 ];
+
+function Shown({ kept }: { kept: Kept }) {
+  const [look, setLook] = React.useState(LOOK);
+  const change = (to: Partial<typeof LOOK>) => setLook({ ...look, ...to });
+  return <Log kept={kept} look={look} onLook={change} />;
+}
 
 describe("the run's log", () => {
   afterEach(cleanup);
@@ -53,7 +60,7 @@ describe("the run's log", () => {
     take(undefined, { first, at: first, lines: texts });
 
   it("says what it holds, and finds a line", async () => {
-    render(<Log kept={kept(LINES)} />);
+    render(<Shown kept={kept(LINES)} />);
     screen.getByText("5 lines · 2 errors · 1 warning");
     expect(screen.getByRole("log").textContent).toContain(
       "the database is gone",
@@ -81,17 +88,17 @@ describe("the run's log", () => {
 
   it("shows every line once while the first ones go", () => {
     const texts = Array.from({ length: 250 }, (_, i) => `line ${i};`);
-    const { rerender } = render(<Log kept={kept(texts, 30)} />);
+    const { rerender } = render(<Shown kept={kept(texts, 30)} />);
     const shown = () => screen.getByRole("log").textContent;
     expect(shown()).toBe(texts.join(""));
     const later = [...texts.slice(7), "last;"];
-    rerender(<Log kept={kept(later, 37)} />);
+    rerender(<Shown kept={kept(later, 37)} />);
     expect(shown()).toBe(later.join(""));
   });
 
   it("draws the last lines of a long log, finds any, and shows more", async () => {
     const texts = Array.from({ length: 3000 }, (_, i) => `line ${i};`);
-    render(<Log kept={kept(texts)} />);
+    render(<Shown kept={kept(texts)} />);
     const log = screen.getByRole("log");
     expect(log.textContent).toContain("line 2999;");
     expect(log.textContent).not.toContain("line 1999;");

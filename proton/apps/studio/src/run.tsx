@@ -7,7 +7,7 @@ import { ExternalLink, Play, Square } from "lucide-react";
 import * as React from "react";
 import { Reset } from "./data";
 import type { Project } from "./project";
-import { count, type Kept, Log, useLog } from "./run-log";
+import { count, type Kept, LOOK, Log, useLog } from "./run-log";
 import { type Run, said, useRun, useStart, useStop } from "./running";
 import { ask } from "./server";
 import { Services } from "./services";
@@ -106,6 +106,9 @@ export function RunTab({ project }: { project: Project }) {
  * nobody to try it as, and its log says why. */
 function Below({ run, log }: { run: Run; log: Kept | undefined }) {
   const [tab, setTab] = React.useState("users");
+  // Kept here, as a tab goes while the other is open.
+  const [look, setLook] = React.useState(LOOK);
+  const [sought, setSought] = React.useState(NOBODY);
   const errors = log ? count(log.lines, "error") : 0;
   return (
     <Tabs value={run.up ? tab : "logs"} onValueChange={setTab}>
@@ -128,10 +131,20 @@ function Below({ run, log }: { run: Run; log: Kept | undefined }) {
         </TabsTrigger>
       </TabsList>
       <TabsContent value="users" className="pt-2">
-        <People run={run} />
+        <People
+          run={run}
+          sought={sought}
+          onSeek={(to) => setSought((was) => ({ ...was, ...to }))}
+        />
       </TabsContent>
       <TabsContent value="logs" className="pt-2">
-        {log ? <Log kept={log} /> : null}
+        {log ? (
+          <Log
+            kept={log}
+            look={look}
+            onLook={(to) => setLook((was) => ({ ...was, ...to }))}
+          />
+        ) : null}
       </TabsContent>
     </Tabs>
   );
@@ -193,8 +206,9 @@ function WebApp({ heard: { web, built, seen } }: { heard: Run["heard"] }) {
             {seen.unseen.length > 0 ? (
               <p>
                 The database has records of {seen.unseen.join(", ")}, but none
-                of the users tried, one for each role and six at most, sees any.
-                The access rules or the seeds may be missing something.
+                of the users tried sees any. The access rules or the seeds may
+                be missing something, or only someone else sees them: six users
+                are tried at most, each with other roles in their first tenant.
               </p>
             ) : null}
           </AlertDescription>
@@ -207,11 +221,21 @@ function WebApp({ heard: { web, built, seen } }: { heard: Run["heard"] }) {
 /** How many people are listed before a search is offered and the rest wait. */
 const FEW = 8;
 
-function People({ run }: { run: Run }) {
+/** Who is looked for among them, and whether all are listed. */
+type Sought = { find: string; all: boolean };
+const NOBODY: Sought = { find: "", all: false };
+
+function People({
+  run,
+  sought: { find, all },
+  onSeek,
+}: {
+  run: Run;
+  sought: Sought;
+  onSeek: (change: Partial<Sought>) => void;
+}) {
   const { console, people } = run.heard;
   const at = said(console, "ready");
-  const [find, setFind] = React.useState("");
-  const [all, setAll] = React.useState(false);
   const [last, setLast] = useViewAs();
   const want = find.trim().toLowerCase();
   const found = people
@@ -241,7 +265,7 @@ function People({ run }: { run: Run }) {
             aria-label="Find someone"
             placeholder="Find by name, tenant or role"
             value={find}
-            onChange={(e) => setFind(e.target.value)}
+            onChange={(e) => onSeek({ find: e.target.value })}
             className="h-8 w-52"
           />
         ) : null}
@@ -290,7 +314,7 @@ function People({ run }: { run: Run }) {
           size="sm"
           variant="ghost"
           className="justify-self-start"
-          onClick={() => setAll(true)}
+          onClick={() => onSeek({ all: true })}
         >
           Show all {found.length}
         </Button>

@@ -814,8 +814,8 @@ them out of the tests.
 
 Seeds go into the tables directly, past the API: `created_at` may lie in the
 past, and thousands of rows take seconds. So when `atom run` or Studio has
-filled a new database, one person of each role signs in and lists every model
-through Atom's API. The Run tab and the terminal say what each sees, what
+filled a new database, up to six people, each with other roles in the first of
+their tenants, sign in and list every model through Atom's API. The Run tab and the terminal say what each sees, what
 failed, and which models none of them sees any record of.
 
 A project has one development database, which the app runs on, Studio shows

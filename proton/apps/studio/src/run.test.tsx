@@ -84,6 +84,21 @@ it("has the logs in a tab of their own, which says when there are errors", async
   expect(screen.queryByText("Ana")).toBeNull();
 });
 
+it("keeps what was sought in a tab while the other is open", async () => {
+  await open();
+  const tab = (name: RegExp) =>
+    userEvent.click(screen.getByRole("tab", { name }));
+  await tab(/Logs/);
+  await userEvent.type(screen.getByLabelText("Find in the log"), "npm");
+  await tab(/Users/);
+  await tab(/Logs/);
+  expect(screen.getByLabelText("Find in the log")).toHaveProperty(
+    "value",
+    "npm",
+  );
+  expect(screen.getByRole("log").textContent).toBe("npm error");
+});
+
 it("shows the logs until the app is up", async () => {
   now.up = false;
   show();

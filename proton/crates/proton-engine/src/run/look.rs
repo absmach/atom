@@ -1,7 +1,7 @@
 //! What people see through the app's own API. Seeds go straight into the
-//! tables, past the API and its rules; so each time the app starts, one person
-//! of each role signs in and lists every model that has records. After a rule
-//! changed, that shows what it did.
+//! tables, past the API and its rules; so each time the app starts, a few people
+//! with different roles sign in and list every model that has records. After a
+//! rule changed, that shows what it did.
 
 use super::database::{Person, PASSWORD};
 use super::http;
@@ -43,7 +43,8 @@ pub fn filled(schema: &Schema, c: &mut Conn) -> Vec<String> {
 }
 
 /// Look at `models` through Atom at `port` as `people`: one for each set of
-/// roles, where they are a member.
+/// roles that someone has in the first of their tenants, and [`PEOPLE`] at
+/// most, so a role may be left out.
 pub fn look(port: u16, people: &[Person], models: &[String]) -> Seen {
     let mut seen = Seen::default();
     let mut roles = BTreeSet::new();
