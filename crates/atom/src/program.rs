@@ -26,7 +26,7 @@
 //! ```
 //!
 //! That is the whole of Atom, set up by the same environment, with the code of
-//! the app's operations in it. The `atom` command is this program with none.
+//! the app's operations in it. The `atom-server` program is this program with none.
 
 use std::future::Future;
 use std::time::Duration;

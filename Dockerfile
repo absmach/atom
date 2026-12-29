@@ -94,7 +94,7 @@ RUN --mount=type=cache,target=/app/target,from=deps-release,source=/app/target,s
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     touch crates/atom/src/main.rs crates/*/src/lib.rs proton/crates/proton-core/src/lib.rs proton/crates/proton-script/src/lib.rs \
     && cargo build --release \
-    && cp target/release/atom /usr/local/bin/atom
+    && cp target/release/atom-server /usr/local/bin/atom-server
 
 FROM deps-dev AS builder-dev
 ARG ATOM_VERSION
@@ -107,7 +107,7 @@ RUN --mount=type=cache,target=/app/target,from=deps-dev,source=/app/target,shari
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     touch crates/atom/src/main.rs crates/*/src/lib.rs proton/crates/proton-core/src/lib.rs proton/crates/proton-script/src/lib.rs \
     && cargo build \
-    && cp target/debug/atom /usr/local/bin/atom
+    && cp target/debug/atom-server /usr/local/bin/atom-server
 
 FROM alpine:3.24 AS release
 ARG ATOM_VERSION
@@ -122,7 +122,7 @@ RUN --mount=type=cache,target=/etc/apk/cache,sharing=locked \
     && addgroup -S -g 1000 atom \
     && adduser -S -u 1000 -G atom atom
 WORKDIR /app
-COPY --from=builder-release /usr/local/bin/atom /usr/local/bin/atom
+COPY --from=builder-release /usr/local/bin/atom-server /usr/local/bin/atom-server
 COPY migrations ./migrations
 COPY email-templates ./email-templates
 COPY --from=console /app/ui/dist ./console
@@ -132,12 +132,12 @@ ENV ATOM_UI_DIR=/app/console
 # such as `ATOM_STORAGE_LOCAL_PATH=/app/data/files`: an empty named volume
 # copies the ownership of the directory it is mounted on, so it must exist in
 # the image. Bind mounts and Kubernetes volumes keep their own ownership.
-RUN mkdir -p /app/data && chown -R atom:atom /app /usr/local/bin/atom
+RUN mkdir -p /app/data && chown -R atom:atom /app /usr/local/bin/atom-server
 USER atom
 EXPOSE 8080 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1:8080/health/ready || exit 1
-CMD ["atom"]
+CMD ["atom-server"]
 
 FROM alpine:3.24 AS dev
 ARG ATOM_VERSION
@@ -152,7 +152,7 @@ RUN --mount=type=cache,target=/etc/apk/cache,sharing=locked \
     && addgroup -S -g 1000 atom \
     && adduser -S -u 1000 -G atom atom
 WORKDIR /app
-COPY --from=builder-dev /usr/local/bin/atom /usr/local/bin/atom
+COPY --from=builder-dev /usr/local/bin/atom-server /usr/local/bin/atom-server
 COPY migrations ./migrations
 COPY email-templates ./email-templates
 COPY --from=console /app/ui/dist ./console
@@ -162,9 +162,9 @@ ENV ATOM_UI_DIR=/app/console
 # such as `ATOM_STORAGE_LOCAL_PATH=/app/data/files`: an empty named volume
 # copies the ownership of the directory it is mounted on, so it must exist in
 # the image. Bind mounts and Kubernetes volumes keep their own ownership.
-RUN mkdir -p /app/data && chown -R atom:atom /app /usr/local/bin/atom
+RUN mkdir -p /app/data && chown -R atom:atom /app /usr/local/bin/atom-server
 USER atom
 EXPOSE 8080 8081
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD wget -q -O /dev/null http://127.0.0.1:8080/health/ready || exit 1
-CMD ["atom"]
+CMD ["atom-server"]

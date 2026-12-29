@@ -61,7 +61,7 @@ Magistrala checkout is `$MG` (`~/go/src/github.com/absmach/magistrala`).
 
 ```sh
 cd $ATOM
-cargo build --release -p atom   # target/release/atom, for the scenario
+cargo build --release -p atom   # target/release/atom-server, for the scenario
 make dev                        # the image ghcr.io/absmach/atom:latest, for the stack
 ```
 
@@ -82,7 +82,7 @@ $N check examples/magistrala --migrations
 Atom runs on the host against a fresh database in that Postgres:
 
 ```sh
-PG=postgres://atom:atom@127.0.0.1:55432 BIN=target/release/atom examples/magistrala/run-scenario.sh
+PG=postgres://atom:atom@127.0.0.1:55432 BIN=target/release/atom-server examples/magistrala/run-scenario.sh
 ```
 
 ### 4. Magistrala's stack and UI on this Atom

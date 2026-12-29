@@ -213,7 +213,7 @@ has `app_execute`.
 Move an operation to Rust when it needs a crate, or when its time was measured
 and is too much; not before. The rules, the declaration, the callers and the
 stored retry keys stay. Only `handler` changes, to `native:Item.reserve`, and a
-program of yours takes the place of the `atom` command:
+program of yours takes the place of `atom-server`:
 
 ```rust
 use atom::program::{Atom, Context, Fault};

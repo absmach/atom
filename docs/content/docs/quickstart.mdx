@@ -96,13 +96,13 @@ configuration. Keep the terminal open.
 cargo build --locked -p atom
 (
   set -e
-  atom="$PWD/target/debug/atom"
+  server="$PWD/target/debug/atom-server"
   cd "$(mktemp -d)"
   export DATABASE_URL=sqlite://atom.db
   export LISTEN_ADDR=127.0.0.1:8080 GRPC_ADDR=127.0.0.1:0
   export ADMIN_SECRET=local-only-Atom-1234
   export ATOM_KEY_ENCRYPTION_KEY="$(openssl rand -base64 32)"
-  "$atom"
+  "$server"
 )
 ```
 

@@ -299,7 +299,7 @@ Proton generates every table an access rule can see; Atom's own migrations
 ## How Atom builds it in
 
 `proton-core` is an ordinary crate of Atom's Cargo workspace, compiled into the
-`atom` binary like any other; `atom-app` depends on it, and `atom-api` and the
+`atom-server` binary like any other; `atom-app` depends on it, and `atom-api` and the
 `atom` crate depend on `atom-app`. There is no code generation at build time and
 no Proton tool at runtime.
 

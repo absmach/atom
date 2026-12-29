@@ -36,7 +36,7 @@ impl Process {
         let directory = std::env::temp_dir().join(format!("atom-stateless-{}", Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
         drop((http, grpc));
-        let child = Command::new(env!("CARGO_BIN_EXE_atom"))
+        let child = Command::new(env!("CARGO_BIN_EXE_atom-server"))
             .env_clear()
             .env("DATABASE_URL", database_url)
             .env("LISTEN_ADDR", http_addr.to_string())

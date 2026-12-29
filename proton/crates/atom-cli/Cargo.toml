@@ -1,0 +1,24 @@
+[package]
+name = "atom-cli"
+description = "The command line of Atom Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "atom"
+path = "src/main.rs"
+
+[features]
+bundled = ["proton-engine/bundled"]
+
+[dependencies]
+proton-core.workspace = true
+proton-engine.workspace = true
+proton-harness.workspace = true
+proton-z3.workspace = true
+serde_json.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+tokio.workspace = true

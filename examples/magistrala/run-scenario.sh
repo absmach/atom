@@ -2,11 +2,11 @@
 # Magistrala on Atom + Proton, end to end: a fresh database, Atom on this app,
 # and scenario.py over HTTP. Needs a built Atom and a Postgres you can create
 # databases on.
-#   PG=postgres://atom:atom@127.0.0.1:5432 BIN=target/debug/atom examples/magistrala/run-scenario.sh
+#   PG=postgres://atom:atom@127.0.0.1:5432 BIN=target/debug/atom-server examples/magistrala/run-scenario.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 PG=${PG:-postgres://atom:atom@127.0.0.1:5432}
-BIN=${BIN:-$HERE/../../target/debug/atom}
+BIN=${BIN:-$HERE/../../target/debug/atom-server}
 PORT=${PORT:-18100}
 DB=${DB:-atom_magistrala_scenario}
 psql -q "$PG/postgres" -c "DROP DATABASE IF EXISTS $DB WITH (FORCE)" -c "CREATE DATABASE $DB" >/dev/null
