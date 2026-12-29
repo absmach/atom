@@ -75,6 +75,10 @@ one you read, and `retryKey` makes [a repeat](/guide/writes#send-it-again) safe.
 [operation](/guide/code) is named after its model and its action: `Item.reserve`
 is `itemReserve`.
 
+A value whose variable you do not send stays as it is; one that you send as
+`null` is cleared. A mutation that is there twice under one name in the answer,
+such as in two fragments, is made once. To make it twice, give one an alias.
+
 The schema has only the writes that a rule allows someone. What only an
 operation may do is not there by itself. Each field of a mutation is a
 transaction of its own, one after the other: for a step that has to hold

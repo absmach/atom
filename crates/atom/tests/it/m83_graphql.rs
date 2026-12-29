@@ -442,6 +442,57 @@ async fn what_rest_refuses_is_refused() {
 }
 
 #[tokio::test]
+async fn a_mutation_named_twice_is_made_once() {
+    let shop = Shop::new().await;
+    let made = r#"createTag(tenantId: $t, input: { name: "One" })"#;
+    let tags = "query($t: ID) { tags(tenantId: $t) { total } }";
+    for (query, total) in [
+        // One field of the answer, which is asked for in parts.
+        (format!("mutation($t: ID) {{ {made} {{ id }} {made} {{ record {{ name }} }} ...More }} fragment More on Mutation {{ {made} {{ __typename }} }}"), 1),
+        // Two of it.
+        (format!("mutation($t: ID) {{ {made} {{ id }} other: {made} {{ id }} }}"), 3),
+    ] {
+        let said = shop.ask(0, &query, json!({})).await;
+        assert!(said["createTag"]["id"].is_string(), "{said}");
+        if total == 1 {
+            assert_eq!(said["createTag"]["record"]["name"], "One");
+            assert_eq!(said["createTag"]["__typename"], "TagWritten");
+        }
+        assert_eq!(shop.ask(0, tags, json!({})).await["tags"]["total"], total);
+    }
+    // The library sees no conflict between a field and one in a fragment.
+    let two = format!("mutation($t: ID) {{ {made} {{ id }} ... on Mutation {{ createTag(tenantId: $t, input: {{ name: \"Two\" }}) {{ id }} }} }}");
+    let (says, _) = shop.refused(0, &two, json!({})).await;
+    assert!(says.contains("another alias"), "{says}");
+}
+
+#[tokio::test]
+async fn a_variable_that_was_not_sent_changes_nothing() {
+    let (shop, items) = Shop::filled().await;
+    let read =
+        "query($t: ID, $id: ID!) { item(tenantId: $t, id: $id) { version name price about } }";
+    let update = "mutation($t: ID, $id: ID!, $v: Long!, $name: String!, $price: Long, $color: Color = blue, $n: Long) {
+        updateItem(tenantId: $t, id: $id, revision: $v, set: { name: $name, price: $price, color: $color, about: { n: $n, all: [$n] } }) { record { name price color about } }
+    }";
+    let now = shop.ask(0, read, json!({ "id": items[0] })).await["item"].clone();
+    let mut vars = json!({ "id": items[0], "v": now["version"], "name": "changed" });
+    let done = shop.ask(0, update, vars.clone()).await["updateItem"]["record"].clone();
+    assert_eq!(
+        done,
+        json!({ "name": "changed", "price": 100, "color": "blue", "about": { "all": [null] } })
+    );
+    // A null that was sent is one.
+    let now = shop.ask(0, read, json!({ "id": items[0] })).await["item"].clone();
+    vars["v"] = now["version"].clone();
+    vars["price"] = Value::Null;
+    let done = shop.ask(0, update, vars.clone()).await["updateItem"]["record"].clone();
+    assert_eq!(done["price"], Value::Null);
+    // One that is needed is still missed.
+    vars.as_object_mut().unwrap().remove("name");
+    shop.refused(0, update, vars).await;
+}
+
+#[tokio::test]
 async fn what_is_under_two_aliases_is_asked_for_twice() {
     let (shop, _) = Shop::filled().await;
     let query = r#"query($t: ID) { items(tenantId: $t, sort: { field: name }, first: 1) {

@@ -71,7 +71,7 @@ pub async fn handler(
     let request =
         graphql::request(&state, &headers, caller, client, &request_id, body, admit).await;
     let mut request = match request {
-        Ok(request) => request.data(state),
+        Ok(request) => request.data(state).data(write::Made::default()),
         Err(e) => return graphql::graphql_error(e, &request_id),
     };
     if !limits.introspection_enabled {

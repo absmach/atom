@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_graphql::dynamic::{FieldValue, ResolverContext};
-use async_graphql::{Error, SelectionField, Value as Gql};
+use async_graphql::{Error, Name, SelectionField, Value as Gql};
 use atom_app::{Filter, ListQuery, Op, Related, Sort};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use indexmap::IndexMap;
@@ -233,6 +233,32 @@ impl Args {
         Ok(Self(args))
     }
 
+    /// The arguments of a write. Where a variable stands that was not sent,
+    /// nothing was said, and [`Args::of`] has a null: that would clear a value.
+    pub fn sent(ctx: &ResolverContext<'_>) -> Result<Self, Error> {
+        let (field, asked) = (&ctx.ctx.item.node, ctx.ctx.query_env);
+        let mut args = Map::new();
+        for (name, value) in &field.arguments {
+            let value = value.node.clone().into_const_with(|name| {
+                if let Some(sent) = asked.variables.get(&name) {
+                    return Ok(sent.clone());
+                }
+                let mut all = asked.operation.node.variable_definitions.iter();
+                match all.find(|d| d.node.name.node == name).map(|d| &d.node) {
+                    Some(d) if d.default_value.is_some() || !d.var_type.node.nullable => d
+                        .default_value()
+                        .cloned()
+                        .ok_or_else(|| Error::new(format!("`${name}` is needed"))),
+                    _ => Ok(unsent()),
+                }
+            })?;
+            if value != unsent() {
+                args.insert(name.node.to_string(), said(value).into_json()?);
+            }
+        }
+        Ok(Self(args))
+    }
+
     /// An argument that was given, and not as null.
     pub fn get(&self, name: &str) -> Option<&Value> {
         self.0.get(name).filter(|v| !v.is_null())
@@ -304,8 +330,30 @@ impl Args {
     }
 }
 
+/// In place of a variable that was not sent: no name of an enum is empty.
+fn unsent() -> Gql {
+    Gql::Enum(Name::new(""))
+}
+
+/// `value` without the fields that were not sent. An item of a list keeps its
+/// place, as null.
+fn said(value: Gql) -> Gql {
+    match value {
+        Gql::Object(of) => Gql::Object(
+            of.into_iter()
+                .filter(|(_, v)| *v != unsent())
+                .map(|(k, v)| (k, said(v)))
+                .collect(),
+        ),
+        Gql::List(of) => Gql::List(of.into_iter().map(said).collect()),
+        value if value == unsent() => Gql::Null,
+        value => value,
+    }
+}
+
 /// What `filter` asks of a record of `of`, all of it. A null is refused where
-/// a value belongs: left out by mistake, it would find more, and not less.
+/// a value belongs, and so is a variable that was not sent: left out by
+/// mistake, it would find more, and not less.
 fn filters(catalog: &Catalog, of: &Of, filter: &Value) -> Result<Vec<Filter>, Error> {
     let none = |name: &str| {
         Error::new(format!(
