@@ -279,7 +279,7 @@ try {
     }
     out.atom.healthMs = Math.round(median(answers) * 100) / 100;
     await page.goto(`${origin}/run`);
-    await page.getByText("View as").first().waitFor({ timeout: 60000 });
+    await page.getByRole("tab", { name: /^Users/ }).waitFor({ timeout: 60000 });
     const consoleLink = await page
       .getByRole("link", { name: /^Console/ })
       .first()

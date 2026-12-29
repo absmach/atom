@@ -9,6 +9,7 @@ const person = (name: string, role: string) => ({
   name,
   tenants: [{ id: "t", name: "Kitchen", roles: [role] }],
 });
+const now = vi.hoisted(() => ({ up: true }));
 const kept = vi.hoisted(() => ({ view: {} as { person?: string } }));
 vi.mock("./view", () => ({
   view: () => kept.view,
@@ -19,10 +20,10 @@ vi.mock("./data", () => ({ Reset: () => null }));
 vi.mock("./server", () => ({
   ask: async (path: string) =>
     path.startsWith("/run/log")
-      ? { first: 0, at: 0, lines: ["Atom is ready"] }
+      ? { first: 0, at: 0, lines: ["Atom is ready", "npm error"] }
       : {
           on: true,
-          up: true,
+          up: now.up,
           password: "secret",
           links: ["ana", "ben"].map((n) => ({
             app: `#app-${n}`,
@@ -44,23 +45,28 @@ vi.mock("./server", () => ({
 
 import { RunTab } from "./run";
 
-afterEach(cleanup);
-
-const open = async () => {
+afterEach(() => {
   cleanup();
+  now.up = true;
+});
+
+const show = () =>
   render(
     <QueryClientProvider client={new QueryClient()}>
       <RunTab project={{ database: "sqlite" } as unknown as Project} />
     </QueryClientProvider>,
   );
+
+const open = async () => {
+  cleanup();
+  show();
   await screen.findByText("Ana");
-  await screen.findByText("Atom is ready");
   return screen
     .getAllByRole("listitem")
     .map((li) => within(li).getByText(/^(Ana|Ben)$/).textContent);
 };
 
-it("shows the state, the people and the log, the last seen as first", async () => {
+it("shows the state and the users, the last seen as first", async () => {
   expect(await open()).toEqual(["Ana", "Ben"]);
   expect(screen.getByRole("heading", { name: "Running" })).toBeTruthy();
   const ben = screen.getByTitle("Open the app as Ben");
@@ -68,4 +74,20 @@ it("shows the state, the people and the log, the last seen as first", async () =
   await userEvent.click(ben);
   expect(kept.view.person).toBe("ben@example.com");
   expect(await open()).toEqual(["Ben", "Ana"]);
+});
+
+it("has the logs in a tab of their own, which says when there are errors", async () => {
+  await open();
+  expect(screen.queryByRole("log")).toBeNull();
+  await userEvent.click(await screen.findByRole("tab", { name: /1 error/ }));
+  expect(screen.getByRole("log").textContent).toContain("Atom is ready");
+  expect(screen.queryByText("Ana")).toBeNull();
+});
+
+it("shows the logs until the app is up", async () => {
+  now.up = false;
+  show();
+  await screen.findByRole("log");
+  const users = screen.getByRole("tab", { name: "Users" });
+  expect(users.hasAttribute("disabled")).toBe(true);
 });

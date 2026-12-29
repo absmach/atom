@@ -9,7 +9,7 @@ import {
   SelectValue,
 } from "@atom/ui/select";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Copy } from "lucide-react";
+import { Copy } from "lucide-react";
 import * as React from "react";
 import { copy } from "./copy";
 import { ask } from "./server";
@@ -66,6 +66,10 @@ export function only(lines: Line[], shown: Shown, find: string) {
   );
 }
 
+/** How many of the lines are of `level`. */
+export const count = (lines: Line[], level: Level) =>
+  lines.filter((l) => l.level === level).length;
+
 const TONE: Record<Level, string> = {
   error: "text-destructive",
   warn: "text-amber-600 dark:text-amber-400",
@@ -112,7 +116,6 @@ const DRAWN = 10;
 /** The run's log, which follows its end. */
 export function Log({ kept }: { kept: Kept }) {
   const all = kept.lines;
-  const [open, setOpen] = React.useState(true);
   const [shown, setShown] = React.useState<Shown>("all");
   const [find, setFind] = React.useState("");
   const [drawn, setDrawn] = React.useState(DRAWN);
@@ -127,8 +130,8 @@ export function Log({ kept }: { kept: Kept }) {
     blocks.push([Math.floor((from + at) / BLOCK), seen.slice(at, end)]);
     at = end;
   }
-  const errors = all.filter((l) => l.level === "error").length;
-  const warnings = all.filter((l) => l.level === "warn").length;
+  const errors = count(all, "error");
+  const warnings = count(all, "warn");
   const latest = blocks.slice(-drawn);
   const earlier =
     seen.length - latest.reduce((all, [, lines]) => all + lines.length, 0);
@@ -144,7 +147,7 @@ export function Log({ kept }: { kept: Kept }) {
     if (above.current !== null) b.scrollTop = b.scrollHeight - above.current;
     else if (atEnd.current) b.scrollTop = b.scrollHeight;
     above.current = null;
-  }, [kept, shown, find, open, drawn]);
+  }, [kept, shown, find, drawn]);
   const counts = [
     `${all.length} ${all.length === 1 ? "line" : "lines"}`,
     errors ? `${errors} ${errors === 1 ? "error" : "errors"}` : null,
@@ -153,102 +156,81 @@ export function Log({ kept }: { kept: Kept }) {
   return (
     <section className="rounded-lg border bg-card">
       <div className="flex flex-wrap items-center gap-2 px-4 py-2">
-        <button
-          type="button"
-          aria-expanded={open}
-          className="flex grow items-center gap-1.5 text-left text-sm font-semibold"
-          onClick={() => setOpen(!open)}
-        >
-          <ChevronRight
-            className={cn("size-4 transition-transform", open && "rotate-90")}
-          />
-          Log
-          <span
-            className={cn(
-              "font-normal",
-              errors ? "text-destructive" : "text-muted-foreground",
-            )}
-          >
-            {counts.join(" · ")}
-          </span>
-        </button>
-        {open ? (
-          <>
-            <Input
-              aria-label="Find in the log"
-              placeholder="Find"
-              value={find}
-              onChange={(e) => setFind(e.target.value)}
-              className="h-8 w-40"
-            />
-            <Select value={shown} onValueChange={(v) => setShown(v as Shown)}>
-              <SelectTrigger
-                size="sm"
-                aria-label="Lines shown"
-                className="w-48"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(SHOWN).map(([k, label]) => (
-                  <SelectItem key={k} value={k}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Copy the log"
-              title="Copy the log"
-              onClick={() =>
-                copy(all.map((l) => l.text).join("\n"), "The log is copied")
-              }
-            >
-              <Copy />
-            </Button>
-          </>
-        ) : null}
-      </div>
-      {open ? (
-        <div
-          ref={box}
-          role="log"
-          aria-label="The run's log"
-          onScroll={(e) => {
-            const b = e.currentTarget;
-            atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 24;
-          }}
-          className="h-[min(60vh,40rem)] overflow-auto border-t px-4 py-2 font-mono text-xs leading-5"
-        >
-          {seen.length === 0 ? (
-            <p className="py-2 text-muted-foreground">
-              {all.length ? "No line here is like that." : "Nothing yet."}
-            </p>
-          ) : (
-            <>
-              {earlier ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="font-sans"
-                  onClick={() => {
-                    const b = box.current;
-                    if (b) above.current = b.scrollHeight - b.scrollTop;
-                    setDrawn(drawn + DRAWN);
-                  }}
-                >
-                  Show earlier lines · {earlier}
-                </Button>
-              ) : null}
-              {latest.map(([n, lines]) => (
-                <Block key={n} lines={lines} />
-              ))}
-            </>
+        <p
+          className={cn(
+            "grow text-sm",
+            errors ? "text-destructive" : "text-muted-foreground",
           )}
-        </div>
-      ) : null}
+        >
+          {counts.join(" · ")}
+        </p>
+        <Input
+          aria-label="Find in the log"
+          placeholder="Find"
+          value={find}
+          onChange={(e) => setFind(e.target.value)}
+          className="h-8 w-40"
+        />
+        <Select value={shown} onValueChange={(v) => setShown(v as Shown)}>
+          <SelectTrigger size="sm" aria-label="Lines shown" className="w-48">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {Object.entries(SHOWN).map(([k, label]) => (
+              <SelectItem key={k} value={k}>
+                {label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Button
+          size="icon-sm"
+          variant="ghost"
+          aria-label="Copy the log"
+          title="Copy the log"
+          onClick={() =>
+            copy(all.map((l) => l.text).join("\n"), "The log is copied")
+          }
+        >
+          <Copy />
+        </Button>
+      </div>
+      <div
+        ref={box}
+        role="log"
+        aria-label="The run's log"
+        onScroll={(e) => {
+          const b = e.currentTarget;
+          atEnd.current = b.scrollHeight - b.scrollTop - b.clientHeight < 24;
+        }}
+        className="h-[min(60vh,40rem)] overflow-auto border-t px-4 py-2 font-mono text-xs leading-5"
+      >
+        {seen.length === 0 ? (
+          <p className="py-2 text-muted-foreground">
+            {all.length ? "No line here is like that." : "Nothing yet."}
+          </p>
+        ) : (
+          <>
+            {earlier ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="font-sans"
+                onClick={() => {
+                  const b = box.current;
+                  if (b) above.current = b.scrollHeight - b.scrollTop;
+                  setDrawn(drawn + DRAWN);
+                }}
+              >
+                Show earlier lines · {earlier}
+              </Button>
+            ) : null}
+            {latest.map(([n, lines]) => (
+              <Block key={n} lines={lines} />
+            ))}
+          </>
+        )}
+      </div>
     </section>
   );
 }

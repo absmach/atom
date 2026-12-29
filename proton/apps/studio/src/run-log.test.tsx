@@ -52,10 +52,9 @@ describe("the run's log", () => {
   const kept = (texts: string[], first = 0) =>
     take(undefined, { first, at: first, lines: texts });
 
-  it("says what it holds, finds a line, and can be closed", async () => {
-    const { rerender } = render(<Log kept={kept(LINES)} />);
-    const toggle = screen.getByRole("button", { name: /^Log/ });
-    expect(toggle.textContent).toContain("5 lines · 2 errors · 1 warning");
+  it("says what it holds, and finds a line", async () => {
+    render(<Log kept={kept(LINES)} />);
+    screen.getByText("5 lines · 2 errors · 1 warning");
     expect(screen.getByRole("log").textContent).toContain(
       "the database is gone",
     );
@@ -66,9 +65,6 @@ describe("the run's log", () => {
     expect(screen.getByRole("log").textContent).toBe(
       "No line here is like that.",
     );
-    await userEvent.click(toggle);
-    rerender(<Log kept={kept([...LINES, "more"])} />);
-    expect(screen.queryByRole("log")).toBeNull();
   });
 
   it("takes in only what is new, and lets go of what Studio did", () => {

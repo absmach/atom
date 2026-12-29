@@ -43,11 +43,11 @@ export async function run({ page, shot }) {
     button(page, "Reset and reseed"),
     right(button(main, "Stop")),
     right(link(main, "Open the app")),
-    page.getByPlaceholder("Find", { exact: true }),
-    right(page.getByRole("combobox").first()),
+    page.getByRole("tab", { name: /^Users/ }),
+    right(page.getByRole("tab", { name: /^Logs/ })),
   ]);
   await shot("run-people", [
-    page.getByText("View as").first(),
+    page.getByRole("tab", { name: /^Users/ }),
     right(page.getByPlaceholder(/Find by name/)),
     link(main, /^App\b/).first(),
     right(link(main, /^Console/).first()),

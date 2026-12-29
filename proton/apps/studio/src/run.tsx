@@ -2,11 +2,12 @@ import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@atom/ui/tabs";
 import { ExternalLink, Play, Square } from "lucide-react";
 import * as React from "react";
 import { Reset } from "./data";
 import type { Project } from "./project";
-import { Log, useLog } from "./run-log";
+import { count, type Kept, Log, useLog } from "./run-log";
 import { type Run, said, useRun, useStart, useStop } from "./running";
 import { ask } from "./server";
 import { Services } from "./services";
@@ -94,17 +95,45 @@ export function RunTab({ project }: { project: Project }) {
       ) : null}
       {up ? <WebApp heard={heard} /> : null}
       {on ? <Services heard={heard} /> : null}
-      <div
-        className={
-          up
-            ? "grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
-            : undefined
-        }
-      >
-        {up ? <People run={data} /> : null}
-        {log && (on || log.lines.length > 0) ? <Log kept={log} /> : null}
-      </div>
+      {up || (log && (on || log.lines.length > 0)) ? (
+        <Below run={data} log={log} />
+      ) : null}
     </div>
+  );
+}
+
+/** Who the app can be tried as, and what it says. Until it is up there is
+ * nobody to try it as, and its log says why. */
+function Below({ run, log }: { run: Run; log: Kept | undefined }) {
+  const [tab, setTab] = React.useState("users");
+  const errors = log ? count(log.lines, "error") : 0;
+  return (
+    <Tabs value={run.up ? tab : "logs"} onValueChange={setTab}>
+      <TabsList variant="line">
+        <TabsTrigger value="users" disabled={!run.up}>
+          Users
+          {run.up ? (
+            <span className="font-normal text-muted-foreground">
+              {run.heard.people.length}
+            </span>
+          ) : null}
+        </TabsTrigger>
+        <TabsTrigger value="logs">
+          Logs
+          {errors ? (
+            <span className="font-normal text-destructive">
+              {errors} {errors === 1 ? "error" : "errors"}
+            </span>
+          ) : null}
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="users" className="pt-2">
+        <People run={run} />
+      </TabsContent>
+      <TabsContent value="logs" className="pt-2">
+        {log ? <Log kept={log} /> : null}
+      </TabsContent>
+    </Tabs>
   );
 }
 
@@ -156,13 +185,17 @@ function WebApp({ heard: { web, built, seen } }: { heard: Run["heard"] }) {
       ) : null}
       {seen && (seen.errors.length > 0 || seen.unseen.length > 0) ? (
         <Alert variant="destructive">
-          <AlertTitle>The seeds, seen through the app's API</AlertTitle>
+          <AlertTitle>What the users see of the seeds</AlertTitle>
           <AlertDescription>
             {seen.errors.map((e) => (
               <p key={e}>{e}</p>
             ))}
             {seen.unseen.length > 0 ? (
-              <p>Nobody sees any {seen.unseen.join(", ")}.</p>
+              <p>
+                The database has records of {seen.unseen.join(", ")}, but none
+                of the users tried, one for each role and six at most, sees any.
+                The access rules or the seeds may be missing something.
+              </p>
             ) : null}
           </AlertDescription>
         </Alert>
@@ -198,12 +231,11 @@ function People({ run }: { run: Run }) {
   return (
     <section className="grid gap-2">
       <div className="flex items-center gap-3">
-        <h2 className="grow text-sm font-semibold">
-          View as{" "}
-          <span className="font-normal text-muted-foreground">
-            {people.length}
-          </span>
-        </h2>
+        <p className="grow text-sm text-muted-foreground">
+          {at
+            ? `View the app as any of them, in your browser. Everyone's password here is ${run.password}.`
+            : "The console is starting."}
+        </p>
         {people.length > FEW ? (
           <Input
             aria-label="Find someone"
@@ -214,11 +246,6 @@ function People({ run }: { run: Run }) {
           />
         ) : null}
       </div>
-      <p className="text-sm text-muted-foreground">
-        {at
-          ? `Opens in your browser. Everyone's password here is ${run.password}.`
-          : "The console is starting."}
-      </p>
       <ul className="divide-y rounded-lg border bg-card text-sm">
         {shown.map(({ p, links }) => (
           <li key={p.identifier} className="flex items-center gap-2 px-4 py-2">

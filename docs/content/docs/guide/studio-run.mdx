@@ -15,12 +15,14 @@ first start downloads the images. The **Run** tab has the rest:
 | 2 | **Reset and reseed** | Starts the database over |
 | 3 | **Stop** | Stops everything the run started. The data stays |
 | 4 | **Open the app** | The app's UI, in your browser |
-| 5 | Find | Lines of the log with these words |
-| 6 | Lines | Every line, warnings and errors, or errors only |
+| 5 | **Users** | Whom you can [view the app as](#view-as-someone) |
+| 6 | **Logs** | What the app says as it runs, and how many errors there are |
 
-The log is of Atom, the UI and the services together, and keeps the last 10,000
-lines. Docker keeps up to 30 MB of each container, unless `logging` in
-`compose.yaml` says otherwise for yours.
+In **Logs**, find lines by their words, or show only warnings and errors, or
+errors. Until the app is up, the page shows the logs by itself. They are of
+Atom, the UI and the services together, the last 10,000 lines. Docker keeps up
+to 30 MB of each container, unless `logging` in `compose.yaml` says otherwise
+for yours.
 
 **Build** builds the UI as for production and shows that. **Show it live** goes
 back to the one that follows your files.
@@ -31,7 +33,7 @@ back to the one that follows your files.
 
 | # | Part | What it does |
 |---|---|---|
-| 1 | **View as** | Everyone in the development database, with their roles. Who you chose last comes first |
+| 1 | **Users** | Everyone in the development database, with their roles. Who you chose last comes first |
 | 2 | Find | By name, tenant or role |
 | 3 | **App** | Opens the app's UI, signed in as them |
 | 4 | **Console** | Opens Atom's console with the form filled in |
@@ -42,6 +44,12 @@ the first one out.
 
 Everyone has the same password, `atom-development`. It exists in the
 development database only.
+
+Each time the app starts, Studio signs in as one person of each role, six at
+most, and lists every model that has records. When none of them sees any record
+of a model, the page names it: a rule may be too strict, or the seeds may lack
+a role or a grant. It can also be meant so, or seen only by someone who was not
+tried.
 
 ## Other services
 
