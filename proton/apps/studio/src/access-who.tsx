@@ -1,10 +1,15 @@
+import { Input } from "@atom/ui/input";
 import { Link } from "@atom/ui/navigation";
+import * as React from "react";
 import { Failure, type Finding, type Matrix, useRules } from "./access-rules";
 import { type Status, StatusIcon } from "./status";
+import { useFinds } from "./ui/find";
 
 /** Who may do what with the app's own models, in words. */
 export function Who() {
   const { data, error } = useRules<Matrix>("matrix");
+  const [sought, setSought] = React.useState("");
+  const input = useFinds();
   if (error) return <Failure error={error} />;
   if (!data)
     return (
@@ -12,6 +17,7 @@ export function Who() {
         Reading the rules…
       </p>
     );
+  const said = found(data.said, sought);
   return (
     <div className="mx-auto grid max-w-5xl gap-5">
       <header className="flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -31,9 +37,28 @@ export function Who() {
           </Link>
           .
         </p>
+        <div className="flex basis-full items-center gap-3">
+          <Input
+            ref={input}
+            type="search"
+            title="Ctrl+F or /"
+            aria-label="Find a model, role or action"
+            placeholder="Find a model, role or action"
+            className="h-8 w-64"
+            value={sought}
+            onChange={(e) => setSought(e.target.value)}
+          />
+          {sought.trim() ? (
+            <output className="text-sm text-muted-foreground">
+              {said.length
+                ? `${said.length} of ${data.said.length} models`
+                : "None is like that"}
+            </output>
+          ) : null}
+        </div>
       </header>
       <div className="grid items-start gap-4 md:grid-cols-2">
-        {columns(data.said).map((cards, side) => (
+        {columns(said).map((cards, side) => (
           // Narrow, there is one column, in the models' own order.
           <div
             key={side === 0 ? "left" : "right"}
@@ -50,6 +75,29 @@ export function Who() {
 }
 
 type Said = Matrix["said"][number];
+
+/** What has every word of `sought` in it: a model by its name, with all its
+ * rules, or else those of its rules where the rest is a role or an action.
+ * Conditions are left out, as they name other models. */
+export function found(said: Said[], sought: string): Said[] {
+  const words = sought.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return said;
+  return said.flatMap(({ model, who }) => {
+    const left = words.filter((w) => !model.toLowerCase().includes(w));
+    if (!left.length) return { model, who };
+    const has = (role: string, { actions }: { actions: string[] }) => {
+      const text = [role, ...actions].join("\n").toLowerCase();
+      return left.every((w) => text.includes(w));
+    };
+    const rules = who
+      .map(([role, may]): Said["who"][number] => [
+        role,
+        may.filter((m) => has(role, m)),
+      ])
+      .filter(([, may]) => may.length);
+    return rules.length ? { model, who: rules } : [];
+  });
+}
 
 /** The models in two columns that end about as low, each in the one that is
  * shorter so far: side by side in rows, a short one would leave a gap. Told

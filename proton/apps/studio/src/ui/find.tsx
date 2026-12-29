@@ -30,6 +30,22 @@ export function finds(e: KeyboardEvent): boolean {
   return e.key === "/" && !typing;
 }
 
+/** For a page's search field, which such a key goes to. */
+export function useFinds() {
+  const input = React.useRef<HTMLInputElement>(null);
+  React.useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (!finds(e)) return;
+      e.preventDefault();
+      input.current?.focus();
+      input.current?.select();
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, []);
+  return input;
+}
+
 /** Go to a screen of the board by its name. */
 export function Find({
   screens,

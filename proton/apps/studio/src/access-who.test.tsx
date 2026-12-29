@@ -1,20 +1,40 @@
 import { NavigationProvider } from "@atom/ui/navigation";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { columns, Who } from "./access-who";
+import { columns, found as find, Who } from "./access-who";
 
-const found = vi.hoisted(() => ({ status: [] as string[] }));
+const found = vi.hoisted(() => ({
+  status: [] as string[],
+  said: [] as unknown[],
+}));
 vi.mock("./server", () => ({
   ask: async (path: string) =>
     ({
-      "/matrix": { roles: [], cells: [], said: [] },
+      "/matrix": { roles: [], cells: [], said: found.said },
       "/checks": { findings: found.status.map((status) => ({ status })) },
       "/tests": { ok: [true] },
     })[path],
 }));
 
 afterEach(cleanup);
+
+const show = () =>
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NavigationProvider
+        value={{
+          Link: ({ scroll: _, replace: __, ...link }) => <a {...link} />,
+          pathname: "/access",
+          search: new URLSearchParams(),
+          navigate: vi.fn(),
+        }}
+      >
+        <Who />
+      </NavigationProvider>
+    </QueryClientProvider>,
+  );
 
 test.each([
   [
@@ -37,25 +57,11 @@ test.each([
   ],
 ])("%s", async (_, status, says, color) => {
   found.status = status;
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <NavigationProvider
-        value={{
-          Link: ({ scroll: _, replace: __, ...link }) => <a {...link} />,
-          pathname: "/access",
-          search: new URLSearchParams(),
-          navigate: vi.fn(),
-        }}
-      >
-        <Who />
-      </NavigationProvider>
-    </QueryClientProvider>,
-  );
+  show();
   const link = await screen.findByRole("link", { name: /checks? hold/ });
   expect(link.textContent).toBe(says);
   expect(link.querySelector("svg")?.getAttribute("class")).toContain(color);
 });
-
 test("a short model leaves no gap beside a long one", () => {
   const model = (model: string, rules: number, when: string | null = null) => ({
     model,
@@ -78,4 +84,53 @@ test("a short model leaves no gap beside a long one", () => {
     names(model("A", 4, short), model("B", 4, long), model("C", 1)),
   ).toEqual([["0 A"], ["1 B", "2 C"]]);
   expect(names()).toEqual([[], []]);
+});
+
+const may = (...actions: string[]) => ({ when: null, actions });
+const SAID: Parameters<typeof find>[0] = [
+  {
+    model: "Page",
+    who: [
+      ["admin", [may("read"), may("update", "delete")]],
+      ["guest", [{ when: "team is the caller's", actions: ["read"] }]],
+    ],
+  },
+  { model: "Team", who: [["admin", [may("read", "delete")]]] },
+  { model: "Draft", who: [] },
+];
+
+test("a model is found by its name, a rule by its role or action", () => {
+  const names = (sought: string) =>
+    find(SAID, sought).map(({ model, who }) => [
+      model,
+      ...who.map(([role, may]) => `${role} ${may.flatMap((m) => m.actions)}`),
+    ]);
+  expect(find(SAID, "  ")).toBe(SAID);
+  expect(names("pag")).toEqual([
+    ["Page", "admin read,update,delete", "guest read"],
+  ]);
+  // Not Page, whose condition only names it.
+  expect(names("TEAM")).toEqual([["Team", "admin read,delete"]]);
+  expect(names("delete")).toEqual([
+    ["Page", "admin update,delete"],
+    ["Team", "admin read,delete"],
+  ]);
+  expect(names("guest page")).toEqual([["Page", "guest read"]]);
+  expect(names("draft")).toEqual([["Draft"]]);
+  expect(names("guest delete")).toEqual([]);
+});
+
+test("the page shows only what is sought, and / goes there", async () => {
+  found.said = SAID;
+  show();
+  await screen.findByRole("region", { name: "Team" });
+  await userEvent.keyboard("/guest");
+  expect(screen.getByRole("searchbox")).toBe(document.activeElement);
+  expect(screen.getAllByRole("region")).toHaveLength(1);
+  screen.getByText("1 of 3 models");
+  await userEvent.type(screen.getByRole("searchbox"), " delete");
+  screen.getByText("None is like that");
+  expect(screen.queryByRole("region")).toBeNull();
+  await userEvent.clear(screen.getByRole("searchbox"));
+  expect(screen.getAllByRole("region")).toHaveLength(3);
 });

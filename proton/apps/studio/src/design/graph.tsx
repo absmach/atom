@@ -3,7 +3,7 @@ import { cn } from "@atom/ui/cn";
 import { Input } from "@atom/ui/input";
 import { Minus, Plus } from "lucide-react";
 import * as React from "react";
-import { finds } from "../ui/find";
+import { useFinds } from "../ui/find";
 import {
   type Design,
   found,
@@ -310,23 +310,12 @@ function Search({
   models: Models;
   onFind: (name: string) => void;
 }) {
-  const input = React.useRef<HTMLInputElement>(null);
+  const input = useFinds();
   const [sought, setSought] = React.useState("");
   const [at, setAt] = React.useState(0);
   /** What was typed, until its first hit is opened. */
   const [due, setDue] = React.useState<string | null>(null);
   const hits = React.useMemo(() => found(models, sought), [models, sought]);
-
-  React.useEffect(() => {
-    const down = (e: KeyboardEvent) => {
-      if (!finds(e)) return;
-      e.preventDefault();
-      input.current?.focus();
-      input.current?.select();
-    };
-    window.addEventListener("keydown", down);
-    return () => window.removeEventListener("keydown", down);
-  }, []);
 
   function open(hit: number) {
     setDue(null);
