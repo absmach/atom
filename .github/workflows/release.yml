@@ -107,6 +107,10 @@ jobs:
           chmod +x "$image"
           (cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/proton/$image" --appimage-extract >/dev/null)
           for b in atom proton-server atom-studio; do test -x "$RUNNER_TEMP/squashfs-root/usr/bin/$b"; done
+          # The system's graphics drivers need the system's own: with one of the
+          # build machine, Studio stops with EGL_BAD_PARAMETER.
+          packed=$(find "$RUNNER_TEMP/squashfs-root" -name 'libwayland-client.so*')
+          if [ -n "$packed" ]; then echo "in the AppImage: $packed" >&2; exit 1; fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

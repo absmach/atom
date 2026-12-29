@@ -11,7 +11,7 @@ cd "$(dirname "$0")"
 
 version=${1:-$(git describe --tags --match 'v[0-9]*' 2>/dev/null | sed 's/^v//')}
 version=${version:-dev}
-tauri=${TAURI:-pnpm dlx @tauri-apps/cli@2.10.1}
+tauri=${TAURI:-pnpm dlx @tauri-apps/cli@2.13.1}
 features=embed${FEATURES:+,$FEATURES}
 # As install.sh names them: linux or macos, x86_64 or aarch64.
 os=$(uname -s | tr A-Z a-z | sed 's/darwin/macos/')
