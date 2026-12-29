@@ -597,6 +597,47 @@ async fn replaced_and_purged_bytes_are_deleted_by_the_worker() {
     assert_eq!(h.queued().await, 0);
 }
 
+/// A backup copies the database first and the files after it. What was replaced
+/// or deleted in between is still there, for as long as the grace period.
+#[tokio::test]
+#[ignore]
+async fn a_copy_has_every_file_its_database_names() {
+    for (grace, all) in [(3600, true), (0, false)] {
+        let h = Harness::new(|config| config.storage.deletion_grace_secs = grace).await;
+        let token = h.admin().await;
+        // The files, and the keys that the copied database names them by.
+        let (mut files, mut copied) = (Vec::new(), Vec::new());
+        for n in 0..3u8 {
+            let bytes = [PNG, &[n]].concat();
+            let id = id_of(&h.uploaded(&token, "", &bytes).await);
+            let key = "SELECT storage_key FROM file_objects WHERE id = $1";
+            let key = crate::common::db::query_scalar::<String>(key).bind(id);
+            copied.push((key.fetch_one(&h.pool).await.expect("file"), bytes));
+            files.push(id);
+        }
+        for (method, id) in [("PUT", files[0]), ("DELETE", files[1])] {
+            let request = Request::builder()
+                .method(method)
+                .uri(format!("/files/{id}"));
+            let request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+            let body = Body::from([PNG, b"-v2"].concat());
+            let response = h.send(request.body(body).unwrap()).await;
+            assert!(response.status().is_success(), "{method}");
+        }
+        worker::delete_due(&h.state).await.expect("deletion pass");
+        let mut there = 0;
+        for (key, was) in &copied {
+            let key = BlobKey::parse(key.as_str()).expect("key");
+            if let Ok((_, bytes)) = h.store.get(&key, None).await {
+                let bytes: Vec<_> = bytes.map(|b| b.expect("bytes")).collect().await;
+                assert_eq!(&bytes.concat(), was);
+                there += 1;
+            }
+        }
+        assert_eq!(there == copied.len(), all, "{there}, kept for {grace} s");
+    }
+}
+
 #[tokio::test]
 #[ignore]
 async fn a_tenant_purge_queues_its_files() {

@@ -106,7 +106,7 @@ minutes when public (`public, max-age=300`) and never otherwise.
 | `ATOM_FILE_TENANT_QUOTA_BYTES` | none | Bytes a tenant may keep |
 | `ATOM_FILE_ALLOWED_TYPES` | `image/png,image/jpeg,image/webp,image/gif,application/pdf` | Accepted types |
 | `ATOM_FILE_SIGNED_URL_MAX_TTL_SECS` | 3600 | Longest signed URL (60–86400) |
-| `ATOM_FILE_DELETION_GRACE_SECS` | 3600 | Age before queued bytes are deleted; must exceed the longest upload |
+| `ATOM_FILE_DELETION_GRACE_SECS` | 3600 | Age before queued bytes are deleted; must exceed the longest upload, and the time a [backup](/guide/deployment#back-up-and-restore) takes |
 | `ATOM_FILE_DELETION_INTERVAL_SECS` | 60 | Deletion worker interval |
 | `ATOM_FILE_DELETION_BATCH` | 100 | Keys deleted per pass |
 

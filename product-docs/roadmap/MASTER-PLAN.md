@@ -37,7 +37,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
 | Done | [M83](#m83--graphql-for-each-app) · GraphQL for each app | A nested screen is one typed request, made from the app's own models, and the generic `appList` kind of GraphQL is gone | Done, 29 December 2026: `POST /app/graphql`, made from the models, and `related` in `/app/list` and `/app/get`. [How it works](../../docs/content/docs/guide/graphql.mdx) |
-| Next | [M84](#m84--ready-for-a-stable-release) · Ready for a stable release | The same call means the same over every API, a redeployed rule is the one that runs, nothing untested is published, and an upgrade and a restore of the exact candidate were rehearsed | Found by a review on 29 December 2026 and checked in the code. Its defects come before all else |
+| Next | [M84](#m84--ready-for-a-stable-release) · Ready for a stable release | The same call means the same over every API, a redeployed rule is the one that runs, nothing untested is published, and an upgrade and a restore of the exact candidate were rehearsed | Its nine steps are written. What is left needs a candidate: a tag whose tests fail, and the list before the release |
 | After M84 | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Its first three steps, which a stable release waited for, are done |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
 | Done | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Done, 29 December 2026: `POST /auth/view-as`, off by default, and **View as** in the console. [How it works](../../docs/content/docs/operations/view-as.mdx) |
@@ -63,45 +63,33 @@ optimization continue throughout.
 
 Stable means Atom, its console, Studio and the command line, run by whoever uses them, on both databases. Linux
 comes first. A review of `58374cfb` on 29 December 2026 named ten things in the way. Two were the first three
-steps of M82, and are done. The other eight still hold in rc.5, and follow here with what checking them
-changed. Steps 1 to 5 are small and belong in the next candidate. A stable release waits for all of them.
+steps of M82, and are done. The others follow here with what checking them changed. A stable release waits
+for all of them.
 
-1. **Null reaches an operation over GraphQL.** An operation can tell an input that was left out from one that
-   is `null`, and so does the fingerprint of a retry key. REST passes both on, and GraphQL drops the null
-   (`Args::get`). So the same call under the same key is a conflict when one came over REST and the other over
-   GraphQL, and a changed one is taken for a repeat. Keep what was given.
-2. **An operation may take an input named `revision`.** GraphQL reads that argument as the record's revision
-   before it knows what is called, and refuses a text. Only writes that have a revision read it.
-3. **A redeployed rule runs.** After a change to a rule or a handler, `atom deploy` writes the same files as
-   before. The `docker compose up -d --build` it then asks for finds Atom's service unchanged and leaves it
-   running, with the old rules beneath a new UI. Put a digest of what Atom reads at the start into the service,
-   without secrets and the UI. Say in `/health` and the console which app is loaded, beside Atom's own version.
-4. **Nothing is published untested.** `images.yml` waits for the Rust, frontend and contract workflows,
-   `release.yml` for none of them: a tag publishes images and archives while the tests of the same commit
-   still run. The one of rc.5 went on after its Proton tests had failed, in a test of the update that does not
-   run on the runner's new Ubuntu. Every job that publishes waits for them. Try it once with a test that fails.
-5. **The tests run as anyone would run them.** `cargo test` without a database fails in 14 tests of
-   `m74_queries`, `m83_graphql` and `m83_related`, which lack `#[ignore]`. Without the feature `scripts`,
-   the integration tests do not compile. CI sees neither, since it runs each module by itself with a database.
-   Have it do both.
-6. **Two fields never want one column.** `author: Human` beside `authorId: String` passes `atom check`, and the
-   migration has `author_id` twice, which no database takes. `atom check --migrations` finds it, without naming
-   the fields. Compare the final names per table, generated ones included, and name both fields.
-7. **"Ready" says for what.** A new project is on SQLite, and `atom deploy` needs migrations for PostgreSQL:
-   the first page of the deployment guide fails at its second command. Add the step there, and run
-   `atom new` to a deployment in CI. `atom release` says ready with the PostgreSQL migrations missing, proofs
-   skipped and operations never called, though it lists them. It takes the target it is asked about, and what
-   that target needs is in the way. SQLite alone stays a valid target. Calls in tests are part of
-   [M79](#m79--release-gate).
-8. **A backup has every file it names.** The guide says that none is missing when the database is copied first.
-   That holds for an hour: a file that was replaced or deleted after the copy is kept that long
-   (`ATOM_FILE_DELETION_GRACE_SECS`), then its bytes go. A backup that takes longer may name a file it lacks.
-   Say so, and have the grace outlast the backup. Rehearse it with files replaced and deleted meanwhile, and
-   check every file after the restore.
-9. **The limits of GraphQL are what the guide says.** It promises 10,000 records and one statement for each
-   level of a query. The first counts for each field at the root, so ten of them may read ten times as much, and
-   the second for each relation. Count the whole request, or correct [the guide](../../docs/content/docs/guide/graphql.mdx),
-   and test several roots, aliases and empty branches.
+1. **Null reaches an operation over GraphQL.** Done. An operation can tell an input that was left out from one
+   that is `null`, and so does the fingerprint of a retry key. GraphQL dropped the null, so one call under one key
+   was a conflict between REST and GraphQL, and a changed one was taken for a repeat.
+2. **An operation may take an input named `revision`.** Done. Only the writes that have a revision read it.
+3. **A redeployed rule runs.** Done. `atom deploy` writes a digest of what Atom reads as it starts (models, rules,
+   `proton.toml`, code, migrations) as a label of the service, so Docker Compose starts Atom anew when it is
+   another. `/health/ready` and the console's system status say the same digest.
+4. **Nothing is published untested.** Written, and not tried on a tag. One job publishes, and it waits for the Rust,
+   frontend and contract workflows; the images are built beside them and handed to it. Try it once with a test
+   that fails.
+5. **The tests run as anyone would run them.** Done. CI runs `cargo test` without a database, and compiles the
+   integration tests without the feature `scripts`.
+6. **Two fields never want one column.** Done: `P0180` names both fields, also where one is the compiler's own.
+7. **"Ready" says for what.** Done. The guide has the missing step, and CI goes from `atom new` to a deployment
+   (`scripts/redeploy.mjs`). `atom release --for postgres` asks for what `atom deploy` needs. Without it, the
+   database is that of `proton.toml`, and the answer names it. Skipped proofs and operations that nothing
+   called are listed and are not in the way: calls in tests are part of [M79](#m79--release-gate).
+8. **A backup has every file it names.** Done for the guide and in a test: a file that was replaced or deleted
+   after the copy of the database is there for `ATOM_FILE_DELETION_GRACE_SECS`, an hour by default, and the guide
+   says to set more when a backup takes longer. The rehearsal of a whole restore is below.
+9. **The limits of GraphQL are what the guide says.** Done. 10,000 records are the most of a whole request. The
+   guide says that each relation is a statement.
+
+Atom's two GraphQL endpoints now refuse a mutation that is there twice under one name, by the same code.
 
 Before the release, on the exact candidate, with a record of its commit, image and numbers:
 
@@ -120,7 +108,8 @@ Before the release, on the exact candidate, with a record of its commit, image a
       hardware keys, both architectures, macOS.
 
 **Exit tests.** One table of calls, with inputs left out, null and given, answers alike over REST, GraphQL and MCP
-on both databases: result, error code, one change and one set of events for a repeat. Deploy, change only a
+on both databases: result, error code, one change and one set of events for a repeat. (`m84_same_call`; MCP says
+why in text, without a code.) Deploy, change only a
 rule, deploy again with the same image: the answer changes, the records stay, and a deployment without a change
 restarts nothing. The same for a handler and a migration. A tag whose tests fail publishes nothing.
 
@@ -154,9 +143,8 @@ GraphQL, for users, tenants and keys, stays at `/graphql` for the console.
    API endpoints, which put an address on a GraphQL request, are gone too: an operation does that, typed and
    in one transaction. Migration 022 drops their two tables.
 
-Limits: each field at the root reads 10,000 records at most, counted from its limits before it runs, and follows
-four steps in one direction. The guide says so of the whole request: [M84](#m84--ready-for-a-stable-release),
-step 9. A superadmin who views as a user can read here and not write.
+Limits: a request reads 10,000 records at most, counted from its limits before each field runs, and follows
+four steps in one direction. A superadmin who views as a user can read here and not write.
 
 Left for later: `related` in the TypeScript and Go clients, summaries and sharing in GraphQL, and
 subscriptions, which wait for [live updates](#candidates).
