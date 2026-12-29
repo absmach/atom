@@ -213,7 +213,16 @@ impl<'a> Rules<'a> {
     /// Everyone comes first, and a role only with what differs from that.
     pub fn said(&self) -> Vec<Said> {
         let mut out = Vec::new();
-        let own = |m: &&Model| self.has_screens(m) || m.scope == Scope::TenantRoot;
+        // Not `people`: that leaves everyone out where they read nothing, and
+        // what a role shares with them would be said of nobody.
+        let everyone = self.has_member().then(|| MEMBER.to_string());
+        let people: Vec<String> = everyone
+            .into_iter()
+            .chain(self.schema.roles.clone())
+            .collect();
+        let own = |m: &&Model| {
+            (self.kept(m) || m.scope == Scope::TenantRoot) && m.name != atom::PLATFORM_MODEL
+        };
         for m in self.schema.models.values().filter(own) {
             let Some(targets) = self.cells.get(m.name.as_str()) else {
                 continue;
@@ -225,7 +234,7 @@ impl<'a> Rules<'a> {
             let order = |a: &&str| ACTIONS.iter().position(|b| b == a).unwrap_or(ACTIONS.len());
             actions.sort_by_key(order);
             let mut who = Vec::new();
-            for role in self.people() {
+            for role in people.clone() {
                 let mut may: Vec<May> = Vec::new();
                 for action in &actions {
                     let access = self.access(&m.name, action, &role);
@@ -265,6 +274,10 @@ impl<'a> Rules<'a> {
                     let everyone = self.has_member() && role == MEMBER;
                     who.push((if everyone { "Everyone".into() } else { role }, may));
                 }
+            }
+            // One that no person has to do with is for devices and services.
+            if self.kept(m) && who.is_empty() {
+                continue;
             }
             out.push(Said {
                 model: m.name.clone(),

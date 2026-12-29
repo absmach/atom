@@ -1,8 +1,10 @@
 //! The screens suggested from the rules, and the check of changed ones.
 
 use proton_core::project;
-use proton_core::schema::{compile_for, Runtime, Schema, Source};
-use proton_core::screens::{check, fix_all, suggest, Finding, Kind, Level, Rules, Screen, Screens};
+use proton_core::schema::{compile_for, Model, Origin, Runtime, Schema, Source};
+use proton_core::screens::{
+    check, either, fix_all, suggest, Access, Finding, Kind, Level, Rules, Screen, Screens,
+};
 use proton_core::verify::{Matrix, Verifier};
 use proton_z3::Z3;
 use std::path::Path;
@@ -346,7 +348,102 @@ when { principal in resource.shop.customer };
 forbid (principal, action == Action::"update", resource is Item)
 when { principal in resource.shop.customer && resource.price == 0 };
 "#;
+    assert_eq!(
+        items(rules),
+        [
+            "Everyone: read, update: always: customer",
+            "Everyone: create: always: ",
+            "Everyone: delete: name is \"old\": ",
+            "admin: delete: always: ",
+            "customer: update: not (price is 0): ",
+        ]
+    );
+}
+
+#[test]
+fn what_everyone_may_is_said_where_they_read_nothing_too() {
+    let rules = r#"
+permit (principal, action == Action::"read", resource is Item)
+when { principal in resource.shop.admin };
+permit (principal, action == Action::"create", resource is Item);
+forbid (principal, action == Action::"create", resource is Item)
+when { principal in resource.shop.customer };
+"#;
+    assert_eq!(
+        items(rules),
+        [
+            "Everyone: create: always: customer",
+            "admin: read: always: "
+        ]
+    );
+}
+
+#[test]
+fn a_model_that_nobody_reads_is_said_when_someone_may_do_more() {
+    let rules = r#"
+permit (principal, action == Action::"create", resource is Item)
+when { principal in resource.shop.customer };
+"#;
+    assert_eq!(items(rules), ["customer: create: always: "]);
+
+    // But not Atom's own, which nobody reads either.
+    let models = format!(
+        "{MODELS}\nentity Platform;\n\
+         action create_tenant appliesTo {{ principal: [Human], resource: [Platform] }};"
+    );
+    let rules = format!(
+        "{rules}\npermit (principal, action == Action::\"create_tenant\", resource is Platform);"
+    );
+    let (schema, matrix) = compiled(&models, &rules);
+    let all = Rules::new(&schema, &matrix);
+    assert!(all.can("Platform", "create_tenant", "customer"));
+    let models: Vec<String> = all.said().into_iter().map(|s| s.model).collect();
+    assert_eq!(models, ["Item"]);
+}
+
+#[test]
+fn what_is_said_gives_back_what_each_role_may() {
+    for (models, rules) in [(MODELS, RULES), (GARAGE_MODELS, GARAGE_RULES)] {
+        let (schema, matrix) = compiled(models, rules);
+        gives_back(&schema, &matrix);
+    }
+}
+
+/// Each role's access as the solver has it can be read off what is said: from
+/// the role's own line, or else from everyone's unless that excepts the role.
+fn gives_back(schema: &Schema, matrix: &Matrix) {
+    let rules = Rules::new(schema, matrix);
+    let said = rules.said();
+    let own = |m: &&Model| m.origin == Origin::Project && !m.join && m.principal.is_none();
+    for m in schema.models.values().filter(own) {
+        let who = said.iter().find(|s| s.model == m.name).map(|s| &s.who[..]);
+        for role in &schema.roles {
+            for action in ["read", "create", "update", "delete"] {
+                let line = |of: &str| {
+                    let mut may = who?.iter().filter(|w| w.0 == of).flat_map(|w| &w.1);
+                    may.find(|m| m.actions.iter().any(|a| a == action) && !m.except.contains(role))
+                };
+                let found = line(role).or_else(|| line("Everyone"));
+                let is = match rules.access(&m.name, action, role) {
+                    Access::Yes => Some(None),
+                    Access::When(ways) => Some(Some(either(ways))),
+                    Access::No | Access::Unknown => None,
+                };
+                assert_eq!(
+                    found.map(|m| m.when.clone()),
+                    is,
+                    "{} {role} {action}",
+                    m.name
+                );
+            }
+        }
+    }
+}
+
+/// What the page says of `Item` under `rules`: who, what, when and but whom.
+fn items(rules: &str) -> Vec<String> {
     let (schema, matrix) = compiled(MODELS, rules);
+    gives_back(&schema, &matrix);
     let said = Rules::new(&schema, &matrix).said();
     let item = said.iter().find(|s| s.model == "Item").unwrap();
     let mut lines = Vec::new();
@@ -357,14 +454,5 @@ when { principal in resource.shop.customer && resource.price == 0 };
             lines.push(format!("{who}: {actions}: {when}: {except}"));
         }
     }
-    assert_eq!(
-        lines,
-        [
-            "Everyone: read, update: always: customer",
-            "Everyone: create: always: ",
-            "Everyone: delete: name is \"old\": ",
-            "admin: delete: always: ",
-            "customer: update: not (price is 0): ",
-        ]
-    );
+    lines
 }
