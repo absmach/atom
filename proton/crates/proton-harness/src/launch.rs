@@ -31,7 +31,7 @@ pub struct Command {
 
 /// Find a program on PATH, or where per-user installs usually put it: an
 /// app started from the desktop often has a shorter PATH than a shell.
-fn find(program: &str) -> Option<PathBuf> {
+pub fn find(program: &str) -> Option<PathBuf> {
     all(program).next()
 }
 

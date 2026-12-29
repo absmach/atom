@@ -23,7 +23,8 @@
 #   curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/install.sh | sh -s -- --setup
 #
 # --setup asks before it installs anything, unless --yes. ATOM_IMAGE and
-# PROTON_PG_IMAGE name other images than Atom's and PostgreSQL's.
+# PROTON_PG_IMAGE name other images than Atom's and PostgreSQL's. ATOM_ASK=no
+# asks nothing and takes it for no.
 set -eu
 
 version=2.0.0-rc.4
@@ -127,6 +128,7 @@ root() {
 # Yes, unless the person says no; --yes says yes, and nobody to ask is no.
 agree() {
 	$yes && return 0
+	[ "${ATOM_ASK:-}" != no ] || return 1
 	(: </dev/tty) 2>/dev/null || return 1
 	printf '%s [Y/n] ' "$1" >/dev/tty
 	read -r answer </dev/tty || return 1
@@ -206,7 +208,7 @@ update() {
 		docker pull -q "$atom_image" >/dev/null ||
 			say "not pulled: the first run of an app fetches it"
 	fi
-	say "Atom Studio is $version now. Start Studio again."
+	say "Atom Studio is $version now. Start Studio and your coding agents again."
 }
 
 setup() {
@@ -365,6 +367,10 @@ ENTRY
 	fi
 	say "installed atom and atom-studio into $prefix/bin"
 	case ":$PATH:" in *":$prefix/bin:"*) ;; *) say "note: $prefix/bin is not on PATH" ;; esac
+	# What agents were told of an older one, which may have had another name.
+	if $yes; then set -- --yes; else set --; fi
+	"$prefix/bin/atom" update --agents "$@" ||
+		say "the coding agents: run atom update --agents"
 }
 
 case "$mode" in

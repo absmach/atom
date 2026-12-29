@@ -1,7 +1,10 @@
 //! A newer release of Studio and its command line: whether there is one, and
 //! how this installation gets it. The release brings its own `install.sh`,
 //! which knows what an older one left behind. Everything else follows the
-//! program: Atom's image and the skills are those of its version.
+//! program: Atom's image and the skills are those of its version, and
+//! [`agents`] brings along what coding agents were told of it.
+
+pub mod agents;
 
 use crate::CLI;
 use anyhow::{bail, ensure, Context as _, Result};
@@ -118,7 +121,8 @@ fn of(program: &Path) -> Installed {
     }
 }
 
-/// The installer of release `version`, to run on `prefix`.
+/// The installer of release `version`, to run on `prefix`. It asks on the
+/// terminal, when there is one, before it changes the settings of an agent.
 fn installer(version: &str, prefix: &Path) -> Result<(PathBuf, Command)> {
     // It goes into an address and a file name.
     let version = Version::parse(version)?;
