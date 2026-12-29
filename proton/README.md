@@ -607,7 +607,8 @@ what must never happen. You correct it and choose **Build it**. It is kept in
 demo data from it, without a question per file. Studio then starts the app and
 asks how its UI should look. Studio has a dark theme and a light one, both in
 the logo's violet and coral. The project's name in the header is a menu:
-**Open a folder…**, and the projects opened lately. One takes the place of this
+**New project…**, for which you choose a folder or create one and Studio asks
+what to build, **Open a folder…**, and the projects opened lately. One takes the place of this
 project, whose app and agents stop, after a question when one is at work; with
 Ctrl or ⌘ held it opens in a window of its own, and this one goes on. Agents reach
 Proton's MCP server through the `atom` installed beside Studio.

@@ -20,11 +20,15 @@ import {
   DropdownMenuTrigger,
 } from "@atom/ui/dropdown-menu";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, FolderOpen } from "lucide-react";
+import { ChevronDown, FolderOpen, FolderPlus } from "lucide-react";
 import * as React from "react";
 import { toast } from "sonner";
 import type { Project } from "./project";
 import { ask } from "./server";
+
+/** A project opened lately, a new one, or without either one that the person
+ * chooses. */
+type Other = { dir?: string; new?: boolean };
 
 export function ProjectMenu({ project }: { project: Project }) {
   const { data } = useQuery({
@@ -35,12 +39,12 @@ export function ProjectMenu({ project }: { project: Project }) {
       ),
   });
   const [leaving, setLeaving] = React.useState<{
-    dir?: string;
+    to: Other;
     stops: string[];
   } | null>(null);
-  const open = (dir?: string, how?: { beside?: boolean; sure?: boolean }) =>
-    ask<{ stops: string[] }>("/projects", { body: { dir, ...how } }).then(
-      ({ stops }) => setLeaving(stops.length > 0 ? { dir, stops } : null),
+  const open = (to: Other, how?: { beside?: boolean; sure?: boolean }) =>
+    ask<{ stops: string[] }>("/projects", { body: { ...to, ...how } }).then(
+      ({ stops }) => setLeaving(stops.length > 0 ? { to, stops } : null),
       (e) => toast.error(e.message),
     );
 
@@ -68,7 +72,7 @@ export function ProjectMenu({ project }: { project: Project }) {
               {data.recent.map((r) => (
                 <DropdownMenuItem
                   key={r.dir}
-                  onClick={(e) => open(r.dir, beside(e))}
+                  onClick={(e) => open({ dir: r.dir }, beside(e))}
                 >
                   {r.label}
                 </DropdownMenuItem>
@@ -76,7 +80,10 @@ export function ProjectMenu({ project }: { project: Project }) {
               <DropdownMenuSeparator />
             </>
           ) : null}
-          <DropdownMenuItem onClick={(e) => open(undefined, beside(e))}>
+          <DropdownMenuItem onClick={(e) => open({ new: true }, beside(e))}>
+            <FolderPlus /> New project…
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={(e) => open({}, beside(e))}>
             <FolderOpen /> Open a folder…
           </DropdownMenuItem>
           <p className="px-2 py-1 text-xs text-muted-foreground">
@@ -103,12 +110,12 @@ export function ProjectMenu({ project }: { project: Project }) {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <Button
               variant="outline"
-              onClick={() => open(leaving?.dir, { beside: true })}
+              onClick={() => open(leaving?.to ?? {}, { beside: true })}
             >
               New window
             </Button>
             <AlertDialogAction
-              onClick={() => open(leaving?.dir, { sure: true })}
+              onClick={() => open(leaving?.to ?? {}, { sure: true })}
             >
               Leave
             </AlertDialogAction>

@@ -263,6 +263,9 @@ async fn projects(State(app): Shared) -> Answer {
 struct Other {
     /// One of the projects opened lately; without it, the person chooses.
     dir: Option<std::path::PathBuf>,
+    /// The person chooses a folder for a new app.
+    #[serde(default)]
+    new: bool,
     /// In a window of its own, and this one stays.
     #[serde(default)]
     beside: bool,
@@ -281,6 +284,10 @@ async fn open_project(State(app): Shared, Json(other): Json<Other>) -> Answer {
             !other.dir.as_ref().is_some_and(unknown),
             "only a project opened lately"
         );
+        ensure!(
+            !(other.new && other.dir.is_some()),
+            "the person chooses where a new app goes"
+        );
         let mut stops = Vec::new();
         if !other.beside && !other.sure {
             stops.extend(app.runner().is_some().then_some("app"));
@@ -288,6 +295,7 @@ async fn open_project(State(app): Shared, Json(other): Json<Other>) -> Answer {
         }
         if stops.is_empty() {
             match other.dir {
+                None if other.new => windows.create(other.beside),
                 None => windows.choose(other.beside),
                 Some(dir) => windows.open(dir, other.beside),
             }

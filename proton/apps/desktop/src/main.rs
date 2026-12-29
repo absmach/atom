@@ -9,8 +9,8 @@
 #[cfg(target_os = "linux")]
 mod pinch;
 
-use anyhow::{Context as _, Result};
-use proton_engine::studio::recent;
+use anyhow::{ensure, Context as _, Result};
+use proton_engine::studio::{project, recent};
 use proton_server::{Server, Windows};
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -82,6 +82,10 @@ impl Windows for Host {
     fn choose(&self, beside: bool) {
         choose(&self.app, self.window(beside));
     }
+
+    fn create(&self, beside: bool) {
+        create(&self.app, self.window(beside), &self.window);
+    }
 }
 
 fn say(app: &AppHandle, done: Result<()>) {
@@ -111,6 +115,41 @@ fn choose(app: &AppHandle, window: Option<String>) {
                 }
             });
         });
+}
+
+/// Ask for a folder for a new app, or let one be made, and open it: Studio
+/// asks there what to build. The dialog begins beside the project that the
+/// window `from` shows.
+fn create(app: &AppHandle, window: Option<String>, from: &str) {
+    let beside = lock(&app.state::<Projects>().shown)
+        .get(from)
+        .and_then(|s| Some(s.all.first()?.dir.parent()?.to_path_buf()));
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title("Choose or create a folder for the new project");
+    if let Some(dir) = beside {
+        dialog = dialog.set_directory(dir);
+    }
+    let of = app.clone();
+    dialog.pick_folder(move |chosen| {
+        std::thread::spawn(move || {
+            if let Some(dir) = chosen.and_then(|c| c.into_path().ok()) {
+                say(&of, open_new(&of, &dir, window));
+            }
+        });
+    });
+}
+
+/// Open `dir` for a new app, unless it has one.
+fn open_new(app: &AppHandle, dir: &Path, window: Option<String>) -> Result<()> {
+    ensure!(
+        !project::has_app(dir),
+        "{} already has a project. Choose another folder for the new one, or \
+         open this one with “Open a folder…”.",
+        dir.display()
+    );
+    open(app, dir, window)
 }
 
 /// Show the project in `dir`: the window it is open in, else `window`, else

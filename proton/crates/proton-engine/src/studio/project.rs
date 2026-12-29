@@ -262,6 +262,12 @@ enum Seen {
     Folder,
 }
 
+/// Whether the folder has an app, or a project that cannot be read: not one
+/// for a new app.
+pub fn has_app(dir: &Path) -> bool {
+    !Open::new(dir.to_path_buf()).is_empty()
+}
+
 impl Open {
     pub fn new(dir: PathBuf) -> Self {
         let dir = dir.canonicalize().unwrap_or(dir);
@@ -471,7 +477,7 @@ fn with_database(text: &str, d: Dialect) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{watch, with_database, Dialect, News};
+    use super::{has_app, watch, with_database, Dialect, News};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -544,6 +550,18 @@ mod tests {
             rx.recv_timeout(Duration::from_secs(20)),
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_app_goes_where_there_is_none() {
+        let dir = std::env::temp_dir().join(format!("proton-has-app-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("schema")).unwrap();
+        assert!(!has_app(&dir));
+        std::fs::write(dir.join("notes.txt"), "a help desk").unwrap();
+        assert!(!has_app(&dir), "other files are no app");
+        std::fs::write(dir.join("schema/app.cedarschema"), "entity Note {};").unwrap();
+        assert!(has_app(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

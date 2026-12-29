@@ -53,6 +53,8 @@ pub trait Windows: Send + Sync {
     fn open(&self, dir: PathBuf, beside: bool);
     /// Let the person choose a folder with the system's dialog.
     fn choose(&self, beside: bool);
+    /// Let the person choose or make a folder for a new app.
+    fn create(&self, beside: bool);
 }
 
 /// The runtime a server runs on. One person's Studio asks little at a time,

@@ -10,23 +10,34 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-/// What the window was told.
+/// What the window was told: what to show, and whether beside this one.
 #[derive(Default)]
-struct Told(Mutex<Vec<(Option<PathBuf>, bool)>>);
+struct Told(Mutex<Vec<(Asked, bool)>>);
+
+#[derive(Debug, PartialEq)]
+enum Asked {
+    Open(PathBuf),
+    Choose,
+    Create,
+}
 
 impl Told {
-    fn take(&self) -> Vec<(Option<PathBuf>, bool)> {
+    fn take(&self) -> Vec<(Asked, bool)> {
         std::mem::take(&mut self.0.lock().unwrap())
     }
 }
 
 impl Windows for Told {
     fn open(&self, dir: PathBuf, beside: bool) {
-        self.0.lock().unwrap().push((Some(dir), beside));
+        self.0.lock().unwrap().push((Asked::Open(dir), beside));
     }
 
     fn choose(&self, beside: bool) {
-        self.0.lock().unwrap().push((None, beside));
+        self.0.lock().unwrap().push((Asked::Choose, beside));
+    }
+
+    fn create(&self, beside: bool) {
+        self.0.lock().unwrap().push((Asked::Create, beside));
     }
 }
 
@@ -58,11 +69,17 @@ async fn a_project_is_left_for_another_only_when_nothing_works_there() {
     let open = |body: Value| s.good("POST /api/projects", body);
     let nothing = json!({ "stops": [] });
     assert_eq!(open(to(json!({}))).await, nothing);
-    assert_eq!(told.take(), [(Some(other.clone()), false)]);
+    assert_eq!(told.take(), [(Asked::Open(other.clone()), false)]);
     assert_eq!(
         s.ask("POST /api/projects", json!({ "dir": "/" })).await.0,
         400
     );
+    assert_eq!(told.take(), []);
+    let new = json!({ "new": true });
+    assert_eq!(open(new.clone()).await, nothing);
+    assert_eq!(told.take(), [(Asked::Create, false)]);
+    let named = to(new.clone());
+    assert_eq!(s.ask("POST /api/projects", named).await.0, 400);
     assert_eq!(told.take(), []);
 
     let turn = json!({ "task": "said", "text": "wait", "kind": "pi" });
@@ -71,10 +88,18 @@ async fn a_project_is_left_for_another_only_when_nothing_works_there() {
     let agent = json!({ "stops": ["agent"] });
     assert_eq!(open(to(json!({}))).await, agent);
     assert_eq!(open(json!({})).await, agent);
+    assert_eq!(open(new).await, agent);
     assert_eq!(told.take(), [], "the person decides first");
     assert_eq!(open(to(json!({ "beside": true }))).await, nothing);
     assert_eq!(open(json!({ "sure": true })).await, nothing);
-    assert_eq!(told.take(), [(Some(other), true), (None, false)]);
+    assert_eq!(open(json!({ "new": true, "beside": true })).await, nothing);
+    let told = told.take();
+    let all = [
+        (Asked::Open(other), true),
+        (Asked::Choose, false),
+        (Asked::Create, true),
+    ];
+    assert_eq!(told, all);
 
     s.good("DELETE /api/turns", Value::Null).await;
     std::fs::remove_dir_all(&own).unwrap();

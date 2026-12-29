@@ -55,3 +55,19 @@ it("says what stops, and leaves only when told to", async () => {
   expect(asked[1]).toEqual({ dir: "/w/shop", sure: true });
   expect(screen.queryByRole("alertdialog")).toBeNull();
 });
+
+it("starts a new project, and still does once told to leave", async () => {
+  stops = ["app"];
+  await pick("New project…");
+  const dialog = within(await screen.findByRole("alertdialog"));
+  await userEvent.click(dialog.getByRole("button", { name: "Leave" }));
+  expect(asked).toEqual([
+    { new: true, beside: false },
+    { new: true, sure: true },
+  ]);
+});
+
+it("lets the person choose a folder to open", async () => {
+  await pick("Open a folder…");
+  expect(asked).toEqual([{ beside: false }]);
+});
