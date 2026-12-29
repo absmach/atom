@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const root = resolve(import.meta.dirname, "..");
@@ -24,7 +24,9 @@ const home = mkdtempSync(join(tmpdir(), "redeploy-"));
 // The image has a user of its own, who has to read it.
 chmodSync(home, 0o755);
 const project = join(home, "notes");
-const env = { ...process.env, ...ports };
+// Compose knows a deployment by the name of its folder, and this one goes with its
+// volumes: never those of an app that has the same name.
+const env = { ...process.env, ...ports, COMPOSE_PROJECT_NAME: basename(home).toLowerCase() };
 const run = (program, args, cwd = home) =>
   execFileSync(program, args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] });
 const compose = (...args) => run("docker", ["compose", ...args], join(project, "deploy"));
