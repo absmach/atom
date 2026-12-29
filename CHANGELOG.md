@@ -1,0 +1,43 @@
+# Changes
+
+What a release changes for those who use Atom, newest first. The section of a version is the text of its
+release on GitHub.
+
+## 2.0.0-rc.7
+
+### When you upgrade
+
+- **Atom's GraphQL, `/graphql`:** a variable that you do not send now leaves a value as it is. To clear an
+  alias or an external id, send `null`.
+- **Both GraphQL endpoints** refuse a mutation that is there twice under one name in the answer. To make it
+  twice, give one an alias.
+- **Your app's GraphQL, `/app/graphql`:** one request brings 10,000 records at most, all of its fields together.
+  It was 10,000 for each field.
+- **Deployments:** run `atom deploy` again, so that Docker Compose starts Atom anew whenever your app changes.
+- `atom check` refuses two fields that want one column, such as `author: Human` and `authorId: String`. Their
+  migration could not run before either.
+- `atom update --yes` asks nothing from this version on. An update from rc.6 may still leave the plugin of your
+  coding agents as it is: `atom update --agents` updates it.
+
+### Fixed
+
+- A mutation in two fragments of one request could write twice.
+- A variable that was not sent cleared the stored value, over both GraphQL endpoints.
+- After a change to a rule or to the code of an operation, `atom deploy` left Atom running with the old one.
+- An operation got no `null` over GraphQL, so a retry key took one call over REST and GraphQL for two. It could not
+  have an input named `revision`.
+- Over an app's GraphQL, a relation under two aliases was refused, and so was one value where a filter takes a
+  list. Names that differ only in capitals, such as `Item.reserve` and `Item.Reserve`, kept the schema from being
+  made.
+- Studio called an operation again under a new key when its inputs were typed in another order.
+- Studio's Access page left out what some roles may do, and did not say who is excepted from what everyone may.
+- **New project** changed files of a project that was there already, before it refused the folder.
+- Two updates of one installation could run at once.
+
+### New
+
+- Studio starts a new project from its menu, searches the Access page, shows users and logs in tabs, shows how far an
+  update is, and opens with its logo.
+- `atom deploy` names the version of your app, and `/health/ready` and the console say which one runs.
+- `atom release --for postgres` says whether the app is ready for `atom deploy`.
+- The guide says how long a backup may take before a file can be missing from it.
