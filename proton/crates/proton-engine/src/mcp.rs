@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Proton compiles a Cedar schema (schema/*.cedarschema) and Cedar \
+const INSTRUCTIONS: &str = "Before you write an app or a part of one, read its guide with `guide`. Proton compiles a Cedar schema (schema/*.cedarschema) and Cedar \
 policies (schema/*.cedar), and proves what the policies allow. After editing either, call \
 `check`, then `prove`: a refuted check comes with a counterexample (caller, roles, records, and \
 for self-grants the write that keeps access); fix the policies and prove again. Use `diff` \
@@ -99,6 +99,8 @@ fn handle(root: &Path, msg: &Value) -> Option<Value> {
             let name = msg["params"]["name"].as_str().unwrap_or_default();
             let args = msg["params"]["arguments"].clone();
             let (text, is_error) = match call(root, name, &args) {
+                // A guide, to be read as it is.
+                Ok(Value::String(text)) => (text, false),
                 Ok(v) => (brief(v).to_string(), false),
                 Err(e) => (format!("{e:#}"), true),
             };
@@ -112,7 +114,10 @@ fn handle(root: &Path, msg: &Value) -> Option<Value> {
 fn tools() -> Value {
     let dir = json!({ "type": "string", "description": "Project folder, relative to the server's project; default: the project itself" });
     let only_dir = json!({ "type": "object", "properties": { "dir": dir } });
+    let guides = crate::new::GUIDES.map(|g| g.0);
     let mut all = json!([
+        { "name": "guide", "description": "How to write a part of an app, one page for exactly this version. new-app: an app from a sentence. cedar: models, rules, tests, sample data. operations: a step that reads and decides, or changes several records at once. backend: a server of your own beside Atom. Read the one for the task before you write.",
+          "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "enum": guides } }, "required": ["name"] } },
         { "name": "check", "description": "Compile the Cedar schema and policies, and read the app's operations (proton.toml, operations/*.ts), whose types it writes to operations/atom.d.ts. Returns problems with codes, places and hints, or a summary of models, scopes, rules, operations and `settings` (environment variables the operations read; one without a default must be set, or Atom does not start), with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
         { "name": "new", "description": "Begin an app in an empty folder: proton.toml and the core schema files every app needs, with the tenant's model named in them. The app's own models and rules come next, in schema/app.cedarschema and schema/app.cedar.",
@@ -216,6 +221,10 @@ fn schema(p: &Project) -> Result<&Schema> {
 fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
     let z3 = Z3::default();
     match name {
+        "guide" => {
+            let guide = args["name"].as_str().context("`name` is a guide's")?;
+            Ok(crate::new::guide(guide)?.into())
+        }
         "new" => {
             let tenant = args["tenant"]
                 .as_str()
@@ -530,9 +539,18 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 26);
+        assert_eq!(tools.as_array().unwrap().len(), 27);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn a_guide_is_read_as_it_is() {
+        let r = call_tool("guide", json!({ "name": "cedar" }));
+        let text = r["content"][0]["text"].as_str().unwrap();
+        assert!(text.starts_with("# Writing Proton projects in Cedar\n"));
+        let r = call_tool("guide", json!({ "name": "nope" }));
+        assert_eq!(r["isError"], true);
     }
 
     #[test]

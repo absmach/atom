@@ -5,6 +5,7 @@
 use crate::reset;
 use crate::studio::layout::type_text;
 use crate::studio::project::Open;
+use crate::CLI;
 use proton_core::project::Project;
 use proton_core::schema::Scope;
 use serde::{Deserialize, Serialize};
@@ -148,17 +149,15 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
     s
 }
 
-/// The request that builds the app a person agreed to in Studio. Codex has no
-/// plugins, so it gets the skill by path.
-pub fn new_app(dir: &Path, plugin: &Path) -> String {
+/// The request that builds the app a person agreed to in Studio.
+pub fn new_app(dir: &Path) -> String {
     format!(
         "Build a new Atom app in {}, which has none yet. I agreed to the plan in {}: do not \
          interview me and do not ask me to confirm it. Build all of it, with its tests, proofs, \
-         migrations and seeds, as the proton-new-app skill says under \"A plan from Studio\". \
-         If you do not have that skill, read and follow {}.",
+         migrations and seeds, as the guide `new-app` says under \"A plan from Studio\": read it \
+         with the `guide` tool of the proton MCP server, or `{CLI} guide new-app`.",
         dir.display(),
         crate::studio::answers::ANSWERS,
-        plugin.join("skills/proton-new-app/SKILL.md").display()
     )
 }
 
@@ -172,13 +171,11 @@ mod tests {
     use super::{brief, new_app, place};
 
     #[test]
-    fn a_new_app_names_a_skill_that_is_there() {
-        let plugin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin");
-        let text = new_app(std::path::Path::new("/tmp/shop"), &plugin);
-        let skill = text.split("follow ").nth(1).unwrap().trim_end_matches('.');
-        let body = std::fs::read_to_string(skill).unwrap();
-        assert!(body.contains("\nname: proton-new-app\n"), "{text}");
-        assert!(body.contains("\n## A plan from Studio\n"));
+    fn a_new_app_names_a_guide_that_is_there() {
+        let text = new_app(std::path::Path::new("/tmp/shop"));
+        assert!(text.contains("`new-app`"), "{text}");
+        let guide = crate::new::guide("new-app").unwrap();
+        assert!(guide.contains("\n## A plan from Studio\n"));
     }
 
     #[test]

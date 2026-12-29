@@ -1755,10 +1755,7 @@ fn run(cli: Cli) -> Result<bool> {
             Ok(true)
         }
         Cmd::Guide { name } => {
-            let of = GUIDES.iter().find(|g| g.0 == name).context("no guide")?.1;
-            // Its head is for the program that lists skills.
-            let text = of.splitn(3, "---\n").last().unwrap_or(of);
-            println!("{}", text.trim());
+            println!("{}", new::guide(&name)?.trim());
             Ok(true)
         }
         Cmd::Seeds { dir, sql } => {

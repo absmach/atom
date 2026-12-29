@@ -70,10 +70,9 @@ impl Task {
     /// The words of the task, and what of the project goes before them.
     pub fn words(&self, app: &App) -> Result<(About, String)> {
         let open = app.open();
-        let plugin = proton_engine::shared::plugin_dir();
         let d = open.database();
         let task = match self {
-            Self::NewApp => return Ok((About::Nothing, brief::new_app(&app.dir, &plugin))),
+            Self::NewApp => return Ok((About::Nothing, brief::new_app(&app.dir))),
             // A change to a screen needs neither the data model nor the rules.
             Self::Notes { ids } => {
                 let notes = proton_engine::ui::notes::ask(&app.dir, ids)?;

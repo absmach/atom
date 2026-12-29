@@ -96,25 +96,23 @@ pub fn new(dir: &Path, tenant: Option<&str>) -> Result<Vec<&'static str>> {
     Ok(wrote)
 }
 
-/// The guides for whoever writes a project, by name.
+/// The guides for whoever writes a project, by name: `guide` prints them, and
+/// the plugin's skills say to read them there, so that they are always those of
+/// the program that does the work.
 pub const GUIDES: [(&str, &str); 4] = [
-    (
-        "new-app",
-        include_str!("../../../plugin/skills/proton-new-app/SKILL.md"),
-    ),
-    (
-        "cedar",
-        include_str!("../../../plugin/skills/proton-cedar/SKILL.md"),
-    ),
-    (
-        "operations",
-        include_str!("../../../plugin/skills/proton-operations/SKILL.md"),
-    ),
-    (
-        "backend",
-        include_str!("../../../plugin/skills/proton-backend/SKILL.md"),
-    ),
+    ("new-app", include_str!("guides/new-app.md")),
+    ("cedar", include_str!("guides/cedar.md")),
+    ("operations", include_str!("guides/operations.md")),
+    ("backend", include_str!("guides/backend.md")),
 ];
+
+pub fn guide(name: &str) -> Result<&'static str> {
+    let found = GUIDES.iter().find(|g| g.0 == name);
+    let names = GUIDES.map(|g| g.0).join(", ");
+    Ok(found
+        .with_context(|| format!("no guide `{name}`: there is {names}"))?
+        .1)
+}
 
 #[cfg(test)]
 mod tests {
@@ -199,6 +197,19 @@ mod tests {
     fn agents_are_told_of_guides_that_are_there() {
         for (name, _) in GUIDES {
             assert!(AGENTS.contains(&format!("`{CLI} guide {name}`")), "{name}");
+        }
+    }
+
+    #[test]
+    fn each_skill_says_to_read_its_guide() {
+        let skills = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugin/skills");
+        assert_eq!(fs::read_dir(&skills).unwrap().count(), GUIDES.len());
+        for (name, _) in GUIDES {
+            let skill = skills.join(format!("proton-{name}/SKILL.md"));
+            let text = fs::read_to_string(skill).unwrap();
+            assert!(text.contains(&format!("\nname: proton-{name}\n")), "{name}");
+            assert!(text.contains(&format!("`{CLI} guide {name}`")), "{name}");
+            assert!(text.contains(&format!(r#"{{"name": "{name}"}}"#)), "{name}");
         }
     }
 }

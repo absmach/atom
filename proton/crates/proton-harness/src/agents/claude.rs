@@ -9,8 +9,13 @@ pub const CAN: Can = Can {
     held_by: "edits and Proton's tools are allowed; a command that would need a yes is refused",
 };
 
-/// The plugin's tools, or those of the server by itself.
-pub const ALLOWED: &str = "--allowedTools=mcp__plugin_atom_proton,mcp__proton,Bash(proton:*)";
+/// The plugin's tools, or those of the server by itself, and the commands that
+/// do the same. Not those that a person decides on: `release --approve`,
+/// `agent accept`, `deploy`, or `run --fresh`, which empties the database.
+pub const ALLOWED: &str = "--allowedTools=mcp__plugin_atom_proton,mcp__proton,\
+    Bash(atom guide:*),Bash(atom check:*),Bash(atom test:*),Bash(atom prove:*),\
+    Bash(atom diff:*),Bash(atom matrix:*),Bash(atom explain:*),Bash(atom migrate:*),\
+    Bash(atom seeds:*),Bash(atom ui:*)";
 
 pub fn args(ask: &Ask) -> Vec<String> {
     let mut args: Vec<String> = [

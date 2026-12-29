@@ -205,15 +205,15 @@ mod tests {
     }
 
     #[test]
-    fn the_skill_knows_the_file() {
-        let skill = include_str!("../../../../plugin/skills/proton-new-app/SKILL.md");
+    fn the_guide_knows_the_file() {
+        let guide = include_str!("../guides/new-app.md");
         let headings = QUESTIONS.iter().map(|q| q.heading).chain([PARTS_HEADING]);
         for name in headings.map(|h| h.trim_start_matches("## ")) {
-            assert!(skill.contains(&format!("| {name} |")), "{name}");
+            assert!(guide.contains(&format!("| {name} |")), "{name}");
         }
         for (part, _) in PARTS {
-            assert!(skill.contains(&format!("| {part} |")), "{part}");
+            assert!(guide.contains(&format!("| {part} |")), "{part}");
         }
-        assert!(skill.contains(ANSWERS) && skill.contains(SKIPPED));
+        assert!(guide.contains(ANSWERS) && guide.contains(SKIPPED));
     }
 }
