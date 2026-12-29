@@ -688,15 +688,34 @@ export class Atom {
     if (body !== undefined) headers["content-type"] = "application/json"
     const bearer = typeof token === "function" ? await token() : token
     if (bearer) headers["authorization"] = `Bearer ${bearer}`
+    const at = url.replace(/\/$/, "")
+    // Whose cookie it is, unless a token says who calls, or this changes it.
+    // Not on a server, which may pass on the cookies of many.
+    const page = (globalThis as { location?: { reload?: () => void } }).location
+    const changes = /^\/auth\/log(in|out)$/.test(path)
+    const byCookie = !bearer && !changes && typeof page?.reload === "function"
+    if (!bearer && changes) openedFor.delete(at)
+    const mine = byCookie && openedFor.get(at)
+    if (mine) headers["atom-caller"] = mine
     const init: RequestInit = { method, headers, signal: AbortSignal.timeout(timeout) }
     if (body !== undefined) init.body = written(body)
     let answer: Response
     let text: string
     try {
-      answer = await (this.#to.fetch ?? fetch)(url.replace(/\/$/, "") + path, init)
+      answer = await (this.#to.fetch ?? fetch)(at + path, init)
       text = await answer.text()
     } catch (cause) {
       throw new AtomError(0, "NO_ANSWER", "Atom did not answer", { cause })
+    }
+    const now = byCookie && answer.headers.get("atom-caller")
+    if (now) {
+      const was = openedFor.get(at) ?? now
+      openedFor.set(at, was)
+      if (was !== now) {
+        // What the page shows is not theirs, and what it does would be.
+        page?.reload?.()
+        throw new AtomError(409, "CALLER_CHANGED", "someone else is signed in to this browser now")
+      }
     }
     const said = parsed(text)
     if (answer.ok) return said
@@ -726,6 +745,9 @@ export class Atom {
     }
   }
 }
+
+/** Whom this page was opened for, by where Atom answers: a browser has one cookie for all of its pages. */
+const openedFor = new Map<string, Id>()
 
 interface Locks { request(name: string, run: () => Promise<unknown>): Promise<unknown> }
 let renewing: Promise<unknown> | undefined

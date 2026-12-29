@@ -14,8 +14,8 @@ use tower_http::{
 };
 
 use crate::{
-    certs, graphql, health, identity::handlers as identity, rate_limit, request_id, rest,
-    state::AppState,
+    auth::CALLER_HEADER, certs, graphql, health, identity::handlers as identity, rate_limit,
+    request_id, rest, state::AppState,
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -50,8 +50,12 @@ pub fn create_router(state: AppState) -> Router {
             header::ACCEPT,
             axum::http::HeaderName::from_static(crate::mcp::PROTOCOL_VERSION_HEADER),
             axum::http::HeaderName::from_static(request_id::HEADER_NAME),
+            CALLER_HEADER,
         ])
-        .expose_headers([axum::http::HeaderName::from_static(request_id::HEADER_NAME)]);
+        .expose_headers([
+            axum::http::HeaderName::from_static(request_id::HEADER_NAME),
+            CALLER_HEADER,
+        ]);
     if !cors_origins.is_empty() {
         cors = cors.allow_origin(AllowOrigin::list(cors_origins));
     }
@@ -400,6 +404,7 @@ pub fn create_router(state: AppState) -> Router {
             rate_limit_state.clone(),
             crate::view_as::middleware,
         ))
+        .layer(middleware::from_fn(crate::caller::middleware))
         .layer(middleware::from_fn_with_state(
             rate_limit_state,
             rate_limit::middleware,

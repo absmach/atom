@@ -4,6 +4,25 @@ import * as React from "react";
 import { toast } from "sonner";
 import { stopViewing } from "@/lib/auth/session";
 
+const stop = () =>
+  stopViewing().catch((caught) =>
+    toast.error(caught instanceof Error ? caught.message : "Still viewing"),
+  );
+
+/** In place of the console, once the time of a viewing is over. */
+export function ViewingEnded() {
+  return (
+    <main className="mx-auto grid w-full max-w-lg justify-items-center gap-4 p-8 text-center">
+      <h1 className="font-semibold text-lg">The viewing has ended</h1>
+      <p className="text-muted-foreground text-sm">
+        First close the pages of the app that you opened while viewing. They
+        still show what the user saw, and what they do next may be done as you.
+      </p>
+      <Button onClick={stop}>Go on as yourself</Button>
+    </main>
+  );
+}
+
 /** Says that all of the console is read as someone else, and ends it. */
 export function ViewingBar({
   name,
@@ -33,17 +52,7 @@ export function ViewingBar({
         Viewing as <strong className="font-semibold">{name}</strong>, read only
         {Number.isNaN(end) ? "" : ` · ${minutes} min left`}
       </span>
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={() =>
-          stopViewing().catch((caught) =>
-            toast.error(
-              caught instanceof Error ? caught.message : "Still viewing",
-            ),
-          )
-        }
-      >
+      <Button size="sm" variant="outline" onClick={stop}>
         Stop
       </Button>
     </section>

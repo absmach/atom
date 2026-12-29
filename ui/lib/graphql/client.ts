@@ -1,4 +1,4 @@
-import { renewed } from "@/lib/auth/session";
+import { ask, renewed } from "@/lib/auth/session";
 
 // Stable GraphQL error contract (issue #101). Every Atom-generated GraphQL
 // error carries `extensions.code`/`retryable`/`requestId`; see
@@ -160,7 +160,7 @@ export async function fetchGraphqlRaw<TData>(
 ): Promise<GraphqlRawResult<TData>> {
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await ask(url, init);
   } catch (cause) {
     const message =
       cause instanceof Error ? cause.message : "GraphQL request failed";
@@ -211,7 +211,6 @@ export async function graphqlClientRaw<TData>({
     fetchGraphqlRaw<TData>("/graphql", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      credentials: "same-origin",
       body: JSON.stringify({ query, variables, operationName }),
       signal,
     });

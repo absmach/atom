@@ -549,7 +549,7 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
     let mut d = json!({
         "openapi": "3.1.0",
         "info": { "title": "The app's API", "version": "1",
-            "description": "Written from the app's models: change those, not this file." },
+            "description": "Written from the app's models: change those, not this file. An answer to a request with the session cookie names its person in the header `atom-caller`. Send it back with every later request except signing in and out: Atom answers 409 once the browser is somebody else's, and the page has to be loaded again." },
         "servers": [{ "url": "/atom" }],
         "security": [{ "cookie": [] }],
         "paths": {

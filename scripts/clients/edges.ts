@@ -1,7 +1,7 @@
 // What the typed client must not change or leave out: run by ../clients.mjs.
 
 import assert from "node:assert/strict"
-import { connect, type Read } from "./atom.ts"
+import { type AtomError, connect, type Read } from "./atom.ts"
 
 const url = process.argv[2]!
 const { token } = await connect({ url }).signIn("Ana", "atom-development")
@@ -24,4 +24,32 @@ assert.deepEqual(same.map((i) => i.id), [seen[0]!.id])
 
 const { items } = await atom.list("Reservation", { fields: ["item.name"], limit: 1 })
 assert.equal(items[0]!["item.name"], "Lamp")
+// Two people on one browser, which has one cookie for all of its pages.
+let cookie = ""
+let reloads = 0
+Object.assign(globalThis, { location: { reload: () => reloads++ } })
+const browser: typeof fetch = async (to, init) => {
+  const headers = { ...(init?.headers as Record<string, string>), cookie, origin: url }
+  const answer = await fetch(to, { ...init, headers })
+  const set = answer.headers.getSetCookie().find((c) => c.startsWith("atom_token="))
+  if (set) cookie = set.split(";")[0]!
+  return answer
+}
+const page = connect({ url, tenant: shops[0]!.id, fetch: browser })
+await page.signIn("Ana", "atom-development")
+const { id: mine } = await page.create("Item", { name: "Ana's", price: 1, stock: 1 })
+// Ben signs in in another tab, which is not this client.
+const bens = await connect({ url }).signIn("Ben", "atom-development")
+cookie = `atom_token=${bens.token}`
+for (const write of [() => page.update("Item", mine, { name: "Ben's" }), () => page.delete("Item", mine)]) {
+  const refused = await write().catch((e: AtomError) => e)
+  assert.equal((refused as AtomError).code, "CALLER_CHANGED")
+}
+assert.equal(reloads, 2)
+assert.equal((await atom.get("Item", mine))?.name, "Ana's")
+// Who signs in on the page itself goes on.
+await page.signIn("Ben", "atom-development")
+assert.equal((await page.get("Item", mine))?.name, "Ana's")
+assert.equal(reloads, 2)
+
 console.log("nothing changed, nothing left out")

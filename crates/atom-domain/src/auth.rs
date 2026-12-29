@@ -11,6 +11,7 @@ use jsonwebtoken::{
     decode, decode_header, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 use crate::{
@@ -31,8 +32,35 @@ pub const AUTH_COOKIE_NAME: &str = "atom_token";
 /// A browser's refresh token. Only `/auth/refresh` reads it.
 pub const REFRESH_COOKIE_NAME: &str = "atom_refresh";
 /// A superadmin's browser while it reads as a user. It goes before the
-/// superadmin's own cookie, which is there again once this one is gone.
+/// superadmin's own cookie, and stays when the viewing has ended: until the
+/// superadmin says so, the browser is nobody's rather than theirs.
 pub const VIEW_COOKIE_NAME: &str = "atom_view";
+
+/// Whose cookie a request came with, in the answer to it. A page that sends it
+/// back is refused once the cookie is somebody else's: what it shows is not
+/// theirs, and what it does would be done as them.
+pub const CALLER_HEADER: HeaderName = HeaderName::from_static("atom-caller");
+
+/// The caller that a request's cookie named, once it is known.
+#[derive(Clone, Default)]
+pub struct Caller(Arc<OnceLock<Uuid>>);
+
+impl Caller {
+    pub fn header(&self) -> Option<HeaderValue> {
+        HeaderValue::from_str(&self.0.get()?.to_string()).ok()
+    }
+
+    /// Refuses a page that was opened for another than `entity_id`.
+    pub fn check(&self, headers: &HeaderMap, entity_id: Uuid) -> Result<(), AppError> {
+        let _ = self.0.set(entity_id);
+        match headers.get(CALLER_HEADER) {
+            Some(opened_for) if *opened_for != *entity_id.to_string() => Err(AppError::conflict(
+                "someone else is signed in to this browser now: open the page again",
+            )),
+            _ => Ok(()),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthTokenSource {
@@ -997,12 +1025,30 @@ pub fn token_from_headers(
 
 /// The value of the cookie `name`, when it has one.
 pub fn cookie<'h>(headers: &'h HeaderMap, name: &str) -> Option<&'h str> {
-    let value = headers.get(header::COOKIE)?.to_str().ok()?;
-    value
-        .split(';')
-        .filter_map(|part| part.trim().split_once('='))
+    cookies(headers)
+        .filter_map(|part| part.split_once('='))
         .find(|(n, v)| *n == name && !v.trim().is_empty())
         .map(|(_, v)| v.trim())
+}
+
+/// Each `name=value`. HTTP/2 may bring them in several headers.
+fn cookies(headers: &HeaderMap) -> impl Iterator<Item = &str> {
+    (headers.get_all(header::COOKIE).iter())
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';').map(str::trim))
+}
+
+/// Has the request come from nobody: without the cookies that sign it in.
+pub fn forget_caller(headers: &mut HeaderMap) {
+    let ours = [VIEW_COOKIE_NAME, AUTH_COOKIE_NAME, REFRESH_COOKIE_NAME];
+    let others: Vec<_> = cookies(headers)
+        .filter(|part| !ours.contains(&part.split('=').next().unwrap_or_default()))
+        .collect();
+    let others = HeaderValue::from_str(&others.join("; "));
+    headers.remove(header::COOKIE);
+    if let Ok(others) = others {
+        headers.insert(header::COOKIE, others);
+    }
 }
 
 pub fn is_unsafe_method(method: &Method) -> bool {
@@ -1200,7 +1246,12 @@ where
             require_trusted_origin(&parts.headers, &app_state.config)?;
         }
 
-        auth_from_token(&app_state, token).await
+        let auth = auth_from_token(&app_state, token).await?;
+        if source == AuthTokenSource::Cookie {
+            let caller = parts.extensions.get::<Caller>().cloned();
+            (caller.unwrap_or_default()).check(&parts.headers, auth.entity_id)?;
+        }
+        Ok(auth)
     }
 }
 

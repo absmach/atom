@@ -24,7 +24,9 @@ use axum::{extract::State, http::HeaderMap, Extension, Json};
 use serde::Deserialize;
 
 use crate::{
-    auth::{authenticate_token, require_trusted_origin, token_from_headers, AuthTokenSource},
+    auth::{
+        authenticate_token, require_trusted_origin, token_from_headers, AuthTokenSource, Caller,
+    },
     error::AppError,
     rate_limit,
     request_id::RequestId,
@@ -49,12 +51,13 @@ pub async fn graphql_handler(
     Extension(schema): Extension<AtomSchema>,
     Extension(request_id): Extension<RequestId>,
     client: Option<Extension<rate_limit::Client>>,
+    caller: Option<Extension<Caller>>,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<GraphqlHttpRequest>,
 ) -> GraphQLResponse {
     let admit = crate::view_as::admit_graphql;
-    match request(&state, &headers, client, &request_id, body, admit).await {
+    match request(&state, &headers, caller, client, &request_id, body, admit).await {
         Ok(req) => attach_error_metadata(schema.execute(req).await, &request_id).into(),
         Err(err) => graphql_error(err, &request_id),
     }
@@ -65,6 +68,7 @@ pub async fn graphql_handler(
 pub(crate) async fn request(
     state: &AppState,
     headers: &HeaderMap,
+    caller: Option<Extension<Caller>>,
     client: Option<Extension<rate_limit::Client>>,
     request_id: &RequestId,
     body: GraphqlHttpRequest,
@@ -76,7 +80,13 @@ pub(crate) async fn request(
                 require_trusted_origin(headers, &state.config)?;
             }
             match authenticate_token(state, token).await {
-                Ok(auth) => Some(auth),
+                Ok(auth) => {
+                    if source == AuthTokenSource::Cookie {
+                        let caller = caller.map(|c| c.0).unwrap_or_default();
+                        caller.check(headers, auth.entity_id)?;
+                    }
+                    Some(auth)
+                }
                 Err(err) => {
                     // Many GraphQL clients attach a stored bearer token to every
                     // request via a global interceptor, so a client can't always

@@ -13,6 +13,7 @@ use atom_platform::{audit, cache, keys, rate_limit, state};
 
 pub mod app;
 pub mod app_graphql;
+pub mod caller;
 pub mod checks;
 pub mod console;
 pub mod database;

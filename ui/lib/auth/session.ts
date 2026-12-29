@@ -52,6 +52,7 @@ export function renewSession(until?: string): Promise<Session | null> {
     const now = await readSession();
     if (now && (!until || (now.expiresAt && now.expiresAt > until))) return now;
     // Without refresh tokens, a session that still holds is made longer.
+    if (ended) return null;
     const ways = ["/auth/refresh", ...(now ? ["/auth/session/refresh"] : [])];
     for (const path of ways) {
       const response = await ask(path, { method: "POST" });
@@ -74,17 +75,24 @@ function alone<T>(work: () => Promise<T>): Promise<T> {
 
 async function readSession(): Promise<Session | null> {
   const response = await ask("/auth/session");
+  ended = false;
   if (response.status === 401) return null;
   if (!response.ok) throw await failure(response);
-  const { session } = (await response.json()) as { session: Session };
-  // Once a viewing is over, the superadmin's own session is there again: no
-  // page goes on as if it were still the other's.
-  if (viewing && !session.viewer) window.location.reload();
-  viewing = Boolean(session.viewer);
-  return session;
+  const answer = (await response.json()) as {
+    session?: Session;
+    viewingEnded?: boolean;
+  };
+  ended = answer.viewingEnded ?? false;
+  return answer.session ?? null;
 }
 
-let viewing = false;
+let ended = false;
+
+/** Whether nobody is signed in because a viewing has ended. The superadmin's
+ * own session is there again after `stopViewing`. */
+export function viewingEnded() {
+  return ended;
+}
 
 /** Read everything as someone for a while, in this whole browser. */
 export async function viewAs(entityId: string, reason: string) {
@@ -180,8 +188,29 @@ export async function sendForSession(path: string, body: object) {
   if (!response.ok) throw await failure(response);
 }
 
-function ask(path: string, init: RequestInit = {}) {
-  return fetch(path, { ...init, credentials: "same-origin" });
+/** Whom this page was opened for, once Atom has said. */
+let caller: string | null = null;
+
+/**
+ * `fetch` from Atom with the browser's cookie, which says whom the page is for.
+ * Atom refuses it once the cookie is somebody else's, and the page opens anew.
+ */
+export async function ask(path: string, init: RequestInit = {}) {
+  const changes = path === "/auth/login" || path === "/auth/logout";
+  if (changes) caller = null;
+  const headers = new Headers(init.headers);
+  if (caller) headers.set("atom-caller", caller);
+  const response = await fetch(path, {
+    ...init,
+    headers,
+    credentials: "same-origin",
+  });
+  const now = response.headers.get("atom-caller");
+  if (now && !changes) {
+    if (caller && caller !== now) window.location.reload();
+    caller ??= now;
+  }
+  return response;
 }
 
 /** Why Atom refused, in its words. */

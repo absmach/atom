@@ -16,6 +16,7 @@ use async_graphql::dynamic::{Schema, SchemaBuilder, SchemaError};
 use async_graphql_axum::GraphQLResponse;
 use axum::{extract::State, http::HeaderMap, Extension, Json};
 
+use crate::auth::Caller;
 use crate::config::GraphqlLimitConfig;
 use crate::error::AppError;
 use crate::graphql::{self, GraphqlHttpRequest};
@@ -56,6 +57,7 @@ fn schema(limits: &GraphqlLimitConfig) -> Result<&'static Schema, AppError> {
 pub async fn handler(
     Extension(request_id): Extension<RequestId>,
     client: Option<Extension<rate_limit::Client>>,
+    caller: Option<Extension<Caller>>,
     State(state): State<AppState>,
     headers: HeaderMap,
     Json(body): Json<GraphqlHttpRequest>,
@@ -66,7 +68,8 @@ pub async fn handler(
         Err(e) => return graphql::graphql_error(e, &request_id),
     };
     let admit = crate::view_as::admit_app_graphql;
-    let request = graphql::request(&state, &headers, client, &request_id, body, admit).await;
+    let request =
+        graphql::request(&state, &headers, caller, client, &request_id, body, admit).await;
     let mut request = match request {
         Ok(request) => request.data(state),
         Err(e) => return graphql::graphql_error(e, &request_id),

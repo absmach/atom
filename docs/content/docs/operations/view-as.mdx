@@ -69,6 +69,18 @@ After 15 minutes, and there is no refresh token. Earlier when `POST /auth/logout
 is sent with the token, when the superadmin signs out or loses the role, or when
 the user is disabled. Atom asks on every request.
 
+The browser is then nobody's, not yours. A page of the app that is still open
+shows what the user saw, so its next request is refused: `401`, "the viewing has
+ended". The console says so too. Close such pages, then press **Go on as
+yourself** there, or sign in.
+
+**Stop** makes the browser yours at once. Every answer to a request with a
+browser's cookie names its person in the header `atom-caller`, and a page that
+sends it back is refused with `409` once the browser is somebody else's. The
+console and the [TypeScript client](/guide/clients) do that, and open the page
+anew. A page with requests of its own [has to](/guide/clients#a-page-says-whom-it-is-for);
+one that does not would go on as you.
+
 ## What is recorded
 
 The [audit log](/capabilities) has `view_as.start` with the reason, `view_as.end`,

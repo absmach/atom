@@ -108,6 +108,19 @@ own: `{ retryKey: job.id }`, or `atom.RetryKey(job.ID)`.
 | A server, for a person | Their token: `atom.as(token)`, `client.As(token)` |
 | A server, for itself | Its [own token](/guide/backend#as-whom-to-call) |
 
+### A page says whom it is for
+
+A browser has one cookie for all of its pages. When someone else signs in in
+another tab, or a superadmin stops [viewing as a user](/operations/view-as), a
+page that is still open shows one person's records and would act as another.
+
+The TypeScript client sees to it when it uses the cookie: Atom names the person
+in the header `atom-caller` of its answers, and the client sends it back. Once it
+is somebody else, Atom answers `409` and has done nothing, the call throws
+`CALLER_CHANGED`, and the page loads again. With `fetch` of your own, keep the
+first `atom-caller` you get and send it with every request but `/auth/login` and
+`/auth/logout`. With a token none of this is needed.
+
 `signIn`, `signOut`, `session`, `tenants` and `roles` are there too. What has no
 method of its own goes through `atom.call("GET", "/entities")`.
 

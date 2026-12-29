@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as React from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { AppShell } from "@/components/app-shell/app-shell";
-import { ViewingBar } from "@/components/app-shell/viewing-bar";
+import { ViewingBar, ViewingEnded } from "@/components/app-shell/viewing-bar";
 import { LoadProblem } from "@/components/load-problem";
 import { signInPath } from "@/lib/auth/after-sign-in";
 import {
@@ -10,6 +10,7 @@ import {
   onSessionEnd,
   openSession,
   type Session,
+  viewingEnded,
 } from "@/lib/auth/session";
 import { graphqlClient, isForbiddenError } from "@/lib/graphql/client";
 
@@ -61,6 +62,7 @@ export function Console() {
 
   React.useEffect(followViewing, []);
 
+  if (caller.data === null && viewingEnded()) return <ViewingEnded />;
   if (caller.data === null)
     return <Navigate to={signInPath(pathname + search)} replace />;
   if (caller.data && !("refused" in caller.data))

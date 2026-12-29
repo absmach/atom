@@ -78,12 +78,15 @@ impl Scene {
         cookies: &str,
         body: Option<Value>,
     ) -> (u16, Value, HeaderMap) {
-        let request = Request::builder()
+        let mut request = Request::builder()
             .method(method)
             .uri(path)
             .header(header::COOKIE, cookies)
-            .header("sec-fetch-site", "same-origin")
-            .header(header::CONTENT_TYPE, "application/json")
+            .header("sec-fetch-site", "same-origin");
+        if body.is_some() {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+        }
+        let request = request
             .body(body.map_or(Body::empty(), |b| Body::from(b.to_string())))
             .unwrap();
         let app = create_router(self.w.state.clone());
@@ -378,10 +381,128 @@ async fn a_browser_views_beside_its_own_session() {
     let cleared: Vec<_> = headers.get_all(header::SET_COOKIE).iter().collect();
     assert_eq!((status, cleared.len()), (200, 1));
     assert!(cleared[0].to_str().unwrap().starts_with("atom_view=;"));
-    // A cookie that stayed behind is taken away, and Ada is Ada.
-    let (status, _, headers) = who(both).await;
-    assert_eq!(status, 401);
-    let gone = headers[header::SET_COOKIE].to_str().unwrap();
-    assert!(gone.starts_with("atom_view=;"), "{gone}");
     assert_eq!(who(own).await.1, s.ada.0.to_string());
+}
+
+/// A page of the app that is still open when a viewing ends, by time or by the
+/// superadmin's sign-out elsewhere, is nobody's until Ada says otherwise.
+#[tokio::test]
+#[ignore]
+async fn an_ended_viewing_does_not_make_the_browser_the_superadmins() {
+    let s = scene().await;
+    let own = format!("atom_token={}; theme=dark", s.ada.1);
+    let body = json!({ "entity_id": s.bob.0, "reason": "ticket 7" });
+    let sent = s.browse(Method::POST, "/auth/view-as", &own, Some(body));
+    let headers = sent.await.2;
+    let set = headers[header::SET_COOKIE].to_str().unwrap();
+    // It would be gone with the viewing, and leave Ada's.
+    assert!(
+        !set.contains("Max-Age") && !set.contains("Expires"),
+        "{set}"
+    );
+    let both = format!("{own}; {}", set.split(';').next().unwrap());
+    let ask = |method, path, body| s.browse(method, path, &both, body);
+    let (_, answer, _) = ask(Method::GET, "/auth/session", None).await;
+    let sid = answer["session"]["sessionId"].as_str().unwrap();
+    query("UPDATE sessions SET expires_at = $2 WHERE id = $1")
+        .bind(sid.parse::<Uuid>().unwrap())
+        .bind(chrono::Utc::now() - chrono::Duration::minutes(1))
+        .execute(&s.w.state.db)
+        .await
+        .unwrap();
+
+    let delete = json!({ "tenant_id": s.acme, "model": "Device", "id": s.device });
+    let list = json!({ "tenant_id": s.acme, "model": "Device" });
+    for (method, path, body) in [
+        (Method::POST, "/app/delete", Some(delete)),
+        (Method::POST, "/app/list", Some(list)),
+        (Method::POST, "/auth/refresh", None),
+        (Method::GET, "/tenants", None),
+    ] {
+        // However often: nothing takes the cookie away.
+        for _ in 0..2 {
+            let (status, answer, headers) = ask(method.clone(), path, body.clone()).await;
+            assert_eq!(status, 401, "{path}: {answer}");
+            assert!(!headers.contains_key(header::SET_COOKIE), "{path}");
+        }
+    }
+    assert_eq!(s.w.devices(&s.bob.1, s.acme).await.len(), 1);
+    // What asks for no one goes on, and the console learns why it is nobody's.
+    let (status, ..) = ask(Method::GET, "/auth/public-config", None).await;
+    assert_eq!(status, 200);
+    let (status, answer, _) = ask(Method::GET, "/auth/session", None).await;
+    let ended = json!({ "authenticated": false, "viewingEnded": true });
+    assert_eq!((status, answer), (200, ended));
+
+    // Ada goes on as herself, or signs in.
+    let cleared = |headers: &HeaderMap| {
+        let all = headers.get_all(header::SET_COOKIE).iter();
+        all.filter(|c| c.to_str().unwrap().starts_with("atom_view=;"))
+            .count()
+    };
+    let (status, _, headers) = ask(Method::POST, "/auth/logout", None).await;
+    assert_eq!((status, cleared(&headers)), (200, 1));
+    assert!(s.reads(&s.ada.1).await);
+    let wrong = json!({ "identifier": "nobody", "secret": "wrong-password" });
+    let (status, _, headers) = ask(Method::POST, "/auth/login", Some(wrong)).await;
+    assert_eq!((status, cleared(&headers)), (401, 0));
+}
+
+/// A page says whom it was opened for, and is refused once the browser is
+/// somebody else's: after **Stop**, or a sign-in in another tab.
+#[tokio::test]
+#[ignore]
+async fn a_page_opened_for_another_person_is_refused() {
+    let s = scene().await;
+    let ask = |path: &'static str, cookies: String, page: Option<Uuid>| {
+        // Each path takes what it knows of this.
+        let body = match path.ends_with("graphql") {
+            true => json!({ "query": "{ __typename }" }),
+            false => json!({ "tenant_id": s.acme, "model": "Device", "id": s.device }),
+        };
+        let mut request = Request::post(path)
+            .header(header::COOKIE, cookies)
+            .header("sec-fetch-site", "same-origin")
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(page) = page {
+            request = request.header("atom-caller", page.to_string());
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
+        let app = create_router(s.w.state.clone());
+        async move {
+            let answer = app.oneshot(request).await.unwrap();
+            let now = answer.headers().get("atom-caller");
+            let now = now.map(|v| v.to_str().unwrap().parse::<Uuid>().unwrap());
+            let status = answer.status().as_u16();
+            // GraphQL refuses in a 200.
+            let bytes = to_bytes(answer.into_body(), usize::MAX).await.unwrap();
+            let refused = String::from_utf8_lossy(&bytes).contains("CONFLICT");
+            (if refused { 409 } else { status }, now)
+        }
+    };
+    let (ada, bob) = (s.ada.0, s.bob.0);
+    let (of_ada, of_bob) = (
+        format!("atom_token={}", s.ada.1),
+        format!("atom_token={}", s.bob.1),
+    );
+    let (get, delete) = ("/app/get", "/app/delete");
+    // The page learns whom it is for, and goes on as them.
+    for page in [None, Some(bob)] {
+        assert_eq!(ask(get, of_bob.clone(), page).await, (200, Some(bob)));
+    }
+    for path in ["/graphql", "/app/graphql"] {
+        let answer = ask(path, of_bob.clone(), Some(bob)).await;
+        assert_eq!(answer, (200, Some(bob)), "{path}");
+    }
+    // The browser is Ada's now: Bob's page neither writes nor reads as her.
+    for path in [delete, get, "/graphql", "/app/graphql"] {
+        let answer = ask(path, of_ada.clone(), Some(bob)).await;
+        assert_eq!(answer, (409, Some(ada)), "{path}");
+    }
+    assert_eq!(s.w.devices(&s.bob.1, s.acme).await.len(), 1);
+    assert_eq!(ask(get, String::new(), None).await, (401, None));
+    // While Ada views, the browser is Bob's, and a page of her own is refused.
+    let view = format!("{of_ada}; atom_view={}", s.view().await);
+    assert_eq!(ask(get, view.clone(), Some(ada)).await, (409, Some(bob)));
+    assert_eq!(ask(get, view, Some(bob)).await, (200, Some(bob)));
 }

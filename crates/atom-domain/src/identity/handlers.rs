@@ -307,7 +307,8 @@ pub async fn logout(
 }
 
 /// `POST /auth/view-as`: a superadmin reads as a user for a few minutes. In a
-/// browser, all of Atom and the app is read as them until it ends.
+/// browser, all of Atom and the app is read as them until it ends, and by
+/// nobody from then until `POST /auth/logout`.
 pub async fn view_as(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -407,9 +408,12 @@ fn auth_cookie(config: &Config, token: &str, expires_at: DateTime<Utc>) -> Strin
     )
 }
 
+/// It has no end of its own: gone with the viewing, it would leave the pages
+/// that are open to the superadmin's own cookie.
 fn view_cookie(config: &Config, viewing: &view_as::Viewing) -> String {
-    let session = auth_cookie(config, &viewing.token, viewing.expires_at);
-    session.replacen(AUTH_COOKIE_NAME, VIEW_COOKIE_NAME, 1)
+    let attributes = cookie_attributes(config);
+    let token = &viewing.token;
+    format!("{VIEW_COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax{attributes}")
 }
 
 /// Has the browser forget the viewing, and be the superadmin's again.

@@ -9,13 +9,17 @@ use async_graphql::parser::{
 use axum::{
     body::Body,
     extract::{MatchedPath, State},
-    http::{header, HeaderValue, Method, Request},
+    http::{header, HeaderValue, Method, Request, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
+    Json,
 };
+use serde_json::json;
 
 use crate::{
-    auth::{says_viewing, token_from_headers, AuthTokenSource},
+    auth::{
+        forget_caller, require_trusted_origin, says_viewing, token_from_headers, AuthTokenSource,
+    },
     error::AppError,
     identity::handlers::clear_view_cookie,
     state::AppState,
@@ -74,6 +78,12 @@ const FIELDS: [&str; 12] = [
 
 /// Ends the viewing, as it ends any session.
 const END: (Method, &str) = (Method::POST, "/auth/logout");
+const SESSION: (Method, &str) = (Method::GET, "/auth/session");
+/// Signing in, whoever the browser was before.
+const SIGN_IN: [(Method, &str); 2] = [
+    (Method::POST, "/auth/login"),
+    (Method::POST, "/auth/oauth/exchange"),
+];
 
 fn refused() -> AppError {
     AppError::Denied("you are viewing as someone else, which only reads".into())
@@ -88,16 +98,10 @@ pub async fn middleware(State(state): State<AppState>, req: Request<Body>, next:
     };
     let auth = match view_as::authenticate(&state, &token).await {
         Ok(auth) => auth,
-        Err(error) => {
-            let mut response = error.into_response();
-            // The superadmin's own session is there again without it.
-            if source == AuthTokenSource::Cookie {
-                if let Ok(cookie) = HeaderValue::from_str(&clear_view_cookie(&state.config)) {
-                    response.headers_mut().append(header::SET_COOKIE, cookie);
-                }
-            }
-            return response;
+        Err(AppError::Unauthorized(_)) if source == AuthTokenSource::Cookie => {
+            return ended(&state, req, next).await
         }
+        Err(error) => return error.into_response(),
     };
     let route = req.extensions().get::<MatchedPath>().map(|p| p.as_str());
     let method = match req.method() {
@@ -118,6 +122,47 @@ pub async fn middleware(State(state): State<AppState>, req: Request<Body>, next:
         None => AppError::service_unavailable("there is no read-only database connection")
             .into_response(),
     }
+}
+
+/// Serves a browser whose viewing has ended, as nobody. A page that is still
+/// open shows what the user saw, so its next request must not be made with the
+/// superadmin's own session. That is there again once the superadmin ends the
+/// viewing, or signs in.
+async fn ended(state: &AppState, mut req: Request<Body>, next: Next) -> Response {
+    let (session, end, signs_in) = {
+        let route = req.extensions().get::<MatchedPath>().map(|p| p.as_str());
+        let is = |(m, path): &(Method, &str)| m == req.method() && Some(*path) == route;
+        (is(&SESSION), is(&END), SIGN_IN.iter().any(is))
+    };
+    if session {
+        return Json(json!({ "authenticated": false, "viewingEnded": true })).into_response();
+    }
+    if end {
+        return match require_trusted_origin(req.headers(), &state.config) {
+            Ok(()) => forgotten(
+                state,
+                Json(json!({ "authenticated": false })).into_response(),
+            ),
+            Err(error) => error.into_response(),
+        };
+    }
+    forget_caller(req.headers_mut());
+    let response = next.run(req).await;
+    match response.status() {
+        status if signs_in && status.is_success() => forgotten(state, response),
+        StatusCode::UNAUTHORIZED if !signs_in => {
+            AppError::unauthorized("the viewing has ended").into_response()
+        }
+        _ => response,
+    }
+}
+
+/// Has the browser forget the viewing with this answer.
+fn forgotten(state: &AppState, mut response: Response) -> Response {
+    if let Ok(cookie) = HeaderValue::from_str(&clear_view_cookie(&state.config)) {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    response
 }
 
 /// Refuses a GraphQL request that is not a query of listed fields alone.

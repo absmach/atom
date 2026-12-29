@@ -20,6 +20,10 @@ info:
     accept the `atom_token` HttpOnly cookie. Cookie-authenticated unsafe
     requests require a trusted Origin or Referer.
 
+    An answer to a request with a session cookie names its caller in the header
+    `Atom-Caller`. A page that sends the header back is refused with `409` once
+    the browser's cookie is another caller's, and nothing is done.
+
     Every response carries an `X-Request-ID` header (issue #101) — echoing a
     valid client-supplied one, or server-generated when absent or invalid.
     On `/graphql`, the same ID appears in `extensions.requestId` on every
@@ -4802,11 +4806,16 @@ paths:
         - cookieAuth: []
       responses:
         "200":
-          description: Current session
+          description: >-
+            Current session. For a browser whose viewing as a user has ended,
+            that nobody is signed in: `POST /auth/logout` gives the browser back
+            to the superadmin.
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/CurrentSessionResponse"
+                oneOf:
+                  - $ref: "#/components/schemas/CurrentSessionResponse"
+                  - $ref: "#/components/schemas/ViewingEndedResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "408":
@@ -7131,6 +7140,14 @@ components:
         entity_id: { type: string, format: uuid }
         tenant_id: { type: string, format: uuid, nullable: true }
         session_id: { type: string, format: uuid, nullable: true }
+
+    ViewingEndedResponse:
+      type: object
+      additionalProperties: false
+      required: [authenticated, viewingEnded]
+      properties:
+        authenticated: { type: boolean, enum: [false] }
+        viewingEnded: { type: boolean, enum: [true] }
 
     CurrentSessionResponse:
       type: object

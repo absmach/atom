@@ -2,7 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ViewAs } from "@/components/entities/view-as";
-import { ViewingBar } from "./viewing-bar";
+import { ViewingBar, ViewingEnded } from "./viewing-bar";
 
 const mocks = vi.hoisted(() => ({
   session: { entityId: "ada", canViewAs: true },
@@ -51,5 +51,14 @@ it("says who is viewed and for how long, and stops", async () => {
     "Viewing as Bob, read only · 12 min left",
   );
   await userEvent.click(screen.getByRole("button", { name: "Stop" }));
+  expect(mocks.stopViewing).toHaveBeenCalledOnce();
+});
+
+it("goes on as the superadmin only when they say so", async () => {
+  render(<ViewingEnded />);
+  expect(mocks.stopViewing).not.toHaveBeenCalled();
+  await userEvent.click(
+    screen.getByRole("button", { name: "Go on as yourself" }),
+  );
   expect(mocks.stopViewing).toHaveBeenCalledOnce();
 });
