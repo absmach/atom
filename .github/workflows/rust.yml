@@ -367,6 +367,11 @@ jobs:
           sudo apt-get install -y webkitgtk-webdriver gdb
           cargo install tauri-driver --locked --version 2.2.0
           (cd proton && cargo build --locked -p proton-desktop)
+          # WebKit may crash as a page closes, and saving the memory of its
+          # process can take longer than the test waits for it to end.
+          cat /proc/sys/kernel/core_pattern
+          sudo sysctl -w kernel.core_pattern=core
+          ulimit -c 0
           xvfb-run -a dbus-run-session -- node proton/apps/studio/e2e/desktop.mjs \
             "$PWD/proton/target/debug/atom-studio" "$PWD/examples/proton-app" \
             --bench "$RUNNER_TEMP/desktop-bench.json"

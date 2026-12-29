@@ -243,7 +243,9 @@ function named(pid) {
   try {
     const status = readFileSync(`/proc/${pid}/status`, "utf8");
     if (/^State:\s+Z/m.test(status)) return null;
-    return `${/Name:\s+(\S+)/.exec(status)?.[1]} ${pid}`;
+    const dumps = /^CoreDumping:\s+1/m.test(status);
+    const why = dumps ? " crashed, and its memory is being saved" : "";
+    return `${/Name:\s+(\S+)/.exec(status)?.[1]} ${pid}${why}`;
   } catch {
     return null;
   }
@@ -277,7 +279,14 @@ function program() {
 
 const driver = spawn("tauri-driver", ["--port", String(PORT)], {
   env,
-  stdio: ["ignore", "inherit", "inherit"],
+  stdio: ["ignore", "inherit", "pipe"],
+});
+// WebKit's process of a page may crash as it closes. That fails nothing here,
+// but the run says so: all there is to see is a line of the C library's.
+let crash = "";
+driver.stderr.on("data", (said) => {
+  process.stderr.write(said);
+  crash ||= /^(corrupted|double free|free\(\)|malloc).*/m.exec(said)?.[0] ?? "";
 });
 const numbers = {};
 let pid = 0;
@@ -500,6 +509,11 @@ try {
 } finally {
   if (session) await wd("DELETE", "/session/:s").catch(() => {});
   driver.kill("SIGTERM");
+  driver.stderr.destroy();
+  if (crash) {
+    const note = process.env.GITHUB_ACTIONS ? "::warning::" : "note: ";
+    console.log(`${note}a program of the window crashed: ${crash}`);
+  }
   rmSync(scratch, { recursive: true, force: true });
 }
 
