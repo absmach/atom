@@ -543,12 +543,12 @@ fn update(check: bool, only_agents: bool, yes: bool) -> Result<bool> {
         return Ok(true);
     }
     // It ends with the agents, by the program it installed.
-    let prefix = newest::prefix()?;
-    newest::install(version)?;
-    let open = newest::studios::open(&prefix).len();
+    let alone = newest::alone()?;
+    newest::install(&alone, version)?;
+    let open = newest::studios::open(&alone.prefix).len();
     if open > 0 {
         println!("Closing Atom Studio, which is open ({open})");
-        for pid in newest::studios::close(&prefix) {
+        for pid in newest::studios::close(&alone.prefix) {
             println!("still open: close it yourself (process {pid})");
         }
     }

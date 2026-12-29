@@ -448,24 +448,26 @@ async fn update(State(app): Shared, Json(to): Json<Update>) -> Answer {
 }
 
 fn install(app: &App, version: &str) -> Result<Value> {
-    let prefix = update::prefix()?;
+    let alone = update::alone()?;
     let found = update::find()?;
     ensure!(
         found.newest.as_deref() == Some(version),
         "{version} is not the newest release any more"
     );
-    let mut said = update::install_quietly(version, |now| {
+    let mut said = update::install_quietly(&alone, version, |now| {
         *app.updating() = Some(now.clone());
     })?;
     *app.updating() = Some(Progress::step("Closing every open Studio"));
-    for pid in studios::close(&prefix) {
+    for pid in studios::close(&alone.prefix) {
         said += &format!("\nstill open: close it yourself (process {pid})");
     }
     if app.windows.is_some() {
-        let window = prefix.join("bin").join(studios::WINDOW);
+        let window = alone.prefix.join("bin").join(studios::WINDOW);
         studios::start_after(std::process::id(), &window, &app.dir)?;
     }
     studios::close_this();
+    // Held until this one has ended: it would end in the middle of another.
+    std::mem::forget(alone);
     Ok(json!({ "said": said }))
 }
 

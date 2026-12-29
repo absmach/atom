@@ -79,15 +79,15 @@ cd atom-X.Y.Z-linux-x86_64
 
 `atom update` finds the newest release that has files for this machine, runs its
 installer on the same folder and pulls Atom's image of that version. A stable
-version is not moved to a pre-release. Then it looks at what Claude Code, Codex and
-OpenCode were told of Atom, in the settings of the user who runs it, and asks before
-it changes that. `atom update --check` changes nothing. The terminal shows each step
+version is not moved to a pre-release. Then it looks at the plugin of Atom that Claude
+Code and Codex have, in the settings of the user who runs it, and asks before it updates
+that. `atom update --check` changes nothing. The terminal shows each step
 and how far the downloads are, and so does Studio when it installs the update.
 
 Once the new version is installed, every open Studio of this installation closes,
 windows and `atom serve` alike, and the apps and agents in them stop as when a person
-closes it. An update that fails closes nothing. An app started with `atom run` goes on,
-in the old version.
+closes it. An update that fails closes nothing, and only one runs at a time. An app
+started with `atom run` goes on, in the old version.
 
 Studio offers a newer release as it starts, and can install it: a window then opens the
 project again in the new version, while `atom serve` has to be started again. After

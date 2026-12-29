@@ -15,6 +15,7 @@ use anyhow::{bail, ensure, Context as _, Result};
 use semver::Version;
 use serde::Serialize;
 use serde_json::Value;
+use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -164,7 +165,7 @@ fn installer(version: &str, prefix: &Path) -> Result<(PathBuf, Command)> {
 }
 
 /// Where `update` installs, or why it does not.
-pub fn prefix() -> Result<PathBuf> {
+fn prefix() -> Result<PathBuf> {
     match installed()? {
         Installed::Here(prefix) => Ok(prefix),
         Installed::Otherwise(how) => {
@@ -173,10 +174,40 @@ pub fn prefix() -> Result<PathBuf> {
     }
 }
 
+/// This installation, which nobody else updates until this is dropped: each
+/// window of Studio and each `serve` has a server of its own, and `update` on
+/// the terminal is one more.
+pub struct Alone {
+    pub prefix: PathBuf,
+    _held: File,
+}
+
+pub fn alone() -> Result<Alone> {
+    hold(prefix()?)
+}
+
+fn hold(prefix: PathBuf) -> Result<Alone> {
+    // Beside the plugin, which is there in what the installer wrote.
+    let path = prefix.join("share/proton/update.lock");
+    let file = File::create(&path).with_context(|| format!("opening {}", path.display()))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Alone {
+            prefix,
+            _held: file,
+        }),
+        Err(TryLockError::WouldBlock) => {
+            bail!("it is being updated already, from another Studio or by `{CLI} update`")
+        }
+        Err(TryLockError::Error(e)) => {
+            Err(e).with_context(|| format!("locking {}", path.display()))
+        }
+    }
+}
+
 /// Install release `version` in place of this one, with its output on the
 /// terminal.
-pub fn install(version: &str) -> Result<()> {
-    let (dir, mut command) = installer(version, &prefix()?)?;
+pub fn install(at: &Alone, version: &str) -> Result<()> {
+    let (dir, mut command) = installer(version, &at.prefix)?;
     let status = command.status();
     let _ = std::fs::remove_dir_all(&dir);
     ensure!(status?.success(), "the installer of {version} failed");
@@ -185,8 +216,8 @@ pub fn install(version: &str) -> Result<()> {
 
 /// The same without a terminal: what the installer said. `tell` hears how far
 /// it is.
-pub fn install_quietly(version: &str, tell: impl FnMut(&Progress)) -> Result<String> {
-    let (dir, mut command) = installer(version, &prefix()?)?;
+pub fn install_quietly(at: &Alone, version: &str, tell: impl FnMut(&Progress)) -> Result<String> {
+    let (dir, mut command) = installer(version, &at.prefix)?;
     // Without a session of its own it would ask on the terminal that Studio
     // was started from.
     command.env("ATOM_ASK", "no").stdin(Stdio::null());
@@ -253,6 +284,22 @@ mod tests {
             found(&all, "2.0.0-rc.4", linux).as_deref(),
             Some("2.1.0-rc.1")
         );
+    }
+
+    #[test]
+    fn an_installation_is_updated_by_one_at_a_time() {
+        let base = std::env::temp_dir().join(format!("proton-alone-{}", std::process::id()));
+        let [here, other] = ["here", "other"].map(|name| base.join(name));
+        for prefix in [&here, &other] {
+            std::fs::create_dir_all(prefix.join("share/proton")).unwrap();
+        }
+        let first = hold(here.clone()).unwrap();
+        let second = hold(here.clone()).err().unwrap().to_string();
+        assert!(second.contains("being updated already"), "{second}");
+        assert!(hold(other).is_ok());
+        drop(first);
+        assert!(hold(here).is_ok());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]
