@@ -26,6 +26,9 @@
     "linux": {
       "deb": {
         "files": {
+          "/usr/share/bash-completion/completions/atom": "../../target/completions/bash",
+          "/usr/share/fish/vendor_completions.d/atom.fish": "../../target/completions/fish",
+          "/usr/share/zsh/vendor-completions/_atom": "../../target/completions/zsh",
           "/usr/bin/atom": "../../target/release/atom",
           "/usr/bin/proton-server": "../../target/release/proton-server",
           "/usr/share/proton/plugin": "../../plugin"

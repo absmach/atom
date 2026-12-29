@@ -1,7 +1,8 @@
 #!/bin/sh
 # Install Atom Studio into PREFIX (default ~/.local): bin/atom, bin/proton-server,
-# bin/atom-studio, the Claude Code plugin in share/proton, and, on Linux,
-# Studio's icon and menu entry. Studio's pages are built into the programs.
+# bin/atom-studio, the Claude Code plugin in share/proton, what completes the
+# commands in bash, fish and zsh, and, on Linux, Studio's icon and menu entry.
+# Studio's pages are built into the programs.
 #
 #   ./install.sh [PREFIX]                install
 #   ./install.sh --setup [--yes] [PREFIX]
@@ -312,6 +313,19 @@ setup() {
 	say "Atom is set up. Studio is in $prefix/bin and, on Linux, in the applications menu."
 }
 
+# Where bash and fish look for what completes a command. Zsh does when its
+# fpath has the folder.
+in_bash=$prefix/share/bash-completion/completions/atom
+in_fish=$prefix/share/fish/vendor_completions.d/atom.fish
+in_zsh=$prefix/share/zsh/site-functions/_atom
+
+completions() {
+	mkdir -p "$(dirname "$in_bash")" "$(dirname "$in_fish")" "$(dirname "$in_zsh")"
+	"$prefix/bin/atom" completions bash >"$in_bash" &&
+		"$prefix/bin/atom" completions fish >"$in_fish" &&
+		"$prefix/bin/atom" completions zsh >"$in_zsh"
+}
+
 refresh() {
 	[ "$os" = linux ] || return 0
 	gtk-update-icon-cache -q -f -t "$icons" 2>/dev/null || true
@@ -323,7 +337,8 @@ desktop=$prefix/share/applications/atom-studio.desktop
 
 uninstall() {
 	rm -f "$prefix/bin/atom" "$prefix/bin/proton-server" "$prefix/bin/atom-studio" "$desktop" \
-		"$icons/scalable/apps/atom-studio.svg" "$icons/512x512/apps/atom-studio.png"
+		"$icons/scalable/apps/atom-studio.svg" "$icons/512x512/apps/atom-studio.png" \
+		"$in_bash" "$in_fish" "$in_zsh"
 	rm -rf "$prefix/share/proton"
 	refresh
 	say "removed atom and atom-studio from $prefix"
@@ -355,6 +370,7 @@ Terminal=false
 ENTRY
 		refresh
 	fi
+	completions || say "note: the shell will not complete atom's commands"
 	say "installed atom and atom-studio into $prefix/bin"
 	case ":$PATH:" in *":$prefix/bin:"*) ;; *) say "note: $prefix/bin is not on PATH" ;; esac
 	# The plugin that agents have may be an older one.

@@ -15,6 +15,20 @@ atom check examples/proton-app
 A command that writes SQL writes it for the database in `proton.toml`.
 `--dialect postgres` or `--dialect sqlite` names the other one.
 
+## Complete commands with Tab
+
+The installer sets it up for fish, and for bash with the `bash-completion`
+package. Open a new terminal to use it. For zsh, the default on macOS, add this
+to `~/.zshrc`, above the line with `compinit` if there is one:
+
+```bash
+fpath=(~/.local/share/zsh/site-functions $fpath)
+autoload -Uz compinit && compinit
+```
+
+`atom completions bash`, `fish` or `zsh` prints the script, to put it somewhere
+else.
+
 ## Begin
 
 | Command | Does |

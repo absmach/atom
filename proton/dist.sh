@@ -39,6 +39,8 @@ if [ "$os" = macos ]; then
 	(cd apps/desktop && $tauri build --bundles app,dmg --features "$features")
 	cp target/release/bundle/dmg/*.dmg "dist/atom-studio-$version-$os-$arch.dmg"
 else
+	mkdir -p target/completions
+	for shell in bash fish zsh; do target/release/atom completions $shell >target/completions/$shell; done
 	(cd apps/desktop && $tauri build --bundles deb,appimage --features "$features")
 	cp target/release/bundle/deb/*.deb target/release/bundle/appimage/*.AppImage dist/
 fi

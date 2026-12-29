@@ -23,6 +23,7 @@ toml = { version = "0.8", features = ["preserve_order"] }
 toml_edit = "0.22"
 indexmap = { version = "2", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 anyhow = "1"
 axum = { version = "0.8", features = ["ws"] }
 portable-pty = "0.9"

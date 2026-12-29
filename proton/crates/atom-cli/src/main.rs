@@ -6,11 +6,14 @@ use proton_engine::{
 };
 
 use anyhow::{anyhow, bail, Context, Result};
-use clap::{Parser, Subcommand};
+use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 use proton_core::project::Project;
 use proton_core::verify::{Status, Verifier};
 use proton_core::Schema;
 use proton_engine::new::GUIDES;
+use proton_harness::launch::AGENTS;
 use proton_z3::Z3;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -50,8 +53,8 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
         /// Print the SQL that loads them: postgres or sqlite.
-        #[arg(long, value_name = "DIALECT")]
-        sql: Option<String>,
+        #[arg(long, value_name = "DIALECT", value_parser = dialect())]
+        sql: Option<Dialect>,
     },
     /// Compile the schema and report problems.
     Check {
@@ -111,7 +114,7 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
         /// postgres or sqlite. Default: the database in proton.toml.
-        #[arg(long, value_parser = dialect)]
+        #[arg(long, value_parser = dialect())]
         dialect: Option<Dialect>,
         /// What the migration does, for its file name.
         #[arg(long, default_value = "")]
@@ -196,7 +199,7 @@ enum Cmd {
         approve: bool,
         /// The database it goes out on: postgres, which `atom deploy` runs, or
         /// sqlite. Without it, the one in proton.toml.
-        #[arg(long = "for", value_name = "DATABASE", value_parser = dialect)]
+        #[arg(long = "for", value_name = "DATABASE", value_parser = dialect())]
         on: Option<Dialect>,
         #[arg(long)]
         json: bool,
@@ -303,7 +306,7 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
         /// postgres or sqlite. Default: the database in proton.toml.
-        #[arg(long, value_parser = dialect)]
+        #[arg(long, value_parser = dialect())]
         dialect: Option<Dialect>,
         /// Fold roles in, as if the caller held exactly this role.
         #[arg(long = "as")]
@@ -320,7 +323,7 @@ enum Cmd {
         #[arg(long)]
         model: String,
         /// postgres or sqlite. Default: the database in proton.toml.
-        #[arg(long, value_parser = dialect)]
+        #[arg(long, value_parser = dialect())]
         dialect: Option<Dialect>,
         /// `field op value`, e.g. `status = active`, `budget > 1000`,
         /// `owner is_null`; repeatable.
@@ -360,7 +363,7 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
         /// postgres or sqlite. Default: the database in proton.toml.
-        #[arg(long, value_parser = dialect)]
+        #[arg(long, value_parser = dialect())]
         dialect: Option<Dialect>,
     },
     /// Print the Postgres row-level security script. On Atom: what one other
@@ -437,6 +440,9 @@ enum Cmd {
         #[arg(long, short)]
         yes: bool,
     },
+    /// Print what completes these commands in your shell. The installer puts
+    /// it where the shell looks.
+    Completions { shell: Shell },
 }
 
 #[derive(Subcommand)]
@@ -619,7 +625,7 @@ enum AgentCmd {
         #[arg(long, short = 'C', default_value = ".")]
         dir: PathBuf,
         /// opencode, pi, claude or codex.
-        #[arg(long, default_value = "opencode")]
+        #[arg(long, default_value = "opencode", value_parser = AGENTS.map(|a| a.1))]
         agent: String,
         /// As the agent names it; else the one it is set to.
         #[arg(long)]
@@ -1030,8 +1036,13 @@ fn print_production(schema: &proton_core::Schema) {
     }
 }
 
-fn dialect(name: &str) -> Result<Dialect, &'static str> {
-    Dialect::parse(name).ok_or("postgres or sqlite")
+/// Names both, for the help and for the shell to complete.
+fn dialect() -> impl TypedValueParser<Value = Dialect> {
+    let names = [
+        PossibleValue::new("postgres").alias("pg"),
+        PossibleValue::new("sqlite"),
+    ];
+    PossibleValuesParser::new(names).try_map(|n| Dialect::parse(&n).ok_or("postgres or sqlite"))
 }
 
 /// The project, to read. Its files stay as they are: only `check` and `run`
@@ -1878,6 +1889,12 @@ fn run(cli: Cli) -> Result<bool> {
             Ok(true)
         }
         Cmd::Update { check, agents, yes } => update(check, agents, yes),
+        Cmd::Completions { shell } => {
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), CLI, &mut script);
+            print!("{}", String::from_utf8(script)?);
+            Ok(true)
+        }
         Cmd::Seeds { dir, sql } => {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
@@ -1903,7 +1920,6 @@ fn run(cli: Cli) -> Result<bool> {
                     }
                 }
                 Some(d) => {
-                    let d = Dialect::parse(&d).context("--sql is postgres or sqlite")?;
                     for seed in seeds::sql(&dir, d)? {
                         println!("-- {}\n{}", seed.name, seed.parts.concat());
                     }

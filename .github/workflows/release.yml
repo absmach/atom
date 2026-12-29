@@ -100,6 +100,7 @@ jobs:
           "$dir/install.sh" "$RUNNER_TEMP/prefix"
           test -x "$RUNNER_TEMP/prefix/bin/atom-studio"
           test -x "$RUNNER_TEMP/prefix/bin/proton-server"
+          grep -q migrate "$RUNNER_TEMP/prefix/share/fish/vendor_completions.d/atom.fish"
           # Studio's pages are in the program: served with no folder beside it.
           "$RUNNER_TEMP/prefix/bin/atom" serve examples/projects > "$RUNNER_TEMP/serve.log" 2>&1 &
           serve=$!
@@ -119,6 +120,7 @@ jobs:
           dpkg-deb -x "$deb" "$RUNNER_TEMP/deb"
           for b in atom proton-server atom-studio; do test -x "$RUNNER_TEMP/deb/usr/bin/$b"; done
           test -f "$RUNNER_TEMP/deb/usr/share/proton/plugin/.mcp.json"
+          grep -q migrate "$RUNNER_TEMP/deb/usr/share/bash-completion/completions/atom"
           "$RUNNER_TEMP/deb/usr/bin/atom" check examples/projects
           image=$(ls dist/*.AppImage)
           chmod +x "$image"
@@ -235,6 +237,7 @@ jobs:
           "$dir/install.sh" "$RUNNER_TEMP/prefix"
           test -x "$RUNNER_TEMP/prefix/bin/atom-studio"
           test -x "$RUNNER_TEMP/prefix/bin/proton-server"
+          grep -q migrate "$RUNNER_TEMP/prefix/share/fish/vendor_completions.d/atom.fish"
           "$RUNNER_TEMP/prefix/bin/atom" serve examples/projects > "$RUNNER_TEMP/serve.log" 2>&1 &
           serve=$!
           for _ in $(seq 50); do grep -q http "$RUNNER_TEMP/serve.log" && break; sleep 0.2; done
