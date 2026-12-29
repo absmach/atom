@@ -453,7 +453,7 @@ dependencies = [
 
 [[package]]
 name = "atom"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "argon2",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "atom-api"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "async-graphql",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "atom-app"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "atom-core",
  "futures-util",
@@ -570,7 +570,7 @@ dependencies = [
 
 [[package]]
 name = "atom-broker"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "atom-app",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "atom-callout"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "atom-core",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "atom-core"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "axum",
@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "atom-domain"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "argon2",
@@ -666,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "atom-files"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "atom-core",
@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "atom-js"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "atom-app",
  "proton-script",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "atom-pki"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "atom-core",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "atom-platform"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "atom-app",
@@ -785,7 +785,7 @@ dependencies = [
 
 [[package]]
 name = "atom-proto"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "prost",
  "prost-types",
@@ -795,7 +795,7 @@ dependencies = [
 
 [[package]]
 name = "atom-storage"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4628,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "proton-core"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "cedar-policy",
  "indexmap 2.14.0",
@@ -4642,7 +4642,7 @@ dependencies = [
 
 [[package]]
 name = "proton-script"
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 dependencies = [
  "oxc",
  "proton-core",

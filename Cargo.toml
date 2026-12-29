@@ -7,7 +7,7 @@ members = ["crates/*"]
 exclude = ["proton"]
 
 [workspace.package]
-version = "2.0.0-rc.4"
+version = "2.0.0-rc.5"
 edition = "2021"
 license = "Apache-2.0"
 
