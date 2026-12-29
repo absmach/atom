@@ -97,7 +97,13 @@ fn callers(said: &[Said], of: &Operation) -> Vec<(String, Option<String>)> {
     let who = model.flat_map(|s| &s.who);
     who.flat_map(|(role, may)| {
         let may = may.iter().filter(|m| m.actions.contains(&action));
-        may.map(|m| (role.clone(), m.when.clone()))
+        may.map(move |m| {
+            let role = match m.except.is_empty() {
+                true => role.clone(),
+                false => format!("{role} except {}", m.except.join(", ")),
+            };
+            (role, m.when.clone())
+        })
     })
     .collect()
 }
@@ -105,6 +111,7 @@ fn callers(said: &[Said], of: &Operation) -> Vec<(String, Option<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proton_core::screens::May;
     use std::path::Path;
 
     #[test]
@@ -129,5 +136,17 @@ mod tests {
         let made = opens("Reservation");
         assert_eq!((made.target, made.roles.len()), ("create", 2));
         assert!(made.when.as_ref().unwrap().contains("owner"), "{made:?}");
+
+        let may = May {
+            when: None,
+            actions: vec!["reserve".into()],
+            except: vec!["guest".into()],
+        };
+        let said = Said {
+            model: "Item".into(),
+            who: vec![("Everyone".into(), vec![may])],
+        };
+        let who = callers(&[said], of.operation);
+        assert_eq!(who, [("Everyone except guest".to_string(), None)]);
     }
 }

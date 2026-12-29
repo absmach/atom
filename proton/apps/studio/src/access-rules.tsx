@@ -41,8 +41,9 @@ type Cell = {
   kind: "always" | "never" | "conditional" | "unknown";
   condition: string | null;
 };
-/** Actions, and when they are allowed; null is always. */
-type May = { when: string | null; actions: string[] };
+/** Actions, and when they are allowed; null is always. What everyone may can
+ * be other for some roles, of whom it is said by itself. */
+export type May = { when: string | null; actions: string[]; except: string[] };
 export type Matrix = {
   roles: string[];
   cells: Cell[];

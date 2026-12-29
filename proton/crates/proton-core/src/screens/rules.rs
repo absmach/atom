@@ -23,6 +23,21 @@ pub enum Access {
     Unknown,
 }
 
+impl Access {
+    /// Whether it surely allows whatever `other` does: each way of that has
+    /// all that some way of this one needs.
+    fn covers(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Yes, _) => true,
+            (Self::When(ours), Self::When(theirs)) => theirs.iter().all(|way| {
+                let within = |own: &Vec<String>| own.iter().all(|c| way.contains(c));
+                ours.iter().any(within)
+            }),
+            _ => self == other,
+        }
+    }
+}
+
 const ACTIONS: [&str; 4] = ["read", "create", "update", "delete"];
 
 /// What people may do with one model's records.
@@ -38,6 +53,9 @@ pub struct May {
     /// None is always.
     pub when: Option<String>,
     pub actions: Vec<String>,
+    /// Of what everyone may, the roles it does not hold for, as a rule can
+    /// forbid them what others may. What they still may is said of them.
+    pub except: Vec<String>,
 }
 
 /// The ways to be allowed, as words.
@@ -192,7 +210,7 @@ impl<'a> Rules<'a> {
     }
 
     /// Who may do what with the app's own models, as short as it can be said.
-    /// Everyone comes first, and a role only with what it may beyond that.
+    /// Everyone comes first, and a role only with what differs from that.
     pub fn said(&self) -> Vec<Said> {
         let mut out = Vec::new();
         let own = |m: &&Model| self.has_screens(m) || m.scope == Scope::TenantRoot;
@@ -220,17 +238,26 @@ impl<'a> Rules<'a> {
                         Access::When(ways) => Some(either(ways)),
                         Access::No | Access::Unknown => continue,
                     };
+                    let everyone = self.has_member() && role == MEMBER;
+                    let less =
+                        |r: &&String| everyone && !self.access(&m.name, action, r).covers(access);
+                    let except: Vec<String> =
+                        self.schema.roles.iter().filter(less).cloned().collect();
                     let action = if *action == MANAGE_ACCESS {
                         "share"
                     } else {
                         action
                     };
                     let action = action.replace('_', " ");
-                    match may.iter_mut().find(|m| m.when == when) {
+                    match may
+                        .iter_mut()
+                        .find(|m| m.when == when && m.except == except)
+                    {
                         Some(m) => m.actions.push(action),
                         None => may.push(May {
                             when,
                             actions: vec![action],
+                            except,
                         }),
                     }
                 }

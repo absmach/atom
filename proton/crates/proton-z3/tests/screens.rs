@@ -328,4 +328,43 @@ fn access_is_said_once_for_everyone_and_then_what_a_role_may_beyond_it() {
     // Nor the callers and files every app has.
     let models: Vec<&str> = said.iter().map(|s| s.model.as_str()).collect();
     assert_eq!(models, ["Item", "Order", "OrderLine"]);
+    // Each role has at least what everyone has.
+    let all = said.iter().flat_map(|s| &s.who).flat_map(|w| &w.1);
+    assert!(all.clone().all(|m| m.except.is_empty()), "{said:?}");
+}
+
+#[test]
+fn what_everyone_may_is_not_said_of_a_role_that_is_forbidden_it() {
+    let rules = r#"
+permit (principal, action in [Action::"read", Action::"create", Action::"update"], resource is Item);
+permit (principal, action == Action::"delete", resource is Item)
+when { resource.name == "old" };
+permit (principal, action == Action::"delete", resource is Item)
+when { principal in resource.shop.admin };
+forbid (principal, action == Action::"read", resource is Item)
+when { principal in resource.shop.customer };
+forbid (principal, action == Action::"update", resource is Item)
+when { principal in resource.shop.customer && resource.price == 0 };
+"#;
+    let (schema, matrix) = compiled(MODELS, rules);
+    let said = Rules::new(&schema, &matrix).said();
+    let item = said.iter().find(|s| s.model == "Item").unwrap();
+    let mut lines = Vec::new();
+    for (who, may) in &item.who {
+        for m in may {
+            let when = m.when.as_deref().unwrap_or("always");
+            let (actions, except) = (m.actions.join(", "), m.except.join(", "));
+            lines.push(format!("{who}: {actions}: {when}: {except}"));
+        }
+    }
+    assert_eq!(
+        lines,
+        [
+            "Everyone: read, update: always: customer",
+            "Everyone: create: always: ",
+            "Everyone: delete: name is \"old\": ",
+            "admin: delete: always: ",
+            "customer: update: not (price is 0): ",
+        ]
+    );
 }

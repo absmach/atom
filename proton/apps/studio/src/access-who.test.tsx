@@ -66,7 +66,7 @@ test("a short model leaves no gap beside a long one", () => {
   const model = (model: string, rules: number, when: string | null = null) => ({
     model,
     who: [
-      ["member", Array(rules).fill({ when, actions: ["read"] })],
+      ["member", Array(rules).fill({ when, actions: ["read"], except: [] })],
     ] as Parameters<typeof columns>[0][number]["who"],
   });
   const names = (...all: Parameters<typeof columns>[0]) =>
@@ -86,13 +86,13 @@ test("a short model leaves no gap beside a long one", () => {
   expect(names()).toEqual([[], []]);
 });
 
-const may = (...actions: string[]) => ({ when: null, actions });
+const may = (...actions: string[]) => ({ when: null, actions, except: [] });
 const SAID: Parameters<typeof find>[0] = [
   {
     model: "Page",
     who: [
       ["admin", [may("read"), may("update", "delete")]],
-      ["guest", [{ when: "team is the caller's", actions: ["read"] }]],
+      ["guest", [{ ...may("read"), when: "team is the caller's" }]],
     ],
   },
   { model: "Team", who: [["admin", [may("read", "delete")]]] },
@@ -150,6 +150,26 @@ test("a role is found with what everyone may do, which it is not said to", () =>
   // No one role is both.
   expect(names("provider customer")).toEqual([]);
   expect(names("nurse")).toEqual([]);
+});
+
+test("a role is not found with what it is forbidden, which the page says", async () => {
+  const said: typeof SAID = [
+    {
+      model: "Booking",
+      who: [
+        ["Everyone", [{ ...may("read"), except: ["provider"] }, may("create")]],
+      ],
+    },
+  ];
+  const roles = ["provider", "customer"];
+  expect(find(said, "booking provider read", roles)).toEqual([]);
+  expect(find(said, "booking customer read", roles)).toHaveLength(1);
+  expect(find(said, "booking provider", roles)[0].who).toEqual([
+    ["Everyone", [may("create")]],
+  ]);
+  found.said = said;
+  show();
+  await screen.findByText("except provider");
 });
 
 test("the page shows only what is sought, and / goes there", async () => {

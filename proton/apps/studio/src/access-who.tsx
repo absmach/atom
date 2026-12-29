@@ -1,7 +1,13 @@
 import { Input } from "@atom/ui/input";
 import { Link } from "@atom/ui/navigation";
 import * as React from "react";
-import { Failure, type Finding, type Matrix, useRules } from "./access-rules";
+import {
+  Failure,
+  type Finding,
+  type Matrix,
+  type May,
+  useRules,
+} from "./access-rules";
 import { type Status, StatusIcon } from "./status";
 import { useFinds } from "./ui/find";
 
@@ -76,21 +82,22 @@ export function Who() {
 
 type Said = Matrix["said"][number];
 
-/** Whose rules hold for every role, which has only what it may beyond them. */
+/** Whose rules hold for every role but those they except. */
 const EVERYONE = "Everyone";
 
 /** What has every word of `sought` in it: a model by its name, with all its
  * rules, or else those of its rules where the rest is a role or an action.
- * What everyone may do is found by each of the `roles`. Conditions are left
- * out, as they name other models. */
+ * What everyone may do is found by each of the `roles` that may do it too.
+ * Conditions are left out, as they name other models. */
 export function found(said: Said[], sought: string, roles: string[]): Said[] {
   const words = sought.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return said;
   return said.flatMap(({ model, who }) => {
     const left = words.filter((w) => !model.toLowerCase().includes(w));
     if (!left.length) return { model, who };
-    const has = (role: string, { actions }: { actions: string[] }) => {
-      const whose = role === EVERYONE ? [role, ...roles] : [role];
+    const has = (role: string, { actions, except }: May) => {
+      const too = roles.filter((r) => !except.includes(r));
+      const whose = role === EVERYONE ? [role, ...too] : [role];
       return whose.some((r) => {
         const text = [r, ...actions].join("\n").toLowerCase();
         return left.every((w) => text.includes(w));
@@ -130,9 +137,10 @@ const LINE = 56;
  * its rules as they are before one is opened. */
 function lines({ who }: Said) {
   const rules = who.flatMap(([, may]) => may);
-  const each = rules.map(({ when, actions }) => {
+  const each = rules.map(({ when, actions, except }) => {
     const shown = when && when.length <= SHORT ? when.length : 0;
-    return Math.ceil((actions.join(", ").length + shown) / LINE);
+    const said = [...actions, ...except].join(", ");
+    return Math.ceil((said.length + shown) / LINE);
   });
   return 3 + each.reduce((all, n) => all + n, 0);
 }
@@ -155,8 +163,8 @@ function Card({ of: { model, who }, at }: { of: Said; at: number }) {
           <div key={role} className="contents">
             <dt className="font-medium text-link">{role}</dt>
             <dd className="grid gap-1">
-              {may.map(({ when, actions }) => (
-                <Rule key={when} when={when} actions={actions} />
+              {may.map((m) => (
+                <Rule key={`${m.when} ${m.except}`} {...m} />
               ))}
             </dd>
           </div>
@@ -169,8 +177,18 @@ function Card({ of: { model, who }, at }: { of: Said; at: number }) {
 /** As long as a condition may be, in letters, to be read in passing. */
 const SHORT = 80;
 
-function Rule({ when, actions }: { when: string | null; actions: string[] }) {
-  const may = actions.join(", ");
+function Rule({ when, actions, except }: May) {
+  const may = (
+    <>
+      {actions.join(", ")}
+      {except.length ? (
+        <span className="text-muted-foreground">
+          {" "}
+          except {except.join(", ")}
+        </span>
+      ) : null}
+    </>
+  );
   if (!when) return <p>{may}</p>;
   const where = <span className="text-muted-foreground">where {when}</span>;
   if (when.length <= SHORT)
