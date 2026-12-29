@@ -9,7 +9,7 @@ const person = (name: string, role: string) => ({
   name,
   tenants: [{ id: "t", name: "Kitchen", roles: [role] }],
 });
-const now = vi.hoisted(() => ({ up: true }));
+const now = vi.hoisted(() => ({ up: true, more: 0 }));
 const kept = vi.hoisted(() => ({ view: {} as { person?: string } }));
 vi.mock("./view", () => ({
   view: () => kept.view,
@@ -36,7 +36,13 @@ vi.mock("./server", () => ({
             compose: "taken",
             services: [],
             no_services: null,
-            people: [person("Ana", "admin"), person("Ben", "member")],
+            people: [
+              person("Ana", "admin"),
+              person("Ben", "member"),
+              ...Array.from({ length: now.more }, (_, i) =>
+                person(`Cook ${i}`, "cook"),
+              ),
+            ],
             seen: null,
             database: "SQLite",
           },
@@ -48,11 +54,12 @@ import { RunTab } from "./run";
 afterEach(() => {
   cleanup();
   now.up = true;
+  now.more = 0;
 });
 
-const show = () =>
+const show = (client = new QueryClient()) =>
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <RunTab project={{ database: "sqlite" } as unknown as Project} />
     </QueryClientProvider>,
   );
@@ -97,6 +104,18 @@ it("keeps what was sought in a tab while the other is open", async () => {
     "npm",
   );
   expect(screen.getByRole("log").textContent).toBe("npm error");
+});
+
+it("lets a search be cleared when a restart left few users", async () => {
+  now.more = 10;
+  const client = new QueryClient();
+  show(client);
+  await userEvent.type(await screen.findByLabelText("Find someone"), "cook 9");
+  now.more = 0;
+  await client.invalidateQueries();
+  await screen.findByText("Nobody here is like that.");
+  await userEvent.clear(screen.getByLabelText("Find someone"));
+  await screen.findByText("Ana");
 });
 
 it("shows the logs until the app is up", async () => {

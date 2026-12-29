@@ -260,7 +260,8 @@ function People({
             ? `View the app as any of them, in your browser. Everyone's password here is ${run.password}.`
             : "The console is starting."}
         </p>
-        {people.length > FEW ? (
+        {/* Also while few are left after a restart, or it could not be cleared. */}
+        {people.length > FEW || find ? (
           <Input
             aria-label="Find someone"
             placeholder="Find by name, tenant or role"
