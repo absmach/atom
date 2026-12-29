@@ -25,14 +25,20 @@ function Page() {
 test("a verdict is gone once the project or the revision is another", async () => {
   const none = { access: [], review: [], tables: [], not_run: [], checks: [] };
   const more = { operations: [], settings: [], contract: [], blocked: [] };
-  server.ask.mockResolvedValue({ ready: true, base: "abc", ...none, ...more });
+  server.ask.mockResolvedValue({
+    ready: true,
+    on: "sqlite",
+    base: "abc",
+    ...none,
+    ...more,
+  });
   render(
     <QueryClientProvider client={new QueryClient()}>
       <Page />
     </QueryClientProvider>,
   );
   const check = () => userEvent.click(screen.getByRole("button"));
-  const ready = () => screen.queryByText("Ready to go out");
+  const ready = () => screen.queryByText("Ready to go out on SQLite");
 
   await check();
   await waitFor(() => expect(ready()).toBeTruthy());

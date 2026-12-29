@@ -47,7 +47,7 @@ Studio [offers a newer release](/guide/studio#update-studio) too. Your apps in p
 | `atom prove` | Proves the built-in and your own properties. `--keep <check>` keeps a counterexample as a test |
 | `atom fuzz --worlds 50 --seed 7` | Compares Cedar's own engine, the compiled rules and the SQL on random records, runs the statements that write on them, and every list in the first of the 50 worlds. `--lists 5` compares them in five |
 | `atom seeds` | Checks the seed files |
-| `atom release --base v1.4.0` | All of the above but `test --pg` and `fuzz`, the migrations of each database, and what changed since a Git revision. [Says what is in the way of a release](/guide/verification#before-a-release) |
+| `atom release --base v1.4.0` | All of the above but `test --pg` and `fuzz`, the migrations of each database, and what changed since a Git revision. `--for postgres` asks for `atom deploy`. [Says what is in the way of a release](/guide/verification#before-a-release) |
 
 ## Understand
 

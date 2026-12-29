@@ -8,6 +8,7 @@ import { type Status, StatusIcon } from "./status";
 
 type Report = {
   base: string | null;
+  on: "postgres" | "sqlite" | null;
   ready: boolean;
   blocked: string[];
   access: { id: string; model: string; property: string; message: string }[];
@@ -87,6 +88,7 @@ function Found({ report: r }: { report: Report }) {
       <p className="flex items-center gap-2 font-medium">
         <StatusIcon status={r.ready ? "good" : "bad"} />
         {r.ready ? "Ready to go out" : "Not ready"}
+        {r.on ? ` on ${r.on === "sqlite" ? "SQLite" : "PostgreSQL"}` : ""}
         {r.base ? (
           <code className="font-normal text-muted-foreground">
             since {r.base.slice(0, 12)}

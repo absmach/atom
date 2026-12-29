@@ -301,7 +301,12 @@ pub fn release(r: &crate::release::Report) {
         println!("\x1b[31mblocked\x1b[0m {b}");
     }
     if r.ready {
-        println!("\x1b[32mready\x1b[0m");
+        let on = match r.on {
+            Some(Dialect::Postgres) => " for PostgreSQL",
+            Some(Dialect::Sqlite) => " for SQLite",
+            None => "",
+        };
+        println!("\x1b[32mready\x1b[0m{on}");
     }
 }
 

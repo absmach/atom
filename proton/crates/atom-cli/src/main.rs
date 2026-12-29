@@ -194,6 +194,10 @@ enum Cmd {
         /// Agree to the changes it lists, and to no later ones.
         #[arg(long, requires = "base")]
         approve: bool,
+        /// The database it goes out on: postgres, which `atom deploy` runs, or
+        /// sqlite. Without it, the one in proton.toml.
+        #[arg(long = "for", value_name = "DATABASE", value_parser = dialect)]
+        on: Option<Dialect>,
         #[arg(long)]
         json: bool,
     },
@@ -1273,9 +1277,10 @@ fn run(cli: Cli) -> Result<bool> {
             dir,
             base,
             approve,
+            on,
             json,
         } => {
-            let r = proton_engine::release::report(&dir, base.as_deref(), approve)?;
+            let r = proton_engine::release::report(&dir, base.as_deref(), approve, on)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&r)?);
             } else {

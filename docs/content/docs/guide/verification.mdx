@@ -159,7 +159,7 @@ atom release --base v1.4.0
 | Who gained and who lost access | Wider access that no person agreed to |
 | Tests, fixtures, properties and `@skip_…` | One that is gone, changed or switched off, and nobody agreed to it |
 | Every test and every proof | One that fails, did not run or is unknown |
-| Migrations, for each database that has them | There are none for the database in `proton.toml`, they lack a change, they do not run or make other tables than the model, or one that is out was edited. Those for PostgreSQL run in Docker |
+| Migrations, for each database that has them | There are none for the database it goes out on, they lack a change, they do not run or make other tables than the model, or one that is out was edited. Those for PostgreSQL run in Docker |
 | The [operations](/guide/code) | One that does not load. New code of one that a rule names, until a person agreed to it: what the rule allows only inside it, its code decides |
 | Their [settings](/guide/code#settings) | A changed type or default of one that such an operation reads, until a person agreed to it. It does not see what the environment sets |
 | The app's API | Nothing. It marks what may break a client |
@@ -169,6 +169,9 @@ To agree to the changes it lists, run it again with `--approve` and commit
 exactly this change to exactly that revision: when the rules, tests, properties or
 seeds change once more, it asks again. Nobody can agree to a failing test or a
 property that does not hold.
+
+It is ready for one database: that of `proton.toml`, or the one you name.
+`atom deploy` runs PostgreSQL, so ask with `--for postgres` before you use it.
 
 It ends with what it did not run, such as the tests on PostgreSQL.
 

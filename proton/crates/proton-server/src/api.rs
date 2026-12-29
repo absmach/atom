@@ -399,7 +399,7 @@ struct Since {
 /// Whether the project may go out, compared with a Git revision.
 async fn release(State(app): Shared, Query(of): Query<Since>) -> Answer {
     work(app, move |app| {
-        proton_engine::release::report(&app.dir, Some(&of.base), false)
+        proton_engine::release::report(&app.dir, Some(&of.base), false, None)
     })
     .await
 }

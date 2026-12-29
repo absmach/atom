@@ -78,7 +78,7 @@ Changing `DATABASE_URL` does not move any records.
 
 ## Before you go live
 
-- [ ] `atom release --base <what is out>` and `atom test --pg` pass.
+- [ ] `atom release --base <what is out> --for postgres` and `atom test --pg` pass.
 - [ ] `atom check --database "$DATABASE_URL"` finds the tables the model describes, once Atom has started.
 - [ ] The keys are stored somewhere safe, apart from the database.
 - [ ] A restored backup starts, and someone can sign in to it.
@@ -137,7 +137,7 @@ Before a large upgrade, try it on a restored copy.
 To move a deployed app to a newer Atom:
 
 1. `atom update` installs the newer tools here. Nothing in production changes.
-2. `atom release --base <revision>` says what changed for the app since the revision
+2. `atom release --base <revision> --for postgres` says what changed for the app since the revision
    that is out, and runs its tests and proofs with the new version.
 3. `atom deploy` writes the new version into `deploy/`.
 4. Make a backup, then start the services again as the command says.

@@ -35,6 +35,8 @@ pub const APPROVED: &str = "access.approved.toml";
 pub struct Report {
     /// The commit it was compared with.
     pub base: Option<String>,
+    /// The database it goes out on, which `ready` is about.
+    pub on: Option<Dialect>,
     /// Nothing below is in the way.
     pub ready: bool,
     pub blocked: Vec<String>,
@@ -178,8 +180,14 @@ impl Base {
 }
 
 /// Compare the project in `dir` with `base`, a Git revision, and check it. A
-/// person who agrees to what it finds asks with `approve`.
-pub fn report(dir: &Path, base: Option<&str>, approve: bool) -> Result<Report> {
+/// person who agrees to what it finds asks with `approve`. It goes out `on` a
+/// database: without one, on that of `proton.toml`.
+pub fn report(
+    dir: &Path,
+    base: Option<&str>,
+    approve: bool,
+    on: Option<Dialect>,
+) -> Result<Report> {
     let mut out = Report::default();
     let base = match base.map(|revision| Base::of(dir, revision)) {
         Some(Ok(base)) => {
@@ -198,6 +206,8 @@ pub fn report(dir: &Path, base: Option<&str>, approve: bool) -> Result<Report> {
         }
     };
     let now = operations::load(dir).with_context(|| format!("reading {}", dir.display()))?;
+    let on = on.unwrap_or(now.database);
+    out.on = Some(on);
     let schema = match &now.schema {
         Some(schema) if now.diagnostics.is_empty() => schema,
         _ => {
@@ -207,7 +217,7 @@ pub fn report(dir: &Path, base: Option<&str>, approve: bool) -> Result<Report> {
         }
     };
     let compared = std::thread::scope(|side| {
-        let checked = side.spawn(|| checked(dir, &now, schema));
+        let checked = side.spawn(|| checked(dir, &now, schema, on));
         let compared = base
             .as_ref()
             .map(|b| compare(dir, b, &now, schema, approve));
@@ -342,7 +352,12 @@ fn compare(
 }
 
 /// Everything that has to hold whatever changed, and what was not looked at.
-fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<String>)> {
+fn checked(
+    dir: &Path,
+    p: &Project,
+    schema: &Schema,
+    on: Dialect,
+) -> Result<(Vec<Check>, Vec<String>)> {
     let mut all = Vec::new();
     let mut not_run = Vec::new();
     let mut say = |name: &str, wrong: Option<String>, fine: String| {
@@ -396,18 +411,18 @@ fn checked(dir: &Path, p: &Project, schema: &Schema) -> Result<(Vec<Check>, Vec<
     for d in [Dialect::Postgres, Dialect::Sqlite] {
         let m = migrations::load(dir, schema, d)?;
         if m.files.is_empty() {
-            if d == p.database {
+            if d == on {
                 let of = match d {
                     Dialect::Postgres => "postgres",
                     Dialect::Sqlite => "sqlite",
                 };
                 let none = format!(
-                    "there are none, and proton.toml names this database: `{CLI} migrate --dialect {of}`"
+                    "there are none, and it goes out on this database: `{CLI} migrate --dialect {of}`"
                 );
                 say(&m.dir, Some(none), String::new());
             } else if d == Dialect::Postgres {
                 not_run.push(
-                    format!("PostgreSQL, on which `{CLI} deploy` runs the app: there are no migrations for it"),
+                    format!("PostgreSQL, on which `{CLI} deploy` runs the app: `--for postgres` says what that needs"),
                 );
             }
             continue;
@@ -582,7 +597,7 @@ mod tests {
         fn ask(&self, approve: bool) -> Report {
             // As a person checks what they changed, which writes its types.
             operations::open(&self.dir()).unwrap();
-            report(&self.dir(), Some("HEAD"), approve).unwrap()
+            report(&self.dir(), Some("HEAD"), approve, None).unwrap()
         }
     }
 
@@ -671,6 +686,15 @@ mod tests {
         assert!(ready.ready, "{:?}", ready.blocked);
         let left = |r: &Report| r.not_run.iter().any(|n| n.contains("deploy`"));
         assert!(left(&ready), "{:?}", ready.not_run);
+        assert_eq!(ready.on, Some(Dialect::Sqlite));
+        // Where `atom deploy` runs it, it is not ready.
+        let deployed = report(&shop.dir(), Some("HEAD"), false, Some(Dialect::Postgres)).unwrap();
+        assert!(!deployed.ready && !left(&deployed));
+        assert!(
+            deployed.blocked[0].starts_with("migrations/postgres: there are none"),
+            "{:?}",
+            deployed.blocked
+        );
         shop.write(
             "proton.toml",
             "runtime = \"atom\"\ndatabase = \"postgres\"\n",
@@ -822,7 +846,9 @@ mod tests {
         assert!(same.ready && same.operations.is_empty(), "{same:?}");
         // Others write code against them.
         shop.write(proton_script::TYPES_FILE, "");
-        let old = report(&shop.dir(), Some("HEAD"), false).unwrap().blocked;
+        let old = report(&shop.dir(), Some("HEAD"), false, None)
+            .unwrap()
+            .blocked;
         assert!(old.iter().any(|b| b.contains("writes it")), "{old:?}");
 
         // A type, a comment: nothing that runs.
@@ -868,7 +894,7 @@ mod tests {
     fn it_needs_a_release_to_compare_with() {
         let shop = Shop::new("base");
         for base in [None, Some("nothing"), Some("--help")] {
-            let r = report(&shop.dir(), base, false).unwrap();
+            let r = report(&shop.dir(), base, false, None).unwrap();
             assert!(
                 r.blocked[0].contains("nothing to compare with"),
                 "{:?}",
@@ -878,7 +904,7 @@ mod tests {
         }
         // An app that the release does not have is new, and all its access.
         fs::rename(shop.dir(), shop.0.join("other")).unwrap();
-        let new = report(&shop.0.join("other"), Some("HEAD"), false).unwrap();
+        let new = report(&shop.0.join("other"), Some("HEAD"), false, None).unwrap();
         assert!(!new.ready && new.review.len() == 1, "{:?}", new.review);
     }
 
