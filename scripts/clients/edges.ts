@@ -35,13 +35,18 @@ const browser: typeof fetch = async (to, init) => {
   if (set) cookie = set.split(";")[0]!
   return answer
 }
+// From before the page: a sign-in with this client would be the page's own.
+const bens = await connect({ url }).signIn("Ben", "atom-development")
 const page = connect({ url, tenant: shops[0]!.id, fetch: browser })
 await page.signIn("Ana", "atom-development")
 const { id: mine } = await page.create("Item", { name: "Ana's", price: 1, stock: 1 })
-// Ben signs in in another tab, which is not this client.
-const bens = await connect({ url }).signIn("Ben", "atom-development")
+// Ben signs in in another tab.
 cookie = `atom_token=${bens.token}`
-for (const write of [() => page.update("Item", mine, { name: "Ben's" }), () => page.delete("Item", mine)]) {
+const read = { revision: 1 }
+for (const write of [
+  () => page.update("Item", mine, { name: "Ben's" }, read),
+  () => page.delete("Item", mine, read),
+]) {
   const refused = await write().catch((e: AtomError) => e)
   assert.equal((refused as AtomError).code, "CALLER_CHANGED")
 }
