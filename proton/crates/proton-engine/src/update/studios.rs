@@ -109,12 +109,14 @@ mod tests {
         let start = |of: &str, name: &str| {
             let bin = base.join(of).join("bin");
             std::fs::create_dir_all(&bin).unwrap();
-            // A program that waits, by the name of ours.
-            std::fs::copy("/bin/sleep", bin.join(name)).unwrap();
+            // A program that waits, by the name of ours: a shell, for what it
+            // is told. `sleep` runs only by its own name on some systems.
+            std::fs::copy("/bin/sh", bin.join(name)).unwrap();
             // Busy while a process that another test forks still has it open.
             (0..100)
                 .find_map(|_| {
-                    let started = Command::new(bin.join(name)).arg("60").spawn();
+                    let mut program = Command::new(bin.join(name));
+                    let started = program.stdin(Stdio::piped()).spawn();
                     if started.is_err() {
                         std::thread::sleep(Duration::from_millis(20));
                     }
