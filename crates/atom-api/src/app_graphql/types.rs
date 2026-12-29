@@ -211,7 +211,9 @@ impl Types {
 
         let nodes = Field::new("nodes", TypeRef::named_nn_list_nn(&of.ty), |ctx| {
             FieldFuture::new(async move {
-                Ok(Some(ctx.parent_value.try_downcast_ref::<Page>()?.nodes()))
+                let key = ctx.field();
+                let page = ctx.parent_value.try_downcast_ref::<Page>()?;
+                Ok(Some(page.nodes(read::key(&key))))
             })
         });
         let next = Field::new("next", may(TypeRef::STRING), |ctx| {
@@ -266,7 +268,9 @@ impl Types {
                     let ty = may(&self.catalog.models[target].ty);
                     Field::new(name, ty, move |ctx| {
                         FieldFuture::new(async move {
-                            Ok(ctx.parent_value.try_downcast_ref::<Node>()?.one(field))
+                            let key = ctx.field();
+                            let node = ctx.parent_value.try_downcast_ref::<Node>()?;
+                            Ok(node.one(field, read::key(&key)))
                         })
                     })
                 }

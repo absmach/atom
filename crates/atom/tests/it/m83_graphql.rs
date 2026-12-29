@@ -247,6 +247,11 @@ async fn pages_filters_and_single_records() {
             json!({ "color": { "in": ["red", "blue"] }, "name": { "eq": "top 1" } }),
             1,
         ),
+        // One stands for a list of one.
+        (
+            json!({ "color": { "in": "red" }, "name": { "in": "low 1" } }),
+            1,
+        ),
         (json!({ "shelf": { "name": { "eq": "low" } } }), 3),
         (
             json!({ "shelf": { "items": { "price": { "eq": 300 }, "name": { "eq": "low 3" } } } }),
@@ -416,8 +421,6 @@ async fn what_rest_refuses_is_refused() {
         ("query($t: ID) { items(tenantId: $t, filter: { name: { eq: null } }) { total } }", "is null"),
         ("query($t: ID) { items(tenantId: $t, filter: { name: null }) { total } }", "is null"),
         ("query($t: ID) { items(tenantId: $t) { nodes { nothing } } }", "nothing"),
-        ("query($t: ID) { shelves(tenantId: $t) { a: nodes { x: items(first: 1) { id } } b: nodes { x: items(first: 2) { id } } } }", "in two ways"),
-        ("query($t: ID) { items(tenantId: $t) { nodes { a: shelf { x: items(first: 1) { id } } b: shelf { x: items(first: 2) { id } } } } }", "in two ways"),
         ("mutation($t: ID) { createNews(tenantId: $t, input: { text: \"x\" }) { id } }", "createNews"),
         ("{ __schema { types { name } } }", "introspection is off"),
     ] {
@@ -435,5 +438,23 @@ async fn what_rest_refuses_is_refused() {
     assert!(
         ["NOT_FOUND", "FORBIDDEN"].contains(&code.as_str()),
         "{code}"
+    );
+}
+
+#[tokio::test]
+async fn what_is_under_two_aliases_is_asked_for_twice() {
+    let (shop, _) = Shop::filled().await;
+    let query = r#"query($t: ID) { items(tenantId: $t, sort: { field: name }, first: 1) {
+        x: nodes { a: shelf { items(sort: { field: name }, first: 1) { name } } b: shelf { items(sort: { field: name }, first: 2) { name } } }
+        y: nodes { a: shelf { items(sort: { field: name, desc: true }, first: 1) { name } } }
+    } }"#;
+    let said = shop.ask(0, query, json!({})).await;
+    let named = |names: &[&str]| json!({ "items": names.iter().map(|n| json!({ "name": n })).collect::<Vec<_>>() });
+    assert_eq!(
+        said["items"],
+        json!({
+            "x": [{ "a": named(&["low 1"]), "b": named(&["low 1", "low 2"]) }],
+            "y": [{ "a": named(&["low 3"]) }],
+        })
     );
 }

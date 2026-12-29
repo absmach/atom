@@ -3,6 +3,7 @@
 
 use async_graphql::dynamic::{FieldValue, ResolverContext};
 use async_graphql::{Error, SelectionField};
+use proton_core::api::{Kind, Value as Described};
 use proton_core::operations::Operation;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -37,6 +38,16 @@ pub struct Written {
     tenant: Option<Uuid>,
 }
 
+/// `values` with a list where one role was given for a list of one.
+fn listed(mut values: Map<String, Value>, of: &[Described]) -> Map<String, Value> {
+    for v in of.iter().filter(|v| v.kind == Kind::Roles) {
+        if let Some(value) = values.get_mut(&v.name).filter(|v| !v.is_null()) {
+            *value = read::listed(value.take());
+        }
+    }
+    values
+}
+
 pub async fn write(
     of: &Of<'_>,
     what: Do<'_>,
@@ -49,7 +60,8 @@ pub async fn write(
     let id = || args.needed("id");
     let done = match what {
         Do::Create => {
-            let values = args.object("input");
+            let its = of.shape.create.as_deref().unwrap_or_default();
+            let values = listed(args.object("input"), its);
             let req = CreateRequest {
                 tenant_id,
                 model,
@@ -59,7 +71,7 @@ pub async fn write(
             app::create(state, auth, req).await
         }
         Do::Update => {
-            let mut values = args.object("set");
+            let mut values = listed(args.object("set"), &of.shape.update);
             for (field, n) in args.object("add") {
                 if n.is_null() {
                     continue;

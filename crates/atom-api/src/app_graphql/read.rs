@@ -54,17 +54,20 @@ impl Row {
 }
 
 /// A record in the answer: one of the engine's, or one that a reference of it
-/// leads to, whose values are under `at` (`shelf.room.`).
+/// leads to, whose values are under `at` (`shelf.room.`). Its lists are under
+/// what the answer calls that, `called`: two aliases each have their own.
 pub struct Node {
     row: Arc<Row>,
     at: String,
+    called: String,
 }
 
 impl Node {
-    fn first(row: &Arc<Row>) -> FieldValue<'static> {
+    fn first(row: &Arc<Row>, called: String) -> FieldValue<'static> {
         FieldValue::owned_any(Self {
             row: row.clone(),
             at: String::new(),
+            called,
         })
     }
 
@@ -77,14 +80,16 @@ impl Node {
         }
     }
 
-    /// The record that a reference leads to; none that the caller may not read.
-    pub fn one(&self, field: &str) -> Option<FieldValue<'static>> {
+    /// The record that a reference leads to, as the field `key` of the answer;
+    /// none that the caller may not read.
+    pub fn one(&self, field: &str, key: &str) -> Option<FieldValue<'static>> {
         let at = format!("{}{field}.", self.at);
         let id = self.row.values.get(&format!("{at}id"))?;
         (!id.is_null()).then(|| {
             FieldValue::owned_any(Self {
                 row: self.row.clone(),
                 at,
+                called: format!("{}{key}.", self.called),
             })
         })
     }
@@ -92,8 +97,12 @@ impl Node {
     /// The records of a set or a reverse, as the field `key` of the answer
     /// asked for them.
     pub fn many(&self, key: &str) -> FieldValue<'static> {
-        let its = self.row.lists.get(&format!("{LIST}{}{key}", self.at));
-        FieldValue::list(its.into_iter().flatten().map(Self::first))
+        let its = self.row.lists.get(&format!("{LIST}{}{key}", self.called));
+        FieldValue::list(
+            its.into_iter()
+                .flatten()
+                .map(|r| Self::first(r, String::new())),
+        )
     }
 }
 
@@ -105,8 +114,9 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn nodes(&self) -> FieldValue<'static> {
-        FieldValue::list(self.rows.iter().map(Node::first))
+    /// Its records, as the field `key` of the answer.
+    pub fn nodes(&self, key: &str) -> FieldValue<'static> {
+        FieldValue::list(self.rows.iter().map(|r| Node::first(r, format!("{key}."))))
     }
 }
 
@@ -145,50 +155,43 @@ impl Want {
     /// Everything `fields` ask of a record of `of`.
     fn new<'a>(catalog: &Catalog, of: &Of, fields: Vec<SelectionField<'a>>) -> Result<Self, Error> {
         let mut want = Self::default();
-        want.add(catalog, of, fields, "")?;
+        want.add(catalog, of, fields, "", "")?;
         Ok(want)
     }
 
+    /// The same of the record that is `at` in the engine's answer, and `called`
+    /// so in ours.
     fn add<'a>(
         &mut self,
         catalog: &Catalog,
         of: &Of,
         fields: Vec<SelectionField<'a>>,
         at: &str,
+        called: &str,
     ) -> Result<(), Error> {
-        self.fields.push(format!("{at}id"));
+        self.value(format!("{at}id"));
         for ((name, key), same) in grouped(fields) {
             match of.out.get(name) {
                 // `__typename`.
                 None => {}
-                Some(Out::Value(field)) => {
-                    let field = format!("{at}{field}");
-                    if !self.fields.contains(&field) {
-                        self.fields.push(field);
-                    }
-                }
+                Some(Out::Value(field)) => self.value(format!("{at}{field}")),
                 Some(Out::One { field, target }) => {
                     let at = format!("{at}{field}.");
-                    self.add(catalog, &catalog.models[target], under(&same), &at)?;
+                    let called = format!("{called}{key}.");
+                    self.add(catalog, &catalog.models[target], under(&same), &at, &called)?;
                 }
                 Some(Out::Many { field, target }) => {
                     let target = &catalog.models[target];
                     let want = Self::new(catalog, target, under(&same))?;
                     let args = Args::of(&same[0])?;
-                    let called = Some(format!("{LIST}{at}{key}"));
-                    // Two aliases of what is around them can each hold one.
-                    let mut twice = self.related.iter().any(|r| r.name == called);
                     for other in &same[1..] {
-                        twice |= Args::of(other)?.0 != args.0;
-                    }
-                    if twice {
-                        return Err(Error::new(format!(
-                            "`{key}` is asked for in two ways: give one of them another alias"
-                        )));
+                        if Args::of(other)? != args {
+                            return Err(two_ways(key));
+                        }
                     }
                     self.related.push(Related {
                         field: format!("{at}{field}"),
-                        name: called,
+                        name: Some(format!("{LIST}{called}{key}")),
                         filters: args.filters(catalog, target)?,
                         search: args.text("search")?,
                         sort: args.sort(target)?,
@@ -202,9 +205,23 @@ impl Want {
         }
         Ok(())
     }
+
+    fn value(&mut self, field: String) {
+        if !self.fields.contains(&field) {
+            self.fields.push(field);
+        }
+    }
+}
+
+/// One field of the answer cannot be both.
+pub fn two_ways(key: &str) -> Error {
+    Error::new(format!(
+        "`{key}` is asked for in two ways: give one of them another alias"
+    ))
 }
 
 /// The arguments of a field, as JSON.
+#[derive(Clone, PartialEq)]
 pub struct Args(Map<String, Value>);
 
 impl Args {
@@ -339,13 +356,23 @@ fn filters(catalog: &Catalog, of: &Of, filter: &Value) -> Result<Vec<Filter>, Er
             let mut f = one(field, op, None);
             match op {
                 Op::IsNull | Op::NotNull => {}
-                Op::In => f.values = serde_json::from_value(value.clone()).map_err(wrong)?,
+                Op::In => {
+                    f.values = serde_json::from_value(listed(value.clone())).map_err(wrong)?
+                }
                 _ => f.value = Some(serde_json::from_value(value.clone()).map_err(wrong)?),
             }
             out.push(f);
         }
     }
     Ok(out)
+}
+
+/// GraphQL takes one value for a list of one.
+pub fn listed(value: Value) -> Value {
+    match value {
+        Value::Array(_) => value,
+        one => Value::Array(vec![one]),
+    }
 }
 
 /// Who asks, and of what Atom.
@@ -369,11 +396,12 @@ pub async fn many(
         let args = Args::of(&field)?;
         let page: Vec<SelectionField> = field.selection_set().collect();
         let asked = |name: &str| page.iter().any(|f| f.name() == name);
-        let nodes: Vec<_> = (page.iter())
-            .filter(|f| f.name() == "nodes")
-            .cloned()
-            .collect();
-        let want = Want::new(catalog, of, under(&nodes))?;
+        let mut want = Want::default();
+        for ((name, key), same) in grouped(page.iter().cloned()) {
+            if name == "nodes" {
+                want.add(catalog, of, under(&same), "", &format!("{key}."))?;
+            }
+        }
         let after = match args.text("after")? {
             None => None,
             Some(text) => {
@@ -457,7 +485,7 @@ pub async fn read(
     req: GetRequest,
 ) -> Result<Option<FieldValue<'static>>, Error> {
     match app::get(state, auth, req).await {
-        Ok(record) => Ok(Some(Node::first(&Row::new(record)))),
+        Ok(record) => Ok(Some(Node::first(&Row::new(record), String::new()))),
         Err(AppError::NotFound(_)) => Ok(None),
         Err(e) => Err(gql_error(e)),
     }
