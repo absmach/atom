@@ -778,6 +778,8 @@ mod tests {
 
     /// 12,000 docs and notes in shop 1, a note in four open, and some in
     /// another. User 10 is granted 10,001 of each, user 11 three, 12 none.
+    /// `ANALYZE` names its tables: alone, it locks those of the other tests in
+    /// the same PostgreSQL database until the batch ends, and can deadlock.
     const SHARED: &str = "
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 12100)
         INSERT INTO doc (id, shop_id) SELECT i, CASE WHEN i > 12000 THEN 2 ELSE 1 END FROM n;
@@ -790,7 +792,7 @@ mod tests {
         CREATE INDEX doc_shop ON doc (shop_id);
         CREATE INDEX note_shop ON note (shop_id);
         CREATE INDEX grants_principal ON grants (principal_id);
-        ANALYZE;";
+        ANALYZE doc; ANALYZE note; ANALYZE grants;";
 
     fn shared_with(caller: i64) -> Vec<(String, V)> {
         vec![

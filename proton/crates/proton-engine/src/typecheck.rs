@@ -197,8 +197,9 @@ mod tests {
     #[test]
     fn one_that_never_ends_is_stopped() {
         let dir = Copy::new().unwrap();
-        // `yes` takes any words, and never ends.
-        let why = run(Path::new("yes"), &dir.0, Duration::ZERO).unwrap_err();
+        // `sh -p tsconfig.json` runs this file as a script, which never ends.
+        fs::write(dir.0.join("tsconfig.json"), "while :; do :; done").unwrap();
+        let why = run(Path::new("sh"), &dir.0, Duration::from_millis(50)).unwrap_err();
         assert!(why.to_string().contains("took longer"), "{why}");
     }
 
