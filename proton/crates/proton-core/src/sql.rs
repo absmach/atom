@@ -400,15 +400,14 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     build(schema, m, d).0
 }
 
-/// Whether an index finds the records of `m` by its `column`, or, where the
-/// tenant is known too (`within`), after the tenant's.
-pub(crate) fn finds(schema: &Schema, m: &Model, column: &str, within: bool, d: Dialect) -> bool {
+/// Whether an index of `m`'s table starts with these fields, in this order:
+/// declared, or one that Proton makes.
+pub(crate) fn led_by(schema: &Schema, m: &Model, fields: &[&str], d: Dialect) -> bool {
     let t = table(schema, m, d);
-    let mut starts = vec![format!(" ({}", ident(column))];
-    if let (true, Scope::Tenant { field }) = (within, &m.scope) {
-        let tenant = ident(&m.fields[field].column);
-        starts.push(format!(" ({tenant}, {}", ident(column)));
-    }
+    let columns: Vec<String> = (fields.iter())
+        .map(|f| m.fields.get(*f).map_or(ident(f), |f| ident(&f.column)))
+        .collect();
+    let start = format!(" ({}", columns.join(", "));
     let keys = (t.constraints.iter())
         .filter(|c| c.starts_with("UNIQUE") || c.contains(crate::overlap::GIST));
     // One with a condition holds only some of the records, and one of
@@ -416,8 +415,7 @@ pub(crate) fn finds(schema: &Schema, m: &Model, column: &str, within: bool, d: D
     (t.indexes.iter().map(|(_, sql)| sql).chain(keys))
         .filter(|sql| !sql.starts_with("CREATE TRIGGER"))
         .filter(|sql| !sql.contains(" WHERE ") && !sql.contains(TRIGRAMS))
-        .map(|sql| sql.replace(" WITH =", ""))
-        .any(|sql| starts.iter().any(|s| sql.contains(s)))
+        .any(|sql| sql.replace(" WITH =", "").contains(&start))
 }
 
 /// A model's table, and why it has each of its indexes, by the index's name

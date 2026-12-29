@@ -93,7 +93,7 @@ pub fn load(ws: &Open, role: Option<&str>) -> Result<Data, String> {
         // security is for Proton's own runtime.
         rls: d == Dialect::Postgres && s.runtime == Runtime::Proton,
         materialize: s.models.values().any(|m| m.materialize),
-        advice: proton_core::advise::advise(s),
+        advice: proton_core::advise::advise(s, d),
         references: proton_core::advise::references(s, d),
         covered: proton_core::advise::covered(s),
         unindexed_names: match d {

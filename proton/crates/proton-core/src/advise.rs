@@ -270,8 +270,15 @@ pub(crate) fn orders_held(m: &Model, held: &str, field: Option<&str>) -> bool {
     })
 }
 
+/// Whether an index finds the records of `m` by a field: alone, or after the
+/// tenant, which a list always has.
+fn finds(schema: &Schema, m: &Model, field: &str, d: Dialect) -> bool {
+    let within = |t: String| crate::sql::led_by(schema, m, &[&t, field], d);
+    crate::sql::led_by(schema, m, &[field], d) || tenant_field(m).is_some_and(within)
+}
+
 /// Every index the read rules would use and the schema lacks.
-pub fn advise(schema: &Schema) -> Vec<Advice> {
+pub fn advise(schema: &Schema, d: Dialect) -> Vec<Advice> {
     let mut out: Vec<Advice> = Vec::new();
     for m in schema.models.values() {
         let mut rules: Vec<(&str, &Pred)> = Vec::new();
@@ -289,7 +296,7 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
             }
         }
         for (what, p) in rules {
-            visit(schema, m, what, true, p, &mut out);
+            visit(schema, m, what, true, p, d, &mut out);
         }
         let of = |what: String, r: &'_ Rule| -> Vec<(String, Pred)> {
             let preds = r.allow.iter().chain(r.deny.iter());
@@ -308,7 +315,7 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
             others.extend(of(name.clone(), r));
         }
         for (what, p) in &others {
-            visit(schema, m, what, false, p, &mut out);
+            visit(schema, m, what, false, p, d, &mut out);
         }
     }
     let mut kept: Vec<Advice> = Vec::new();
@@ -318,7 +325,9 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
         if matches!(m.origin, Origin::Prelude | Origin::Extended) {
             continue;
         }
-        let covered = existing(m).iter().any(|ix| ix.starts_with(&a.fields));
+        let fields: Vec<&str> = a.fields.iter().map(String::as_str).collect();
+        let covered = existing(m).iter().any(|ix| ix.starts_with(&a.fields))
+            || crate::sql::led_by(schema, m, &fields, d);
         if !covered
             && !kept
                 .iter()
@@ -341,7 +350,7 @@ fn declared(m: &Model) -> bool {
 /// still do: in the tenant, where the key holds it too, and otherwise (a
 /// person may be in several) by the reference alone.
 pub fn references(schema: &Schema, d: Dialect) -> Vec<Advice> {
-    let advised = advise(schema);
+    let advised = advise(schema, d);
     let mut out = Vec::new();
     for m in schema.models.values().filter(|m| declared(m)) {
         let tenant = tenant_field(m);
@@ -360,15 +369,16 @@ pub fn references(schema: &Schema, d: Dialect) -> Vec<Advice> {
                 let after = tied && a.fields.first() == tenant.as_ref();
                 a.model == m.name && a.fields.get(usize::from(after)) == Some(&f.name)
             };
-            let finds = |within| crate::sql::finds(schema, m, &f.column, within, d);
-            if finds(tied) || advised.iter().any(named) {
+            let alone = crate::sql::led_by(schema, m, &[&f.name], d);
+            let listed = finds(schema, m, &f.name, d);
+            if alone || (tied && listed) || advised.iter().any(named) {
                 continue;
             }
             let (model, name) = (&m.name, &f.name);
             out.push(Advice {
                 model: model.clone(),
                 fields: vec![name.clone()],
-                reason: match finds(true) {
+                reason: match listed {
                     false => format!(
                         "no index finds records of {model} by `{name}`, so deleting one {of} \
                          reads them all, and so does a list filtered by it"
@@ -442,7 +452,7 @@ pub fn without(schema: &Schema, model: &str, fields: &[String], d: Dialect) -> V
     if let Some(m) = less.models.get_mut(model) {
         m.indexes.retain(|ix| ix != fields);
     }
-    let all = |s: &Schema| [advise(s), references(s, d)].concat();
+    let all = |s: &Schema| [advise(s, d), references(s, d)].concat();
     let now = all(schema);
     let mut then = all(&less);
     then.retain(|a| {
@@ -453,7 +463,15 @@ pub fn without(schema: &Schema, model: &str, fields: &[String], d: Dialect) -> V
 }
 
 /// `lists`: the rule filters lists, rather than being asked about one record.
-fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mut Vec<Advice>) {
+fn visit(
+    schema: &Schema,
+    m: &Model,
+    what: &str,
+    lists: bool,
+    p: &Pred,
+    d: Dialect,
+    out: &mut Vec<Advice>,
+) {
     let rule = match (lists, what) {
         (true, "read") => "the read rule".to_string(),
         (true, field) => format!("the read rule of `{field}`"),
@@ -493,7 +511,7 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
                 ix.first() == Some(seg)
                     || (tenant_field(owner).as_ref() == ix.first() && ix.get(1) == Some(seg))
             };
-            if lists && !existing(owner).iter().any(led) {
+            if lists && !existing(owner).iter().any(led) && !finds(schema, owner, seg, d) {
                 out.push(Advice {
                     model: owner.name.clone(),
                     fields: vec![seg.clone()],
@@ -512,8 +530,8 @@ fn visit(schema: &Schema, m: &Model, what: &str, lists: bool, p: &Pred, out: &mu
     match p {
         Pred::And { args } | Pred::Or { args } => args
             .iter()
-            .for_each(|a| visit(schema, m, what, lists, a, out)),
-        Pred::Not { arg } => visit(schema, m, what, lists, arg, out),
+            .for_each(|a| visit(schema, m, what, lists, a, d, out)),
+        Pred::Not { arg } => visit(schema, m, what, lists, arg, d, out),
         Pred::Cmp { lhs, rhs, .. } => {
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
                 // Past a reference only a comparison with the caller is
@@ -602,7 +620,7 @@ mod tests {
     fn advises_the_indexes_the_rules_use() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/projects");
         let s = crate::project::load(&dir).unwrap().schema.unwrap();
-        let a = advise(&s);
+        let a = advise(&s, Dialect::Postgres);
         let has = |m: &str, f: &[&str]| a.iter().any(|x| x.model == m && x.fields == f);
         assert!(has("Project", &["workspace", "owner"]), "{a:#?}");
         assert!(has("ProjectMember", &["user", "project"]), "{a:#?}");
@@ -617,6 +635,10 @@ mod tests {
     }
 
     fn advice(model: &str, rules: &str) -> Vec<Advice> {
+        advised(model, rules, Dialect::Sqlite)
+    }
+
+    fn advised(model: &str, rules: &str, d: Dialect) -> Vec<Advice> {
         let source = |name: &str, text: String| crate::Source {
             name: name.into(),
             text,
@@ -631,7 +653,10 @@ mod tests {
             ],
             crate::Runtime::Atom,
         );
-        advise(&c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics)))
+        advise(
+            &c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics)),
+            d,
+        )
     }
 
     #[test]
@@ -863,6 +888,25 @@ mod tests {
         // PostgreSQL's holds only some of the records then.
         assert_eq!(of(" unless gone", Dialect::Sqlite), 0);
         assert_eq!(of(" unless gone", Dialect::Postgres), 1);
+    }
+
+    /// The rules want no index either where Proton makes one of its own.
+    #[test]
+    fn a_rule_is_served_by_the_indexes_proton_makes() {
+        let of = |slot: &str, on: &str, rule: &str| {
+            let models = format!(
+                "@indexes(\"shop, owner\") entity Room in [Shop] {{ shop: Shop, owner: Human }};
+                 @check(\"a < b\") {slot} entity Slot in [Shop] {{ shop: Shop, {on} room: Room, by: Human, a: Long, b: Long }};"
+            );
+            let rule = format!("permit (principal, action == Action::\"read\", resource is Slot) when {{ {rule} == principal }};");
+            [Dialect::Sqlite, Dialect::Postgres].map(|d| advised(&models, &rule, d).len())
+        };
+        let (through, own) = ("resource.room.owner", "resource.by");
+        assert_eq!(of("", "", through), [1, 1]);
+        assert_eq!(of("@no_overlap(\"room, a, b\")", "", through), [0, 0]);
+        assert_eq!(of("", "@on_delete(\"cascade\")", through), [0, 0]);
+        assert_eq!(of("", "", own), [1, 1]);
+        assert_eq!(of("@no_overlap(\"by, a, b\")", "", own), [0, 0]);
     }
 
     /// `@indexes` is refused on a built-in, so none is advised there.

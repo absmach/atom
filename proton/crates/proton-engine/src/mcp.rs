@@ -438,7 +438,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let p = load(root, args, "dir")?;
             let s = schema(&p)?;
             Ok(json!({
-                "indexes": proton_core::advise::advise(s),
+                "indexes": proton_core::advise::advise(s, p.database),
                 "references": proton_core::advise::references(s, p.database),
                 "covered": proton_core::advise::covered(s),
                 "search": proton_core::advise::unindexed_names(s),
