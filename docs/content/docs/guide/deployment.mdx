@@ -6,6 +6,7 @@ description: Select the app, configure storage, protect keys and diagnose startu
 ## With Docker Compose
 
 ```bash
+atom migrate --dialect postgres   # a new project has migrations for SQLite only
 atom check --migrations
 atom deploy
 docker compose -f deploy/compose.yml up -d --build
@@ -22,6 +23,12 @@ this machine only. `atom deploy` refuses while a migration is missing or is
 still a draft, and while someone may do more than you last accepted in
 [Studio](/guide/studio-access#changes): `--accept-wider` accepts it. Where nobody
 accepted anything, as in CI, it says so and goes on.
+
+After any change to the project, run `atom deploy` and that last command again.
+Docker Compose then starts Atom anew, and the records stay. Where nothing
+changed, nothing starts. `atom deploy` ends with the name of this version of the
+app, such as `5a79c9baf45e`, and so do `GET /health/ready` and **System health**
+in the console: that is how you see which one runs.
 
 The services of your own [`compose.yaml`](/guide/studio-run#other-services)
 are part of it, taken from that file as it is on the server, and so is what it
@@ -85,7 +92,7 @@ Changing `DATABASE_URL` does not move any records.
 | It does not start | The first error in the log. Often a migration, or a missing part of the app |
 | "A migration changed after it ran" | Put the file back, and write another |
 | It starts, but is not ready | `GET /health/ready` names the part that fails |
-| A change has no effect | Is the new project in the image, and was Atom started again? |
+| A change has no effect | Does `GET /health/ready` name the app that `atom deploy` named? If not, Atom was not started again, or the image has an older project |
 | A list ends with 408 | It took too long. `atom advise` names the indexes that are missing |
 | PostgreSQL says "No space left on device" about shared memory | Give its container `shm_size: 1gb`. Run `atom deploy` again if it wrote the file before it did so itself |
 | Everyone gets 403 | The tenant and the memberships. Then `POST /app/explain` |

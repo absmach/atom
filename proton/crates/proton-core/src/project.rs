@@ -19,6 +19,9 @@ use crate::schema::{compile_for, Runtime, Schema, Source};
 use crate::settings::{self, Setting};
 use crate::sql::Dialect;
 use crate::verify::{parse_props, Props};
+use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -138,6 +141,49 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
     Ok(p)
 }
 
+/// Which app the project in `dir` is: a digest of what Atom reads as it
+/// starts, which is its models, rules, settings, code and migrations. The same
+/// for a deployment and for the Atom that runs it.
+pub fn digest(dir: &Path) -> std::io::Result<String> {
+    fn add(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) -> std::io::Result<()> {
+        let entries = match std::fs::read_dir(dir) {
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+            entries => entries?,
+        };
+        for entry in entries {
+            let path = entry?.path();
+            let kind = path.extension().and_then(|x| x.to_str());
+            if path.is_dir() {
+                add(root, &path, out)?;
+            } else if matches!(kind, Some("ts" | "js" | "sql" | "json")) {
+                let name = path.strip_prefix(root).unwrap_or(&path);
+                out.insert(name.display().to_string(), std::fs::read(&path)?);
+            }
+        }
+        Ok(())
+    }
+    let mut files: BTreeMap<String, Vec<u8>> = (read_sources(dir)?.into_iter())
+        .map(|s| (s.name, s.text.into_bytes()))
+        .collect();
+    files.extend(
+        std::fs::read(dir.join("proton.toml"))
+            .ok()
+            .map(|text| ("proton.toml".into(), text)),
+    );
+    for folder in ["operations", "migrations"] {
+        add(dir, &dir.join(folder), &mut files)?;
+    }
+    let mut all = Sha256::new();
+    for part in files
+        .iter()
+        .flat_map(|(name, text)| [name.as_bytes(), text])
+    {
+        all.update((part.len() as u64).to_le_bytes());
+        all.update(part);
+    }
+    Ok(format!("{:x}", all.finalize())[..12].into())
+}
+
 /// The project's seeds written as fixtures, by name, in the order they load.
 fn seed_files(root: &Path) -> Vec<(String, String)> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(root.join("seeds"))
@@ -245,6 +291,39 @@ mod runtime_tests {
         let p = load(&dir).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         p
+    }
+
+    #[test]
+    fn the_digest_is_of_what_atom_reads() {
+        let dir = std::env::temp_dir().join(format!("proton-digest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write = |name: &str, text: &str| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+            digest(&dir).unwrap()
+        };
+        let mut last = write("schema/app.cedarschema", "entity Shop;");
+        for name in [
+            "schema/access.cedar",
+            "proton.toml",
+            "operations/shared/price.ts",
+            "migrations/postgres/0001_init.sql",
+        ] {
+            let now = write(name, "one");
+            assert_ne!(now, last, "{name} is new");
+            last = write(name, "two");
+            assert_ne!(now, last, "{name} changed");
+        }
+        for name in [
+            "access.tests.toml",
+            "seeds/0001.toml",
+            "deploy/.env",
+            "ui/a.ts",
+        ] {
+            assert_eq!(write(name, "one"), last, "{name}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

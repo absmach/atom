@@ -1322,6 +1322,7 @@ fn run(cli: Cli) -> Result<bool> {
                 "then: cd {} && docker compose up -d --build",
                 w.dir.display()
             );
+            println!("/health/ready names the app it runs: this is {}", w.app);
             Ok(true)
         }
         Cmd::Run {

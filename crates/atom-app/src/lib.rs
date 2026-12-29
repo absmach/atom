@@ -139,6 +139,8 @@ pub struct App {
     settings: Vec<proton_core::settings::Setting>,
     /// The project's folder; `None` for Atom's default app.
     dir: Option<PathBuf>,
+    /// [`App::digest`].
+    digest: Option<String>,
     /// How lists find the caller's records: [`LISTS`].
     lists: Strategy,
 }
@@ -405,11 +407,19 @@ impl App {
                 settings: proton_core::settings::parse(Runtime::Atom, settings)
                     .map_err(LoadError::Invalid)?,
                 schema,
+                digest: (dir.as_deref())
+                    .map(proton_core::project::digest)
+                    .transpose()?,
                 dir,
                 lists: lists(std::env::var(LISTS).ok().as_deref()),
             }),
             None => Err(LoadError::Invalid(compiled.diagnostics)),
         }
+    }
+
+    /// Which app it is, as `atom deploy` names it; `None` for Atom's default app.
+    pub fn digest(&self) -> Option<&str> {
+        self.digest.as_deref()
     }
 
     /// The project's folder; `None` for Atom's default app.

@@ -132,7 +132,10 @@ pub async fn readiness(state: &AppState) -> (StatusCode, Json<SystemStatus>) {
         grpc_ready,
         database,
         migrations,
-        app_contract: app_contract_check(state.missing_app_requirements),
+        app_contract: app_contract_check(
+            state.missing_app_requirements,
+            atom_app::atom_project().ok().and_then(|app| app.digest()),
+        ),
         signing_keys,
         certificate_issuer,
         cache,
@@ -150,17 +153,19 @@ pub async fn readiness(state: &AppState) -> (StatusCode, Json<SystemStatus>) {
 }
 
 // Strict mode rejects incomplete apps before serving. An explicit warning
-// mode keeps the process available and exposes no policy names publicly.
-fn app_contract_check(missing: usize) -> ComponentCheck {
+// mode keeps the process available and exposes no policy names publicly. Which
+// app this is, it says as `atom deploy` does, and as a digest.
+fn app_contract_check(missing: usize, app: Option<&str>) -> ComponentCheck {
+    let app = app.map_or("the default app".into(), |digest| format!("app {digest}"));
     if missing == 0 {
         ComponentCheck {
             status: ComponentStatus::Ok,
-            message: "required app declarations present".into(),
+            message: format!("{app}: required declarations present"),
         }
     } else {
         ComponentCheck {
             status: ComponentStatus::Degraded,
-            message: format!("{missing} missing app declarations accepted in warning mode"),
+            message: format!("{app}: {missing} missing declarations accepted in warning mode"),
         }
     }
 }
@@ -485,11 +490,11 @@ mod tests {
 
     #[test]
     fn contract_status_reflects_unexpected_omissions() {
-        assert!(matches!(app_contract_check(0).status, ComponentStatus::Ok));
-        assert!(matches!(
-            app_contract_check(1).status,
-            ComponentStatus::Degraded
-        ));
+        let fine = app_contract_check(0, Some("1a2b"));
+        assert!(matches!(fine.status, ComponentStatus::Ok));
+        assert!(fine.message.starts_with("app 1a2b: "), "{}", fine.message);
+        let status = app_contract_check(1, None).status;
+        assert!(matches!(status, ComponentStatus::Degraded));
     }
 
     #[test]
@@ -502,7 +507,7 @@ mod tests {
             grpc_ready: check(ComponentStatus::Ok),
             database: check(ComponentStatus::Ok),
             migrations: check(ComponentStatus::Ok),
-            app_contract: app_contract_check(0),
+            app_contract: app_contract_check(0, None),
             signing_keys: check(ComponentStatus::Ok),
             certificate_issuer: check(ComponentStatus::Ok),
             cache: check(ComponentStatus::Disabled),

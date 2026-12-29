@@ -401,6 +401,12 @@ jobs:
           ATOM_IMAGE: atom:first-hour
         run: node scripts/first-hour.mjs
 
+      # From `atom new`, by the deployment guide.
+      - name: Deploy a new project, change it, deploy it again
+        env:
+          ATOM_IMAGE: atom:first-hour
+        run: node scripts/redeploy.mjs
+
       # First that they are as the models are: other commands write them.
       - name: Typed clients, in two languages
         env:

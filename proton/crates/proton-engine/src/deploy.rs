@@ -15,6 +15,7 @@ use crate::CLI;
 use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 use proton_core::atom;
+use proton_core::project;
 use proton_core::settings::Setting;
 use proton_core::sql::Dialect;
 use serde_json::{Map, Value};
@@ -41,6 +42,8 @@ pub struct Written {
     pub events_for: Option<String>,
     /// The settings of the app that nothing says yet, and have no default.
     pub unset: Vec<String>,
+    /// Which app it runs, as Atom says it in `/health`.
+    pub app: String,
 }
 
 /// Write the deployment of the project in `dir` to `out`, a folder of the
@@ -95,9 +98,11 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         .unwrap_or_else(|| "app".into());
 
     std::fs::create_dir_all(out)?;
+    let app = project::digest(dir)?;
     let mut written = Written {
         dir: out.to_path_buf(),
         ui,
+        app: app.clone(),
         ..Written::default()
     };
     let mut put = |file: &str, text: String| -> Result<()> {
@@ -108,6 +113,7 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
     let at = relative(dir, out)?;
     let text = compose(
         &name,
+        &app,
         &from,
         &at,
         ui,
@@ -347,8 +353,10 @@ fn own(all: &Value, dir: &Path, project: &str) -> Result<Own> {
 
 /// `project` is the project seen from the deployment's folder, `deploy` that
 /// folder seen from the project, where the UI's build starts.
+#[allow(clippy::too_many_arguments)]
 fn compose(
     name: &str,
+    app: &str,
     project: &str,
     deploy: &str,
     ui: bool,
@@ -377,7 +385,7 @@ fn compose(
          #\n\
          # Atom refuses to start while the app leaves out what it needs, such as who\n\
          # may make a tenant: `docker compose logs atom` says what. Run `{CLI} deploy`\n\
-         # again after the migrations change; .env stays as it is.\n\
+         # again after the project changes; .env stays as it is.\n\
          name: {name}\n\
          services:\n\
          \x20 postgres:\n\
@@ -400,6 +408,10 @@ fn compose(
          \x20 atom:\n\
          {extends}\
          \x20   image: ${{ATOM_IMAGE:-{ATOM_IMAGE}}}\n\
+         \x20   # Which app this is. Atom reads it as it starts: with another one here,\n\
+         \x20   # Docker Compose starts it anew.\n\
+         \x20   labels:\n\
+         \x20     atom.app: \"{app}\"\n\
          \x20   depends_on:\n\
          \x20     postgres:\n\
          \x20       condition: service_healthy\n\
@@ -586,7 +598,7 @@ mod tests {
             },
         });
         let own = own(&all, &dir, "..").unwrap();
-        let text = compose("shop", "..", "deploy", false, &[], &own, "");
+        let text = compose("shop", "1a2b", "..", "deploy", false, &[], &own, "");
         let has = |part: &str| assert!(text.contains(part), "{part}\n{text}");
         let extends = "    extends:\n      file: ../compose.yaml\n      service: ";
         has(&format!("  atom:\n{extends}atom\n    image: "));
@@ -629,9 +641,19 @@ mod tests {
             assert_eq!(mode & 0o777, 0o600);
         }
         // Written again, the files follow the project and the secrets stay.
+        let compose = read(&a, "compose.yml");
         let again = write(&a, &a.join("deploy"), "dist", &[]).unwrap();
         assert_eq!(again.kept, [".env"]);
         assert_eq!(read(&a, ".env"), env);
+        // Docker Compose starts Atom anew for another rule, and only then.
+        assert_eq!(read(&a, "compose.yml"), compose);
+        assert!(compose.contains(&format!("atom.app: \"{}\"", again.app)));
+        let rules = a.join("schema/access.cedar");
+        let said = std::fs::read_to_string(&rules).unwrap();
+        std::fs::write(&rules, format!("{said}\n// Another.\n")).unwrap();
+        let other = write(&a, &a.join("deploy"), "dist", &[]).unwrap();
+        assert_ne!(other.app, again.app);
+        assert_ne!(read(&a, "compose.yml"), compose);
         std::fs::remove_dir_all(&a).unwrap();
         std::fs::remove_dir_all(&b).unwrap();
     }
