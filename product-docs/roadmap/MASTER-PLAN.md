@@ -37,7 +37,8 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
 | Done | [M83](#m83--graphql-for-each-app) · GraphQL for each app | A nested screen is one typed request, made from the app's own models, and the generic `appList` kind of GraphQL is gone | Done, 29 December 2026: `POST /app/graphql`, made from the models, and `related` in `/app/list` and `/app/get`. [How it works](../../docs/content/docs/guide/graphql.mdx) |
-| Next | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Its first three steps, which a stable release waited for, are done |
+| Next | [M84](#m84--ready-for-a-stable-release) · Ready for a stable release | The same call means the same over every API, a redeployed rule is the one that runs, nothing untested is published, and an upgrade and a restore of the exact candidate were rehearsed | Found by a review on 29 December 2026 and checked in the code. Its defects come before all else |
+| After M84 | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Its first three steps, which a stable release waited for, are done |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
 | Done | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Done, 29 December 2026: `POST /auth/view-as`, off by default, and **View as** in the console. [How it works](../../docs/content/docs/operations/view-as.mdx) |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
@@ -53,10 +54,75 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
 
-What comes next, in this order: M82, sets in a list ([M74](#m74--one-query-model), step 7), calls to
+What comes next, in this order: M84, the rest of M82, sets in a list ([M74](#m74--one-query-model), step 7), calls to
 operations in tests ([M79](#m79--release-gate)), then the first app with someone new and the playground.
 M77 builds on M73, and takes how history names both people from M81. Larger scale runs and further
 optimization continue throughout.
+
+## M84 · Ready for a stable release
+
+Stable means Atom, its console, Studio and the command line, run by whoever uses them, on both databases. Linux
+comes first. A review of `58374cfb` on 29 December 2026 named ten things in the way. Two were the first three
+steps of M82, and are done. The other eight still hold in rc.5, and follow here with what checking them
+changed. Steps 1 to 5 are small and belong in the next candidate. A stable release waits for all of them.
+
+1. **Null reaches an operation over GraphQL.** An operation can tell an input that was left out from one that
+   is `null`, and so does the fingerprint of a retry key. REST passes both on, and GraphQL drops the null
+   (`Args::get`). So the same call under the same key is a conflict when one came over REST and the other over
+   GraphQL, and a changed one is taken for a repeat. Keep what was given.
+2. **An operation may take an input named `revision`.** GraphQL reads that argument as the record's revision
+   before it knows what is called, and refuses a text. Only writes that have a revision read it.
+3. **A redeployed rule runs.** After a change to a rule or a handler, `atom deploy` writes the same files as
+   before. The `docker compose up -d --build` it then asks for finds Atom's service unchanged and leaves it
+   running, with the old rules beneath a new UI. Put a digest of what Atom reads at the start into the service,
+   without secrets and the UI. Say in `/health` and the console which app is loaded, beside Atom's own version.
+4. **Nothing is published untested.** `images.yml` waits for the Rust, frontend and contract workflows,
+   `release.yml` for none of them: a tag publishes images and archives while the tests of the same commit
+   still run. The one of rc.5 went on after its Proton tests had failed, in a test of the update that does not
+   run on the runner's new Ubuntu. Every job that publishes waits for them. Try it once with a test that fails.
+5. **The tests run as anyone would run them.** `cargo test` without a database fails in 14 tests of
+   `m74_queries`, `m83_graphql` and `m83_related`, which lack `#[ignore]`. Without the feature `scripts`,
+   the integration tests do not compile. CI sees neither, since it runs each module by itself with a database.
+   Have it do both.
+6. **Two fields never want one column.** `author: Human` beside `authorId: String` passes `atom check`, and the
+   migration has `author_id` twice, which no database takes. `atom check --migrations` finds it, without naming
+   the fields. Compare the final names per table, generated ones included, and name both fields.
+7. **"Ready" says for what.** A new project is on SQLite, and `atom deploy` needs migrations for PostgreSQL:
+   the first page of the deployment guide fails at its second command. Add the step there, and run
+   `atom new` to a deployment in CI. `atom release` says ready with the PostgreSQL migrations missing, proofs
+   skipped and operations never called, though it lists them. It takes the target it is asked about, and what
+   that target needs is in the way. SQLite alone stays a valid target. Calls in tests are part of
+   [M79](#m79--release-gate).
+8. **A backup has every file it names.** The guide says that none is missing when the database is copied first.
+   That holds for an hour: a file that was replaced or deleted after the copy is kept that long
+   (`ATOM_FILE_DELETION_GRACE_SECS`), then its bytes go. A backup that takes longer may name a file it lacks.
+   Say so, and have the grace outlast the backup. Rehearse it with files replaced and deleted meanwhile, and
+   check every file after the restore.
+9. **The limits of GraphQL are what the guide says.** It promises 10,000 records and one statement for each
+   level of a query. The first counts for each field at the root, so ten of them may read ten times as much, and
+   the second for each relation. Count the whole request, or correct [the guide](../../docs/content/docs/guide/graphql.mdx),
+   and test several roots, aliases and empty branches.
+
+Before the release, on the exact candidate, with a record of its commit, image and numbers:
+
+- [ ] Rust, Proton, frontend and contract checks, `atom fuzz` and both databases pass.
+- [ ] On a clean machine, the installer, `atom`, Studio and the image are one version. An app is made, run, queried
+      over its typed GraphQL, and an operation called.
+- [ ] A filled rc.4 is upgraded: sign-in, tenants, records, retry keys, files and rules are as before. An
+      upgrade that fails can be undone.
+- [ ] A filled backup is restored: every file is there, and events that waited are sent. Time, and the last write
+      that was kept, are written down.
+- [ ] Speed in a release build against the last tag, for the same REST requests, and typed GraphQL against the same
+      over REST. The [baseline](../development/runtime-baseline.md) is older than GraphQL for each app.
+- [ ] The first app, and two people side by side, in a browser with the packaged programs.
+- [ ] The notes say what goes: the generic GraphQL fields, custom endpoints with their tables, JSON sent as
+      text. They name only the platforms and integrations that were tried: Redis, AMQP, object stores, PKI with
+      hardware keys, both architectures, macOS.
+
+**Exit tests.** One table of calls, with inputs left out, null and given, answers alike over REST, GraphQL and MCP
+on both databases: result, error code, one change and one set of events for a repeat. Deploy, change only a
+rule, deploy again with the same image: the answer changes, the records stay, and a deployment without a change
+restarts nothing. The same for a handler and a migration. A tag whose tests fail publishes nothing.
 
 ## M83 · GraphQL for each app
 
@@ -88,15 +154,12 @@ GraphQL, for users, tenants and keys, stays at `/graphql` for the console.
    API endpoints, which put an address on a GraphQL request, are gone too: an operation does that, typed and
    in one transaction. Migration 022 drops their two tables.
 
-Limits: a request reads 10,000 records at most, counted from its limits before it runs, and follows four
-steps in one direction. A superadmin who views as a user can read here and not write.
+Limits: each field at the root reads 10,000 records at most, counted from its limits before it runs, and follows
+four steps in one direction. The guide says so of the whole request: [M84](#m84--ready-for-a-stable-release),
+step 9. A superadmin who views as a user can read here and not write.
 
 Left for later: `related` in the TypeScript and Go clients, summaries and sharing in GraphQL, and
 subscriptions, which wait for [live updates](#candidates).
-
-Found on the way, and not repaired: a model with a reference `shelf` and a field `shelfId` passes the check,
-though both want the column `shelf_id`. The migration then has that column twice, which no database takes.
-The check should refuse it.
 
 **Exit tests.** On both databases: a nested answer equals what separate lists give each caller, record by
 record, hidden fields, limits and order included. The number of statements stays the same for 1 and 200
@@ -109,7 +172,7 @@ costs no more than twice the two lists.
 Two reviews on 29 December 2026 went over Atom and Studio, and over what changed since rc.4. Nothing they
 found is against another release candidate. They found places where a page shows or does something as
 another person than it says, and two where Studio is slower or larger than it has to be. The first three
-steps are defects, and a stable release waits for them.
+steps were defects that a stable release waited for, and are done.
 
 1. **An open page never becomes the superadmin's.** Done. When a [viewing](#m81--view-as-a-user-in-production)
    ended, the browser dropped its cookie, and the next button of a page that was still open wrote as the
@@ -128,6 +191,7 @@ steps are defects, and a stable release waits for them.
    Try Firefox and Safari first.
 5. **The same person everywhere.** Run and the canvas share whom the app is viewed as. The form of an
    operation starts with the first caller, and Data has a choice of its own. Both start with the shared one.
+   The form remembers a caller by their place in the list: have it hold the person and the tenant.
 6. **A changed rule runs in about a second.** With `examples/shop` on SQLite it takes 2.9 s until the app
    runs with it. Atom itself starts in 0.14 s. `docker compose up` takes 1.3 s of the rest, where
    `docker restart` takes 0.5 s, stopping included. Restart the container when only the project's files
@@ -142,6 +206,7 @@ steps are defects, and a stable release waits for them.
    sees, the same operation as each of them, and what was written. Then view it read-only as one of them. At
    every step the page says who acted, what ran and what changed. Fix where it does not, and add nothing
    else. It is also what to show someone first, so the guide and the playground follow the same path.
+   Beside the live result stands what the change to the rule did to access, and which version of the app runs.
 
 Signing in as a sample person in Studio, who may write, and viewing as a user in production, which only
 reads, stay two things with two names.
@@ -390,6 +455,10 @@ A small SQLite example with one app model, sample records, two people with diffe
 passing tests (done). `atom new` writes it, with a plain UI and an `AGENTS.md`, so that any coding agent
 goes on from it without a plugin (done).
 
+The README has someone install a coding agent before it shows this app, which needs none. Show it first, and the
+agent after it. `examples/shop` is the second exercise: a write that is refused, and an operation that is
+called twice and done once.
+
 **Exit test.** Within five minutes, a developer new to Atom can start the example, see different
 records as each person, try an allowed and a denied write, then change one rule and explain the
 difference. Try it with someone unfamiliar with the project.
@@ -439,6 +508,8 @@ Run it through MCP with each agent's own credentials.
 
 - **Correctness.** Run affected operations on both databases through REST, GraphQL and MCP, and gRPC
   where it applies. Compare with the evaluator. Name cases that are unsupported or did not run.
+- **The same over every API.** The table of calls from [M84](#m84--ready-for-a-stable-release) grows with each
+  operation and API: two agents, two tenants, limited tokens and both languages of an app's code.
 - **Performance.** Set budgets per workload from M78 measurements and run-to-run variation. Compare
   results first, then p50, p95, throughput and database work on the same hardware. Investigate
   regressions outside the budget. Keep `ATOM_APP_LISTS=plain` as the reference for lists.
@@ -498,8 +569,30 @@ In order. Show the need and compare with the simplest alternative before promoti
 6. **Packaging.** Optional builds without PKI, files, broker auth or callouts. Deployment profiles. A
    verified move between databases. A release builds for Linux on ARM64 and for macOS already.
 
+### Is Atom worth its cost?
+
+Atom asks a team to learn Cedar, its tenants and callers, and its migrations, and leaving it later means doing its
+rules, operations and clients again. It earns that where people see different records and fields, and the
+rules change often: a booking platform or a shared workspace, a shop or lending service, a fleet of
+devices. The first two show it without a broker or certificates, so ask for users there first. An app with a few simple
+roles, live collaboration or many ways for customers to sign in is better off elsewhere today.
+
+These are judgments. To test them, build the same app on Atom and on Supabase with PostgreSQL, each the way its users
+would, with the same data and expected answers:
+
+1. Show 50 sorted records and their exact number, with shared records, a hidden field and someone who left.
+2. Two buyers want the last item, and the winner's answer is lost. They ask again.
+3. Review a changed rule that no test covers. Measure the time to find what it does, and to keep a test.
+4. Restore a filled database with a replaced file and a waiting event.
+
+A wrong answer loses. When both are right, compare the time to build, review and run it, and publish all of it.
+The [earlier comparison](research/atom-vs-supabase-v2.md) is from before operations, clients and typed GraphQL.
+
 ## Left until something needs it
 
+- Hosting for customers, a workflow engine, who is online now, and clients in more languages. Each needs people to
+  run and support it.
+- Splitting large files such as `identity/service.rs` for its own sake. Take a part out when what it does changes.
 - A second guard in PostgreSQL by row-level security. Decided against on 24 December 2026: a search for
   a rare word went from 2 ms to over 800 ms. The SQL is proved to be the rule instead.
 - Update rules that compare the old value with the new one. `@once` covers the case at hand.
