@@ -1492,7 +1492,7 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Advise { dir, json } => {
             let p = load(&dir)?;
             let advice = proton_core::advise::advise(schema_of(&p)?);
-            let references = proton_core::advise::references(schema_of(&p)?);
+            let references = proton_core::advise::references(schema_of(&p)?, p.database);
             let covered = proton_core::advise::covered(schema_of(&p)?);
             let search = proton_core::advise::unindexed_names(schema_of(&p)?);
             let repeated = proton_core::advise::repeated(schema_of(&p)?);

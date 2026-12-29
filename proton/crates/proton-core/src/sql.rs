@@ -400,19 +400,23 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     build(schema, m, d).0
 }
 
-/// Whether an index finds the records of `m` by its `column`, alone or after
-/// the tenant's.
-pub(crate) fn finds(schema: &Schema, m: &Model, column: &str) -> bool {
-    let t = table(schema, m, Dialect::Postgres);
+/// Whether an index finds the records of `m` by its `column`, or, where the
+/// tenant is known too (`within`), after the tenant's.
+pub(crate) fn finds(schema: &Schema, m: &Model, column: &str, within: bool, d: Dialect) -> bool {
+    let t = table(schema, m, d);
     let mut starts = vec![format!(" ({}", ident(column))];
-    if let Scope::Tenant { field } = &m.scope {
+    if let (true, Scope::Tenant { field }) = (within, &m.scope) {
         let tenant = ident(&m.fields[field].column);
         starts.push(format!(" ({tenant}, {}", ident(column)));
     }
-    let keys = (t.constraints.iter()).filter(|c| c.starts_with("UNIQUE"));
-    // One with a condition holds only some of the records.
+    let keys = (t.constraints.iter())
+        .filter(|c| c.starts_with("UNIQUE") || c.contains(crate::overlap::GIST));
+    // One with a condition holds only some of the records, and one of
+    // trigrams none by their value. A trigger beside them is no index.
     (t.indexes.iter().map(|(_, sql)| sql).chain(keys))
-        .filter(|sql| !sql.contains(" WHERE ") && !sql.contains(" USING "))
+        .filter(|sql| !sql.starts_with("CREATE TRIGGER"))
+        .filter(|sql| !sql.contains(" WHERE ") && !sql.contains(TRIGRAMS))
+        .map(|sql| sql.replace(" WITH =", ""))
         .any(|sql| starts.iter().any(|s| sql.contains(s)))
 }
 

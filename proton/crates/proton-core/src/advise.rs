@@ -25,6 +25,7 @@
 
 use crate::policy::{Action, FieldAction, Pred, Rule, Target, Term};
 use crate::schema::{Field, FieldType, Model, Origin, Schema, Scope};
+use crate::sql::Dialect;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -313,6 +314,10 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
     let mut kept: Vec<Advice> = Vec::new();
     for a in out {
         let m = &schema.models[&a.model];
+        // On a built-in there is nowhere to write it.
+        if matches!(m.origin, Origin::Prelude | Origin::Extended) {
+            continue;
+        }
         let covered = existing(m).iter().any(|ix| ix.starts_with(&a.fields));
         if !covered
             && !kept
@@ -325,43 +330,54 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
     kept
 }
 
-/// Whether a person wrote the model, and may add an index to it.
+/// Whether `@indexes` can be written on the model: not on one of the
+/// built-ins, though a project may add fields to it.
 fn declared(m: &Model) -> bool {
-    matches!(m.origin, Origin::Project | Origin::Extended) && !m.external
+    m.origin == Origin::Project && !m.external
 }
 
 /// The references that no index finds records by, and no advice for the rules
-/// ([`advise`]) names: deleting what one refers to reads every record, to see
-/// that none is left.
-pub fn references(schema: &Schema) -> Vec<Advice> {
+/// ([`advise`]) names. Deleting what one refers to looks for the records that
+/// still do: in the tenant, where the key holds it too, and otherwise (a
+/// person may be in several) by the reference alone.
+pub fn references(schema: &Schema, d: Dialect) -> Vec<Advice> {
     let advised = advise(schema);
     let mut out = Vec::new();
     for m in schema.models.values().filter(|m| declared(m)) {
         let tenant = tenant_field(m);
-        let refs = m.fields.values().filter(|f| {
-            matches!(f.ty, FieldType::Ref { .. } | FieldType::PrincipalRef)
-                && tenant.as_ref() != Some(&f.name)
-        });
-        for f in refs {
-            let named = |a: &Advice| {
-                let mut fields = a.fields.iter().filter(|x| tenant.as_ref() != Some(*x));
-                a.model == m.name && fields.next() == Some(&f.name)
-            };
-            if crate::sql::finds(schema, m, &f.column) || advised.iter().any(named) {
-                continue;
-            }
+        for f in m
+            .fields
+            .values()
+            .filter(|f| Some(&f.name) != tenant.as_ref())
+        {
             let of = match &f.ty {
                 FieldType::Ref { target } => target,
-                _ => "caller",
+                FieldType::PrincipalRef => "caller",
+                _ => continue,
             };
+            let tied = schema.tied_by_key(m, f).is_some();
+            let named = |a: &Advice| {
+                let after = tied && a.fields.first() == tenant.as_ref();
+                a.model == m.name && a.fields.get(usize::from(after)) == Some(&f.name)
+            };
+            let finds = |within| crate::sql::finds(schema, m, &f.column, within, d);
+            if finds(tied) || advised.iter().any(named) {
+                continue;
+            }
+            let (model, name) = (&m.name, &f.name);
             out.push(Advice {
-                model: m.name.clone(),
-                fields: vec![f.name.clone()],
-                reason: format!(
-                    "no index finds records of {} by `{}`, so deleting one {of} reads them all, \
-                     and so does a list filtered by it",
-                    m.name, f.name
-                ),
+                model: model.clone(),
+                fields: vec![name.clone()],
+                reason: match finds(true) {
+                    false => format!(
+                        "no index finds records of {model} by `{name}`, so deleting one {of} \
+                         reads them all, and so does a list filtered by it"
+                    ),
+                    true => format!(
+                        "an index finds records of {model} by `{name}` in one tenant only, so \
+                         deleting one {of} reads them all"
+                    ),
+                },
                 has: None,
                 declarable: true,
             });
@@ -421,12 +437,12 @@ pub fn unindexed_names(schema: &Schema) -> Vec<String> {
 
 /// What would be advised if `model` did not declare its index on `fields`:
 /// what that index is for. Empty when nothing needs it.
-pub fn without(schema: &Schema, model: &str, fields: &[String]) -> Vec<Advice> {
+pub fn without(schema: &Schema, model: &str, fields: &[String], d: Dialect) -> Vec<Advice> {
     let mut less = schema.clone();
     if let Some(m) = less.models.get_mut(model) {
         m.indexes.retain(|ix| ix != fields);
     }
-    let all = |s: &Schema| [advise(s), references(s)].concat();
+    let all = |s: &Schema| [advise(s), references(s, d)].concat();
     let now = all(schema);
     let mut then = all(&less);
     then.retain(|a| {
@@ -790,28 +806,72 @@ mod tests {
         c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
     }
 
+    /// Each reference that wants an index, and whether a list does too.
+    fn wanted(models: &str, d: Dialect) -> Vec<(String, bool)> {
+        let all = references(&schema(models), d).into_iter();
+        all.map(|a| {
+            let lists = a.reason.contains("a list");
+            (format!("{}.{}", a.model, a.fields[0]), lists)
+        })
+        .collect()
+    }
+
     #[test]
     fn a_reference_that_nothing_finds_wants_an_index() {
-        let of = |ix: &str, on: &str| -> Vec<String> {
-            let s = schema(&format!(
+        let of = |ix: &str, on: &str| {
+            let note = format!(
                 "entity Item in [Shop] {{ shop: Shop }};
                  {ix} entity Note in [Shop] {{ shop: Shop, {on} item: Item, by: Human }};"
-            ));
-            let all = references(&s).into_iter();
-            all.map(|a| format!("{}.{}", a.model, a.fields[0]))
-                .collect()
+            );
+            let all = wanted(&note, Dialect::Sqlite);
+            assert_eq!(all, wanted(&note, Dialect::Postgres), "{ix}");
+            all
         };
-        assert_eq!(of("", ""), ["Note.by", "Note.item"]);
+        let both = |f: &str| (format!("Note.{f}"), true);
+        assert_eq!(of("", ""), [both("by"), both("item")]);
         // One that goes with its item has an index of Proton's own.
-        assert_eq!(of("", "@on_delete(\"cascade\")"), ["Note.by"]);
+        assert_eq!(of("", "@on_delete(\"cascade\")"), [both("by")]);
+        // The key to an item holds the shop, that to a person does not.
+        assert_eq!(
+            of("@indexes(\"shop, item; shop, by\")", ""),
+            [("Note.by".to_string(), false)]
+        );
         for ix in [
-            "@indexes(\"item; shop, by\")",
+            "@indexes(\"item; by\")",
             "@unique(\"item, by\") @indexes(\"by, item\")",
         ] {
             assert!(of(ix, "").is_empty(), "{ix}");
         }
         // Second in an index, it is not found by it.
-        assert_eq!(of("@indexes(\"item, by\")", ""), ["Note.by"]);
+        assert_eq!(of("@indexes(\"item, by\")", ""), [both("by")]);
+    }
+
+    /// What keeps records from overlapping looks them up by an index too, of
+    /// another kind in each database.
+    #[test]
+    fn a_rule_against_overlaps_finds_its_reference() {
+        let of = |unless: &str, d| {
+            let slot = format!(
+                "entity Room in [Shop] {{ shop: Shop }};
+                 @check(\"a < b\") @no_overlap(\"room, a, b{unless}\")
+                 entity Slot in [Shop] {{ shop: Shop, room: Room, a: Long, b: Long, gone?: Long }};"
+            );
+            wanted(&slot, d).len()
+        };
+        assert_eq!(of("", Dialect::Sqlite), 0);
+        assert_eq!(of("", Dialect::Postgres), 0);
+        // PostgreSQL's holds only some of the records then.
+        assert_eq!(of(" unless gone", Dialect::Sqlite), 0);
+        assert_eq!(of(" unless gone", Dialect::Postgres), 1);
+    }
+
+    /// `@indexes` is refused on a built-in, so none is advised there.
+    #[test]
+    fn nothing_is_advised_that_cannot_be_written() {
+        let models = "entity Human { supervisor?: Human };";
+        assert!(wanted(models, Dialect::Sqlite).is_empty());
+        let rule = "permit (principal, action == Action::\"read\", resource is Human) when { resource has supervisor && resource.supervisor == principal };";
+        assert_eq!(advice(models, rule), []);
     }
 
     #[test]

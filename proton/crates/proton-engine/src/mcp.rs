@@ -439,7 +439,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let s = schema(&p)?;
             Ok(json!({
                 "indexes": proton_core::advise::advise(s),
-                "references": proton_core::advise::references(s),
+                "references": proton_core::advise::references(s, p.database),
                 "covered": proton_core::advise::covered(s),
                 "search": proton_core::advise::unindexed_names(s),
                 "repeated": proton_core::advise::repeated(s),

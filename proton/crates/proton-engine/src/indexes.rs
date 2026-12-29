@@ -155,7 +155,7 @@ pub fn list(schema: &Schema, m: &Migrations) -> Vec<Row> {
             .iter()
             .position(|(b, _)| Some(&b.name) == ix.name.as_ref());
         let used = match &ix.origin {
-            Origin::Declared(fields) => advise::without(schema, &ix.model, fields)
+            Origin::Declared(fields) => advise::without(schema, &ix.model, fields, m.dialect)
                 .into_iter()
                 .map(|a| a.reason)
                 .collect(),
