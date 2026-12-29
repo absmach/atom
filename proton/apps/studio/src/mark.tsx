@@ -4,14 +4,17 @@ import { cn } from "@atom/ui/cn";
  * the agent stops. It turns about the middle of the knot, which is not quite
  * the middle of the picture: `translate(16 5)` of 400 in the SVG. */
 export function Mark({
+  id,
   turning,
   className,
 }: {
+  id?: string;
   turning?: boolean;
   className?: string;
 }) {
   return (
     <img
+      id={id}
       src="/atom-studio.svg"
       alt=""
       className={cn(

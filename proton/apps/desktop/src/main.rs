@@ -17,8 +17,10 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use tauri::async_runtime::{block_on, spawn, JoinHandle};
-use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Manager as _, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::webview::{Color, NewWindowResponse};
+use tauri::{
+    AppHandle, Manager as _, RunEvent, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use tauri_plugin_dialog::{DialogExt as _, MessageDialogKind};
 use tokio::sync::oneshot;
 
@@ -210,7 +212,9 @@ fn open(app: &AppHandle, dir: &Path, window: Option<String>) -> Result<()> {
     end(app, given_up);
     match window {
         Some(window) => window.navigate(url.parse()?)?,
-        None => new_window(app, &label, url.parse()?).inspect_err(|_| close(app, &label))?,
+        // It begins with the logo, which the page shows for `new`.
+        None => new_window(app, &label, format!("{url}&new").parse()?)
+            .inspect_err(|_| close(app, &label))?,
     }
     recent::remember(&dir);
     Ok(())
@@ -253,8 +257,21 @@ fn new_window(app: &AppHandle, label: &str, url: tauri::Url) -> Result<()> {
             }
         })
         .on_page_load(|window, load| came(&window, load.url()))
+        // Until it has its color, which takes a window to know.
+        .visible(false)
         .build()?;
+    let _ = window.set_background_color(Some(background(window.theme()?)));
+    window.show()?;
     Ok(own_pinch(&window)?)
+}
+
+/// What the page begins with, `--background` in its styles, so that no empty
+/// window of another color comes before it.
+fn background(theme: Theme) -> Color {
+    match theme {
+        Theme::Dark => Color(0x0b, 0x0a, 0x12, 0xff),
+        _ => Color(0xf9, 0xf8, 0xfd, 0xff),
+    }
 }
 
 /// Whether `to` is of a server of this window, or, with `framed`, of the

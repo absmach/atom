@@ -6,9 +6,109 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/atom-studio.svg" />
     <title>Atom Studio</title>
+    <script src="/begin.js"></script>
+    <style>
+      /* `--background` and `--foreground` of @atom/ui, whose styles come
+         later. */
+      html {
+        background: #f9f8fd;
+        color: #17162a;
+      }
+      html.dark {
+        background: #0b0a12;
+        color: #ecebf5;
+      }
+      #splash {
+        position: fixed;
+        inset: 0;
+        z-index: 100;
+        display: none;
+        place-content: center;
+        justify-items: center;
+        gap: 28px;
+        background: inherit;
+        font: 600 22px system-ui, sans-serif;
+      }
+      html.opening #splash {
+        display: grid;
+      }
+      #splash svg {
+        width: 180px;
+        height: 180px;
+        overflow: visible;
+        transform-origin: 54% 51.25%;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        /* One line draws the knot: its six parts follow each other. Should
+           loading take longer, the logo turns as it does while an agent
+           works. */
+        #splash path {
+          animation: splash-draw 150ms linear calc(var(--at) * 150ms) backwards;
+        }
+        #splash svg {
+          animation: splash-turn 4s linear 900ms infinite;
+        }
+        #splash b {
+          animation: splash-name 300ms ease-out 400ms backwards;
+        }
+      }
+      @keyframes splash-draw {
+        from {
+          stroke-dasharray: 1 2;
+          stroke-dashoffset: 1.01;
+        }
+        to {
+          stroke-dasharray: 1 2;
+          stroke-dashoffset: 0;
+        }
+      }
+      @keyframes splash-turn {
+        to {
+          rotate: 360deg;
+        }
+      }
+      @keyframes splash-name {
+        from {
+          opacity: 0;
+          translate: 0 6px;
+        }
+      }
+    </style>
   </head>
   <body class="h-full overflow-hidden">
     <div id="root" class="contents"></div>
+    <!-- What a new window shows until Studio is there: the logo, as in
+         atom-studio.svg. src/splash.ts takes it away. -->
+    <div id="splash" aria-hidden="true">
+      <svg viewBox="-200 -200 400 400">
+        <defs>
+          <linearGradient id="splash-0" gradientUnits="userSpaceOnUse" x1="-43" y1="6" x2="-43" y2="-136">
+            <stop stop-color="#8072ff" />
+            <stop offset=".41" stop-color="#31217e" />
+            <stop offset=".94" stop-color="#ff8769" />
+          </linearGradient>
+          <linearGradient id="splash-1" gradientUnits="userSpaceOnUse" x1="-43" y1="6" x2="-43" y2="-136">
+            <stop stop-color="#5142dc" />
+            <stop offset=".41" stop-color="#31217e" />
+            <stop offset=".94" stop-color="#8072ff" />
+          </linearGradient>
+          <linearGradient id="splash-2" gradientUnits="userSpaceOnUse" x1="-43" y1="6" x2="-43" y2="-136">
+            <stop stop-color="#ff8769" />
+            <stop offset=".41" stop-color="#31217e" />
+            <stop offset=".94" stop-color="#5142dc" />
+          </linearGradient>
+        </defs>
+        <g transform="translate(16 5) rotate(23)" fill="none" stroke-width="58">
+          <path pathLength="1" style="--at: 0" transform="rotate(0)" stroke="url(#splash-0)" d="M-43.301 25C-94-59-52-150 0-150" />
+          <path pathLength="1" style="--at: 4" transform="rotate(120)" stroke="url(#splash-1)" d="M-43.301 25C-94-59-52-150 0-150" />
+          <path pathLength="1" style="--at: 2" transform="rotate(240)" stroke="url(#splash-2)" d="M-43.301 25C-94-59-52-150 0-150" />
+          <path pathLength="1" style="--at: 1" transform="rotate(0)" stroke="#ff8769" d="M-1-150H0C52-150 94-59 43.301 25l-1.155 2" />
+          <path pathLength="1" style="--at: 5" transform="rotate(120)" stroke="#8072ff" d="M-1-150H0C52-150 94-59 43.301 25l-1.155 2" />
+          <path pathLength="1" style="--at: 3" transform="rotate(240)" stroke="#5142dc" d="M-1-150H0C52-150 94-59 43.301 25l-1.155 2" />
+        </g>
+      </svg>
+      <b>Atom Studio</b>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

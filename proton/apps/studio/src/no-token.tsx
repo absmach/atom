@@ -2,6 +2,7 @@ import { Button } from "@atom/ui/button";
 import { Input } from "@atom/ui/input";
 import * as React from "react";
 import { giveToken, REFUSED, token } from "./server";
+import { endSplash } from "./splash";
 
 /** Studio, once it has a token the server takes; until then, how to get one.
  * This asks the server nothing. */
@@ -19,6 +20,9 @@ export function Gate({ children }: { children: React.ReactNode }) {
 function NoToken({ refused }: { refused: boolean }) {
   const [said, setSaid] = React.useState("");
   const [wrong, setWrong] = React.useState(false);
+  React.useEffect(() => {
+    endSplash();
+  }, []);
   return (
     <main className="grid min-h-svh place-items-center bg-background p-6">
       <form

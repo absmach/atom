@@ -13,6 +13,7 @@ import { Dot, type Next, NextLine, PATHS, type Tab, useNext } from "./next";
 import { type Project, useNews, useProject } from "./project";
 import { ProjectMenu } from "./projects";
 import { RunButton } from "./run-button";
+import { endSplash, PLACE } from "./splash";
 import { Advanced } from "./views";
 
 /** A part of Studio that loads when first shown, or when `preload` asks.
@@ -99,6 +100,10 @@ export function Shell() {
   React.useEffect(() => {
     if (embedded !== undefined) preloadTheRest(embedded);
   }, [embedded]);
+  const shown = !!project || !!error;
+  React.useEffect(() => {
+    if (shown) endSplash();
+  }, [shown]);
   const help = React.useEffectEvent((e: KeyboardEvent) => {
     if (e.key !== "F1" || embedded) return;
     e.preventDefault();
@@ -149,7 +154,7 @@ export function Shell() {
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-12 shrink-0 items-center gap-1 border-b bg-card px-3">
-        <Mark className="mr-1" />
+        <Mark id={PLACE} className="mr-1" />
         <ProjectMenu project={project} />
         <Tabs
           tabs={tabs}
