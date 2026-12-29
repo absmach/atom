@@ -5,8 +5,8 @@
 use crate::operations;
 use crate::studio::outside;
 use notify::{RecursiveMode, Watcher};
-use proton_core::project::Project;
-use proton_core::schema::Schema;
+use proton_core::project::{read_sources, Project};
+use proton_core::schema::{Schema, Source};
 use proton_core::screens::{Screens, FILE};
 use proton_core::sql::Dialect;
 use std::io::ErrorKind;
@@ -263,9 +263,13 @@ enum Seen {
 }
 
 /// Whether the folder has an app, or a project that cannot be read: not one
-/// for a new app.
+/// for a new app. Only looks: opening a project writes its types and clients.
 pub fn has_app(dir: &Path) -> bool {
-    !Open::new(dir.to_path_buf()).is_empty()
+    read_sources(dir).map_or(true, |all| has_schema(&all))
+}
+
+fn has_schema(sources: &[Source]) -> bool {
+    sources.iter().any(|s| s.name.ends_with(".cedarschema"))
 }
 
 impl Open {
@@ -307,7 +311,7 @@ impl Open {
     pub fn is_empty(&self) -> bool {
         self.project
             .as_ref()
-            .is_some_and(|p| !p.sources.iter().any(|s| s.name.ends_with(".cedarschema")))
+            .is_some_and(|p| !has_schema(&p.sources))
     }
 
     /// The kind of database the project runs on (`proton.toml`).
@@ -478,6 +482,7 @@ fn with_database(text: &str, d: Dialect) -> String {
 #[cfg(test)]
 mod tests {
     use super::{has_app, watch, with_database, Dialect, News};
+    use std::path::Path;
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -562,6 +567,34 @@ mod tests {
         assert!(!has_app(&dir), "other files are no app");
         std::fs::write(dir.join("schema/app.cedarschema"), "entity Note {};").unwrap();
         assert!(has_app(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn asking_whether_there_is_an_app_writes_nothing() {
+        let shop = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../examples/shop");
+        let dir = std::env::temp_dir().join(format!("proton-asks-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for file in ["proton.toml", "schema", "operations/reserve.ts"] {
+            let from = shop.join(file);
+            let files = match from.is_dir() {
+                true => std::fs::read_dir(&from)
+                    .unwrap()
+                    .map(|f| f.unwrap().path())
+                    .collect(),
+                false => vec![from],
+            };
+            for from in files {
+                let to = dir.join(from.strip_prefix(&shop).unwrap());
+                std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                std::fs::copy(from, to).unwrap();
+            }
+        }
+        assert!(has_app(&dir));
+        // What Studio keeps for whoever works on the project.
+        for kept in [proton_script::TYPES_FILE, "clients"] {
+            assert!(!dir.join(kept).exists(), "{kept}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
