@@ -36,6 +36,7 @@ bytes = "1"
 notify = "8"
 getrandom = "0.3"
 sha2 = "0.10"
+semver = "1"
 base64 = "0.22"
 rusqlite = { version = "0.37", features = ["bundled", "functions", "hooks"] }
 regex = "1"

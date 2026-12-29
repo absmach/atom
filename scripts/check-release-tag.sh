@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks that a tag can be released: it is vX.Y.Z, or a pre-release such as
-# vX.Y.Z-rc.1, and names the version of Atom and of its tools. What is no
+# vX.Y.Z-rc.1, and names the version of Atom, of its tools and of what the
+# installer fetches, which `atom update` runs from the tag. What is no
 # pre-release is on the main branch.
 set -euo pipefail
 
@@ -16,6 +17,8 @@ for manifest in Cargo.toml proton/Cargo.toml; do
   crate="$(git show "${tag}:${manifest}" | sed -n 's/^version = "\(.*\)"$/\1/p' | sed -n 1p)"
   [[ "${crate}" == "${tag#v}" ]] || fail "${manifest} says ${crate}"
 done
+installs="$(git show "${tag}:install.sh" | sed -n 's/^version=//p')"
+[[ "${installs}" == "${tag#v}" ]] || fail "install.sh installs ${installs}"
 
 if [[ "${tag}" != *-* ]]; then
   git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null || fail "fetch origin/main first"

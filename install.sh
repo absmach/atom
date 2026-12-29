@@ -11,6 +11,9 @@
 #                                        or the release), and the images of
 #                                        Atom and PostgreSQL
 #   ./install.sh --download [PREFIX]     fetch and install the release
+#   ./install.sh --update [PREFIX]       the same, and fetch Atom's image where
+#                                        there is Docker: what `atom update`
+#                                        runs, from the newer release
 #   ./install.sh --uninstall [PREFIX]    remove what it installed
 #
 # It runs from a release archive (binaries in bin/) or from the source tree
@@ -41,6 +44,7 @@ for a in "$@"; do
 	case "$a" in
 	--setup) mode=setup ;;
 	--download) mode=download ;;
+	--update) mode=update ;;
 	--uninstall) mode=uninstall ;;
 	--yes | -y) yes=true ;;
 	-*) fail "no option $a: see the top of install.sh" ;;
@@ -193,6 +197,16 @@ docker_as() {
 	else
 		return 1
 	fi
+}
+
+update() {
+	download
+	if has docker && docker info >/dev/null 2>&1; then
+		say "pulling $atom_image"
+		docker pull -q "$atom_image" >/dev/null ||
+			say "not pulled: the first run of an app fetches it"
+	fi
+	say "Atom Studio is $version now. Start Studio again."
 }
 
 setup() {
@@ -356,6 +370,7 @@ ENTRY
 case "$mode" in
 setup) setup ;;
 download) download ;;
+update) update ;;
 uninstall) uninstall ;;
 install) install_studio ;;
 esac

@@ -48,5 +48,6 @@ pub mod stack;
 pub mod studio;
 pub mod typecheck;
 pub mod ui;
+pub mod update;
 pub mod waiting;
 pub mod writes;

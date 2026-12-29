@@ -2,7 +2,7 @@ use proton_core::sql::Dialect;
 use proton_engine::CLI;
 use proton_engine::{
     clients, draft, drift, explain, mcp, migrations, new, on_database, report, reset, run as app,
-    sandbox, seeds, ui, waiting,
+    sandbox, seeds, ui, update as newest, waiting,
 };
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -418,6 +418,14 @@ enum Cmd {
         #[arg(default_value = ".")]
         dir: PathBuf,
     },
+    /// Install the newest release in place of this one, with Atom's image of
+    /// that version. An app in production stays as it is until you deploy
+    /// it again.
+    Update {
+        /// Only say whether there is a newer one.
+        #[arg(long)]
+        check: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -507,6 +515,25 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         }
     }
+}
+
+fn update(check: bool) -> Result<bool> {
+    let found = newest::find()?;
+    let Some(version) = &found.newest else {
+        println!("{} is the newest release", found.current);
+        return Ok(true);
+    };
+    println!("{version} is out; this is {}", found.current);
+    if let Some(how) = found.by_hand {
+        println!("To update: {how} ({})", newest::PAGE);
+        return Ok(true);
+    }
+    if check {
+        println!("`{CLI} update` installs it");
+        return Ok(true);
+    }
+    newest::install(version)?;
+    Ok(true)
 }
 
 #[derive(Subcommand)]
@@ -1758,6 +1785,7 @@ fn run(cli: Cli) -> Result<bool> {
             println!("{}", new::guide(&name)?.trim());
             Ok(true)
         }
+        Cmd::Update { check } => update(check),
         Cmd::Seeds { dir, sql } => {
             let p = load(&dir)?;
             let schema = schema_of(&p)?;
