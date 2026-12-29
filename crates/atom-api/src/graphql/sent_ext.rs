@@ -5,15 +5,16 @@
 //! anything is written.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_graphql::{
-    extensions::{Extension, ExtensionContext, ExtensionFactory, NextParseQuery},
-    parser::types::{
-        DocumentOperations, ExecutableDocument, OperationDefinition, OperationType, Selection,
-        SelectionSet,
+    extensions::{
+        Extension, ExtensionContext, ExtensionFactory, NextParseQuery, NextPrepareRequest,
     },
-    Name, Positioned, ServerError, ServerResult, Variables,
+    parser::types::{
+        DocumentOperations, ExecutableDocument, OperationType, Selection, SelectionSet,
+    },
+    Name, Request, ServerError, ServerResult, Variables,
 };
 use async_graphql_value::Value;
 
@@ -25,14 +26,34 @@ pub struct SentExtensionFactory {
 
 impl ExtensionFactory for SentExtensionFactory {
     fn create(&self) -> Arc<dyn Extension> {
-        Arc::new(SentExtension(self.queries))
+        Arc::new(SentExtension {
+            queries: self.queries,
+            chosen: OnceLock::new(),
+        })
     }
 }
 
-struct SentExtension(bool);
+struct SentExtension {
+    queries: bool,
+    /// The operation of the document that the request names.
+    chosen: OnceLock<String>,
+}
 
 #[async_trait::async_trait]
 impl Extension for SentExtension {
+    async fn prepare_request(
+        &self,
+        ctx: &ExtensionContext<'_>,
+        request: Request,
+        next: NextPrepareRequest<'_>,
+    ) -> ServerResult<Request> {
+        let request = next.run(ctx, request).await?;
+        if let Some(name) = &request.operation_name {
+            let _ = self.chosen.set(name.clone());
+        }
+        Ok(request)
+    }
+
     async fn parse_query(
         &self,
         ctx: &ExtensionContext<'_>,
@@ -41,8 +62,9 @@ impl Extension for SentExtension {
         next: NextParseQuery<'_>,
     ) -> ServerResult<ExecutableDocument> {
         let mut document = next.run(ctx, query, variables).await?;
+        only(&mut document, self.chosen.get().map(String::as_str));
         twice(&document)?;
-        leave_out_unsent(&mut document, variables, self.0);
+        leave_out_unsent(&mut document, variables, self.queries);
         Ok(document)
     }
 }
@@ -105,36 +127,71 @@ impl<'a> Root<'a> {
     }
 }
 
-fn leave_out_unsent(document: &mut ExecutableDocument, variables: &Variables, queries: bool) {
-    let mut operations: Vec<&mut Positioned<OperationDefinition>> = match &mut document.operations {
-        DocumentOperations::Single(operation) => vec![operation],
-        DocumentOperations::Multiple(operations) => operations.values_mut().collect(),
+/// Leave only the operation that runs, and the fragments it uses. What was sent
+/// is for that one: another may share a fragment with it, and need a variable
+/// there that this one leaves out.
+fn only(document: &mut ExecutableDocument, chosen: Option<&str>) {
+    let DocumentOperations::Multiple(operations) = &mut document.operations else {
+        return;
     };
-    // A fragment belongs to all of them.
-    let mut everywhere: Option<HashSet<Name>> = None;
-    for operation in &mut operations {
-        let operation = &mut operation.node;
-        let mut unsent = HashSet::new();
-        let held = queries || operation.ty == OperationType::Mutation;
-        // One that is used nowhere any more would be refused.
-        operation.variable_definitions.retain(|d| {
-            let d = &d.node;
-            let sent = variables.contains_key(&d.name.node) || d.default_value.is_some();
-            let left_out = held && d.var_type.node.nullable && !sent;
-            if left_out {
-                unsent.insert(d.name.node.clone());
-            }
-            !left_out
-        });
-        prune(&mut operation.selection_set.node, &unsent);
-        everywhere = Some(match everywhere {
-            None => unsent,
-            Some(others) => &others & &unsent,
-        });
+    // One that is not there is for the library to refuse.
+    let Some(name) = chosen.filter(|name| operations.contains_key(*name)) else {
+        return;
+    };
+    if operations.len() == 1 {
+        return;
     }
-    let everywhere = everywhere.unwrap_or_default();
+    operations.retain(|other, _| other == name);
+    let mut used: HashSet<Name> = HashSet::new();
+    let mut next: Vec<&SelectionSet> = (operations.values())
+        .map(|of| &of.node.selection_set.node)
+        .collect();
+    while let Some(set) = next.pop() {
+        for selection in &set.items {
+            match &selection.node {
+                Selection::Field(of) => next.push(&of.node.selection_set.node),
+                Selection::InlineFragment(of) => next.push(&of.node.selection_set.node),
+                Selection::FragmentSpread(of) => {
+                    let name = &of.node.fragment_name.node;
+                    if used.insert(name.clone()) {
+                        let of = document.fragments.get(name);
+                        next.extend(of.map(|of| &of.node.selection_set.node));
+                    }
+                }
+            }
+        }
+    }
+    document.fragments.retain(|name, _| used.contains(name));
+}
+
+fn leave_out_unsent(document: &mut ExecutableDocument, variables: &Variables, queries: bool) {
+    let operation = match &mut document.operations {
+        DocumentOperations::Single(operation) => operation,
+        DocumentOperations::Multiple(all) if all.len() == 1 => match all.values_mut().next() {
+            Some(operation) => operation,
+            None => return,
+        },
+        // Which one runs was not said: that is refused.
+        DocumentOperations::Multiple(_) => return,
+    };
+    let operation = &mut operation.node;
+    if !queries && operation.ty != OperationType::Mutation {
+        return;
+    }
+    let mut unsent = HashSet::new();
+    // One that is used nowhere any more would be refused.
+    operation.variable_definitions.retain(|d| {
+        let d = &d.node;
+        let sent = variables.contains_key(&d.name.node) || d.default_value.is_some();
+        let left_out = d.var_type.node.nullable && !sent;
+        if left_out {
+            unsent.insert(d.name.node.clone());
+        }
+        !left_out
+    });
+    prune(&mut operation.selection_set.node, &unsent);
     for fragment in document.fragments.values_mut() {
-        prune(&mut fragment.node.selection_set.node, &everywhere);
+        prune(&mut fragment.node.selection_set.node, &unsent);
     }
 }
 

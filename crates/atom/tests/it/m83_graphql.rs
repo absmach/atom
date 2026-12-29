@@ -512,6 +512,38 @@ async fn a_variable_that_was_not_sent_changes_nothing() {
     vars["price"] = Value::Null;
     let done = shop.ask(0, update, vars.clone()).await["updateItem"]["record"].clone();
     assert_eq!(done["price"], Value::Null);
+    // Nor does it matter what else is in the document, and shares a fragment.
+    vars["v"] = shop.ask(0, read, json!({ "id": items[0] })).await["item"]["version"].clone();
+    let shared = "query Look($t: ID, $id: ID!, $n: Int = 1, $color: Color) { item(tenantId: $t, id: $id) { ...More } items(tenantId: $t, filter: { color: { eq: $color } }) { total } }
+        mutation Change($t: ID, $id: ID!, $v: Long!, $name: String!, $price: Long, $n: Int) {
+            updateItem(tenantId: $t, id: $id, revision: $v, set: { name: $name, price: $price }) { record { ...More } }
+        }
+        fragment More on Item { name price shelf { items(first: $n) { name } } }";
+    vars["price"] = json!(7);
+    let mut body = json!({ "query": shared, "operationName": "Change", "variables": vars });
+    body["variables"]["t"] = json!(shop.id);
+    let send = |body: Value| {
+        shop.w
+            .send(Method::POST, "/app/graphql", &shop.tokens[0], Some(body))
+    };
+    let (_, said) = send(body.clone()).await;
+    let record = &said["data"]["updateItem"]["record"];
+    assert_eq!(record["price"], 7, "{said}");
+    assert_eq!(record["shelf"]["items"].as_array().map(Vec::len), Some(3));
+    // Its own of the same document has what it says.
+    body["operationName"] = json!("Look");
+    body["variables"]["color"] = json!("blue");
+    let (_, said) = send(body.clone()).await;
+    let shelf = &said["data"]["item"]["shelf"];
+    assert_eq!(shelf["items"].as_array().map(Vec::len), Some(1), "{said}");
+    for (name, says) in [
+        (json!("Nope"), "Unknown operation"),
+        (Value::Null, "Operation name"),
+    ] {
+        body["operationName"] = name;
+        let (_, said) = send(body.clone()).await;
+        assert!(said["errors"][0].to_string().contains(says), "{said}");
+    }
     // One that is needed is still missed.
     vars.as_object_mut().unwrap().remove("name");
     shop.refused(0, update, vars).await;
