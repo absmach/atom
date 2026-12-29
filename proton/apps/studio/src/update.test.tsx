@@ -89,3 +89,32 @@ test("where Studio cannot replace itself it says what to do", async () => {
   expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
   expect(screen.getByRole("link").getAttribute("href")).toMatch(/releases$/);
 });
+
+test("while it is installed it says what is done, and how far that is", async () => {
+  show({ found, later: false, windows: true });
+  let finish = (_: object) => {};
+  let now: object | null = null;
+  server.ask.mockImplementation((path: string) =>
+    path === "/update/progress"
+      ? Promise.resolve(now)
+      : new Promise((done) => {
+          finish = done;
+        }),
+  );
+  await click("Update");
+  const bar = () => screen.getByRole("progressbar");
+  await waitFor(() =>
+    expect(bar().getAttribute("aria-label")).toBe("Starting"),
+  );
+  now = { step: "Downloading Atom Studio 2.0.1", percent: 43 };
+  await screen.findByText("43%", undefined, { timeout: 3000 });
+  expect(bar().getAttribute("aria-valuenow")).toBe("43");
+  now = { step: "Installing Atom Studio 2.0.1", percent: null };
+  await screen.findByText("Installing Atom Studio 2.0.1…", undefined, {
+    timeout: 3000,
+  });
+  expect(bar().getAttribute("aria-valuenow")).toBeNull();
+  finish({ said: "" });
+  await screen.findByText("Atom Studio 2.0.1 is installed");
+  expect(screen.queryByRole("progressbar")).toBeNull();
+});

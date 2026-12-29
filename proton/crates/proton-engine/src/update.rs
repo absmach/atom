@@ -4,7 +4,10 @@
 //! of its version, and [`agents`] brings the plugin of coding agents along.
 
 pub mod agents;
+mod progress;
 pub mod studios;
+
+pub use progress::Progress;
 
 use crate::studio::recent::setting;
 use crate::CLI;
@@ -13,7 +16,7 @@ use semver::Version;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, Stdio};
 
 const RELEASES: &str = "https://api.github.com/repos/absmach/atom/releases?per_page=30";
 pub const PAGE: &str = "https://github.com/absmach/atom/releases";
@@ -180,24 +183,19 @@ pub fn install(version: &str) -> Result<()> {
     Ok(())
 }
 
-/// The same without a terminal: what the installer said.
-pub fn install_quietly(version: &str) -> Result<String> {
+/// The same without a terminal: what the installer said. `tell` hears how far
+/// it is.
+pub fn install_quietly(version: &str, tell: impl FnMut(&Progress)) -> Result<String> {
     let (dir, mut command) = installer(version, &prefix()?)?;
     // Without a session of its own it would ask on the terminal that Studio
     // was started from.
     command.env("ATOM_ASK", "no").stdin(Stdio::null());
-    let out = command.output();
+    let done = progress::follow(&mut command, tell);
     let _ = std::fs::remove_dir_all(&dir);
-    let Output {
-        status,
-        stdout,
-        stderr,
-    } = out?;
-    let said = String::from_utf8_lossy(&stdout).trim().to_owned();
+    let (status, said, errors) = done?;
     ensure!(
         status.success(),
-        "the installer of {version} failed: {}",
-        String::from_utf8_lossy(&stderr).trim()
+        "the installer of {version} failed: {errors}"
     );
     Ok(said)
 }

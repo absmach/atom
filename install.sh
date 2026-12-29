@@ -33,6 +33,9 @@ pg_image=${PROTON_PG_IMAGE:-postgres:18.4-alpine}
 node_image=node:24-bookworm-slim
 
 say() { printf '%s\n' "$*"; }
+# What is done now. Studio shows it, and how far it is, from what follows on
+# standard error: the percentage of curl's bar and the layers Docker names.
+step() { printf '==> %s\n' "$*" >&2; }
 fail() {
 	printf 'error: %s\n' "$*" >&2
 	exit 1
@@ -101,7 +104,8 @@ download() {
 	trap 'rm -rf "$tmp"' EXIT
 	(
 		cd "$tmp"
-		curl -fSL "$base/$dir.tar.gz" -o "$dir.tar.gz" ||
+		step "Downloading Atom Studio $version"
+		curl -fSL -# "$base/$dir.tar.gz" -o "$dir.tar.gz" ||
 			fail "release $version has no files for $os $arch here: those for macOS can come some hours after the others"
 		curl -fsSL "$base/$dir.tar.gz.sha256" -o "$dir.tar.gz.sha256"
 		if command -v sha256sum >/dev/null 2>&1; then
@@ -109,6 +113,7 @@ download() {
 		else
 			shasum -a 256 -c "$dir.tar.gz.sha256"
 		fi
+		step "Installing Atom Studio $version"
 		tar -xzf "$dir.tar.gz"
 	)
 	"$tmp/$dir/install.sh" "$prefix"
@@ -201,11 +206,15 @@ docker_as() {
 	fi
 }
 
+pull() {
+	step "Downloading $1"
+	docker_as pull "$1" >&2
+}
+
 update() {
 	download
 	if has docker && docker info >/dev/null 2>&1; then
-		say "pulling $atom_image"
-		docker pull -q "$atom_image" >/dev/null ||
+		pull "$atom_image" ||
 			say "not pulled: the first run of an app fetches it"
 	fi
 	say "Atom Studio is $version now. Start Studio and your coding agents again."
@@ -290,8 +299,7 @@ setup() {
 		:
 	elif docker_as version >/dev/null 2>&1; then
 		for image in "$pg_image" "$atom_image" "$node_image"; do
-			say "pulling $image"
-			docker_as pull -q "$image" >/dev/null || later="$later\n  docker pull $image: it failed here"
+			pull "$image" || later="$later\n  docker pull $image: it failed here"
 		done
 	else
 		later="$later\n  start Docker, then: docker pull $pg_image && docker pull $atom_image && docker pull $node_image"

@@ -22,7 +22,7 @@ use proton_engine::run::{self, gateway, Options, Runner};
 use proton_engine::studio::project::Open;
 use proton_engine::studio::run::{Console, Web};
 use proton_engine::studio::{checks, data, database, operations as code, recent, why};
-use proton_engine::update::studios;
+use proton_engine::update::{studios, Progress};
 use proton_engine::{explain, reset, update};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -90,6 +90,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/review", get(review))
         .route("/release", get(release))
         .route("/update", get(newest).post(update).put(not_now))
+        .route("/update/progress", get(updating))
         .route("/review/accept", post(accept))
         .route("/questions", get(asked::questions))
         .route("/new-app", get(new_app::get).put(new_app::put))
@@ -431,25 +432,46 @@ async fn not_now(State(app): Shared, Json(of): Json<Update>) -> Answer {
 /// open Studio closes, this one last; a window comes back in the new version.
 async fn update(State(app): Shared, Json(to): Json<Update>) -> Answer {
     work(app, move |app| {
-        let prefix = update::prefix()?;
-        let found = update::find()?;
-        ensure!(
-            found.newest.as_ref() == Some(&to.version),
-            "{} is not the newest release any more",
-            to.version
-        );
-        let mut said = update::install_quietly(&to.version)?;
-        for pid in studios::close(&prefix) {
-            said += &format!("\nstill open: close it yourself (process {pid})");
+        {
+            let mut now = app.updating();
+            ensure!(now.is_none(), "an update is under way");
+            *now = Some(Progress::step("Looking for the release"));
         }
-        if app.windows.is_some() {
-            let window = prefix.join("bin").join(studios::WINDOW);
-            studios::start_after(std::process::id(), &window, &app.dir)?;
+        let done = install(app, &to.version);
+        // One that failed can be tried again; after the other this one closes.
+        if done.is_err() {
+            *app.updating() = None;
         }
-        studios::close_this();
-        Ok(json!({ "said": said }))
+        done
     })
     .await
+}
+
+fn install(app: &App, version: &str) -> Result<Value> {
+    let prefix = update::prefix()?;
+    let found = update::find()?;
+    ensure!(
+        found.newest.as_deref() == Some(version),
+        "{version} is not the newest release any more"
+    );
+    let mut said = update::install_quietly(version, |now| {
+        *app.updating() = Some(now.clone());
+    })?;
+    *app.updating() = Some(Progress::step("Closing every open Studio"));
+    for pid in studios::close(&prefix) {
+        said += &format!("\nstill open: close it yourself (process {pid})");
+    }
+    if app.windows.is_some() {
+        let window = prefix.join("bin").join(studios::WINDOW);
+        studios::start_after(std::process::id(), &window, &app.dir)?;
+    }
+    studios::close_this();
+    Ok(json!({ "said": said }))
+}
+
+/// How far the update is; nothing while there is none.
+async fn updating(State(app): Shared) -> Answer {
+    Ok(Json(json!(*app.updating())))
 }
 
 async fn matrix(State(app): Shared) -> Answer {

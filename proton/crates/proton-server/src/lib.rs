@@ -36,6 +36,7 @@ use proton_engine::studio::project::{self, News, Open};
 use proton_engine::studio::run::Heard;
 use proton_engine::studio::wizard::{Stage, Wizard};
 use proton_engine::typecheck;
+use proton_engine::update::Progress;
 use serde_json::{json, Value};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::net::SocketAddr;
@@ -112,6 +113,8 @@ struct App {
     /// The seeds' names and checksums, and what they were made of.
     /// Where the check of the app's UI is, while one runs.
     checking: Mutex<Option<String>>,
+    /// How far an update of Studio is, while one is installed.
+    updating: Mutex<Option<Progress>>,
     /// The version of the project that gave no database, and why.
     unmade: Mutex<Option<(u64, String)>>,
     /// The version that could not be started when it was built.
@@ -123,6 +126,10 @@ struct App {
 }
 
 impl App {
+    fn updating(&self) -> MutexGuard<'_, Option<Progress>> {
+        self.updating.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn open(&self) -> Arc<Open> {
         self.open.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
@@ -341,6 +348,7 @@ impl Server {
             drifted: Default::default(),
             types: Default::default(),
             checking: Default::default(),
+            updating: Mutex::new(None),
             unmade: Default::default(),
             unrun: Default::default(),
             accepting: Default::default(),

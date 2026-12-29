@@ -7,6 +7,7 @@ import {
   AlertDialogTitle,
 } from "@atom/ui/alert-dialog";
 import { Button } from "@atom/ui/button";
+import { cn } from "@atom/ui/cn";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { CircleArrowUp } from "lucide-react";
 import * as React from "react";
@@ -27,6 +28,12 @@ interface Newest {
   later: boolean;
   /** Studio has windows of its own, and comes back in the new version. */
   windows: boolean;
+}
+
+/** What the update does now, and how much of that is done where it is known. */
+interface Progress {
+  step: string;
+  percent: number | null;
 }
 
 /** Says when a newer release is out: as Studio starts, and then in the header.
@@ -90,6 +97,7 @@ function Offer({
                   : `This is ${found.current}. Updating closes every open Studio, with the apps and agents that run in it${windows ? ", and opens this project again" : ""}. Apps you deployed stay as they are.`}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {install.isPending ? <Installing /> : null}
           {install.data?.said ? (
             <pre className="max-h-48 overflow-auto rounded-md bg-muted p-3 text-xs whitespace-pre-wrap">
               {install.data.said}
@@ -128,5 +136,48 @@ function Offer({
         </AlertDialogContent>
       </AlertDialog>
     </>
+  );
+}
+
+/** How far the update is, asked while it is installed. */
+function Installing() {
+  const { data } = useQuery({
+    queryKey: ["update-progress"],
+    queryFn: () => ask<Progress | null>("/update/progress"),
+    refetchInterval: 500,
+    // Not that of an update that failed before.
+    gcTime: 0,
+    // It goes on also when one of these is not answered.
+    retry: false,
+  });
+  const step = data?.step ?? "Starting";
+  const percent = data?.percent ?? null;
+  return (
+    <div className="grid gap-1.5 text-sm">
+      <p className="flex justify-between gap-3">
+        <span className="min-w-0 break-words">{step}…</span>
+        {percent === null ? null : (
+          <span className="text-muted-foreground tabular-nums">{percent}%</span>
+        )}
+      </p>
+      <div
+        role="progressbar"
+        aria-label={step}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? undefined}
+        className="h-1.5 overflow-hidden rounded-full bg-muted"
+      >
+        <div
+          // A step begins at its own start, not at the end of the last one.
+          key={step}
+          className={cn(
+            "h-full rounded-full bg-primary transition-[width] duration-500",
+            percent === null && "w-full animate-pulse",
+          )}
+          style={percent === null ? undefined : { width: `${percent}%` }}
+        />
+      </div>
+    </div>
   );
 }
