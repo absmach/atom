@@ -31,10 +31,10 @@ records. With none it reaches only the records outside every tenant.
 
 - Any person may create a tenant and becomes its admin.
 - A tenant's admins manage its members, ask the check API on behalf of its
-  callers, provision its certificate authority and call its custom endpoints.
+  callers and provision its certificate authority.
 - A tenant's members read its files. Its admins replace and remove them.
 - Callers who hold the `atom-admin` platform role run the platform: every
-  tenant, signing keys, API endpoints and audit.
+  tenant, signing keys and audit.
 
 An app replaces these with its own rules for its own models. Atom's built-in
 models keep theirs.

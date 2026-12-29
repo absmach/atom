@@ -314,7 +314,7 @@ no Proton tool at runtime.
   in the app: `Platform` (`create_tenant`, `manage_platform`, `read_platform`,
   `rotate_keys`, `check_access`, `provision_pki`), the model the app marks
   `@tenant` (`read`, `update`, `manage_members`, `check_access`,
-  `provision_pki`, `call_endpoints`), each caller model (`read`, `update`,
+  `provision_pki`), each caller model (`read`, `update`,
   `delete`, `manage_credentials`) and `File` (`read`, `update`, `delete`). An
   app with `@grant` templates also needs `manage_access` on the models they can
   point at: without it nobody makes grants there. A model whose records are
@@ -334,7 +334,7 @@ no Proton tool at runtime.
   `update` on the tenant a caller is made in, and for `create_tenant` on
   `Platform` to make a tenant.
 - **Optional features.** List intentional omissions in `ATOM_APP_WITHOUT`
-  (`files`, `pki`, `endpoints`, `check`, comma-separated). Unknown names
+  (`files`, `pki`, `check`, comma-separated). Unknown names
   stop startup in either mode. This setting only changes validation. It
   neither disables routes nor grants access. The Magistrala example sets
   `ATOM_APP_WITHOUT=files`.

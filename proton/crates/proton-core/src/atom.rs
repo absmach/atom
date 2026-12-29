@@ -50,7 +50,6 @@ impl Requirement {
 pub fn feature(action: &str) -> Option<&'static str> {
     match action {
         "provision_pki" => Some("pki"),
-        "call_endpoints" => Some("endpoints"),
         "check_access" => Some("check"),
         _ => None,
     }
@@ -67,14 +66,14 @@ impl std::fmt::Display for Requirement {
 }
 
 /// What an app may leave out on purpose, by name (`ATOM_APP_WITHOUT`): files,
-/// certificate authorities, custom API endpoints, the check API.
-pub const FEATURES: [&str; 4] = ["files", "pki", "endpoints", "check"];
+/// certificate authorities, the check API.
+pub const FEATURES: [&str; 3] = ["files", "pki", "check"];
 
 pub const PLATFORM: [(&str, &str); 6] = [
     ("create_tenant", "creating tenants"),
     (
         "manage_platform",
-        "running the platform: every tenant, API endpoints, audit",
+        "running the platform: every tenant, audit",
     ),
     ("read_platform", "reading how the platform runs"),
     ("rotate_keys", "rotating signing keys"),
@@ -85,13 +84,12 @@ pub const PLATFORM: [(&str, &str); 6] = [
     ),
 ];
 
-pub const TENANT: [(&str, &str); 6] = [
+pub const TENANT: [(&str, &str); 5] = [
     ("read", "reading a tenant"),
     ("update", "changing a tenant"),
     ("manage_members", "a tenant's members, invitations, roles"),
     ("check_access", "the check API in a tenant"),
     ("provision_pki", "a tenant's certificate authority"),
-    ("call_endpoints", "a tenant's custom API endpoints"),
 ];
 
 pub const CALLER: [(&str, &str); 4] = [

@@ -48,49 +48,6 @@ input AccessTokenScopeInput {
 	recordId: ID
 }
 
-type ApiEndpoint {
-	id: ID!
-	tenantId: ID
-	key: String!
-	name: String!
-	description: String
-	method: String!
-	path: String!
-	operationKind: String!
-	graphql: String!
-	authMode: String!
-	serviceEntityId: ID
-	variablesMapping: JSON!
-	requestSchema: JSON!
-	responseMapping: JSON!
-	status: String!
-	createdBy: ID
-	updatedBy: ID
-	createdAt: String!
-	updatedAt: String
-}
-
-type ApiEndpointExecution {
-	id: ID!
-	endpointId: ID
-	callerEntityId: ID
-	status: String!
-	requestSummary: JSON!
-	responseSummary: JSON!
-	error: String
-	createdAt: String!
-}
-
-type ApiEndpointExecutionList {
-	items: [ApiEndpointExecution!]!
-	total: Int!
-}
-
-type ApiEndpointList {
-	items: [ApiEndpoint!]!
-	total: Int!
-}
-
 type AuditLog {
 	id: ID!
 	actorEntityId: ID
@@ -335,23 +292,6 @@ input CreateAccessTokenInput {
 	credential-management authority over the owner.
 	"""
 	scoped: Boolean
-}
-
-input CreateApiEndpointInput {
-	tenantId: ID
-	key: String!
-	name: String!
-	description: String
-	method: String!
-	path: String!
-	operationKind: String!
-	graphql: String!
-	authMode: String
-	serviceEntityId: ID
-	variablesMapping: JSON
-	requestSchema: JSON
-	responseMapping: JSON
-	status: String
 }
 
 input CreateEntityInput {
@@ -632,10 +572,6 @@ type MutationRoot {
 	disableEntity(id: ID!): Entity!
 	addOwnership(ownerId: ID!, ownedId: ID!, relation: String): Ownership!
 	removeOwnership(ownerId: ID!, ownedId: ID!): Boolean!
-	createApiEndpoint(input: CreateApiEndpointInput!): ApiEndpoint!
-	updateApiEndpoint(id: ID!, input: UpdateApiEndpointInput!): ApiEndpoint!
-	enableApiEndpoint(id: ID!): ApiEndpoint!
-	disableApiEndpoint(id: ID!): ApiEndpoint!
 	"""
 	Change the caller's own password, given the current one. The caller's
 	other sessions end.
@@ -743,9 +679,6 @@ type QueryRoot {
 	ownedEntities(ownerId: ID!): [Entity!]!
 	entity(id: ID!): Entity!
 	entities(id: String, q: String, kind: EntityKind, externalId: String, tenantId: ID, status: EntityStatus, deleted: DeletedFilter, order: EntityOrderField, dir: SortDir, limit: Int, offset: Int): EntityList!
-	apiEndpoints(tenantId: ID, status: String, limit: Int, offset: Int): ApiEndpointList!
-	apiEndpoint(id: ID!): ApiEndpoint!
-	apiEndpointExecutions(endpointId: ID!, limit: Int, offset: Int): ApiEndpointExecutionList!
 	credentials(entityId: ID!): CredentialList!
 	"""
 	The caller's own tokens by default. `subjectId` names another owner —
@@ -957,22 +890,6 @@ type TokenPairResponse {
 	refreshTokenExpiresAt: String!
 	entityId: ID!
 	sessionId: ID!
-}
-
-input UpdateApiEndpointInput {
-	key: String
-	name: String
-	description: String
-	method: String
-	path: String
-	operationKind: String
-	graphql: String
-	authMode: String
-	serviceEntityId: ID
-	variablesMapping: JSON
-	requestSchema: JSON
-	responseMapping: JSON
-	status: String
 }
 
 input UpdateEntityInput {

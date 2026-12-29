@@ -140,8 +140,8 @@ impl Check<'static> {
 
     /// The check in Atom's app that Atom's capability `capability` at
     /// `scope` is: on the platform's record, on a tenant, or on a caller.
-    /// `None` for objects the app has no model of (credentials, certificates,
-    /// API endpoints): no capability on those is held.
+    /// `None` for objects the app has no model of (credentials,
+    /// certificates): no capability on those is held.
     pub async fn of(
         pool: &Database,
         auth: &AuthContext,
@@ -164,34 +164,6 @@ impl Check<'static> {
             }
         })
     }
-}
-
-/// May the caller read the API endpoint `id` (its definition and
-/// executions), or, with `call`, execute it? An endpoint in a tenant follows
-/// the tenant: reading it is reading the tenant, executing it the tenant's
-/// `call_endpoints`; a platform-wide one is `read_platform` and
-/// `manage_platform`. A missing endpoint is the platform's: whoever may read
-/// the platform learns it is missing, anyone else is refused.
-pub async fn require_endpoint(
-    pool: &Database,
-    auth: &AuthContext,
-    id: Uuid,
-    call: bool,
-) -> Result<(), AppError> {
-    let found = on_pool!(pool, |pool| sqlx::query_scalar(
-        "SELECT tenant_id FROM api_endpoints WHERE id = $1"
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await)
-    .map_err(|e| AppError::Internal(e.into()))?;
-    let check = match (found, call) {
-        (Some(Some(t)), true) => Check::tenant(auth, t, "call_endpoints"),
-        (Some(Some(t)), false) => Check::tenant(auth, t, "read"),
-        (Some(None), true) => Check::platform(auth, "manage_platform"),
-        (None, _) | (Some(None), false) => Check::platform(auth, "read_platform"),
-    };
-    require(pool, auth, check).await
 }
 
 /// Whether the app allows `check`. Not where the app has no rule for it.

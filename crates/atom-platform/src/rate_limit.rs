@@ -28,7 +28,7 @@ pub enum RateLimitCategory {
     PublicRoutes,
     Enrollment,
     Graphql,
-    CustomEndpoints,
+    Files,
     AdminRoutes,
 }
 
@@ -39,7 +39,7 @@ impl RateLimitCategory {
             Self::PublicRoutes => "public_routes",
             Self::Enrollment => "enrollment",
             Self::Graphql => "graphql",
-            Self::CustomEndpoints => "custom_endpoints",
+            Self::Files => "files",
             Self::AdminRoutes => "admin_routes",
         }
     }
@@ -197,7 +197,7 @@ pub fn status(cfg: &RateLimitConfig) -> RateLimitStatus {
             policy_status(RateLimitCategory::PublicRoutes, cfg.public_routes),
             policy_status(RateLimitCategory::Enrollment, cfg.enrollment),
             policy_status(RateLimitCategory::Graphql, cfg.graphql),
-            policy_status(RateLimitCategory::CustomEndpoints, cfg.custom_endpoints),
+            policy_status(RateLimitCategory::Files, cfg.files),
             policy_status(RateLimitCategory::AdminRoutes, cfg.admin_routes),
         ],
         trusted_proxy_cidrs: cfg
@@ -228,7 +228,7 @@ fn policy_for_category(
         RateLimitCategory::PublicRoutes => cfg.public_routes,
         RateLimitCategory::Enrollment => cfg.enrollment,
         RateLimitCategory::Graphql => cfg.graphql,
-        RateLimitCategory::CustomEndpoints => cfg.custom_endpoints,
+        RateLimitCategory::Files => cfg.files,
         RateLimitCategory::AdminRoutes => cfg.admin_routes,
     }
 }
@@ -252,7 +252,6 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
         "/access-tokens",
         "/certificates",
         "/authorities",
-        "/api-endpoints",
         "/audit-logs",
         "/credentials",
         "/platform-roles",
@@ -268,10 +267,8 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     if rest || path == "/graphql" || path == "/mcp" {
         return Some(RateLimitCategory::Graphql);
     }
-    // Files are application traffic, like custom endpoints, and share their
-    // bucket.
-    if path.starts_with("/api/custom/") || path == "/files" || path.starts_with("/files/") {
-        return Some(RateLimitCategory::CustomEndpoints);
+    if path == "/files" || path.starts_with("/files/") {
+        return Some(RateLimitCategory::Files);
     }
     if path.starts_with("/pki/") || path.starts_with("/.well-known/est/") {
         return Some(RateLimitCategory::Enrollment);
@@ -429,12 +426,9 @@ mod tests {
     }
 
     #[test]
-    fn file_paths_share_the_application_rate_limit() {
+    fn file_paths_have_a_rate_limit_of_their_own() {
         for path in ["/files", "/files/id", "/files/id/signed-url"] {
-            assert_eq!(
-                category_for_path(path),
-                Some(RateLimitCategory::CustomEndpoints)
-            );
+            assert_eq!(category_for_path(path), Some(RateLimitCategory::Files));
         }
         assert_eq!(category_for_path("/filesystem"), None);
     }

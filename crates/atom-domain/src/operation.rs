@@ -15,7 +15,7 @@ use crate::{
 /// Every operation, by its GraphQL name, and those on the records of an app by
 /// the name REST gives them (`appList`): each asks its own callout, from the
 /// service every API calls, and REST serves it too.
-pub const SHARED: [&str; 108] = [
+pub const SHARED: [&str; 101] = [
     "tenants",
     "tenant",
     "myTenantRoles",
@@ -77,13 +77,6 @@ pub const SHARED: [&str; 108] = [
     "provisionTenantAuthorityAutomatically",
     "beginAuthorityRetirement",
     "completeAuthorityRetirement",
-    "apiEndpoints",
-    "apiEndpoint",
-    "apiEndpointExecutions",
-    "createApiEndpoint",
-    "updateApiEndpoint",
-    "enableApiEndpoint",
-    "disableApiEndpoint",
     "authorizedObjectIds",
     "authzCheck",
     "authzBulkCheck",

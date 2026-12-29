@@ -9,7 +9,6 @@ import {
   Home,
   KeyRound,
   Landmark,
-  Link2,
   type LucideIcon,
   ScrollText,
   ShieldQuestion,
@@ -31,7 +30,6 @@ export const NAV: NavItem[] = [
 /** The platform under it, and tools for developers: closed until asked for. */
 export const ADVANCED: NavItem[] = [
   { title: "Database", href: "/database", icon: Database },
-  { title: "Endpoints", href: "/endpoints", icon: Link2 },
   { title: "Playground", href: "/playground", icon: Code2 },
   { title: "System health", href: "/operations/health", icon: Activity },
   { title: "Signing keys", href: "/operations/signing-keys", icon: KeyRound },

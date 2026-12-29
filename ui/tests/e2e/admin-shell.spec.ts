@@ -12,7 +12,6 @@ const PAGES = [
   ["pki/authorities", "PKI Authorities"],
   ["pki/certificates", "PKI Certificates"],
   ["pki/actions", "PKI Actions"],
-  ["endpoints", "API Endpoints"],
   ["playground", "Playground"],
   ["profile", "Profile"],
 ];

@@ -1,6 +1,5 @@
 pub mod access;
 pub mod alias;
-pub mod api_endpoint;
 pub mod attributes;
 pub mod entity;
 pub mod enums;

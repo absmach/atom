@@ -12,7 +12,7 @@ action "check_access", "provision_pki" appliesTo {
   principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
   resource: [Platform, Company],
 };
-action "manage_members", "call_endpoints" appliesTo {
+action "manage_members" appliesTo {
   principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
   resource: [Company],
 };

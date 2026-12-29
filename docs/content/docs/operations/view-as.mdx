@@ -59,7 +59,7 @@ It takes:
   read them, over REST and as queries of `/graphql`.
 
 Everything else answers `403`: every write, `/app/execute`, whose code may do
-anything, custom endpoints, credentials and invitations. MCP and gRPC do not take
+anything, credentials and invitations. MCP and gRPC do not take
 the token at all. Beneath that, Atom serves these requests over database
 connections that cannot write.
 

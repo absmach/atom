@@ -117,10 +117,10 @@ permit (principal, action in [Action::"read", Action::"update", Action::"delete"
 when { context.platform_roles.contains("atom-admin") };
 
 // A workspace's admins manage its members and invitations, ask on behalf of
-// its callers, provision its certificate authority and execute its custom
-// API endpoints; so do Atom's platform administrators.
+// its callers and provision its certificate authority; so do Atom's platform
+// administrators.
 
-permit (principal, action in [Action::"manage_members", Action::"check_access", Action::"provision_pki", Action::"call_endpoints"], resource is Workspace)
+permit (principal, action in [Action::"manage_members", Action::"check_access", Action::"provision_pki"], resource is Workspace)
 when { principal in resource.admin || context.platform_roles.contains("atom-admin") };
 
 // A workspace's admins delete its callers, and Atom's platform administrators

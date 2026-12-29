@@ -224,7 +224,7 @@ export interface Models {
     sets: {}
     lists: {}
     revision: never
-    actions: "call_endpoints" | "check_access" | "manage_access" | "manage_members" | "provision_pki"
+    actions: "check_access" | "manage_access" | "manage_members" | "provision_pki"
     shares: never
   }
   File: {

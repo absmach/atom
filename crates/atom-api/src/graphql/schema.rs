@@ -227,9 +227,6 @@ pub(crate) mod tests {
             "tenant",
             "entities",
             "entity",
-            "apiEndpoints",
-            "apiEndpoint",
-            "apiEndpointExecutions",
             "credentials",
             "certificates",
             "certificate",
@@ -258,10 +255,6 @@ pub(crate) mod tests {
             "addTenantMember",
             "removeTenantMember",
             "createEntity",
-            "createApiEndpoint",
-            "updateApiEndpoint",
-            "enableApiEndpoint",
-            "disableApiEndpoint",
             "createPassword",
             "createAccessToken",
             "replaceAccessTokenScopes",
@@ -393,50 +386,6 @@ pub(crate) mod tests {
                 "unexpected mutation field {name}"
             );
         }
-    }
-
-    #[tokio::test]
-    async fn api_endpoint_schema_is_self_contained() {
-        let schema = build_schema(test_state());
-
-        let response = schema
-            .execute(Request::new(
-                r#"
-                {
-                  endpointType: __type(name: "ApiEndpoint") {
-                    fields { name }
-                  }
-                  createInput: __type(name: "CreateApiEndpointInput") {
-                    inputFields { name }
-                  }
-                  updateInput: __type(name: "UpdateApiEndpointInput") {
-                    inputFields { name }
-                  }
-                  templateType: __type(name: "ApiTemplate") {
-                    name
-                  }
-                }
-                "#,
-            ))
-            .await;
-
-        assert!(response.errors.is_empty(), "{:?}", response.errors);
-        let data = response.data.into_json().expect("json data");
-        let endpoint_fields = field_names(&data["endpointType"]["fields"]);
-        assert!(endpoint_fields.contains("operationKind"));
-        assert!(endpoint_fields.contains("graphql"));
-        assert!(!endpoint_fields.contains("templateId"));
-
-        let create_fields = field_names(&data["createInput"]["inputFields"]);
-        assert!(create_fields.contains("operationKind"));
-        assert!(create_fields.contains("graphql"));
-        assert!(!create_fields.contains("templateId"));
-
-        let update_fields = field_names(&data["updateInput"]["inputFields"]);
-        assert!(update_fields.contains("operationKind"));
-        assert!(update_fields.contains("graphql"));
-        assert!(!update_fields.contains("templateId"));
-        assert!(data["templateType"].is_null());
     }
 
     #[tokio::test]

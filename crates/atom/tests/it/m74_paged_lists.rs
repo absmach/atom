@@ -4,12 +4,10 @@
 use crate::common::{self, db::query};
 
 use atom::admin;
-use atom::api_endpoints::repo::list_api_endpoint_executions;
 use atom::db::Database;
 use atom::identity::access_tokens::{list_access_tokens, ListAccessTokens};
 use atom::models::{
     access::{AuditQuery, ExpiringCredentialsQuery},
-    api_endpoint::ListApiEndpointExecutions,
     tenant::ListTenantInvitations,
 };
 use atom::tenants::repo;
@@ -129,20 +127,12 @@ async fn a_row_is_on_one_page_whatever_was_made_with_it() {
                  SELECT $1, $2, 'access_token', created_at FROM tenants WHERE id = $3";
     let audit = "INSERT INTO audit_logs (id, tenant_id, event, outcome)
                  VALUES ($1, $2, 'm74.test', 'allow')";
-    let ran = "INSERT INTO api_endpoint_executions (id, endpoint_id, status)
-               VALUES ($1, $2, 'success')";
-    let endpoint = Uuid::new_v4();
-    let sql = "INSERT INTO api_endpoints (id, tenant_id, key, name, method, path, operation_kind, graphql)
-               VALUES ($1, $2, 'm74', 'm74', 'GET', '/m74', 'query', '{ health }')";
-    run(pool, sql, &[endpoint, home]).await;
     for _ in 0..ROWS {
         run(pool, token, &[Uuid::new_v4(), one, home]).await;
         run(pool, audit, &[Uuid::new_v4(), home]).await;
-        run(pool, ran, &[Uuid::new_v4(), endpoint]).await;
     }
     at_once(pool, "credentials", "entity_id", one).await;
     at_once(pool, "audit_logs", "tenant_id", home).await;
-    at_once(pool, "api_endpoint_executions", "endpoint_id", endpoint).await;
     whole("access tokens", |offset| async move {
         let params = ListAccessTokens {
             status: None,
@@ -180,16 +170,6 @@ async fn a_row_is_on_one_page_whatever_was_made_with_it() {
         };
         let list = admin::audit_logs(pool, params, None).await;
         list.unwrap().items.iter().map(|a| a.id).collect()
-    })
-    .await;
-    whole("runs of an endpoint", |offset| async move {
-        let params = ListApiEndpointExecutions {
-            endpoint_id: endpoint,
-            limit: PAGE,
-            offset,
-        };
-        let list = list_api_endpoint_executions(pool, params).await;
-        list.unwrap().items.iter().map(|x| x.id).collect()
     })
     .await;
 }

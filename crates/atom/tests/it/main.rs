@@ -9,7 +9,6 @@ mod api_contract;
 mod cancelled_requests;
 mod m11_graphql_primitives;
 mod m12_graphql_identity;
-mod m14_api_endpoints;
 mod m15_signup;
 mod m18_aliases;
 mod m19_tenant_listing;

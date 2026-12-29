@@ -65,8 +65,7 @@ Atom's administrative operations are actions on its built-in models:
 | `manage_credentials` | caller models | Passwords, access tokens, shared keys of that caller |
 | `check_access` | `Tenant`, `Platform` | Asking the check API on behalf of another caller |
 | `provision_pki` | `Tenant`, `Platform` | Provisioning a certificate authority |
-| `call_endpoints` | `Tenant` | Executing the tenant's custom API endpoints |
-| `create_tenant`, `manage_platform`, `read_platform`, `rotate_keys` | `Platform` | Work above any tenant: new tenants, deleted ones, API endpoints, audit, signing keys |
+| `create_tenant`, `manage_platform`, `read_platform`, `rotate_keys` | `Platform` | Work above any tenant: new tenants, deleted ones, audit, signing keys |
 
 Atom's default rules give a tenant's creator its `admin` role, let a tenant's
 admins manage its members, callers and grants and the credentials of its

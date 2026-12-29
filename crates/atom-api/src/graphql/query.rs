@@ -5,7 +5,6 @@ pub struct QueryRoot(
     super::auth::AuthQuery,
     super::tenants::TenantQuery,
     super::entities::EntityQuery,
-    super::api_endpoints::ApiEndpointQuery,
     super::credentials::CredentialQuery,
     super::certificates::CertificateQuery,
     super::pki_authorities::AuthorityQuery,

@@ -874,7 +874,8 @@ pub struct RateLimitConfig {
     /// Every operation, whichever way it is asked: GraphQL, REST, MCP or
     /// Atom's gRPC services.
     pub graphql: RateLimitPolicyConfig,
-    pub custom_endpoints: RateLimitPolicyConfig,
+    /// `/files`, for the bytes and what is known of them.
+    pub files: RateLimitPolicyConfig,
     pub admin_routes: RateLimitPolicyConfig,
     /// IPv6 client addresses are grouped by this prefix for IP buckets.
     pub ipv6_prefix_len: u8,
@@ -907,7 +908,7 @@ impl Default for RateLimitConfig {
                 max_requests: 60_000,
                 window_secs: 60,
             },
-            custom_endpoints: RateLimitPolicyConfig {
+            files: RateLimitPolicyConfig {
                 max_requests: 60_000,
                 window_secs: 60,
             },
@@ -993,7 +994,6 @@ impl Default for EventsConfig {
 pub struct BodyLimitConfig {
     pub auth_bytes: usize,
     pub graphql_bytes: usize,
-    pub custom_endpoint_bytes: usize,
 }
 
 impl Default for BodyLimitConfig {
@@ -1001,7 +1001,6 @@ impl Default for BodyLimitConfig {
         Self {
             auth_bytes: 32 * 1024,
             graphql_bytes: 1024 * 1024,
-            custom_endpoint_bytes: 1024 * 1024,
         }
     }
 }
@@ -1871,10 +1870,10 @@ fn rate_limits_from_env() -> Result<RateLimitConfig> {
             "ATOM_HTTP_RATE_LIMIT_GRAPHQL_WINDOW_SECS",
             default.graphql,
         )?,
-        custom_endpoints: rate_limit_policy_from_env(
-            "ATOM_HTTP_RATE_LIMIT_CUSTOM_ENDPOINTS",
-            "ATOM_HTTP_RATE_LIMIT_CUSTOM_ENDPOINTS_WINDOW_SECS",
-            default.custom_endpoints,
+        files: rate_limit_policy_from_env(
+            "ATOM_HTTP_RATE_LIMIT_FILES",
+            "ATOM_HTTP_RATE_LIMIT_FILES_WINDOW_SECS",
+            default.files,
         )?,
         admin_routes: rate_limit_policy_from_env(
             "ATOM_HTTP_RATE_LIMIT_ADMIN_ROUTES",
@@ -1977,10 +1976,6 @@ fn body_limits_from_env() -> Result<BodyLimitConfig> {
     Ok(BodyLimitConfig {
         auth_bytes: env_parse("ATOM_AUTH_BODY_LIMIT_BYTES", default.auth_bytes)?,
         graphql_bytes: env_parse("ATOM_GRAPHQL_BODY_LIMIT_BYTES", default.graphql_bytes)?,
-        custom_endpoint_bytes: env_parse(
-            "ATOM_CUSTOM_ENDPOINT_BODY_LIMIT_BYTES",
-            default.custom_endpoint_bytes,
-        )?,
     })
 }
 

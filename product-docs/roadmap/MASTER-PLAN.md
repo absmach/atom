@@ -84,8 +84,9 @@ GraphQL, for users, tenants and keys, stays at `/graphql` for the console.
    callouts included. The answer can read the record that was written.
 4. **The generic fields go**, from `appModels` to `appExecute`. The MCP tools that ran on them call the same
    functions directly. Sharing, checks, summaries and groups of writes stay on REST and MCP.
-   **Done.** A service that sent `appList` and the like to `/graphql` sends the same JSON to `/app/list`. A
-   custom endpoint reaches Atom's own GraphQL alone, so not the app's records any more.
+   **Done.** A service that sent `appList` and the like to `/graphql` sends the same JSON to `/app/list`. Custom
+   API endpoints, which put an address on a GraphQL request, are gone too: an operation does that, typed and
+   in one transaction. Migration 022 drops their two tables.
 
 Limits: a request reads 10,000 records at most, counted from its limits before it runs, and follows four
 steps in one direction. A superadmin who views as a user can read here and not write.
@@ -468,10 +469,6 @@ Run it through MCP with each agent's own credentials.
   give out. Proposed: an optional `grant_access` action that sees the template. Open: must an app
   declare it, at least where owners share their own records?
 - **Callers who are not signed in.** Whether an app may have them at all.
-- **Custom API endpoints.** Whether they go. They give a GraphQL request an address of its own, which an
-  operation does better: typed, proved and in one transaction. They cannot reach the app's records once the
-  generic fields are gone (M83). That is about 4,800 lines with their page and
-  tests. No app we know of uses them. Proposed: ask the deployments, then remove them.
 - **Proton without Atom.** Whether it still serves projects that do not run on Atom. If not, its own
   row-level security, `studio materialize` and the second runtime, which 31 places ask about, go, and four
   examples move to Atom. The part of `studio rls` for Atom stays.

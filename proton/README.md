@@ -906,7 +906,7 @@ and arm64, before its own files;
 `ghcr.io/absmach/atom:latest` is the main branch's Atom, older than Proton
 apps. In production Atom starts only when the app declares what Atom needs of it,
 such as who may make a tenant or manage its members, and leaves out the
-optional parts (files, certificate authorities, endpoints, the check API)
+optional parts (files, certificate authorities, the check API)
 only by name; `studio run` lets them be left out. `studio check` and Studio's
 Problems list what the app leaves out, and `studio deploy` writes nothing
 while Atom would refuse it: declare them, as a new app does in

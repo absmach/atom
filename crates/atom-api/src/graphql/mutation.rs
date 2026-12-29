@@ -5,7 +5,6 @@ pub struct MutationRoot(
     super::auth::AuthMutation,
     super::tenants::TenantMutation,
     super::entities::EntityMutation,
-    super::api_endpoints::ApiEndpointMutation,
     super::credentials::CredentialMutation,
     super::certificates::CertificateMutation,
     super::pki_authorities::AuthorityMutation,

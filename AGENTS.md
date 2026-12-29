@@ -167,7 +167,7 @@ crates/
   │                     directly (off by default); Authenticate/Authorize over the
   │                     credential + PDP paths; the topic grammar is atom-core's broker_topic
   atom-api/          — the APIs:
-  │  routes.rs         live router: GraphQL, gRPC, auth/session REST, custom endpoints,
+  │  routes.rs         live router: GraphQL, gRPC, auth/session REST,
   │                     JWKS, health/live, health/ready, cert artifacts (rate limit + CORS)
   │  app.rs            /app/* operations and tenant resolution
   │  app_graphql/      /app/graphql, made from the app's models: names.rs says what each
@@ -177,9 +177,9 @@ crates/
   │  database.rs       the SQL console (/database, off unless ATOM_SQL_CONSOLE_ENABLED)
   │  graphql/          schema + per-domain resolvers (the live admin/API surface)
   │  rest/             REST routes for tenants, members, invitations, entities, credentials,
-  │                     certificates, authorities, API endpoints, platform, checks; like their
-  │                     resolvers they only call the services (atom-domain, atom-pki,
-  │                     and in this crate api_endpoints/service.rs, platform.rs, checks.rs)
+  │                     certificates, authorities, platform, checks; like their resolvers
+  │                     they only call the services (atom-domain, atom-pki, and in this
+  │                     crate platform.rs, checks.rs)
   │  grpc.rs           Tonic services: AuthService, AuthzService.Check, CertificateService
   │  mcp.rs            MCP server (`POST /mcp`, stateless Streamable HTTP, Bearer-only):
   │                     an app tool is a call of app.rs, any other a fixed GraphQL
@@ -187,7 +187,7 @@ crates/
   │                     every gate/audit path
   │  platform.rs       audit, expiring credentials, platform roles, status, signing keys
   │  checks.rs         the check API (check, bulk, explain, authorized ids), gRPC's too
-  │  health.rs, api_endpoints/
+  │  health.rs
   atom/              — the binary:
      main.rs, runtime.rs  startup: config, DB, migrations, bootstrap, servers
      bootstrap.rs      optional idempotent YAML bootstrap (ATOM_BOOTSTRAP_FILE):

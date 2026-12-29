@@ -148,18 +148,14 @@ Atom separates human/admin management workflows from runtime security calls whil
 keeping both backed by the same state.
 
 - GraphQL management API;
-- REST routes for tenants, their members and invitations, entities, their credentials and access tokens, certificates and their authorities, custom API endpoints, the audit trail, platform roles, status, signing keys and the check API;
+- REST routes for tenants, their members and invitations, entities, their credentials and access tokens, certificates and their authorities, the audit trail, platform roles, status, signing keys and the check API;
 - gRPC runtime APIs;
 - generated GraphQL, OpenAPI, and protobuf contracts;
 - broker authentication/authorization callout support;
 - external policy callouts, one configuration entry per operation whichever API asks; a GraphQL document asks each field's callout as that field runs, so a denial refuses that field alone;
-- public JWKS and PKI artifact endpoints;
-- API Endpoint Builder for controlled custom HTTP surfaces backed by Atom
-  GraphQL.
+- public JWKS and PKI artifact endpoints.
 
 Use the API contracts from the version of Atom you deploy.
-
-See [API Endpoints](/endpoints).
 
 ## Audit, events, and observability
 

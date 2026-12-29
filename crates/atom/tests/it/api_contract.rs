@@ -252,7 +252,6 @@ fn contract_primary_http_middleware_statuses_are_documented() {
                 || path.starts_with("/access-tokens")
                 || path.starts_with("/certificates")
                 || path.starts_with("/authorities")
-                || path.starts_with("/api-endpoints")
                 || path.starts_with("/audit-logs")
                 || path.starts_with("/credentials")
                 || path.starts_with("/platform-roles")
@@ -262,7 +261,6 @@ fn contract_primary_http_middleware_statuses_are_documented() {
                 || path == "/.well-known/jwks.json"
                 || path.starts_with("/auth/")
                 || path.starts_with("/certs/")
-                || path.starts_with("/api/custom/")
                 || path.starts_with("/files");
             assert_eq!(
                 responses.contains("429"),
@@ -287,11 +285,6 @@ fn contract_body_limited_primary_operations_document_payload_too_large() {
         ("/app/graphql", "post"),
         ("/mcp", "post"),
         ("/certs/issuers/{issuer_id}/ocsp", "post"),
-        ("/api/custom/{path}", "get"),
-        ("/api/custom/{path}", "post"),
-        ("/api/custom/{path}", "put"),
-        ("/api/custom/{path}", "patch"),
-        ("/api/custom/{path}", "delete"),
     ] {
         assert!(
             response_codes(&document, path, method).contains("413"),
@@ -860,36 +853,6 @@ async fn contract_graphql_extensions_receive_request_id_in_context() {
     assert_eq!(
         captured.lock().expect("captured ID").as_deref(),
         Some("graphql-context")
-    );
-}
-
-#[tokio::test]
-async fn contract_custom_endpoint_error_shape_is_unchanged_by_the_graphql_error_contract() {
-    // Issue #101 is explicitly scoped to the base /graphql endpoint; custom
-    // REST-shaped endpoints keep their own status/body mapping. A 404 here
-    // (no such endpoint configured) must stay a plain REST-shaped error,
-    // never a GraphQL {errors: [...]} envelope.
-    let response = atom::routes::create_router(runtime_test_state())
-        .oneshot(
-            Request::get("/api/custom/does-not-exist")
-                .body(Body::empty())
-                .expect("custom endpoint request"),
-        )
-        .await
-        .expect("custom endpoint response");
-    let status = response.status();
-    let body = to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("custom endpoint body");
-    let body: serde_json::Value = serde_json::from_slice(&body).expect("JSON body");
-    assert_ne!(
-        status,
-        StatusCode::OK,
-        "an unconfigured endpoint must not return 200"
-    );
-    assert!(
-        body.get("errors").is_none(),
-        "a custom endpoint response must not gain a GraphQL-shaped errors array: {body}"
     );
 }
 

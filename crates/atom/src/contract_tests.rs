@@ -919,7 +919,7 @@ fn deployment_environment_surface_matches_v1_contract() {
     );
     assert_eq!(
         artifact_names.len(),
-        194,
+        193,
         "review any deployment API addition"
     );
 
@@ -1187,8 +1187,8 @@ fn deployment_environment_surface_matches_v1_contract() {
         rate.graphql.max_requests
     );
     assert_eq!(
-        default("ATOM_HTTP_RATE_LIMIT_CUSTOM_ENDPOINTS"),
-        rate.custom_endpoints.max_requests
+        default("ATOM_HTTP_RATE_LIMIT_FILES"),
+        rate.files.max_requests
     );
     assert_eq!(
         default("ATOM_HTTP_RATE_LIMIT_ADMIN_ROUTES"),
@@ -1202,10 +1202,6 @@ fn deployment_environment_surface_matches_v1_contract() {
     let body = crate::config::BodyLimitConfig::default();
     assert_eq!(default("ATOM_AUTH_BODY_LIMIT_BYTES"), body.auth_bytes);
     assert_eq!(default("ATOM_GRAPHQL_BODY_LIMIT_BYTES"), body.graphql_bytes);
-    assert_eq!(
-        default("ATOM_CUSTOM_ENDPOINT_BODY_LIMIT_BYTES"),
-        body.custom_endpoint_bytes
-    );
 
     let lifecycle = crate::config::PkiLifecycleConfig::default();
     assert_eq!(default("ATOM_PKI_LIFECYCLE_ENABLED"), lifecycle.enabled);
@@ -1390,25 +1386,6 @@ fn graphql_root_auth_registry_matches_sdl_and_focused_runtime_gates() {
     let sign_in = include_str!("../../atom-domain/src/identity/sign_in.rs");
     assert!(top_level_async_function_section(sign_in, "refresh_session")
         .contains("session refresh requires a session token"));
-
-    // API endpoints: the resolver signs the caller in, the service checks
-    // that the caller manages the platform.
-    let resolvers = include_str!("../../atom-api/src/graphql/api_endpoints.rs");
-    let service = include_str!("../../atom-api/src/api_endpoints/service.rs");
-    assert!(top_level_async_function_section(service, "require_manage")
-        .contains("Check::platform(auth, \"manage_platform\")"));
-    for (resolver, operation) in [
-        ("create_api_endpoint", "create"),
-        ("update_api_endpoint", "update"),
-        ("enable_api_endpoint", "enable"),
-        ("disable_api_endpoint", "disable"),
-    ] {
-        let resolver = function_section(resolvers, resolver);
-        assert!(resolver.contains("require_auth(ctx)?"));
-        assert!(resolver.contains(&format!("service::{operation}(state, &auth")));
-        assert!(top_level_async_function_section(service, operation)
-            .contains("require_manage(state, auth).await?"));
-    }
 
     // Entities: the resolver signs the caller in, the service checks the rule.
     let resolvers = include_str!("../../atom-api/src/graphql/entities.rs");

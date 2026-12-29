@@ -742,7 +742,7 @@ mod tests {
             "would refuse",
             "Platform:create_tenant",
             "Marketplace:manage_members",
-            "--without files,pki,endpoints,check",
+            "--without files,pki,check",
         ] {
             assert!(refused.contains(says), "{says}: {refused}");
         }

@@ -710,35 +710,6 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
             format!("/authorities/{id}/retire/complete"),
             None,
         ),
-        "apiEndpoints" => (
-            Method::GET,
-            "/api-endpoints?status=active&limit=5".into(),
-            None,
-        ),
-        "apiEndpoint" => (Method::GET, format!("/api-endpoints/{id}"), None),
-        "apiEndpointExecutions" => (
-            Method::GET,
-            format!("/api-endpoints/{id}/executions?limit=5"),
-            None,
-        ),
-        "createApiEndpoint" => {
-            let body = json!({
-                "key": "k",
-                "name": "Acme",
-                "method": "GET",
-                "path": "/api/custom/acme",
-                "operation_kind": "query",
-                "graphql": "{ health }",
-                "variables_mapping": { "a": "b" },
-            });
-            (Method::POST, "/api-endpoints".into(), Some(body))
-        }
-        "updateApiEndpoint" => {
-            let body = json!({ "name": "Acme", "service_entity_id": id });
-            (Method::PATCH, format!("/api-endpoints/{id}"), Some(body))
-        }
-        "enableApiEndpoint" => (Method::POST, format!("/api-endpoints/{id}/enable"), None),
-        "disableApiEndpoint" => (Method::POST, format!("/api-endpoints/{id}/disable"), None),
         "authorizedObjectIds" => {
             let body = json!({ "subject_id": id, "model": "Device", "action": "read", "limit": 5 });
             (Method::POST, "/authz/authorized-ids".into(), Some(body))
@@ -1154,53 +1125,6 @@ async fn shared_operations_ask_their_callout_once() {
             on_id("authorityId"),
         ),
     ];
-    let on_endpoints = [
-        (
-            "apiEndpoints",
-            r#"{ apiEndpoints(status: "active", limit: 5) { total } }"#.to_string(),
-            serde_json::json!({ "status": "active", "limit": 5 }),
-        ),
-        (
-            "apiEndpoint",
-            format!(r#"{{ apiEndpoint(id: "{id}") {{ key }} }}"#),
-            on_id("id"),
-        ),
-        (
-            "apiEndpointExecutions",
-            format!(r#"{{ apiEndpointExecutions(endpointId: "{id}", limit: 5) {{ total }} }}"#),
-            serde_json::json!({ "endpointId": id, "limit": 5 }),
-        ),
-        (
-            "createApiEndpoint",
-            r#"mutation { createApiEndpoint(input: { key: "k", name: "Acme", method: "GET", path: "/api/custom/acme", operationKind: "query", graphql: "{ health }", variablesMapping: { a: "b" } }) { id } }"#.to_string(),
-            // A field named `key` never leaves: it may be a secret.
-            serde_json::json!({ "input": {
-                "name": "Acme",
-                "method": "GET",
-                "path": "/api/custom/acme",
-                "operationKind": "query",
-                "graphql": "{ health }",
-                "variablesMapping": { "a": "b" },
-            } }),
-        ),
-        (
-            "updateApiEndpoint",
-            format!(
-                r#"mutation {{ updateApiEndpoint(id: "{id}", input: {{ name: "Acme", serviceEntityId: "{id}" }}) {{ id }} }}"#
-            ),
-            serde_json::json!({ "id": id, "input": { "name": "Acme", "serviceEntityId": id } }),
-        ),
-        (
-            "enableApiEndpoint",
-            format!(r#"mutation {{ enableApiEndpoint(id: "{id}") {{ id }} }}"#),
-            on_id("id"),
-        ),
-        (
-            "disableApiEndpoint",
-            format!(r#"mutation {{ disableApiEndpoint(id: "{id}") {{ id }} }}"#),
-            on_id("id"),
-        ),
-    ];
     let check =
         serde_json::json!({ "subjectId": id, "model": "Device", "id": id, "action": "read" });
     let check_gql =
@@ -1457,7 +1381,6 @@ async fn shared_operations_ask_their_callout_once() {
         .chain(on_entities)
         .chain(on_credentials)
         .chain(on_certificates)
-        .chain(on_endpoints)
         .chain(on_platform)
         .chain(on_sign_in)
         .collect();

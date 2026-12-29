@@ -11,7 +11,6 @@ use atom_files as files;
 use atom_pki as certs;
 use atom_platform::{audit, cache, keys, rate_limit, state};
 
-pub mod api_endpoints;
 pub mod app;
 pub mod app_graphql;
 pub mod checks;

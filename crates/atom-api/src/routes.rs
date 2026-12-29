@@ -14,8 +14,8 @@ use tower_http::{
 };
 
 use crate::{
-    api_endpoints::handlers as api_endpoints, certs, graphql, health,
-    identity::handlers as identity, rate_limit, request_id, rest, state::AppState,
+    certs, graphql, health, identity::handlers as identity, rate_limit, request_id, rest,
+    state::AppState,
 };
 
 pub fn create_router(state: AppState) -> Router {
@@ -58,7 +58,6 @@ pub fn create_router(state: AppState) -> Router {
 
     let auth_body_limit = state.config.body_limits.auth_bytes;
     let graphql_body_limit = state.config.body_limits.graphql_bytes;
-    let custom_body_limit = state.config.body_limits.custom_endpoint_bytes;
     let request_timeout = Duration::from_secs(state.config.http_server.request_timeout_secs);
     let rate_limit_state = state.clone();
 
@@ -93,16 +92,6 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/mcp",
             post(crate::mcp::mcp_handler).layer(DefaultBodyLimit::max(graphql_body_limit)),
-        )
-        // Custom API endpoint executor
-        .route(
-            "/api/custom/*path",
-            get(api_endpoints::custom_endpoint)
-                .post(api_endpoints::custom_endpoint)
-                .put(api_endpoints::custom_endpoint)
-                .patch(api_endpoints::custom_endpoint)
-                .delete(api_endpoints::custom_endpoint)
-                .layer(DefaultBodyLimit::max(custom_body_limit)),
         )
         // Apps on Atom: the models of Atom's Proton project
         .route(
@@ -310,26 +299,6 @@ pub fn create_router(state: AppState) -> Router {
         .route(
             "/entities/:id/certificates/revoke",
             post(rest::certificates::revoke_entity),
-        )
-        .route(
-            "/api-endpoints",
-            get(rest::api_endpoints::list).post(rest::api_endpoints::create),
-        )
-        .route(
-            "/api-endpoints/:id",
-            get(rest::api_endpoints::get).patch(rest::api_endpoints::update),
-        )
-        .route(
-            "/api-endpoints/:id/executions",
-            get(rest::api_endpoints::executions),
-        )
-        .route(
-            "/api-endpoints/:id/enable",
-            post(rest::api_endpoints::enable),
-        )
-        .route(
-            "/api-endpoints/:id/disable",
-            post(rest::api_endpoints::disable),
         )
         .route("/audit-logs", get(rest::platform::audit_logs))
         .route(
@@ -559,24 +528,6 @@ mod tests {
             .expect("response");
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn custom_endpoints_reject_methods_outside_the_v1_contract() {
-        let app = create_router(test_state());
-
-        let response = app
-            .oneshot(
-                Request::builder()
-                    .method("TRACE")
-                    .uri("/api/custom/example")
-                    .body(Body::empty())
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-
-        assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
     }
 
     #[tokio::test]

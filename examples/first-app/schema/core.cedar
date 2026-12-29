@@ -14,10 +14,10 @@ when { context.platform_roles.contains("atom-admin") };
 
 permit (principal, action == Action::"read", resource is Team);
 
-permit (principal, action in [Action::"update", Action::"manage_members", Action::"manage_access", Action::"check_access", Action::"provision_pki", Action::"call_endpoints"], resource is Team)
+permit (principal, action in [Action::"update", Action::"manage_members", Action::"manage_access", Action::"check_access", Action::"provision_pki"], resource is Team)
 when { principal in resource.admin };
 
-permit (principal, action in [Action::"read", Action::"update", Action::"delete", Action::"manage_members", Action::"manage_access", Action::"check_access", Action::"provision_pki", Action::"call_endpoints"], resource is Team)
+permit (principal, action in [Action::"read", Action::"update", Action::"delete", Action::"manage_members", Action::"manage_access", Action::"check_access", Action::"provision_pki"], resource is Team)
 when { context.platform_roles.contains("atom-admin") };
 
 // ---- Callers: each sees itself and manages its own credentials; admins

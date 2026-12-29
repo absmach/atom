@@ -212,7 +212,7 @@ enum Cmd {
         ui_out: String,
         /// Optional parts of Atom the app leaves out on purpose, which Atom
         /// in production would otherwise refuse it for: files, pki,
-        /// endpoints, check (ATOM_APP_WITHOUT).
+        /// check (ATOM_APP_WITHOUT).
         #[arg(long, value_delimiter = ',')]
         without: Vec<String>,
         /// Accept the access that is wider than what a person last agreed to.

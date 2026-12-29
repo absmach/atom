@@ -39,7 +39,7 @@ action "manage_access" appliesTo {
 entity Platform;
 
 // Above any tenant: start a tenant, run the platform (every tenant, deleted
-// ones too, signing keys, API endpoints, audit), read how it runs, rotate
+// ones too, signing keys, audit), read how it runs, rotate
 // its signing keys.
 action "create_tenant", "manage_platform", "read_platform", "rotate_keys" appliesTo {
   principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
@@ -51,12 +51,6 @@ action "create_tenant", "manage_platform", "read_platform", "rotate_keys" applie
 action "check_access", "provision_pki" appliesTo {
   principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
   resource: [Platform, Tenant],
-};
-
-// Execute the tenant's custom API endpoints.
-action "call_endpoints" appliesTo {
-  principal: [Human, Device, ServiceAccount, Workload, Application, Agent],
-  resource: [Tenant],
 };
 
 // Files: their bytes live in the deployment's store; Atom keeps each one's

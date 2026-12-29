@@ -110,7 +110,6 @@ export const routes: RouteObject[] = [
                 "PKI Actions",
                 () => import("@/pages/pki-actions"),
               ),
-              page("endpoints", "Endpoints", () => import("@/pages/endpoints")),
               page(
                 "playground",
                 "Playground",

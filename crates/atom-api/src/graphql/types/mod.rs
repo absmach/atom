@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     identity::service as identity_service,
     models::{
-        access as access_model, api_endpoint as api_endpoint_model, entity as entity_model,
+        access as access_model, entity as entity_model,
         enums::{
             AuditOutcome, CredentialKind, CredentialStatus, DeletedFilter, EntityKind,
             EntityOrderField, EntityStatus, InvitationState, SortDir, TenantOrderField,
@@ -423,124 +423,6 @@ impl TenantInvitation {
     }
 }
 
-pub struct ApiEndpoint(pub api_endpoint_model::ApiEndpoint);
-
-#[Object]
-impl ApiEndpoint {
-    async fn id(&self) -> ID {
-        id(self.0.id)
-    }
-
-    async fn tenant_id(&self) -> Option<ID> {
-        self.0.tenant_id.map(id)
-    }
-
-    async fn key(&self) -> &str {
-        &self.0.key
-    }
-
-    async fn name(&self) -> &str {
-        &self.0.name
-    }
-
-    async fn description(&self) -> Option<&str> {
-        self.0.description.as_deref()
-    }
-
-    async fn method(&self) -> &str {
-        &self.0.method
-    }
-
-    async fn path(&self) -> &str {
-        &self.0.path
-    }
-
-    async fn operation_kind(&self) -> &str {
-        &self.0.operation_kind
-    }
-
-    async fn graphql(&self) -> &str {
-        &self.0.graphql
-    }
-
-    async fn auth_mode(&self) -> &str {
-        &self.0.auth_mode
-    }
-
-    async fn service_entity_id(&self) -> Option<ID> {
-        self.0.service_entity_id.map(id)
-    }
-
-    async fn variables_mapping(&self) -> &Value {
-        &self.0.variables_mapping
-    }
-
-    async fn request_schema(&self) -> &Value {
-        &self.0.request_schema
-    }
-
-    async fn response_mapping(&self) -> &Value {
-        &self.0.response_mapping
-    }
-
-    async fn status(&self) -> &str {
-        &self.0.status
-    }
-
-    async fn created_by(&self) -> Option<ID> {
-        self.0.created_by.map(id)
-    }
-
-    async fn updated_by(&self) -> Option<ID> {
-        self.0.updated_by.map(id)
-    }
-
-    async fn created_at(&self) -> String {
-        timestamp(self.0.created_at)
-    }
-
-    async fn updated_at(&self) -> Option<String> {
-        self.0.updated_at.map(timestamp)
-    }
-}
-
-pub struct ApiEndpointExecution(pub api_endpoint_model::ApiEndpointExecution);
-
-#[Object]
-impl ApiEndpointExecution {
-    async fn id(&self) -> ID {
-        id(self.0.id)
-    }
-
-    async fn endpoint_id(&self) -> Option<ID> {
-        self.0.endpoint_id.map(id)
-    }
-
-    async fn caller_entity_id(&self) -> Option<ID> {
-        self.0.caller_entity_id.map(id)
-    }
-
-    async fn status(&self) -> &str {
-        &self.0.status
-    }
-
-    async fn request_summary(&self) -> &Value {
-        &self.0.request_summary
-    }
-
-    async fn response_summary(&self) -> &Value {
-        &self.0.response_summary
-    }
-
-    async fn error(&self) -> Option<&str> {
-        self.0.error.as_deref()
-    }
-
-    async fn created_at(&self) -> String {
-        timestamp(self.0.created_at)
-    }
-}
-
 pub struct Credential(pub CredentialData);
 
 pub struct CredentialData {
@@ -909,41 +791,6 @@ pub struct InvitationTokenInput {
 }
 
 #[derive(InputObject)]
-pub struct CreateApiEndpointInput {
-    pub tenant_id: Option<ID>,
-    pub key: String,
-    pub name: String,
-    pub description: Option<String>,
-    pub method: String,
-    pub path: String,
-    pub operation_kind: String,
-    pub graphql: String,
-    pub auth_mode: Option<String>,
-    pub service_entity_id: Option<ID>,
-    pub variables_mapping: Option<Value>,
-    pub request_schema: Option<Value>,
-    pub response_mapping: Option<Value>,
-    pub status: Option<String>,
-}
-
-#[derive(InputObject)]
-pub struct UpdateApiEndpointInput {
-    pub key: Option<String>,
-    pub name: Option<String>,
-    pub description: Option<String>,
-    pub method: Option<String>,
-    pub path: Option<String>,
-    pub operation_kind: Option<String>,
-    pub graphql: Option<String>,
-    pub auth_mode: Option<String>,
-    pub service_entity_id: Option<ID>,
-    pub variables_mapping: Option<Value>,
-    pub request_schema: Option<Value>,
-    pub response_mapping: Option<Value>,
-    pub status: Option<String>,
-}
-
-#[derive(InputObject)]
 pub struct CreateAccessTokenInput {
     pub name: String,
     pub description: Option<String>,
@@ -1084,40 +931,6 @@ impl TenantInvitationList {
 }
 
 #[derive(Default)]
-pub struct ApiEndpointList {
-    pub items: Vec<ApiEndpoint>,
-    pub total: i64,
-}
-
-#[Object]
-impl ApiEndpointList {
-    async fn items(&self) -> &[ApiEndpoint] {
-        &self.items
-    }
-
-    async fn total(&self) -> i64 {
-        self.total
-    }
-}
-
-#[derive(Default)]
-pub struct ApiEndpointExecutionList {
-    pub items: Vec<ApiEndpointExecution>,
-    pub total: i64,
-}
-
-#[Object]
-impl ApiEndpointExecutionList {
-    async fn items(&self) -> &[ApiEndpointExecution] {
-        &self.items
-    }
-
-    async fn total(&self) -> i64 {
-        self.total
-    }
-}
-
-#[derive(Default)]
 pub struct CredentialList {
     pub items: Vec<Credential>,
     pub total: i64,
@@ -1222,18 +1035,6 @@ impl From<tenant_model::Tenant> for Tenant {
 impl From<tenant_model::TenantInvitation> for TenantInvitation {
     fn from(invitation: tenant_model::TenantInvitation) -> Self {
         TenantInvitation(invitation)
-    }
-}
-
-impl From<api_endpoint_model::ApiEndpoint> for ApiEndpoint {
-    fn from(endpoint: api_endpoint_model::ApiEndpoint) -> Self {
-        ApiEndpoint(endpoint)
-    }
-}
-
-impl From<api_endpoint_model::ApiEndpointExecution> for ApiEndpointExecution {
-    fn from(execution: api_endpoint_model::ApiEndpointExecution) -> Self {
-        ApiEndpointExecution(execution)
     }
 }
 
