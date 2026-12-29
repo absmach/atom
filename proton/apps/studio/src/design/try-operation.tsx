@@ -9,7 +9,7 @@ import * as React from "react";
 import { useProject } from "../project";
 import { useRun } from "../running";
 import { ask } from "../server";
-import { type Asked, forget, make, placeOf, useCalls } from "./calls";
+import { type Asked, forget, make, placeOf, sameness, useCalls } from "./calls";
 import { Choice } from "./generated";
 import type { Operation } from "./operations";
 
@@ -41,8 +41,8 @@ export function Try({ of }: { of: Operation }) {
       make(place, c.asked, c.words),
   });
   // What came of a call is not said of another, nor when it comes late.
-  const now = JSON.stringify(asked);
-  const again = open.find((c) => JSON.stringify(c.asked) === now);
+  const now = sameness(asked);
+  const again = open.find((c) => sameness(c.asked) === now);
   const { reset } = call;
   // biome-ignore lint/correctness/useExhaustiveDependencies: for each change of what is asked
   React.useLayoutEffect(reset, [now, reset]);

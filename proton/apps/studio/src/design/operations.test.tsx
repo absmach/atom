@@ -168,6 +168,38 @@ test("a call without an answer is there after the page was left", async () => {
   expect(screen.queryByText("Call it again")).toBeNull();
 });
 
+test("the same call is one in whatever order it is typed", async () => {
+  const page = () => trying(() => Promise.reject(lost()));
+  const type = (field: string, text: string) =>
+    userEvent.type(screen.getByLabelText(field), text);
+  const first = await page();
+  await type("quantity", "2");
+  await type("note", "soon");
+  await first.call();
+  await screen.findByText(/may have been done/);
+  const [asked] = first.bodies();
+  cleanup();
+
+  const second = await page();
+  await type("note", "soon");
+  await type("quantity", "2");
+  await second.call();
+  await vi.waitFor(() => expect(second.bodies()).toEqual([asked]));
+  // Another note is another call; one that was emptied is none.
+  await userEvent.clear(screen.getByLabelText("note"));
+  await second.call();
+  await vi.waitFor(() => expect(second.bodies()).toHaveLength(2));
+  const emptied = second.bodies()[1];
+  expect(emptied.retry_key).not.toBe(asked.retry_key);
+  cleanup();
+
+  const third = await page();
+  await type("quantity", "2");
+  await third.call();
+  await vi.waitFor(() => expect(third.bodies()).toHaveLength(1));
+  expect(third.bodies()[0].retry_key).toBe(emptied.retry_key);
+});
+
 test("a refused call is a new one the next time", async () => {
   const { call, bodies } = await trying(() =>
     Promise.reject(new ServerError("422: not enough", 400)),

@@ -67,16 +67,26 @@ export function forgetCalls(place: string) {
   change(calls.filter((c) => c.place !== place));
 }
 
+/** What tells one call from another: not the order it was typed in, nor a field
+ * that was emptied again, which is sent as one that never had a text. */
+export function sameness({ typed, ...rest }: Asked) {
+  const said = Object.entries(typed).filter(([, text]) => text);
+  return JSON.stringify([
+    [rest.who, rest.tenant, rest.operation, rest.id],
+    said.sort(([a], [b]) => (a < b ? -1 : 1)),
+  ]);
+}
+
 /** Make a call. The same one, while it has no answer, is that call again. */
 export async function make(
   place: string,
   asked: Asked,
   words: string,
 ): Promise<{ id: string }> {
-  const same = JSON.stringify(asked);
+  const same = sameness(asked);
   const now = Date.now();
   const before = calls.find(
-    (c) => c.place === place && JSON.stringify(c.asked) === same,
+    (c) => c.place === place && sameness(c.asked) === same,
   );
   const call = before ?? {
     key: crypto.randomUUID(),
