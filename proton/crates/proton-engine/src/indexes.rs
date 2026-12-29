@@ -30,7 +30,7 @@ pub struct Row {
     pub unique: bool,
     /// Why the model has it; `None` when the model does not.
     pub origin: Option<Origin>,
-    /// What the access rules use a declared index for.
+    /// What a declared index is for: the access rules, or a reference.
     pub used: Vec<String>,
     /// The migration that builds it, of those there are.
     pub file: Option<String>,

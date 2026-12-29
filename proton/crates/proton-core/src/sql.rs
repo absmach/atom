@@ -400,6 +400,22 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     build(schema, m, d).0
 }
 
+/// Whether an index finds the records of `m` by its `column`, alone or after
+/// the tenant's.
+pub(crate) fn finds(schema: &Schema, m: &Model, column: &str) -> bool {
+    let t = table(schema, m, Dialect::Postgres);
+    let mut starts = vec![format!(" ({}", ident(column))];
+    if let Scope::Tenant { field } = &m.scope {
+        let tenant = ident(&m.fields[field].column);
+        starts.push(format!(" ({tenant}, {}", ident(column)));
+    }
+    let keys = (t.constraints.iter()).filter(|c| c.starts_with("UNIQUE"));
+    // One with a condition holds only some of the records.
+    (t.indexes.iter().map(|(_, sql)| sql).chain(keys))
+        .filter(|sql| !sql.contains(" WHERE ") && !sql.contains(" USING "))
+        .any(|sql| starts.iter().any(|s| sql.contains(s)))
+}
+
 /// A model's table, and why it has each of its indexes, by the index's name
 /// or the text of its `UNIQUE` constraint.
 fn build(schema: &Schema, m: &Model, d: Dialect) -> (Table, HashMap<String, Origin>) {

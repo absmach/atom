@@ -18,9 +18,13 @@
 //!
 //! Advice already covered by the leading columns of an index, a unique
 //! constraint or the primary key is left out.
+//!
+//! Beside the rules, [`references`] names the references that no index
+//! finds, and [`covered`] the declared indexes that another one makes
+//! needless.
 
 use crate::policy::{Action, FieldAction, Pred, Rule, Target, Term};
-use crate::schema::{Field, FieldType, Model, Schema, Scope};
+use crate::schema::{Field, FieldType, Model, Origin, Schema, Scope};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -209,6 +213,10 @@ fn existing(m: &Model) -> Vec<Vec<String>> {
             _ => out.push(vec![f.name.clone()]),
         }
     }
+    // Of a model with deleted records these hold the live ones only.
+    if m.soft_delete.is_none() {
+        out.extend(m.uniques.iter().cloned());
+    }
     out
 }
 
@@ -317,6 +325,84 @@ pub fn advise(schema: &Schema) -> Vec<Advice> {
     kept
 }
 
+/// Whether a person wrote the model, and may add an index to it.
+fn declared(m: &Model) -> bool {
+    matches!(m.origin, Origin::Project | Origin::Extended) && !m.external
+}
+
+/// The references that no index finds records by, and no advice for the rules
+/// ([`advise`]) names: deleting what one refers to reads every record, to see
+/// that none is left.
+pub fn references(schema: &Schema) -> Vec<Advice> {
+    let advised = advise(schema);
+    let mut out = Vec::new();
+    for m in schema.models.values().filter(|m| declared(m)) {
+        let tenant = tenant_field(m);
+        let refs = m.fields.values().filter(|f| {
+            matches!(f.ty, FieldType::Ref { .. } | FieldType::PrincipalRef)
+                && tenant.as_ref() != Some(&f.name)
+        });
+        for f in refs {
+            let named = |a: &Advice| {
+                let mut fields = a.fields.iter().filter(|x| tenant.as_ref() != Some(*x));
+                a.model == m.name && fields.next() == Some(&f.name)
+            };
+            if crate::sql::finds(schema, m, &f.column) || advised.iter().any(named) {
+                continue;
+            }
+            let of = match &f.ty {
+                FieldType::Ref { target } => target,
+                _ => "caller",
+            };
+            out.push(Advice {
+                model: m.name.clone(),
+                fields: vec![f.name.clone()],
+                reason: format!(
+                    "no index finds records of {} by `{}`, so deleting one {of} reads them all, \
+                     and so does a list filtered by it",
+                    m.name, f.name
+                ),
+                has: None,
+                declarable: true,
+            });
+        }
+    }
+    out
+}
+
+/// A declared index that another one makes needless.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Covered {
+    pub model: String,
+    /// As `@indexes` has them.
+    pub fields: Vec<String>,
+    /// The fields of the other index, which start with the same.
+    pub by: Vec<String>,
+}
+
+/// The declared indexes whose fields another index, or a unique key, starts
+/// with: it finds the same records in the same order, and each index makes
+/// every write slower.
+pub fn covered(schema: &Schema) -> Vec<Covered> {
+    let mut out = Vec::new();
+    for m in schema.models.values().filter(|m| declared(m)) {
+        let all = existing(m);
+        let (own, keys) = all.split_at(m.indexes.len());
+        // Of a model with deleted records a key holds the live ones only.
+        let keys = if m.soft_delete.is_none() { keys } else { &[] };
+        for ix in own {
+            let longer = own.iter().filter(|o| o.len() > ix.len());
+            let by = longer.chain(keys).find(|o| o.starts_with(ix));
+            out.extend(by.map(|by| Covered {
+                model: m.name.clone(),
+                fields: ix.clone(),
+                by: by.clone(),
+            }));
+        }
+    }
+    out
+}
+
 /// The models of callers whose names a search reads one by one. It looks
 /// through them without being told, but only `@search name: String` in the
 /// entity gives them an index, on PostgreSQL. A record is found by any of its
@@ -334,14 +420,15 @@ pub fn unindexed_names(schema: &Schema) -> Vec<String> {
 }
 
 /// What would be advised if `model` did not declare its index on `fields`:
-/// what the rules use that index for. Empty when they do without it.
+/// what that index is for. Empty when nothing needs it.
 pub fn without(schema: &Schema, model: &str, fields: &[String]) -> Vec<Advice> {
     let mut less = schema.clone();
     if let Some(m) = less.models.get_mut(model) {
         m.indexes.retain(|ix| ix != fields);
     }
-    let now = advise(schema);
-    let mut then = advise(&less);
+    let all = |s: &Schema| [advise(s), references(s)].concat();
+    let now = all(schema);
+    let mut then = all(&less);
     then.retain(|a| {
         !now.iter()
             .any(|n| n.model == a.model && n.fields == a.fields)
@@ -687,6 +774,77 @@ mod tests {
         // Nor is a guard alone a condition to share.
         let has = "principal in resource.shop.admin && resource has folder";
         assert_eq!(repeated(&of(&permits(has))), []);
+    }
+
+    fn schema(models: &str) -> Schema {
+        let source = |name: &str, text: String| crate::Source {
+            name: name.into(),
+            text,
+        };
+        let shop = "@tenant entity Shop { name: String, admin: Role };";
+        let sources = [
+            source("schema/app.cedarschema", format!("{shop}\n{models}")),
+            source("schema/app.cedar", String::new()),
+        ];
+        let c = crate::schema::compile_for(&sources, crate::Runtime::Atom);
+        c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+    }
+
+    #[test]
+    fn a_reference_that_nothing_finds_wants_an_index() {
+        let of = |ix: &str, on: &str| -> Vec<String> {
+            let s = schema(&format!(
+                "entity Item in [Shop] {{ shop: Shop }};
+                 {ix} entity Note in [Shop] {{ shop: Shop, {on} item: Item, by: Human }};"
+            ));
+            let all = references(&s).into_iter();
+            all.map(|a| format!("{}.{}", a.model, a.fields[0]))
+                .collect()
+        };
+        assert_eq!(of("", ""), ["Note.by", "Note.item"]);
+        // One that goes with its item has an index of Proton's own.
+        assert_eq!(of("", "@on_delete(\"cascade\")"), ["Note.by"]);
+        for ix in [
+            "@indexes(\"item; shop, by\")",
+            "@unique(\"item, by\") @indexes(\"by, item\")",
+        ] {
+            assert!(of(ix, "").is_empty(), "{ix}");
+        }
+        // Second in an index, it is not found by it.
+        assert_eq!(of("@indexes(\"item, by\")", ""), ["Note.by"]);
+    }
+
+    #[test]
+    fn an_index_that_another_starts_with_can_go() {
+        let of = |ix: &str| -> Vec<(String, String)> {
+            let s = schema(&format!(
+                "{ix} entity Note in [Shop] {{ shop: Shop, by: Human, made: Long }};"
+            ));
+            let all = covered(&s).into_iter();
+            all.map(|c| (c.fields.join(", "), c.by.join(", ")))
+                .collect()
+        };
+        let pair = |a: &str, b: &str| vec![(a.to_string(), b.to_string())];
+        assert_eq!(of("@indexes(\"by; by, made\")"), pair("by", "by, made"));
+        for ix in ["by", "by, made"] {
+            let found = of(&format!("@unique(\"by, made\") @indexes(\"{ix}\")"));
+            assert_eq!(found, pair(ix, "by, made"));
+        }
+        assert!(of("@indexes(\"made; by, made\")").is_empty());
+    }
+
+    /// A list reads the records of one person in order as well by the key as
+    /// by the index that is advised to go.
+    #[test]
+    fn a_unique_key_orders_as_an_index_does() {
+        for ix in ["@indexes(\"by, made\")", "@unique(\"by, made\")"] {
+            let s = schema(&format!(
+                "{ix} entity Note in [Shop] {{ shop: Shop, by: Human, made: Long }};"
+            ));
+            let m = &s.models["Note"];
+            assert!(orders_held(m, "by", Some("made")), "{ix}");
+            assert!(!orders_held(m, "made", Some("by")), "{ix}");
+        }
     }
 
     const READ: &str =

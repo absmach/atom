@@ -29,13 +29,19 @@ type Data = {
   };
   seeds: [{ file: string; only: string | null }, string][];
   seed_errors: string[];
-  advice: {
-    model: string;
-    fields: string[];
-    reason: string;
-    has: string[] | null;
-  }[];
+  advice: Advice[];
+  /** The references that no index finds records by. */
+  references: Advice[];
+  /** Declared indexes that another one, on `by`, makes needless. */
+  covered: { model: string; fields: string[]; by: string[] }[];
   unindexed_names: string[];
+};
+
+type Advice = {
+  model: string;
+  fields: string[];
+  reason: string;
+  has: string[] | null;
 };
 
 function useData() {
@@ -350,9 +356,51 @@ export function Seeds({ state }: { state: State }) {
   );
 }
 
+/** Indexes of the models, each with what is said of it and what to do. */
+function Indexes<T extends { model: string; fields: string[] }>({
+  of,
+  says,
+  action,
+  disabled,
+  onAct,
+}: {
+  of: T[];
+  says: (index: T) => string;
+  action: string;
+  disabled: boolean;
+  onAct: (index: { model: string; fields: string[] }) => void;
+}) {
+  return (
+    <ul className="divide-y rounded-lg border text-sm">
+      {of.map((x) => (
+        <li
+          key={`${x.model} ${x.fields}`}
+          className="flex items-center justify-between gap-3 px-3 py-2"
+        >
+          <div className="grid gap-1">
+            <code>
+              {x.model} ({x.fields.join(", ")})
+            </code>
+            <span className="text-muted-foreground">{says(x)}</span>
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={() => onAct({ model: x.model, fields: x.fields })}
+          >
+            {action}
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function IndexAdvice() {
   const { data, error } = useData();
   const add = useChange("The index is in the model. A migration adds it");
+  const remove = useChange("The index left the model. A migration drops it");
   const plans = useQuery({
     queryKey: ["state", "plans"],
     queryFn: ({ signal }) =>
@@ -372,36 +420,45 @@ export function IndexAdvice() {
         <p className="text-sm">The rules have every index they need.</p>
       ) : null}
       {data && data.advice.length > 0 ? (
-        <ul className="divide-y rounded-lg border text-sm">
-          {data.advice.map((a) => (
-            <li
-              key={`${a.model} ${a.fields}`}
-              className="flex items-center justify-between gap-3 px-3 py-2"
-            >
-              <div className="grid gap-1">
-                <code>
-                  {a.model} ({a.fields.join(", ")})
-                </code>
-                <span className="text-muted-foreground">{a.reason}</span>
-              </div>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={add.isPending}
-                onClick={() =>
-                  add.mutate({
-                    do: "set_index",
-                    model: a.model,
-                    fields: a.fields,
-                    on: true,
-                  })
-                }
-              >
-                Add to the model
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <Indexes
+          of={data.advice}
+          says={(a) => a.reason}
+          action="Add to the model"
+          disabled={add.isPending}
+          onAct={(index) => add.mutate({ do: "set_index", ...index, on: true })}
+        />
+      ) : null}
+      {data && data.references.length > 0 ? (
+        <section className="grid gap-2">
+          <h2 className="text-sm font-semibold">References without an index</h2>
+          <p className="text-sm text-muted-foreground">
+            Worth one where there will be many records. Each index makes writes
+            slower.
+          </p>
+          <Indexes
+            of={data.references}
+            says={(a) => a.reason}
+            action="Add to the model"
+            disabled={add.isPending}
+            onAct={(index) =>
+              add.mutate({ do: "set_index", ...index, on: true })
+            }
+          />
+        </section>
+      ) : null}
+      {data && data.covered.length > 0 ? (
+        <section className="grid gap-2">
+          <h2 className="text-sm font-semibold">Indexes that can go</h2>
+          <Indexes
+            of={data.covered}
+            says={(c) => `The index on ${c.by.join(", ")} does the same.`}
+            action="Remove from the model"
+            disabled={remove.isPending}
+            onAct={(index) =>
+              remove.mutate({ do: "set_index", ...index, on: false })
+            }
+          />
+        </section>
       ) : null}
       {data && data.unindexed_names.length > 0 ? (
         <section className="grid gap-2">

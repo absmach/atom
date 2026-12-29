@@ -187,6 +187,11 @@ It names the indexes that the rules lean on and the schema does not declare,
 with the reason for each. In Studio, **Data → Index advice** also asks the
 database how it would run each list.
 
+It also names each reference that no index finds records by. Deleting a person
+then reads every comment, to see that none is theirs, and so does a list of one
+person's comments. Add that index where there will be many records. And it names
+the indexes you can take out, because another one starts with the same fields.
+
 A list that is sorted wants an index too, on the tenant and the field it is
 sorted by: `@indexes("marketplace, startsAt")`. With it, any page of a million
 records takes less than a millisecond. Without it, the database sorts them all

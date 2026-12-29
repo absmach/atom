@@ -300,7 +300,7 @@ caller's role (`"member"` for a member with none).
 | `atom seeds [dir]` | check the sample data in `seeds/NNNN_name.toml` (fixtures, as a tests file has them) against the schema, and count the records; `--sql <dialect>` prints the SQL that loads it |
 | `atom db reset [dir]` | wipe the project's development database, which the app runs on, apply every migration and load every seed file; the old one stays when a file fails |
 | `atom list [dir] --model Project --filter "budget > 1000" --sort=-budget --join workspace` | the list query for a model: readable records, hidden fields NULL, filters and sorts only on readable values (a filter may follow references and sets, `--filter "workspace.plan = 'team'"`, `--filter "members = 12"`, through records the caller may read), keyset paging, joined records under their own rule |
-| `atom advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already; conditions that many `permit`s of a model repeat, with the one `forbid` that says each |
+| `atom advise [dir]` | the indexes the access rules lean on that the schema does not declare yet, and whether one on the field alone is there already; references without an index, and indexes that another one makes needless; conditions that many `permit`s of a model repeat, with the one `forbid` that says each |
 | `atom rls [dir] [--to <login>]` | the Postgres row-level security script; on Atom, what that login may read |
 | `atom materialize [dir] --dialect postgres` | the access tables of the `@materialize` models, with their triggers |
 | `atom ir [dir]` | the compiled Schema IR as JSON |
@@ -980,7 +980,9 @@ rule follows references to the caller (`resource.post.author == principal`). The
 by its id, so only their membership checks count. Advice says when an index
 on the field alone is there, which may be enough; filters and sorts of your
 own are not in the rules, so declare indexes for them yourself. Studio's **Add to model** writes it as `@indexes`, and the
-next migration creates it. Advice also names the callers whose names have no
+next migration creates it. Advice also names each reference that no index finds
+records by, which deleting what it refers to reads the whole table for, and each
+declared index that another one starts with, which can go. It names the callers whose names have no
 search index: a `search` looks through a caller's name without being told, and
 PostgreSQL then reads every record, even where other `@search` fields have an
 index. `@search name: String` in the entity adds one. On a connected database, **Explain lists** runs

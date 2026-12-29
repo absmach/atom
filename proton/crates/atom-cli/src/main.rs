@@ -1492,11 +1492,14 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Advise { dir, json } => {
             let p = load(&dir)?;
             let advice = proton_core::advise::advise(schema_of(&p)?);
+            let references = proton_core::advise::references(schema_of(&p)?);
+            let covered = proton_core::advise::covered(schema_of(&p)?);
             let search = proton_core::advise::unindexed_names(schema_of(&p)?);
             let repeated = proton_core::advise::repeated(schema_of(&p)?);
             if json {
                 let all = serde_json::json!({
-                    "indexes": advice, "search": search, "repeated": repeated
+                    "indexes": advice, "references": references, "covered": covered,
+                    "search": search, "repeated": repeated
                 });
                 println!("{}", serde_json::to_string_pretty(&all)?);
                 return Ok(true);
@@ -1525,6 +1528,23 @@ fn run(cli: Cli) -> Result<bool> {
                         }
                     );
                 }
+            }
+            for a in &references {
+                println!(
+                    "@indexes(\"{}\") on {}, where there will be many: {}",
+                    a.fields.join(", "),
+                    a.model,
+                    a.reason
+                );
+            }
+            for c in &covered {
+                println!(
+                    "@indexes(\"{}\") on {} can go: the index on \"{}\" does the same, and \
+                     each one makes writes slower",
+                    c.fields.join(", "),
+                    c.model,
+                    c.by.join(", ")
+                );
             }
             if !search.is_empty() {
                 println!(

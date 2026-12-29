@@ -171,7 +171,7 @@ fn tools() -> Value {
               "after": { "type": "object", "description": "The previous page's last row: its sort value and id", "properties": { "sort": {}, "id": { "type": "integer" } }, "required": ["id"] },
               "as": { "type": "string", "description": "Fold roles in, as if the caller held exactly this role" } },
             "required": ["model"] } },
-        { "name": "advise", "description": "`indexes`: those the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each. `has` names an index already on the compared field alone, which may be enough. `search`: the models of callers whose names a list's search looks through without an index on PostgreSQL; `@search name: String` in the entity adds it, for those that will have many records. `repeated`: conditions on the record that many permits of a model ask for, with the one `forbid` that could say each; put whoever keeps access without it in its `unless`, and call `diff` after.", "inputSchema": only_dir },
+        { "name": "advise", "description": "`indexes`: those the row filters and list queries lean on that the schema does not declare yet, as field lists for @indexes on each model, with the reason for each. `has` names an index already on the compared field alone, which may be enough. `references`: the references no index finds records by, worth one in a model that will have many. `covered`: declared indexes to take out, since the one on `by` does the same. `search`: the models of callers whose names a list's search looks through without an index on PostgreSQL; `@search name: String` in the entity adds it, for those that will have many records. `repeated`: conditions on the record that many permits of a model ask for, with the one `forbid` that could say each; put whoever keeps access without it in its `unless`, and call `diff` after.", "inputSchema": only_dir },
         { "name": "rls", "description": "The Postgres row-level security script for the project. On Atom: what one other database login (a reporting tool's) may read, as the caller and in the tenant it names in atom.caller and atom.tenant. On Proton alone: a policy per table and action, field rules as a trigger and a view; the application sets proton.caller, proton.caller_kind and proton.tenant.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "to": { "type": "string", "description": "On Atom, and required there: the database login that reads" } } } },
         { "name": "materialize", "description": "The access tables of the @materialize models (who may read each record, kept by triggers on the tables the read rule reads), with a first refresh, for the given dialect.",
@@ -439,6 +439,8 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             let s = schema(&p)?;
             Ok(json!({
                 "indexes": proton_core::advise::advise(s),
+                "references": proton_core::advise::references(s),
+                "covered": proton_core::advise::covered(s),
                 "search": proton_core::advise::unindexed_names(s),
                 "repeated": proton_core::advise::repeated(s),
             }))
