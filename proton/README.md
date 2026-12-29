@@ -75,6 +75,29 @@ cd atom-X.Y.Z-linux-x86_64
 ./install.sh --uninstall      # remove it again
 ```
 
+### Updating
+
+`atom update` finds the newest release that has files for this machine, runs its
+installer on the same folder and pulls Atom's image of that version. A stable
+version is not moved to a pre-release. Then it looks at what Claude Code, Codex and
+OpenCode were told of Atom, in the settings of the user who runs it, and asks before
+it changes that. `atom update --check` changes nothing.
+
+Once the new version is installed, every open Studio of this installation closes,
+windows and `atom serve` alike, and the apps and agents in them stop as when a person
+closes it. An update that fails closes nothing. An app started with `atom run` goes on,
+in the old version.
+
+Studio offers a newer release as it starts, and can install it: a window then opens the
+project again in the new version, while `atom serve` has to be started again. After
+**Not now** that version is only named at the top. Studio asks GitHub once each
+time it starts; `ATOM_UPDATE_CHECK=off` stops that. What came as a
+`.deb`, an AppImage or a `.dmg`, or was built from source, is updated the same way as
+it was installed, and `atom update` says so.
+
+Apps in production stay on the version in `deploy/` until you run `atom deploy` and
+start them again.
+
 ### macOS
 
 The same `install.sh --setup` works on Apple silicon, with macOS 11 or newer. It
@@ -254,7 +277,8 @@ caller's role (`"member"` for a member with none).
 | Command | What it does |
 |---|---|
 | `atom new <dir>` | a small app that runs as it is, with a plain UI and an `AGENTS.md` for whichever coding agent goes on with it; `--tenant Library` writes only what every app needs, also in place of that app while it is unchanged |
-| `atom guide <name>` | print a guide: `new-app`, `cedar`, `operations` or `backend`, the plugin's skills |
+| `atom guide <name>` | print a guide: `new-app`, `cedar`, `operations` or `backend`, which the plugin's skills send an agent to |
+| `atom update` | install the newest release in place of this one, with Atom's image of that version, and close every open Studio and bring the coding agents along; `--check` only says whether there is one, `--agents` does only the last part |
 | `atom check [dir]` | compile the schema, report problems with codes and hints; `--migrations` also checks the migration files for drift from Cedar |
 | `atom prove [dir]` | built-in and declared properties; `-v` shows decision traces, `--smt` the solver queries |
 | `atom matrix [dir]` | who can do what, per role, decided by the solver |
@@ -423,11 +447,11 @@ each with Proton's tools where the agent takes them.
 
 ```sh
 atom agent run "Let support staff see every order" --agent opencode --json
-atom agent run --continue "And close coupons again"    # the same conversation
-atom agent turns                                       # the newest first
-atom agent undo                                        # the last turn, every file
-atom agent accept                                      # agree to a turn that waits
-atom agent recover                                     # what an interrupted turn left
+atom agent run --continue "And close coupons again"      # the same conversation
+atom agent turns                                         # the newest first
+atom agent undo                                          # the last turn, every file
+atom agent accept                                        # agree to a turn that waits
+atom agent recover                                       # what an interrupted turn left
 ```
 
 A turn first checks the project as it is. When the agent is done, Proton checks
@@ -486,12 +510,14 @@ each agent. `atom mcp .` serves the folder the agent runs in.
 
 ### The plugin
 
-`plugin/` holds the **proton-cedar** skill (how to write and annotate the
+`plugin/` holds four skills. Each only says when it is for, and to read the guide of
+that name with the `guide` tool or `atom guide`: the guides are in the program, in
+`crates/proton-engine/src/guides`, so they always fit its version. They are the **proton-cedar** skill (how to write and annotate the
 Cedar schema, policies, properties and tests, and how to fix what the proofs
 refute), the **proton-new-app** skill (from a sentence to an app that
 runs), the **proton-operations** skill (code of
 the app that runs in Atom, in TypeScript or Rust), the **proton-backend** skill (how a server
-of your own asks Atom, and what each of the two keeps) and the MCP server above. Claude Code and
+of your own asks Atom, and what each of the two keeps). Beside them is the MCP server above. Claude Code and
 Codex install it from the marketplace at the root of the repository. In Claude
 Code it runs `atom` from PATH, or what `PROTON_BIN` names; the others are
 given the MCP server by a command of their own.
@@ -823,9 +849,9 @@ project's [development database](#development-database), made from the
 migrations and seeds when there is none yet.
 
 ```sh
-atom run                # Ctrl-C stops everything it started
-atom run --fresh        # with the database built anew
-atom run --built        # the UI as it is built for production, not live
+atom run                  # Ctrl-C stops everything it started
+atom run --fresh          # with the database built anew
+atom run --built          # the UI as it is built for production, not live
 ```
 
 When the schema, the policies, `proton.toml` or a migration changes,
@@ -886,8 +912,8 @@ its migrations as it starts, and the app's UI, built in a container with the
 forwards `/atom/` to Atom without the prefix, as `atom run` does.
 
 ```sh
-atom deploy                      # deploy/compose.yml, Caddyfile, web.Dockerfile, .env
-atom deploy --ui-out build       # the UI's build is in ui/build, not ui/dist
+atom deploy                        # deploy/compose.yml, Caddyfile, web.Dockerfile, .env
+atom deploy --ui-out build         # the UI's build is in ui/build, not ui/dist
 cd deploy && docker compose up -d --build
 ```
 

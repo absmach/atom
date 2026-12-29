@@ -23,6 +23,17 @@ A command that writes SQL writes it for the database in `proton.toml`.
 | `atom new my-app --tenant Library` | Writes only what every app needs, around a tenant of that name. With `.`, it takes the place of an example you have not changed |
 | `atom guide cedar` | Prints a guide: `new-app`, `cedar`, `operations` or `backend`. It is for coding agents, and for you |
 
+## Update
+
+| Command | Does |
+|---|---|
+| `atom update` | Installs the newest release in place of this one, with Atom's image of that version, and closes every open Studio. Asks before it changes what your coding agents were told of it |
+| `atom update --check` | Only says whether there is a newer one |
+| `atom update --agents` | Only the coding agents: Claude Code, Codex and OpenCode |
+
+Studio [offers a newer release](/guide/studio#update-studio) too. Your apps in production stay as they are until you
+[deploy them again](/guide/deployment#upgrade).
+
 ## Check
 
 | Command | Does |

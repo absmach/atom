@@ -49,8 +49,11 @@ We test on Linux only. [The installer](proton/README.md#prebuilt-for-linux) asks
 before it adds Docker, Node.js, TypeScript or WebKitGTK, and puts `atom` and
 `atom-studio` in `~/.local/bin`. If it added Docker, sign out and in once.
 
-The steps below need `v2.0.0-rc.5` or newer (`atom --version`). To update, run
-the installer again; to remove, run it with `sh -s -- --uninstall`.
+The steps below need `v2.0.0-rc.5` or newer (`atom --version`). Studio offers a
+newer release when it starts, and `atom update` installs one from a terminal. Both
+close every open Studio, with the apps and agents that run in it. Where the command
+is still `studio` or `proton`, run the installer again. To remove Atom, run the
+installer with `sh -s -- --uninstall`.
 
 ### 2. Make an app with your coding agent
 
@@ -95,7 +98,7 @@ A new project works before any agent touches it: a team, its notes, two people
 and a plain UI. In its folder:
 
 ```bash
-atom run          # prints the address, and who can sign in
+atom run            # prints the address, and who can sign in
 atom-studio .       # see and change it by hand; in a browser: atom serve .
 ```
 
@@ -223,15 +226,11 @@ pi mcp add atom --url http://localhost:8080/mcp --bearer-token-env-var ATOM_TOKE
 
 </details>
 
-<details>
-<summary>Had the old <code>proton@proton</code> plugin? Remove it first</summary>
-
-```bash
-claude plugin uninstall proton@proton && claude plugin marketplace remove proton
-codex plugin remove proton@proton && codex plugin marketplace remove proton
-```
-
-</details>
+The skills only name a guide, which the agent reads from the `atom` you have
+installed (`atom guide cedar`), so they fit its version. What an agent was told of
+an older Atom, such as the plugin `proton@proton` or a server started with `studio`
+or `proton`, is brought up to date by `atom update --agents`, which asks first. It
+does so for Claude Code, Codex and OpenCode; for Pi, run its commands above again.
 
 Studio's **Agents** pane needs none of this: it gives each agent the skills
 and the proton server by itself.

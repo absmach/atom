@@ -23,7 +23,7 @@ change to them, whoever made it.
 
 ```bash
 atom-studio examples/proton-app     # the desktop app
-atom serve examples/proton-app    # the same pages in your browser
+atom serve examples/proton-app      # the same pages in your browser
 ```
 
 The project's name in the header is a menu, with **Open a folder** and the
@@ -41,6 +41,20 @@ paste that address in the page that asks for it. An address from an earlier
 start no longer works.
 
 </details>
+
+## Update Studio
+
+When a newer release is out, Studio says so as it starts. **Update** installs it, with
+the Atom that your apps run on here, and then closes every open Studio: the apps and
+agents that run in them stop. A window opens your project again in the new version.
+In a browser, start `atom serve` again.
+
+**Not now** closes the message for that version. It stays at the top of the window, so
+you can update later, or with `atom update` in a terminal. Apps you deployed stay as they
+are until you [deploy them again](/guide/deployment#upgrade).
+
+If Studio came as a `.deb`, an AppImage or a `.dmg`, it says what to download instead.
+To keep it from asking GitHub for releases, set `ATOM_UPDATE_CHECK=off`.
 
 ## The tabs
 
