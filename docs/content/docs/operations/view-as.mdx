@@ -54,9 +54,9 @@ It takes:
 - every read of the app API: `/app/models`, `/app/list`, `/app/get`,
   `/app/summary`, `/app/check`, `/app/explain`, `/app/access`, `/app/members`,
   `/app/grants` and `/app/holders`;
-- the same as GraphQL queries;
+- queries of [the app's GraphQL](/guide/graphql), at `/app/graphql`;
 - files, tenants, members, entities and the audit log, as far as the user may
-  read them.
+  read them, over REST and as queries of `/graphql`.
 
 Everything else answers `403`: every write, `/app/execute`, whose code may do
 anything, custom endpoints, credentials and invitations. MCP and gRPC do not take

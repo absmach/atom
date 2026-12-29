@@ -152,14 +152,14 @@ not say which.
 <details>
 <summary>The same with GraphQL and MCP</summary>
 
-| REST | GraphQL | MCP |
+| REST | MCP | [GraphQL](/guide/graphql#write), for a model `Note` |
 |---|---|---|
-| `POST /app/create` | `appCreate(input: …)` | `app_create` |
-| `POST /app/update` | `appUpdate(input: …)` | `app_update` |
-| `POST /app/delete` | `appDelete(input: …)` | `app_delete` |
-| `POST /app/write` | `appWrite(input: …)` | `app_write` |
+| `POST /app/create` | `app_create` | `createNote(input: …)` |
+| `POST /app/update` | `app_update` | `updateNote(id: …, set: …)` |
+| `POST /app/delete` | `app_delete` | `deleteNote(id: …)` |
+| `POST /app/write` | `app_write` | |
 
-The input is the same JSON.
+An MCP tool takes the same JSON.
 
 </details>
 

@@ -262,7 +262,7 @@ The HTTP response becomes:
 - The operation must be a complete `query` or `mutation` string.
 - **Introspection is blocked**: `__schema`, `__type`, and `IntrospectionQuery` are rejected at save time and at execution time.
 - `operationKind` (`query` / `mutation`) must match the operation type in the `graphql` text.
-- The operation runs against the full Atom GraphQL schema — all queries and mutations are accessible, subject to the auth context.
+- The operation runs against Atom's own GraphQL schema, at `/graphql` — all its queries and mutations are accessible, subject to the auth context. The records of your app are not in it: call them over [REST](/guide/operations) or [their own GraphQL](/guide/graphql).
 
 ---
 

@@ -9,7 +9,8 @@ and MCP, and the same rules decide in each.
 | Way in | Address | Good for |
 |---|---|---|
 | REST | `/app/…`, `/tenants`, `/entities` | Most apps |
-| GraphQL | `POST /graphql` | Several things in one request |
+| [GraphQL for your app](/guide/graphql) | `POST /app/graphql` | Nested records with types |
+| GraphQL for the rest | `POST /graphql` | People, tenants, tokens and keys, several things in one request |
 | MCP | `POST /mcp` | AI agents |
 
 The examples use two variables:
@@ -24,18 +25,18 @@ Send the token with each call, as `Authorization: Bearer $token`.
 
 ## Records
 
-| To | REST | GraphQL | MCP |
-|---|---|---|---|
-| See the models and fields | `GET /app/models` | `appModels` | `app_models` |
-| List and search | `POST /app/list` | `appList` | `app_list` |
-| Count, group and add up | `POST /app/summary` | `appSummary` | `app_summary` |
-| Create | `POST /app/create` | `appCreate` | `app_create` |
-| Change | `POST /app/update` | `appUpdate` | `app_update` |
-| Delete | `POST /app/delete` | `appDelete` | `app_delete` |
-| Make several writes, all or none | `POST /app/write` | `appWrite` | `app_write` |
-| Run [code of your own](/guide/code) | `POST /app/execute` | `appExecute` | `app_execute` |
-| See who is in a set | `GET /app/members` | `appListMembers` | `app_list_members` |
-| Add to a set, or remove | `POST /app/members` | `appMembers` | `app_members` |
+| To | REST | MCP |
+|---|---|---|
+| See the models and fields | `GET /app/models` | `app_models` |
+| List and search | `POST /app/list` | `app_list` |
+| Count, group and add up | `POST /app/summary` | `app_summary` |
+| Create | `POST /app/create` | `app_create` |
+| Change | `POST /app/update` | `app_update` |
+| Delete | `POST /app/delete` | `app_delete` |
+| Make several writes, all or none | `POST /app/write` | `app_write` |
+| Run [code of your own](/guide/code) | `POST /app/execute` | `app_execute` |
+| See who is in a set | `GET /app/members` | `app_list_members` |
+| Add to a set, or remove | `POST /app/members` | `app_members` |
 
 [Query records](/guide/queries) and [Create, edit and delete](/guide/writes)
 show the bodies and the answers.

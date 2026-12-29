@@ -170,17 +170,11 @@ async fn a_summary_answers_alike_everywhere_and_says_what_it_cannot_do() {
     let input = json!({ "tenant_id": inn.id, "model": "Stay", "by": ["count"], "limit": 1 });
     let one = inn.items(0, "summary", input.clone()).await;
     assert_eq!(one.len(), 1);
-    let query = "query($input: JSON!) { appSummary(input: $input) }";
-    let body = json!({ "query": query, "variables": { "input": input } });
-    let (_, answer) = (inn
-        .w
-        .send(Method::POST, "/graphql", &inn.tokens[0], Some(body)))
-    .await;
-    assert_eq!(
-        answer["data"]["appSummary"]["items"],
-        json!(one),
-        "{answer}"
-    );
+    let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "app_summary", "arguments": input } });
+    let sent = (inn.w).send(Method::POST, "/mcp", &inn.tokens[0], Some(call));
+    let (_, answer) = sent.await;
+    let same = &answer["result"]["structuredContent"]["items"];
+    assert_eq!(*same, json!(one), "{answer}");
     for (wrong, why) in [
         (json!({ "sum": ["count"] }), "no number"),
         (json!({ "by": ["nothing"] }), "no field `nothing`"),

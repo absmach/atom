@@ -57,7 +57,7 @@ pub const READS: [(Method, &str); 29] = [
 ];
 
 /// The same in GraphQL: the fields of a query.
-const FIELDS: [&str; 22] = [
+const FIELDS: [&str; 12] = [
     "__typename",
     "health",
     "tenants",
@@ -70,16 +70,6 @@ const FIELDS: [&str; 22] = [
     "ownedEntities",
     "auditLogs",
     "entityAuditLogs",
-    "appModels",
-    "appList",
-    "appGet",
-    "appSummary",
-    "appListGrants",
-    "appHolders",
-    "appListMembers",
-    "appCheck",
-    "appExplain",
-    "appAccess",
 ];
 
 /// Ends the viewing, as it ends any session.
@@ -171,18 +161,18 @@ fn admit(
 
 #[cfg(test)]
 mod tests {
-    use super::admit_graphql;
+    use super::{admit_app_graphql, admit_graphql};
 
     #[test]
     fn only_queries_of_listed_fields_are_let_through() {
         for ok in [
-            "{ appList(input: {}) }",
+            "{ tenants { total } }",
             "query A($id: ID!) { entity(id: $id) { name } me: memberships { total } }",
         ] {
             assert!(admit_graphql(ok, None).is_ok(), "{ok}");
         }
         for no in [
-            "mutation { appCreate(input: {}) }",
+            "mutation { createTenant(input: {}) { id } }",
             "mutation { logout }",
             "{ credentials(entityId: \"x\") { id } }",
             "{ entity: accessTokens { items { id } } }",
@@ -196,5 +186,7 @@ mod tests {
         let two = "query A { tenants { total } } mutation B { logout }";
         assert!(admit_graphql(two, Some("A")).is_ok());
         assert!(admit_graphql(two, Some("B")).is_err());
+        assert!(admit_app_graphql("{ notes { nodes { id } } }", None).is_ok());
+        assert!(admit_app_graphql("mutation { deleteNote(id: 1) { id } }", None).is_err());
     }
 }

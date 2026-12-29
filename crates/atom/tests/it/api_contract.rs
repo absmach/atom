@@ -46,8 +46,8 @@ fn contract_openapi_inventory_matches_explicitly_mounted_application_methods() {
     );
 }
 
-/// Every GraphQL operation is a REST route too, documented under the same
-/// name, and goes through the service every API shares.
+/// Every operation is a REST route, documented under the name it has in
+/// GraphQL, and goes through the service every API shares.
 #[test]
 fn contract_every_operation_has_a_rest_route() {
     let document = openapi_document();
@@ -74,15 +74,18 @@ fn contract_every_operation_has_a_rest_route() {
             })
         })
         .collect();
-    assert_eq!(
-        operations.len(),
-        atom::operation::SHARED.len(),
-        "{operations:?}"
-    );
-    for name in operations {
-        assert!(documented.contains(&name), "{name} has no REST route");
+    let shared = BTreeSet::from(atom::operation::SHARED.map(String::from));
+    for name in &shared {
+        assert!(documented.contains(name), "{name} has no REST route");
+        // The app's records have a GraphQL of their own.
         assert!(
-            atom::operation::SHARED.contains(&name.as_str()),
+            operations.contains(name) || name.starts_with("app"),
+            "{name} is not in GraphQL"
+        );
+    }
+    for name in operations {
+        assert!(
+            shared.contains(&name),
             "{name} does not go through the service the APIs share"
         );
     }

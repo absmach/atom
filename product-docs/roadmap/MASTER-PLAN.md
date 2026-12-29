@@ -36,13 +36,13 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
-| Now | [M83](#m83--graphql-for-each-app) · GraphQL for each app | A nested screen is one typed request, made from the app's own models, and the generic `appList` kind of GraphQL is gone | In progress since 29 December 2026 |
+| Done | [M83](#m83--graphql-for-each-app) · GraphQL for each app | A nested screen is one typed request, made from the app's own models, and the generic `appList` kind of GraphQL is gone | Done, 29 December 2026: `POST /app/graphql`, made from the models, and `related` in `/app/list` and `/app/get`. [How it works](../../docs/content/docs/guide/graphql.mdx) |
 | Next | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Planned. A stable release waits for its first three steps |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
 | Done | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Done, 29 December 2026: `POST /auth/view-as`, off by default, and **View as** in the console. [How it works](../../docs/content/docs/operations/view-as.mdx) |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
-| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records come with M83, the ids in a set are next. Several sort fields wait for a need |
+| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records came with M83, the ids in a set are next. Several sort fields wait for a need |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | Done, 28 December 2026: `studio client` writes typed clients in TypeScript and Go, `studio openapi` describes the API for the rest |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `studio migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
@@ -53,7 +53,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
 
-What comes next, in this order: M83, M82, sets in a list ([M74](#m74--one-query-model), step 7), calls to
+What comes next, in this order: M82, sets in a list ([M74](#m74--one-query-model), step 7), calls to
 operations in tests ([M79](#m79--release-gate)), then the first app with someone new and the playground.
 M77 builds on M73, and takes how history names both people from M81. Larger scale runs and further
 optimization continue throughout.
@@ -84,12 +84,18 @@ GraphQL, for users, tenants and keys, stays at `/graphql` for the console.
    callouts included. The answer can read the record that was written.
 4. **The generic fields go**, from `appModels` to `appExecute`. The MCP tools that ran on them call the same
    functions directly. Sharing, checks, summaries and groups of writes stay on REST and MCP.
+   **Done.** A service that sent `appList` and the like to `/graphql` sends the same JSON to `/app/list`. A
+   custom endpoint reaches Atom's own GraphQL alone, so not the app's records any more.
 
 Limits: a request reads 10,000 records at most, counted from its limits before it runs, and follows four
 steps in one direction. A superadmin who views as a user can read here and not write.
 
 Left for later: `related` in the TypeScript and Go clients, summaries and sharing in GraphQL, and
 subscriptions, which wait for [live updates](#candidates).
+
+Found on the way, and not repaired: a model with a reference `shelf` and a field `shelfId` passes the check,
+though both want the column `shelf_id`. The migration then has that column twice, which no database takes.
+The check should refuse it.
 
 **Exit tests.** On both databases: a nested answer equals what separate lists give each caller, record by
 record, hidden fields, limits and order included. The number of statements stays the same for 1 and 200

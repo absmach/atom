@@ -1304,8 +1304,8 @@ async fn shared_operations_ask_their_callout_once() {
             serde_json::json!({}),
         ),
     ];
-    // App payloads are JSON. Each tool sends the same fields as REST and
-    // GraphQL, including model-specific keys and the caller's chosen tenant.
+    // App payloads are JSON. Each tool sends the same fields as REST,
+    // including model-specific keys and the caller's chosen tenant.
     use serde_json::json;
     let record = json!({"type":"Project","id":id});
     let app_cases = [
@@ -1513,14 +1513,6 @@ async fn shared_operations_ask_their_callout_once() {
         } else {
             json!({"input":expected})
         };
-        let document = match name {
-            "appModels" => "{ appModels }".into(),
-            "appList" | "appGet" | "appSummary" | "appCheck" | "appExplain" | "appAccess"
-            | "appListGrants" | "appHolders" | "appListMembers" => {
-                format!("query($input: JSON!) {{ {name}(input: $input) }}")
-            }
-            _ => format!("mutation($input: JSON!) {{ {name}(input: $input) }}"),
-        };
         let once = || {
             let sent = std::mem::take(&mut *mock.recorded.lock().unwrap());
             assert_eq!(sent.len(), 1, "{name}: {sent:?}");
@@ -1531,17 +1523,29 @@ async fn shared_operations_ask_their_callout_once() {
         let (status, _) = w.send(method, &path, &token, body).await;
         assert_eq!(status, 403, "{name}");
         once();
-        let gql = json!({"query":document,"variables":{"input":input}});
-        let (_, reply) = w.send(Method::POST, "/graphql", &token, Some(gql)).await;
-        assert_eq!(
-            reply["errors"][0]["extensions"]["code"], "FORBIDDEN",
-            "{name}: {reply}"
-        );
-        once();
         let rpc = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":tool,"arguments":input}});
         let (_, reply) = w.send(Method::POST, "/mcp", &token, Some(rpc)).await;
         assert_eq!(reply["result"]["isError"], true, "{name}: {reply}");
         once();
+    }
+    // The app's own GraphQL makes the same calls.
+    for (query, name) in [
+        ("{ tenants { total } }", "appList"),
+        ("query($id: ID!) { tenant(id: $id) { id } }", "appGet"),
+        (
+            "mutation($id: ID!) { updateTenant(id: $id, set: {}) { id } }",
+            "appUpdate",
+        ),
+    ] {
+        let body = json!({ "query": query, "variables": { "id": id } });
+        let sent = w.send(Method::POST, "/app/graphql", &token, Some(body));
+        let (_, reply) = sent.await;
+        let error = &reply["errors"][0];
+        assert_eq!(error["extensions"]["code"], "FORBIDDEN", "{name}: {reply}");
+        let sent = std::mem::take(&mut *mock.recorded.lock().unwrap());
+        assert_eq!(sent.len(), 1, "{name}: {sent:?}");
+        assert_eq!(sent[0]["operation"], name);
+        assert_eq!(sent[0]["args"]["input"]["model"], "Tenant");
     }
     // Probes ask nothing: a refused `health` leaves liveness alone.
     let (status, _) = w.send(Method::GET, "/health/live", "", None).await;

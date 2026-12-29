@@ -576,22 +576,12 @@ var ReservationFields = struct {
 	Total:    field[Reservation, int64]("total"),
 }
 
-// ReservationCreate is what a new one takes.
-type ReservationCreate struct {
-	Item     ID              `json:"item"`
-	Note     MaybeOf[string] `json:"note,omitzero"`
-	Owner    ID              `json:"owner"`
-	Quantity int64           `json:"quantity"`
-	Total    int64           `json:"total"`
-}
-
 type reservationRecords struct {
 	reads[Reservation]
-	creates[ReservationCreate]
 }
 
 func reservationRecordsOver(r records) reservationRecords {
-	return reservationRecords{reads[Reservation]{r}, creates[ReservationCreate]{r}}
+	return reservationRecords{reads[Reservation]{r}}
 }
 
 // Shop is a record of Shop. What the caller may not read is nil.

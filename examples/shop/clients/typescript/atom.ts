@@ -194,13 +194,7 @@ export interface Models {
       shop: Id
       total: number
     }
-    create: {
-      item: Id
-      note?: string | null
-      owner: Id
-      quantity: number
-      total: number
-    }
+    create: never
     update: never
     holds: { sums: "quantity" | "total"; times: never; json: never; kinds: never }
     refs: { item: "Item"; owner: "Human"; shop: "Shop" }

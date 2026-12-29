@@ -12,7 +12,8 @@ use crate::{
     state::AppState,
 };
 
-/// Every operation, by its GraphQL name: each asks its own callout, from the
+/// Every operation, by its GraphQL name, and those on the records of an app by
+/// the name REST gives them (`appList`): each asks its own callout, from the
 /// service every API calls, and REST serves it too.
 pub const SHARED: [&str; 108] = [
     "tenants",

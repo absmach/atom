@@ -631,11 +631,11 @@ pub async fn a_token_gains_nothing_from_an_operation(shop: Shop) {
 /// REST, GraphQL and MCP run the same thing.
 pub async fn every_interface_runs_it(shop: Shop) {
     let input = json!({ "operation": "Item.reserve", "tenant_id": shop.id, "id": shop.item, "retry_key": "k", "input": { "quantity": 1 } });
-    let graphql = json!({ "query": "mutation($input: JSON!) { appExecute(input: $input) }", "variables": { "input": input } });
+    let graphql = json!({ "query": "mutation($t: ID, $id: ID!) { itemReserve(tenantId: $t, id: $id, quantity: 1, retryKey: \"k\") { id } }", "variables": { "t": shop.id, "id": shop.item } });
     let mcp = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "app_execute", "arguments": input } });
     let (_, made) = shop.reserve(1, Some("k")).await;
     let id = made["id"].as_str().expect("id");
-    for (path, body) in [("/graphql", graphql), ("/mcp", mcp)] {
+    for (path, body) in [("/app/graphql", graphql), ("/mcp", mcp)] {
         let (status, answer) = shop.w.send(Method::POST, path, &shop.ben, Some(body)).await;
         assert_eq!(status, StatusCode::OK, "{path}: {answer}");
         assert!(answer.to_string().contains(id), "{path}: {answer}");

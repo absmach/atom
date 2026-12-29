@@ -178,11 +178,6 @@ async fn one_record_is_read_by_its_id() {
     let mut wrong = of(&n.note);
     wrong["joins"] = json!(["nothing"]);
     assert_eq!(get(&n.ada, wrong).await.0, StatusCode::BAD_REQUEST);
-
-    let query = "query($input: JSON!) { appGet(input: $input) }";
-    let gql = json!({ "query": query, "variables": { "input": of(&n.note) } });
-    let (_, answer) = post(&n.w, &n.ada, "/graphql", gql).await;
-    assert_eq!(answer["data"]["appGet"], listed, "{answer}");
 }
 
 #[tokio::test]
@@ -322,11 +317,6 @@ async fn who_is_in_a_set_is_told_to_whoever_reads_it() {
     assert_eq!(page, json!({ "items": items(&readers[2..]), "next": null }));
     let (_, page) = get(&n.ben, of(&format!("&after={}", readers[2]))).await;
     assert_eq!(page, none);
-    let query = "query($input: JSON!) { appListMembers(input: $input) }";
-    let input = json!({ "tenant_id": n.acme, "model": "Note", "id": n.note, "field": "readers" });
-    let body = json!({ "query": query, "variables": { "input": input } });
-    let (_, answer) = post(&n.w, &n.ben, "/graphql", body).await;
-    assert_eq!(answer["data"]["appListMembers"], all, "{answer}");
 
     // Nobody else learns of it, nor whether there is such a note.
     let (status, _) = get(&stranger, of("")).await;
@@ -394,18 +384,17 @@ async fn the_revision_is_asked_for_where_it_is_kept() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert!(body.get("revision").is_none(), "{body}");
 
-    // GraphQL and MCP carry the same.
-    let input = json!({ "tenant_id": n.acme, "model": "Note", "id": n.note, "expected_revision": 1, "values": { "title": "c" } });
-    let query = "mutation($input: JSON!) { appUpdate(input: $input) }";
-    let body = json!({ "query": query, "variables": { "input": input } });
-    let (_, answer) = post(&n.w, &n.ada, "/graphql", body.clone()).await;
+    // GraphQL carries the same.
+    let query = "mutation($t: ID, $id: ID!) { updateNote(tenantId: $t, id: $id, revision: 1, set: { title: \"c\" }) { id } }";
+    let body = json!({ "query": query, "variables": { "t": n.acme, "id": n.note } });
+    let (_, answer) = post(&n.w, &n.ada, "/app/graphql", body.clone()).await;
     let error = &answer["errors"][0]["extensions"];
     assert_eq!(error["code"], "CONFLICT", "{answer}");
     assert!(error.get("revision").is_none(), "{answer}");
     let open = json!({ "values": { "secret": false } });
     let (status, answer) = n.write(&n.ada, "/app/update", Some(2), open).await;
     assert_eq!((status, &answer["revision"]), (StatusCode::OK, &json!(3)));
-    let (_, answer) = post(&n.w, &n.ada, "/graphql", body).await;
+    let (_, answer) = post(&n.w, &n.ada, "/app/graphql", body).await;
     assert_eq!(answer["errors"][0]["extensions"]["revision"], 3, "{answer}");
 
     let memo = json!({ "tenant_id": n.acme, "model": "Memo", "values": { "title": "a" } });

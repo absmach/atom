@@ -170,6 +170,9 @@ crates/
   │  routes.rs         live router: GraphQL, gRPC, auth/session REST, custom endpoints,
   │                     JWKS, health/live, health/ready, cert artifacts (rate limit + CORS)
   │  app.rs            /app/* operations and tenant resolution
+  │  app_graphql/      /app/graphql, made from the app's models: names.rs says what each
+  │                     thing is called, types.rs makes the schema, read.rs and write.rs
+  │                     turn a request into calls of app.rs
   │  console.rs        serves the web console's files (/console/, ATOM_UI_DIR)
   │  database.rs       the SQL console (/database, off unless ATOM_SQL_CONSOLE_ENABLED)
   │  graphql/          schema + per-domain resolvers (the live admin/API surface)
@@ -179,8 +182,9 @@ crates/
   │                     and in this crate api_endpoints/service.rs, platform.rs, checks.rs)
   │  grpc.rs           Tonic services: AuthService, AuthzService.Check, CertificateService
   │  mcp.rs            MCP server (`POST /mcp`, stateless Streamable HTTP, Bearer-only):
-  │                     each tool is a fixed GraphQL document run with the caller's
-  │                     AuthContext, so it inherits every gate/audit path
+  │                     an app tool is a call of app.rs, any other a fixed GraphQL
+  │                     document, with the caller's AuthContext, so each inherits
+  │                     every gate/audit path
   │  platform.rs       audit, expiring credentials, platform roles, status, signing keys
   │  checks.rs         the check API (check, bulk, explain, authorized ids), gRPC's too
   │  health.rs, api_endpoints/

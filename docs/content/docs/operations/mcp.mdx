@@ -12,9 +12,9 @@ others) can use it to answer questions like "why can this device not publish
 to that channel?", search identities and the audit trail, and make scoped
 changes such as granting a role.
 
-The endpoint is always mounted; there is nothing to enable. Every tool runs a
-GraphQL operation as the token's owner, so an agent can do exactly what that
-token can do through GraphQL and nothing more.
+The endpoint is always mounted; there is nothing to enable. Every tool makes
+a call of Atom's API as the token's owner, so an agent can do exactly what that
+token can do over REST or GraphQL and nothing more.
 
 ## 1. Mint a token for the agent
 
@@ -177,7 +177,7 @@ curl -s https://atom.example.com/mcp \
 ```
 
 A 401 means the token is missing, malformed, revoked, or expired. A tool result
-with `"isError": true` carries the GraphQL error, most often a denial because
+with `"isError": true` carries the error, most often a denial because
 the token's scopes or the app's rules for the owner do not cover that tool.
 
 ## Tools
@@ -252,9 +252,9 @@ the agent's token.
 
 ## Security
 
-- **Authorization is the GraphQL authorization.** Tools add no permissions and
-  skip no checks: the app's decisions, the token's scopes, and audit and
-  domain events all behave as for the same GraphQL call.
+- **Authorization is that of the API.** Tools add no permissions and skip no
+  checks: the app's decisions, the token's scopes, and audit and domain events
+  all behave as for the same call over REST or GraphQL.
 - **Arguments are validated before execution.** Every call must match its
   advertised input schema, including required fields, types, formats, and
   bounds. Unknown arguments such as `dryRun` are rejected; no mutation runs.
@@ -272,7 +272,7 @@ the agent's token.
 - **Revoke** an agent's access at any time with `revokeAccessToken`; the next
   request fails.
 - **Tracing.** Audit and domain events from a tool call are the same as from
-  the GraphQL call it runs. Each tool call also logs an `mcp tool call` line
+  the call it makes. Each tool call also logs an `mcp tool call` line
   with the tool name, the caller's entity id, and whether it failed, so you can
   tie events to MCP in your log pipeline.
 

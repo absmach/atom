@@ -5,11 +5,14 @@
 //! which the spec permits). Bearer-only: cookie auth is ambient, so it is
 //! refused here rather than letting a browser drive tool calls.
 //!
-//! Each tool is a fixed GraphQL document executed against the live schema with
-//! the caller's `AuthContext`, so the app's decisions, the access token's
-//! scopes, and the audit/event paths are the resolvers' own. This
-//! module adds no authorization of its own — do not add a tool that bypasses
-//! the schema without bringing those along.
+//! A tool for the app's records is the call of [`crate::app`] that REST makes.
+//! Any other is a fixed GraphQL document executed against the live schema.
+//! Both run with the caller's `AuthContext`, so the app's decisions, the
+//! access token's scopes, and the audit/event paths are those of the call.
+//! This module adds no authorization of its own — do not add a tool that goes
+//! around them.
+
+use std::{future::Future, pin::Pin};
 
 use async_graphql::{Request, Variables};
 use axum::{
@@ -22,12 +25,13 @@ use axum::{
 use serde_json::{json, Value};
 
 use crate::{
+    app,
     auth::{
         authenticate_token, require_listed_origin, token_from_headers, AuthContext, AuthTokenSource,
     },
     build_info,
     error::AppError,
-    graphql::AtomSchema,
+    graphql::{auth::gql_error, AtomSchema},
     state::AppState,
 };
 
@@ -95,7 +99,7 @@ pub async fn mcp_handler(
             id,
             json!({ "tools": TOOLS.iter().map(Tool::descriptor).collect::<Vec<_>>() }),
         ),
-        "tools/call" => match call_tool(&schema, auth, params).await {
+        "tools/call" => match call_tool(&schema, &state, auth, params).await {
             Ok(result) => rpc_result(id, result),
             Err(message) => rpc_error(id, INVALID_PARAMS, &message),
         },
@@ -149,9 +153,73 @@ fn initialize(params: &Value) -> Value {
 
 async fn call_tool(
     schema: &AtomSchema,
+    state: &AppState,
     auth: AuthContext,
     params: &Value,
 ) -> Result<Value, String> {
+    let (tool, args) = checked(params)?;
+    let entity_id = auth.entity_id;
+    let done = match &tool.run {
+        Run::App(call) => (call(state, &auth, args).await).map_err(|e| gql_error(e).message),
+        Run::Graphql {
+            query,
+            field,
+            wrap_input,
+        } => {
+            let variables = match wrap_input {
+                true => json!({ "input": args }),
+                false => args,
+            };
+            let request = Request::new(*query)
+                .variables(Variables::from_json(variables))
+                .data(auth);
+            let response = schema.execute(request).await;
+            match response.errors.as_slice() {
+                [] => {
+                    let mut data = response.data.into_json().map_err(|err| err.to_string())?;
+                    Ok(data[*field].take())
+                }
+                errors => {
+                    let said: Vec<_> = errors.iter().map(|err| err.message.as_str()).collect();
+                    Err(said.join("; "))
+                }
+            }
+        }
+    };
+    // The calls write the audit/event rows, which do not say which surface
+    // the call came through; this line is what ties them to an MCP tool.
+    tracing::info!(
+        tool = tool.name,
+        entity_id = %entity_id,
+        is_error = done.is_err(),
+        "mcp tool call"
+    );
+    Ok(match done {
+        Ok(value) => {
+            let mut result = json!({
+                "content": [{ "type": "text", "text": value.to_string() }],
+                "isError": false,
+            });
+            // The spec types structuredContent as an object; lists and booleans
+            // are carried by the text content alone.
+            if value.is_object() {
+                result["structuredContent"] = value;
+            }
+            result
+        }
+        // What went wrong (denied, not found, bad argument) is a tool execution
+        // error: the model sees it and can correct itself.
+        Err(message) => json!({
+            "content": [{ "type": "text", "text": message }],
+            "isError": true,
+        }),
+    })
+}
+
+/// The tool that `params` name and its arguments, which are what the tool
+/// says it takes. Nothing runs before that: GraphQL ignores undeclared
+/// variables, and an unsupported flag (e.g. dryRun) would silently run a write.
+fn checked(params: &Value) -> Result<(&'static Tool, Value), String> {
     let name = params
         .get("name")
         .and_then(Value::as_str)
@@ -165,8 +233,6 @@ async fn call_tool(
         Some(args @ Value::Object(_)) => args.clone(),
         Some(_) => return Err("arguments must be an object".to_string()),
     };
-    // GraphQL ignores undeclared variables. Validate the advertised contract
-    // first so an unsupported flag (e.g. dryRun) cannot silently run a write.
     let input_schema = (tool.input_schema)();
     let validator = jsonschema::JSONSchema::options()
         .should_validate_formats(true)
@@ -179,52 +245,7 @@ async fn call_tool(
             return Err(format!("invalid arguments: {error}"));
         }
     }
-    let variables = if tool.wrap_input {
-        json!({ "input": args })
-    } else {
-        args
-    };
-
-    let entity_id = auth.entity_id;
-    let request = Request::new(tool.query)
-        .variables(Variables::from_json(variables))
-        .data(auth);
-    let response = schema.execute(request).await;
-    // Resolvers write the audit/event rows, which do not say which surface
-    // the call came through; this line is what ties them to an MCP tool.
-    tracing::info!(
-        tool = tool.name,
-        entity_id = %entity_id,
-        is_error = !response.errors.is_empty(),
-        "mcp tool call"
-    );
-
-    // GraphQL errors (denied, not found, bad argument) are tool execution
-    // errors: the model sees them and can correct itself.
-    if !response.errors.is_empty() {
-        let message = response
-            .errors
-            .iter()
-            .map(|err| err.message.as_str())
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Ok(json!({
-            "content": [{ "type": "text", "text": message }],
-            "isError": true,
-        }));
-    }
-    let data = response.data.into_json().map_err(|err| err.to_string())?;
-    let value = data.get(tool.field).cloned().unwrap_or(Value::Null);
-    let mut result = json!({
-        "content": [{ "type": "text", "text": value.to_string() }],
-        "isError": false,
-    });
-    // The spec types structuredContent as an object; lists and booleans are
-    // carried by the text content alone.
-    if value.is_object() {
-        result["structuredContent"] = value;
-    }
-    Ok(result)
+    Ok((tool, args))
 }
 
 /// One JSON-RPC 2.0 message, classified per the MCP base protocol. Nothing is
@@ -327,12 +348,42 @@ struct Tool {
     description: &'static str,
     input_schema: fn() -> Value,
     access: Access,
-    /// GraphQL document run on the caller's behalf; tool arguments are its variables.
-    query: &'static str,
-    /// Top-level response field returned as the tool result.
-    field: &'static str,
-    /// Pass the arguments as `{ "input": arguments }` (input-object operations).
-    wrap_input: bool,
+    run: Run,
+}
+
+/// What a tool does with its arguments, on the caller's behalf.
+enum Run {
+    /// A call for the app's records, with the arguments as its request.
+    App(AppCall),
+    /// A GraphQL document, with the arguments as its variables.
+    Graphql {
+        query: &'static str,
+        /// Top-level response field returned as the tool result.
+        field: &'static str,
+        /// Pass the arguments as `{ "input": arguments }` (input-object operations).
+        wrap_input: bool,
+    },
+}
+
+type AppCall = for<'a> fn(
+    &'a AppState,
+    &'a AuthContext,
+    Value,
+) -> Pin<Box<dyn Future<Output = Result<Value, AppError>> + Send + 'a>>;
+
+/// The call of this name in [`crate::app`].
+macro_rules! app_call {
+    ($call:ident) => {
+        Run::App(|state, auth, args| {
+            Box::pin(async move {
+                let req = serde_json::from_value(args)
+                    .map_err(|e| AppError::bad_request(format!("invalid arguments: {e}")))?;
+                let done = json!(app::$call(state, auth, req).await?);
+                // What has nothing to answer was done.
+                Ok(if done.is_null() { json!(true) } else { done })
+            })
+        })
+    };
 }
 
 impl Tool {
@@ -359,9 +410,7 @@ const TOOLS: &[Tool] = &[
         description: "Discover the running app’s models and fields.",
         input_schema: || object_schema(json!({}), &[]),
         access: Access::Read,
-        query: "query McpAppModels { appModels }",
-        field: "appModels",
-        wrap_input: false,
+        run: Run::App(|state, auth, _| Box::pin(app::models(state, auth))),
     },
     Tool {
         name: "app_list",
@@ -385,9 +434,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppList($input: JSON!) { appList(input: $input) }",
-        field: "appList",
-        wrap_input: true,
+        run: app_call!(list),
     },
     Tool {
         name: "app_summary",
@@ -411,9 +458,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppSummary($input: JSON!) { appSummary(input: $input) }",
-        field: "appSummary",
-        wrap_input: true,
+        run: app_call!(summary),
     },
     Tool {
         name: "app_get",
@@ -432,9 +477,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppGet($input: JSON!) { appGet(input: $input) }",
-        field: "appGet",
-        wrap_input: true,
+        run: app_call!(get),
     },
     Tool {
         name: "app_create_grant",
@@ -443,9 +486,7 @@ const TOOLS: &[Tool] = &[
             "Share a record using exactly one template or role_id and one principal or group.",
         input_schema: || grant_schema(),
         access: Access::Write,
-        query: "mutation McpAppCreateGrant($input: JSON!) { appCreateGrant(input: $input) }",
-        field: "appCreateGrant",
-        wrap_input: true,
+        run: app_call!(create_grant),
     },
     Tool {
         name: "app_list_grants",
@@ -461,9 +502,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppListGrants($input: JSON!) { appListGrants(input: $input) }",
-        field: "appListGrants",
-        wrap_input: true,
+        run: app_call!(list_grants),
     },
     Tool {
         name: "app_holders",
@@ -482,9 +521,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppHolders($input: JSON!) { appHolders(input: $input) }",
-        field: "appHolders",
-        wrap_input: true,
+        run: app_call!(holders),
     },
     Tool {
         name: "app_delete_grant",
@@ -499,9 +536,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppDeleteGrant($input: JSON!) { appDeleteGrant(input: $input) }",
-        field: "appDeleteGrant",
-        wrap_input: true,
+        run: app_call!(delete_grant),
     },
     Tool {
         name: "app_create_role",
@@ -517,9 +552,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppCreateRole($input: JSON!) { appCreateRole(input: $input) }",
-        field: "appCreateRole",
-        wrap_input: true,
+        run: app_call!(create_role),
     },
     Tool {
         name: "app_delete_role",
@@ -534,9 +567,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppDeleteRole($input: JSON!) { appDeleteRole(input: $input) }",
-        field: "appDeleteRole",
-        wrap_input: true,
+        run: app_call!(delete_role),
     },
     Tool {
         name: "app_check",
@@ -554,9 +585,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppCheck($input: JSON!) { appCheck(input: $input) }",
-        field: "appCheck",
-        wrap_input: true,
+        run: app_call!(check),
     },
     Tool {
         name: "app_create",
@@ -573,9 +602,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppCreate($input: JSON!) { appCreate(input: $input) }",
-        field: "appCreate",
-        wrap_input: true,
+        run: app_call!(create),
     },
     Tool {
         name: "app_update",
@@ -594,9 +621,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppUpdate($input: JSON!) { appUpdate(input: $input) }",
-        field: "appUpdate",
-        wrap_input: true,
+        run: app_call!(update),
     },
     Tool {
         name: "app_delete",
@@ -614,9 +639,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppDelete($input: JSON!) { appDelete(input: $input) }",
-        field: "appDelete",
-        wrap_input: true,
+        run: app_call!(delete),
     },
     Tool {
         name: "app_write",
@@ -642,9 +665,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppWrite($input: JSON!) { appWrite(input: $input) }",
-        field: "appWrite",
-        wrap_input: true,
+        run: app_call!(write),
     },
     Tool {
         name: "app_execute",
@@ -662,9 +683,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppExecute($input: JSON!) { appExecute(input: $input) }",
-        field: "appExecute",
-        wrap_input: true,
+        run: app_call!(execute),
     },
     Tool {
         name: "app_list_members",
@@ -683,9 +702,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppListMembers($input: JSON!) { appListMembers(input: $input) }",
-        field: "appListMembers",
-        wrap_input: true,
+        run: app_call!(list_members),
     },
     Tool {
         name: "app_members",
@@ -706,9 +723,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Write,
-        query: "mutation McpAppMembers($input: JSON!) { appMembers(input: $input) }",
-        field: "appMembers",
-        wrap_input: true,
+        run: app_call!(members),
     },
     Tool {
         name: "app_explain",
@@ -726,9 +741,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppExplain($input: JSON!) { appExplain(input: $input) }",
-        field: "appExplain",
-        wrap_input: true,
+        run: app_call!(explain),
     },
     Tool {
         name: "app_access",
@@ -746,9 +759,7 @@ const TOOLS: &[Tool] = &[
             )
         },
         access: Access::Read,
-        query: "query McpAppAccess($input: JSON!) { appAccess(input: $input) }",
-        field: "appAccess",
-        wrap_input: true,
+        run: app_call!(access),
     },
     // --- Authorization -----------------------------------------------------
     Tool {
@@ -759,10 +770,12 @@ const TOOLS: &[Tool] = &[
                       reason.",
         input_schema: authz_input_schema,
         access: Access::Read,
-        query: "mutation McpAuthzCheck($input: AuthzCheckInput!) { \
+        run: Run::Graphql {
+            query: "mutation McpAuthzCheck($input: AuthzCheckInput!) { \
                 authzCheck(input: $input) { allowed reason } }",
-        field: "authzCheck",
-        wrap_input: true,
+            field: "authzCheck",
+            wrap_input: true,
+        },
     },
     Tool {
         name: "authz_explain",
@@ -773,10 +786,12 @@ const TOOLS: &[Tool] = &[
                       denied.",
         input_schema: authz_input_schema,
         access: Access::Read,
-        query: "mutation McpAuthzExplain($input: AuthzCheckInput!) { \
+        run: Run::Graphql {
+            query: "mutation McpAuthzExplain($input: AuthzCheckInput!) { \
                 authzExplain(input: $input) { allowed steps { kind rule holds } } }",
-        field: "authzExplain",
-        wrap_input: true,
+            field: "authzExplain",
+            wrap_input: true,
+        },
     },
     Tool {
         name: "authz_bulk_check",
@@ -786,10 +801,12 @@ const TOOLS: &[Tool] = &[
                       actions one subject may perform. Results are in input order.",
         input_schema: authz_bulk_input_schema,
         access: Access::Read,
-        query: "mutation McpAuthzBulkCheck($checks: [AuthzCheckInput!]!) { \
+        run: Run::Graphql {
+            query: "mutation McpAuthzBulkCheck($checks: [AuthzCheckInput!]!) { \
                 authzBulkCheck(input: $checks) { allowed reason } }",
-        field: "authzBulkCheck",
-        wrap_input: false,
+            field: "authzBulkCheck",
+            wrap_input: false,
+        },
     },
     Tool {
         name: "authorized_object_ids",
@@ -799,10 +816,12 @@ const TOOLS: &[Tool] = &[
                       with limit, and after set to the previous page's nextAfter.",
         input_schema: authorized_object_ids_input_schema,
         access: Access::Read,
-        query: "query McpAuthorizedObjectIds($input: AuthorizedObjectIdsInput!) { \
+        run: Run::Graphql {
+            query: "query McpAuthorizedObjectIds($input: AuthorizedObjectIdsInput!) { \
                 authorizedObjectIds(input: $input) { ids nextAfter } }",
-        field: "authorizedObjectIds",
-        wrap_input: true,
+            field: "authorizedObjectIds",
+            wrap_input: true,
+        },
     },
     // --- Entities ----------------------------------------------------------
     Tool {
@@ -813,13 +832,15 @@ const TOOLS: &[Tool] = &[
                       with limit/offset; the result includes the total match count.",
         input_schema: list_entities_input_schema,
         access: Access::Read,
-        query: "query McpListEntities($q: String, $kind: EntityKind, $tenantId: ID, \
+        run: Run::Graphql {
+            query: "query McpListEntities($q: String, $kind: EntityKind, $tenantId: ID, \
                 $status: EntityStatus, $limit: Int, $offset: Int) { \
                 entities(q: $q, kind: $kind, tenantId: $tenantId, status: $status, \
                 limit: $limit, offset: $offset) { total items { id kind name alias \
                 externalId tenantId status attributes createdAt } } }",
-        field: "entities",
-        wrap_input: false,
+            field: "entities",
+            wrap_input: false,
+        },
     },
     Tool {
         name: "get_entity",
@@ -827,11 +848,13 @@ const TOOLS: &[Tool] = &[
         description: "Fetch one identity by id, including its attributes.",
         input_schema: id_input_schema,
         access: Access::Read,
-        query: "query McpGetEntity($id: ID!) { entity(id: $id) { id kind name alias \
+        run: Run::Graphql {
+            query: "query McpGetEntity($id: ID!) { entity(id: $id) { id kind name alias \
                 externalId tenantId status attributes \
                 createdAt updatedAt managedBy } }",
-        field: "entity",
-        wrap_input: false,
+            field: "entity",
+            wrap_input: false,
+        },
     },
     // --- Resources ---------------------------------------------------------
     // --- Tenants and groups ------------------------------------------------
@@ -842,12 +865,14 @@ const TOOLS: &[Tool] = &[
                       filter. Paginate with limit/offset.",
         input_schema: list_tenants_input_schema,
         access: Access::Read,
-        query: "query McpListTenants($q: String, $status: TenantStatus, $limit: Int, \
+        run: Run::Graphql {
+            query: "query McpListTenants($q: String, $status: TenantStatus, $limit: Int, \
                 $offset: Int) { tenants(q: $q, status: $status, limit: $limit, \
                 offset: $offset) { total items { id name alias status tags attributes \
                 createdAt } } }",
-        field: "tenants",
-        wrap_input: false,
+            field: "tenants",
+            wrap_input: false,
+        },
     },
     // --- Roles -------------------------------------------------------------
     // --- Audit -------------------------------------------------------------
@@ -859,7 +884,8 @@ const TOOLS: &[Tool] = &[
                       by actor, target, event name, outcome, and time range.",
         input_schema: list_audit_logs_input_schema,
         access: Access::Read,
-        query: "query McpListAuditLogs($actorEntityId: ID, $tenantId: ID, \
+        run: Run::Graphql {
+            query: "query McpListAuditLogs($actorEntityId: ID, $tenantId: ID, \
                 $targetKind: String, $targetId: ID, $event: String, \
                 $outcome: AuditOutcome, $from: String, $to: String, $limit: Int, \
                 $offset: Int) { auditLogs(actorEntityId: $actorEntityId, \
@@ -867,8 +893,9 @@ const TOOLS: &[Tool] = &[
                 event: $event, outcome: $outcome, from: $from, to: $to, limit: $limit, \
                 offset: $offset) { total items { id actorEntityId tenantId targetKind \
                 targetId event outcome details createdAt } } }",
-        field: "auditLogs",
-        wrap_input: false,
+            field: "auditLogs",
+            wrap_input: false,
+        },
     },
     // --- Hygiene (platform administrators) ---------------------------------
     Tool {
@@ -880,13 +907,15 @@ const TOOLS: &[Tool] = &[
                       returned. Platform administrators only.",
         input_schema: expiring_credentials_input_schema,
         access: Access::Read,
-        query: "query McpExpiringCredentials($days: Int, $entityId: ID, \
+        run: Run::Graphql {
+            query: "query McpExpiringCredentials($days: Int, $entityId: ID, \
                 $kind: CredentialKind, $limit: Int, $offset: Int) { \
                 expiringCredentials(days: $days, entityId: $entityId, kind: $kind, \
                 limit: $limit, offset: $offset) { id entityId kind identifier status \
                 expiresAt createdAt } }",
-        field: "expiringCredentials",
-        wrap_input: false,
+            field: "expiringCredentials",
+            wrap_input: false,
+        },
     },
 ];
 
@@ -1301,91 +1330,22 @@ Report what needs renewal, by date and owner, and what needs cleaning up."
 
 #[cfg(test)]
 mod tests {
-    use async_graphql::extensions::{
-        Extension, ExtensionContext, ExtensionFactory, NextResolve, ResolveInfo,
-    };
-    use async_graphql::{EmptySubscription, Schema};
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
+    use std::time::Duration;
 
     use super::*;
-    use crate::graphql::{mutation::mutation_root, query::QueryRoot};
+    use crate::graphql::schema::{build_schema, tests::test_state};
 
-    #[derive(Clone, Default)]
-    struct MutationProbe(Arc<AtomicUsize>);
-
-    impl ExtensionFactory for MutationProbe {
-        fn create(&self) -> Arc<dyn Extension> {
-            Arc::new(self.clone())
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl Extension for MutationProbe {
-        async fn resolve(
-            &self,
-            _ctx: &ExtensionContext<'_>,
-            _info: ResolveInfo<'_>,
-            _next: NextResolve<'_>,
-        ) -> async_graphql::ServerResult<Option<async_graphql::Value>> {
-            // Replace the resolver with a successful mutation without a DB.
-            self.0.fetch_add(1, Ordering::SeqCst);
-            Ok(Some(async_graphql::Value::Boolean(true)))
-        }
-    }
-
-    #[tokio::test]
-    async fn invalid_arguments_never_reach_mutation_execution() {
-        let probe = MutationProbe::default();
-        let schema = Schema::build(QueryRoot::default(), mutation_root(), EmptySubscription)
-            .extension(probe.clone())
-            .finish();
-        for tool in TOOLS
-            .iter()
-            .filter(|tool| tool.query.starts_with("mutation"))
-        {
+    #[test]
+    fn a_tool_takes_only_what_it_says() {
+        for tool in TOOLS.iter().filter(|t| t.access == Access::Write) {
             let valid = sample(&(tool.input_schema)());
             let mut unsupported = valid.clone();
             unsupported["dryRun"] = json!(true);
             for args in [unsupported, json!({}), Value::Null, json!([])] {
-                let result = call_tool(
-                    &schema,
-                    AuthContext::default(),
-                    &json!({
-                        "name": tool.name, "arguments": args,
-                    }),
-                )
-                .await;
-                assert!(result.is_err(), "{} accepted invalid arguments", tool.name);
-                assert_eq!(probe.0.load(Ordering::SeqCst), 0);
+                let params = json!({ "name": tool.name, "arguments": args });
+                assert!(checked(&params).is_err(), "{} took {params}", tool.name);
             }
         }
-        // Positive control: a mutation document reaches execution when its
-        // arguments are valid, so the probe detects a missing guard.
-        let check = TOOLS
-            .iter()
-            .find(|tool| tool.name == "authz_check")
-            .expect("authz_check");
-        let result = call_tool(
-            &schema,
-            AuthContext::default(),
-            &json!({
-                "name": check.name,
-                "arguments": sample(&(check.input_schema)()),
-            }),
-        )
-        .await
-        .expect("valid call");
-        assert_eq!(result["isError"], false);
-        assert_eq!(probe.0.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn tool_arguments_enforce_the_complete_advertised_schema() {
-        let schema =
-            Schema::build(QueryRoot::default(), mutation_root(), EmptySubscription).finish();
         let id = uuid::Uuid::new_v4().to_string();
         for (name, args) in [
             ("get_entity", json!({"id": 42})),
@@ -1405,27 +1365,12 @@ mod tests {
                 json!({"checks": [{"subjectId": id, "action": "read", "dryRun": true}]}),
             ),
         ] {
-            assert!(
-                call_tool(
-                    &schema,
-                    AuthContext::default(),
-                    &json!({
-                        "name": name, "arguments": args,
-                    })
-                )
-                .await
-                .is_err(),
-                "{name} accepted {args}"
-            );
+            let params = json!({ "name": name, "arguments": args });
+            assert!(checked(&params).is_err(), "{name} accepted {args}");
         }
         for tool in TOOLS {
-            let definition = (tool.input_schema)();
-            let validator = jsonschema::JSONSchema::options()
-                .should_validate_formats(true)
-                .with_format("uuid", |value| uuid::Uuid::parse_str(value).is_ok())
-                .compile(&definition)
-                .expect("valid tool schema");
-            assert!(validator.is_valid(&sample(&definition)), "{}", tool.name);
+            let params = json!({ "name": tool.name, "arguments": sample(&(tool.input_schema)()) });
+            assert!(checked(&params).is_ok(), "{}", tool.name);
         }
     }
 
@@ -1593,11 +1538,19 @@ mod tests {
     /// of its document, or the client's value is silently dropped.
     #[test]
     fn input_schema_properties_are_document_variables() {
-        for tool in TOOLS.iter().filter(|tool| !tool.wrap_input) {
+        for tool in TOOLS {
+            let Run::Graphql {
+                query,
+                wrap_input: false,
+                ..
+            } = &tool.run
+            else {
+                continue;
+            };
             let schema = (tool.input_schema)();
             for property in schema["properties"].as_object().expect("properties").keys() {
                 assert!(
-                    tool.query.contains(&format!("${property}:")),
+                    query.contains(&format!("${property}:")),
                     "{}: `{property}` is not a variable of its document",
                     tool.name
                 );
@@ -1641,38 +1594,48 @@ mod tests {
         }
     }
 
-    fn sample_arguments(tool: &Tool) -> Value {
-        let args = sample(&(tool.input_schema)());
-        if tool.wrap_input {
-            json!({ "input": args })
-        } else {
-            args
-        }
-    }
-
-    /// Pins every tool document to the real schema: a renamed field or argument
-    /// fails validation (an error without a path) instead of failing at runtime.
-    /// With no `AuthContext`, a valid document reaches its resolver and stops at
-    /// the auth gate, which reports an error *with* a path — so this never
-    /// mutates anything.
+    /// Pins every tool to what it calls. A GraphQL document whose field or
+    /// argument was renamed fails validation (an error without a path) instead
+    /// of failing at runtime; with no `AuthContext`, a valid one stops at the
+    /// auth gate, which reports an error *with* a path. A request of the app
+    /// reads its arguments before it asks anything.
     #[tokio::test]
-    async fn tool_documents_validate_against_the_schema() {
-        let schema =
-            Schema::build(QueryRoot::default(), mutation_root(), EmptySubscription).finish();
+    async fn tools_fit_what_they_call() {
+        let state = test_state();
+        let schema = build_schema(state.clone());
         for tool in TOOLS {
-            let response = schema
-                .execute(
-                    Request::new(tool.query)
-                        .variables(Variables::from_json(sample_arguments(tool))),
-                )
-                .await;
-            assert!(
-                !response.errors.is_empty()
-                    && response.errors.iter().all(|err| !err.path.is_empty()),
-                "{} failed validation: {:?}",
-                tool.name,
-                response.errors
-            );
+            let args = sample(&(tool.input_schema)());
+            match &tool.run {
+                Run::App(call) => {
+                    let mut args = args;
+                    if tool.name == "app_write" {
+                        args["writes"][0]["values"] = json!({});
+                    }
+                    // It would wait for a database, which means that it read them.
+                    let auth = AuthContext::default();
+                    let said = call(&state, &auth, args);
+                    let said = tokio::time::timeout(Duration::from_millis(20), said).await;
+                    if let Ok(Err(e)) = said {
+                        let e = e.to_string();
+                        assert!(!e.contains("invalid arguments"), "{}: {e}", tool.name);
+                    }
+                }
+                Run::Graphql {
+                    query, wrap_input, ..
+                } => {
+                    let variables = match wrap_input {
+                        true => json!({ "input": args }),
+                        false => args,
+                    };
+                    let request = Request::new(*query).variables(Variables::from_json(variables));
+                    let errors = schema.execute(request).await.errors;
+                    assert!(
+                        !errors.is_empty() && errors.iter().all(|err| !err.path.is_empty()),
+                        "{} failed validation: {errors:?}",
+                        tool.name
+                    );
+                }
+            }
         }
     }
 }

@@ -487,53 +487,52 @@ to the server's settings.
 
 ## Calling the app
 
-REST operation IDs are also GraphQL fields. MCP runs fixed GraphQL documents
-with the caller's bearer credentials. Each operation goes through the shared
-service once for callouts, tenant resolution, token scopes and execution.
-The service commits successful mutations with their events.
+REST at `/app`, the app's GraphQL and MCP come to the same functions, in
+`crates/atom-api/src/app.rs`. Each call asks its callout once, resolves the
+tenant, applies the token's scopes and runs. A successful mutation is committed
+together with its events.
 
-| REST | GraphQL | MCP |
+| REST | MCP | Callout |
 | --- | --- | --- |
-| GET /app/models | appModels | app_models |
-| POST /app/list | appList | app_list |
-| POST /app/check | appCheck | app_check |
-| POST /app/explain | appExplain | app_explain |
-| POST /app/create | appCreate | app_create |
-| POST /app/update | appUpdate | app_update |
-| POST /app/delete | appDelete | app_delete |
-| POST /app/members | appMembers | app_members |
-| GET /app/members | appListMembers | app_list_members |
-| GET /app/grants | appListGrants | app_list_grants |
-| GET /app/holders | appHolders | app_holders |
-| POST /app/grants | appCreateGrant | app_create_grant |
-| DELETE /app/grants/`{id}` | appDeleteGrant | app_delete_grant |
-| POST /app/roles | appCreateRole | app_create_role |
-| DELETE /app/roles/`{id}` | appDeleteRole | app_delete_role |
+| GET /app/models | app_models | appModels |
+| POST /app/list | app_list | appList |
+| POST /app/get | app_get | appGet |
+| POST /app/summary | app_summary | appSummary |
+| POST /app/check | app_check | appCheck |
+| POST /app/explain | app_explain | appExplain |
+| POST /app/access | app_access | appAccess |
+| POST /app/create | app_create | appCreate |
+| POST /app/update | app_update | appUpdate |
+| POST /app/delete | app_delete | appDelete |
+| POST /app/write | app_write | appWrite |
+| POST /app/execute | app_execute | appExecute |
+| POST /app/members | app_members | appMembers |
+| GET /app/members | app_list_members | appListMembers |
+| GET /app/grants | app_list_grants | appListGrants |
+| GET /app/holders | app_holders | appHolders |
+| POST /app/grants | app_create_grant | appCreateGrant |
+| DELETE /app/grants/`{id}` | app_delete_grant | appDeleteGrant |
+| POST /app/roles | app_create_role | appCreateRole |
+| DELETE /app/roles/`{id}` | app_delete_role | appDeleteRole |
 
-Use `query { appModels }` to discover the schema. All other fields take
-`input: JSON!` with REST field names, including `tenant_id`. Put path and
-query arguments in that object. A field Atom does not know is refused over
-every API, so a misspelled `expires_at` makes no grant. A REST 204 corresponds to GraphQL `true`.
-Other successful operations return the same JSON as REST. App checks always
+An MCP tool takes the JSON of the REST body, with the arguments of the path and
+the query in it too. A field Atom does not know is refused, so a misspelled
+`expires_at` makes no grant. A REST 204 is `true` over MCP. App checks always
 evaluate the authenticated caller. Use the separate authorization API for
 delegated checks.
 
-```graphql
-query Records($input: JSON!) {
-  appList(input: $input)
-}
-```
+`POST /app/graphql` is [made from the models](/guide/graphql) when it is first
+asked for (`crates/atom-api/src/app_graphql`). A query becomes one list or one
+get for each of its root fields, with everything nested under it as `related`
+and joined fields, so no field asks the database by itself. A mutation is the
+call of its write. Atom's own operations are at `/graphql`, which knows nothing
+of the app's models.
 
-For example, on a project model the variables could be
-
-```json
-{"input":{"model":"Project","tenant_id":"f2e2c2c2-1a12-4cc5-9f03-563d4d09895d","limit":20,"total":true}}
-```
-
-Configure callouts by GraphQL field name. The arguments contain the parsed
-request under `input`, including defaults and any null fields. App-defined
-field names remain unchanged. `appModels` has no arguments. Limit the
-fields shared with external services because writes can include private data.
+Configure callouts by the names above, whichever API asks. The arguments
+contain the parsed request under `input`, including defaults and any null
+fields. App-defined field names remain unchanged. `appModels` has no arguments.
+Limit the fields shared with external services because writes can include
+private data.
 
 ## Checking an app
 
@@ -680,7 +679,7 @@ by path. A change to the compiler and the runtime that uses it is one commit.
 | Core | `proton/crates/proton-core`: the compiler, pure, no I/O | depends on it by path |
 | Tools | `studio` CLI, `proton-z3` prover, `proton-server`, `proton-harness`, Atom Studio (pages in `proton/apps/studio`, the window in `proton/apps/desktop`) | none of them: Atom never links Z3 or Studio |
 | App code | the app folder you author | `crates/atom-app`: loads the app, migrates, plans, runs |
-| Application operations | none | REST, GraphQL and MCP share `crates/atom-api/src/app.rs` |
+| Application operations | none | REST, the app's GraphQL and MCP share `crates/atom-api/src/app.rs` |
 
 Build and test Proton from `proton/` (`cargo test`), and run Studio from the
 repository's root with `make studio`.

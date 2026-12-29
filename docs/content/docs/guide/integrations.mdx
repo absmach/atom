@@ -33,8 +33,8 @@ time short.
 ## Ask before a write
 
 A callout asks another service whether an operation may go on. Point
-`ATOM_CALLOUTS_FILE` at its configuration, and name the operation as GraphQL
-does. Send only the fields the service needs.
+`ATOM_CALLOUTS_FILE` at its configuration, and name the operation: `createTenant`
+as GraphQL does, and [`appCreate`](/architecture/proton#calling-the-app) for a record of your app. Send only the fields the service needs.
 
 A yes goes on to Atom's own rules, so a callout can refuse, but never allow
 more. Test a no, a timeout and a service that is down.

@@ -199,9 +199,9 @@ async fn every_write_takes_a_key_on_every_interface() {
         assert!(shop.post(call, again).await.0.is_client_error(), "{call}");
     }
     let input = json!({ "tenant_id": shop.id, "model": "Stock", "id": shop.chairs, "retry_key": "g", "values": { "left": { "add": -1 } } });
-    let graphql = json!({ "query": "mutation($input: JSON!) { appUpdate(input: $input) }", "variables": { "input": input } });
+    let graphql = json!({ "query": "mutation($t: ID, $id: ID!) { updateStock(tenantId: $t, id: $id, add: { left: -1 }, retryKey: \"g\") { id } }", "variables": { "t": shop.id, "id": shop.chairs } });
     let mcp = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "app_update", "arguments": input } });
-    for (path, body) in [("/graphql", graphql), ("/mcp", mcp)] {
+    for (path, body) in [("/app/graphql", graphql), ("/mcp", mcp)] {
         let (status, answer) = shop.w.send(Method::POST, path, &shop.ben, Some(body)).await;
         assert_eq!(status, StatusCode::OK, "{path}: {answer}");
         assert!(

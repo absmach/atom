@@ -240,7 +240,7 @@ and the proton server by itself.
 
 - [Run Atom from source](docs/content/docs/quickstart.mdx#start-a-disposable-server), [build and test](docs/content/docs/development/build.mdx) and [deployment checklist](docs/content/docs/guide/deployment.mdx)
 - [Product guide](docs/content/docs/index.mdx), [Proton CLI and Studio](proton/README.md) and [how Atom executes authorized SQL](docs/content/docs/architecture/proton.mdx)
-- [REST](apidocs/openapi.yaml), [GraphQL](apidocs/graphql-schema.graphql), [MCP](docs/content/docs/operations/mcp.mdx) and [gRPC](apidocs/grpc-reference.md)
+- [REST](apidocs/openapi.yaml), [GraphQL for your app](docs/content/docs/guide/graphql.mdx) and [for the rest](apidocs/graphql-schema.graphql), [MCP](docs/content/docs/operations/mcp.mdx) and [gRPC](apidocs/grpc-reference.md)
 - [Priorities and acceptance tests](product-docs/roadmap/MASTER-PLAN.md) and [Supabase comparison](product-docs/roadmap/research/atom-vs-supabase-v2.md)
 
 ---

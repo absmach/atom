@@ -913,7 +913,7 @@ async fn a_write_whose_event_is_not_kept_is_undone() {
     assert_eq!(state().await, ("renamed".into(), 1, 1, 7));
 }
 
-/// A field Atom does not know is refused, over REST and GraphQL as over MCP:
+/// A field Atom does not know is refused, over REST as over MCP:
 /// ignored, a misspelled expiry would make a grant that never ends, and a
 /// misspelled filter would list everything.
 #[tokio::test]
@@ -937,21 +937,12 @@ async fn a_misspelled_field_is_refused() {
         body
     };
     let cases = [
-        (
-            "grants",
-            "appCreateGrant",
-            with(grant(), "/expiresAt", json!(1)),
-        ),
-        (
-            "grants",
-            "appCreateGrant",
-            with(grant(), "/resource/kind", json!("x")),
-        ),
-        ("list", "appList", with(list(), "/filter", by_id.clone())),
-        ("list", "appList", with(list(), "/tenantId", json!(acme))),
+        ("grants", with(grant(), "/expiresAt", json!(1))),
+        ("grants", with(grant(), "/resource/kind", json!("x"))),
+        ("list", with(list(), "/filter", by_id.clone())),
+        ("list", with(list(), "/tenantId", json!(acme))),
         (
             "list",
-            "appList",
             with(
                 with(list(), "/filters", by_id),
                 "/filters/0/not",
@@ -960,25 +951,19 @@ async fn a_misspelled_field_is_refused() {
         ),
         (
             "list",
-            "appList",
             with(
                 list(),
                 "/sort",
                 json!({ "field": "name", "descending": true }),
             ),
         ),
-        (
-            "check",
-            "appCheck",
-            with(record(), "/tenantId", json!(acme)),
-        ),
+        ("check", with(record(), "/tenantId", json!(acme))),
         (
             "members",
-            "appMembers",
             json!({ "tenant_id": acme, "model": "Device", "id": press, "field": "x", "member": bob, "removed": true }),
         ),
     ];
-    for (path, operation, body) in cases {
+    for (path, body) in cases {
         let path = format!("/app/{path}");
         let (status, answer) = w
             .send(Method::POST, &path, &ada_t, Some(body.clone()))
@@ -987,24 +972,6 @@ async fn a_misspelled_field_is_refused() {
         assert_eq!(answer["code"], "BAD_REQUEST", "{body}: {answer}");
         assert!(
             answer["error"].as_str().unwrap().contains("unknown field"),
-            "{answer}"
-        );
-        let root = match operation {
-            "appList" | "appCheck" => "query",
-            _ => "mutation",
-        };
-        let document = format!("{root}($input: JSON!) {{ {operation}(input: $input) }}");
-        let request = json!({ "query": document, "variables": { "input": body } });
-        let (_, answer) = w
-            .send(Method::POST, "/graphql", &ada_t, Some(request))
-            .await;
-        let error = &answer["errors"][0];
-        assert_eq!(
-            error["extensions"]["code"], "BAD_REQUEST",
-            "{body}: {answer}"
-        );
-        assert!(
-            error["message"].as_str().unwrap().contains("unknown field"),
             "{answer}"
         );
     }

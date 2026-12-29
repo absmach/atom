@@ -414,16 +414,6 @@ async fn access_to_a_hidden_record_reads_as_to_a_missing_one() {
             body
         }
     };
-    let graphql = |token: &str, id: Uuid| {
-        let (w, token) = (&w, token.to_string());
-        async move {
-            let query = "query($input: JSON!) { appAccess(input: $input) }";
-            let body = json!({ "query": query, "variables": { "input": asked(id) } });
-            let (status, body) = post(w, &token, "/graphql", body).await;
-            assert_eq!(status, StatusCode::OK, "{body}");
-            body["data"]["appAccess"].clone()
-        }
-    };
     let mcp = |token: &str, id: Uuid| {
         let (w, token) = (&w, token.to_string());
         async move {
@@ -454,12 +444,6 @@ async fn access_to_a_hidden_record_reads_as_to_a_missing_one() {
     assert!(!read(&hidden), "{hidden}");
     assert_eq!(hidden, rest(&bob_t, missing).await, "REST");
     assert_eq!(
-        graphql(&bob_t, channel).await,
-        graphql(&bob_t, missing).await,
-        "GraphQL"
-    );
-    assert_eq!(graphql(&bob_t, channel).await, hidden, "GraphQL as REST");
-    assert_eq!(
         mcp(&bob_t, channel).await,
         mcp(&bob_t, missing).await,
         "MCP"
@@ -471,7 +455,7 @@ async fn access_to_a_hidden_record_reads_as_to_a_missing_one() {
 
 /// A server that draws a page asks what the person it draws it for may do,
 /// where it may ask about others: without the steps, which tell what the
-/// record holds. Over REST, GraphQL and MCP alike, and with nothing audited.
+/// record holds. Over REST and MCP alike, and with nothing audited.
 #[tokio::test]
 #[ignore]
 async fn a_server_asks_what_a_person_may_do_with_a_record() {
@@ -537,10 +521,6 @@ async fn a_server_asks_what_a_person_may_do_with_a_record() {
     let (_, named) = ask(&bob_t, asked(bob, channel)).await;
     assert_ne!(named["actions"][0]["steps"], json!([]), "{named}");
 
-    let document = "query($input: JSON!) { appAccess(input: $input) }";
-    let body = json!({ "query": document, "variables": { "input": asked(bob, channel) } });
-    let (_, body) = post(&w, &ada_t, "/graphql", body).await;
-    assert_eq!(body["data"]["appAccess"], shared, "GraphQL: {body}");
     let call = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "app_access", "arguments": asked(bob, channel) } });
     let (_, answer) = post(&w, &ada_t, "/mcp", call).await;
     let text = answer["result"]["content"][0]["text"].as_str();

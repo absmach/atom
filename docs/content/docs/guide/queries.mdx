@@ -41,13 +41,17 @@ for it. A field that the caller may not read is `null`.
 <summary>The same with GraphQL and MCP</summary>
 
 ```graphql
-query Page($input: JSON!) {
-  appList(input: $input)
+query Page($tenant: ID) {
+  bookings(tenantId: $tenant, filter: { status: { eq: confirmed } }, sort: { field: startsAt }, first: 20) {
+    nodes { startsAt service { name } }
+    next
+    total
+  }
 }
 ```
 
-Send the same JSON as the variable `input`. For MCP, it is the arguments of
-the `app_list` tool.
+[GraphQL for your app](/guide/graphql) says how. For MCP, the same JSON is the
+arguments of the `app_list` tool.
 
 </details>
 
@@ -157,7 +161,7 @@ curl -fsS "$base/app/summary" -H "Authorization: Bearer $token" \
 A value that the caller may not read is in no sum. Its record is counted in the
 group whose value is `null`, so two people can get two answers to one question.
 
-In GraphQL it is `appSummary`, and in MCP `app_summary`.
+In MCP it is `app_summary`.
 
 ## The next page
 

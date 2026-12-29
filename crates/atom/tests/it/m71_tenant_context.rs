@@ -331,14 +331,12 @@ async fn app_records_share_scope_and_results_across_all_three_apis() {
     w.join(w.tenant("other").await, outsider, "provider").await;
 
     let create = json!({
-        "query": "mutation($input: JSON!) { appCreate(input: $input) }",
-        "variables": {"input": {
-            "tenant_id": tenant, "model": "Business", "values": business("shared", owner)
-        }}
+        "query": "mutation($t: ID, $input: BusinessInput!) { createBusiness(tenantId: $t, input: $input) { id } }",
+        "variables": {"t": tenant, "input": business("shared", owner)}
     });
-    let (_, created) = post(&w, &token, "/graphql", create).await;
+    let (_, created) = post(&w, &token, "/app/graphql", create).await;
     assert!(created["errors"].is_null(), "{created}");
-    let id = created["data"]["appCreate"]["id"].as_str().unwrap();
+    let id = created["data"]["createBusiness"]["id"].as_str().unwrap();
     let rpc = |tool: &str, input: Value| {
         json!({
             "jsonrpc":"2.0", "id":1, "method":"tools/call",
@@ -353,16 +351,18 @@ async fn app_records_share_scope_and_results_across_all_three_apis() {
     );
 
     let list = json!({"tenant_id":tenant,"model":"Business","total":true,"limit":1});
-    let gql = json!({"query":"query($input: JSON!) { appList(input: $input) }","variables":{"input":list}});
+    let gql = json!({"query":"query($t: ID) { businesses(tenantId: $t, first: 1) { nodes { id name } total } }","variables":{"t":tenant}});
     for (caller, allowed) in [(&token, true), (&other_token, false)] {
         let (status, rest) = post(&w, caller, "/app/list", list.clone()).await;
-        let (_, graphql) = post(&w, caller, "/graphql", gql.clone()).await;
+        let (_, graphql) = post(&w, caller, "/app/graphql", gql.clone()).await;
         let (_, mcp) = post(&w, caller, "/mcp", rpc("app_list", list.clone())).await;
         if allowed {
             assert_eq!(status, StatusCode::OK);
             assert_eq!(rest["items"][0]["name"], "Updated");
             assert_eq!(rest["total"], 1);
-            assert_eq!(graphql["data"]["appList"], rest);
+            let page = &graphql["data"]["businesses"];
+            assert_eq!(page["nodes"][0]["name"], "Updated", "{graphql}");
+            assert_eq!(page["total"], 1);
             assert_eq!(mcp["result"]["structuredContent"], rest);
         } else {
             assert_eq!(status, StatusCode::FORBIDDEN);

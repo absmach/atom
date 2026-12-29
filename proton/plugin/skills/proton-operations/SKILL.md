@@ -205,7 +205,8 @@ seconds, 1000 reads and writes, of which 100 writes.
 retries). The typed clients that `[clients]` in `proton.toml` names have a call
 for each operation, make the key, and are written again by `check`. Show the
 person the `error` of a 400. To know whether to offer it, ask `/app/check` with
-the action, `reserve`. GraphQL has `appExecute`, MCP `app_execute`.
+the action, `reserve`. GraphQL at `/app/graphql` has it as `itemReserve`, MCP
+has `app_execute`.
 
 ## 7. In Rust
 

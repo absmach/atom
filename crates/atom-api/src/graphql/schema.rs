@@ -34,7 +34,7 @@ pub fn build_schema(state: AppState) -> AtomSchema {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use async_graphql::Request;
     use serde_json::Value;
     use sqlx::postgres::PgPoolOptions;
@@ -489,7 +489,7 @@ mod tests {
         );
     }
 
-    fn test_state() -> AppState {
+    pub(crate) fn test_state() -> AppState {
         let pool = PgPoolOptions::new()
             .connect_lazy("postgres://atom:atom@localhost/atom_test")
             .expect("create lazy test pool");
