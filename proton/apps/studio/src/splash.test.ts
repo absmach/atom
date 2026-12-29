@@ -36,26 +36,48 @@ test("the logo goes to its place in the header, which shows its own again", asyn
   expect(document.getElementById("studio-mark")?.style.visibility).toBe("");
 });
 
-test("it waits for the line to be drawn, but not for the turning", async () => {
+test("the line is drawn once frames are on time, and the logo waits for it", async () => {
+  let time = 0;
+  let next: FrameRequestCallback = () => {};
+  vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => {
+    next = f;
+    return 0;
+  });
+  const frames = async (...after: number[]) => {
+    for (const ms of after) {
+      time += ms;
+      next(time);
+      await new Promise((r) => setTimeout(r));
+    }
+  };
   page();
   let drawn = () => {};
-  const line = {
-    effect: { getTiming: () => ({ iterations: 1 }) },
-    finished: new Promise<void>((done) => {
-      drawn = done;
-    }),
-  };
-  const turning = {
-    effect: { getTiming: () => ({ iterations: Infinity }) },
-    finished: new Promise(() => {}),
-  };
-  Element.prototype.getAnimations = () =>
-    [line, turning] as unknown as Animation[];
+  const finished = new Promise<void>((done) => {
+    drawn = done;
+  });
+  Element.prototype.getAnimations = () => [{ finished }] as never;
   const ended = end();
-  await new Promise((r) => setTimeout(r));
+  const draws = () => splash()?.classList.contains("draw");
+  await frames(0, 16, 16, 16, 146, 16, 16, 16);
+  expect(draws()).toBe(false);
+  await frames(16);
+  expect(draws()).toBe(true);
   expect(animated).toEqual([]);
   drawn();
   await ended;
+  expect(splash()).toBeNull();
+});
+
+test("a machine that is always late is not waited for", async () => {
+  let time = 0;
+  vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => {
+    time += 100;
+    setTimeout(() => f(time));
+    return 0;
+  });
+  page();
+  await end();
+  expect(time).toBe(1100);
   expect(splash()).toBeNull();
 });
 

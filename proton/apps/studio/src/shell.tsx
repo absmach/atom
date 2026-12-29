@@ -98,12 +98,13 @@ export function Shell() {
   const { data: next } = useNext(embedded === false);
   const guide = pathname === GUIDE && !embedded;
   React.useEffect(() => {
-    if (embedded !== undefined) preloadTheRest(embedded);
+    // Loading them would hold up the splash.
+    if (embedded !== undefined)
+      endSplash().then(() => preloadTheRest(embedded));
   }, [embedded]);
-  const shown = !!project || !!error;
   React.useEffect(() => {
-    if (shown) endSplash();
-  }, [shown]);
+    if (error) endSplash();
+  }, [error]);
   const help = React.useEffectEvent((e: KeyboardEvent) => {
     if (e.key !== "F1" || embedded) return;
     e.preventDefault();

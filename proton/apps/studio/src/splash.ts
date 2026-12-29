@@ -9,29 +9,52 @@ const OPENING = "opening";
 
 const FLIGHT = { duration: 420, easing: "cubic-bezier(.5,0,.1,1)" };
 
-let leaving = false;
+/** A frame is late after so many milliseconds, and Studio has settled once so
+ * many in a row were not; or after `PATIENCE`, on a slow machine. */
+const LATE = 40;
+const ON_TIME = 4;
+const PATIENCE = 1000;
 
-/** Take the splash away, now that there is something to show: after its line
- * is drawn, so that it is never cut short. */
-export async function endSplash() {
+let ended: Promise<void> | undefined;
+
+/** Take the splash away, now that there is something to show: the line is
+ * drawn first. Done once it is gone, and at once where there was none. */
+export function endSplash() {
+  ended ??= end().catch(() => {});
+  return ended;
+}
+
+async function end() {
   const splash = document.getElementById("splash");
-  if (!splash || leaving) return;
-  leaving = true;
   try {
-    if (document.documentElement.classList.contains(OPENING)) await fly(splash);
+    if (splash && document.documentElement.classList.contains(OPENING))
+      await play(splash);
   } finally {
     // Whatever went wrong, it does not stay in front of Studio.
-    splash.remove();
+    splash?.remove();
   }
 }
 
-async function fly(splash: HTMLElement) {
-  const drawn = splash
-    .getAnimations({ subtree: true })
-    .filter((a) => a.effect?.getTiming().iterations !== Infinity);
-  await Promise.all(drawn.map((a) => a.finished));
+/** Until the page draws its frames on time: building Studio holds them up, and
+ * the line with them. */
+async function settled() {
+  const frame = () => new Promise<number>(requestAnimationFrame);
+  const began = await frame();
+  let last = began;
+  for (let onTime = 0; onTime < ON_TIME && last - began < PATIENCE; ) {
+    const now = await frame();
+    onTime = now - last < LATE ? onTime + 1 : 0;
+    last = now;
+  }
+}
+
+async function play(splash: HTMLElement) {
   const logo = splash.querySelector("svg");
   const place = document.getElementById(PLACE);
+  await settled();
+  splash.classList.add("draw");
+  const line = logo?.getAnimations({ subtree: true }) ?? [];
+  await Promise.all(line.map((a) => a.finished));
   if (
     !logo ||
     !place ||
@@ -40,20 +63,13 @@ async function fly(splash: HTMLElement) {
     await splash.animate({ opacity: 0 }, 200).finished;
     return;
   }
-  // As far as it has turned, and on until it is upright; or back, when it
-  // has only begun to turn.
-  const angle = Number.parseFloat(getComputedStyle(logo).rotate) || 0;
-  logo.style.animation = "none";
   const from = logo.getBoundingClientRect();
   const to = place.getBoundingClientRect();
-  // Both turn, and so grow, about the middle of the knot.
-  const middle = (b: DOMRect) => [
-    b.left + b.width * 0.54,
-    b.top + b.height * 0.5125,
-  ];
-  const [x, y] = middle(to).map((at, i) => at - middle(from)[i]);
+  const x = to.left + to.width / 2 - from.left - from.width / 2;
+  const y = to.top + to.height / 2 - from.top - from.height / 2;
   splash.style.pointerEvents = "none";
   place.style.visibility = "hidden";
+  splash.querySelector("img")?.remove();
   try {
     splash
       .querySelector("b")
@@ -63,14 +79,7 @@ async function fly(splash: HTMLElement) {
       );
     splash.animate({ background: "transparent" }, FLIGHT);
     await logo.animate(
-      [
-        { rotate: `${angle}deg` },
-        {
-          translate: `${x}px ${y}px`,
-          scale: to.width / from.width,
-          rotate: angle > 45 ? "360deg" : "0deg",
-        },
-      ],
+      { translate: `${x}px ${y}px`, scale: to.width / from.width },
       FLIGHT,
     ).finished;
   } finally {
