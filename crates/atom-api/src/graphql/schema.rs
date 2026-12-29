@@ -24,6 +24,7 @@ pub fn build_schema(state: AppState) -> AtomSchema {
         .limit_complexity(limits.max_complexity)
         .extension(super::deprecation_ext::DeprecationExtensionFactory)
         .extension(super::null_variables_ext::NullVariablesExtensionFactory)
+        .extension(super::sent_ext::SentExtensionFactory)
         .data(state)
         .disable_suggestions();
     if limits.introspection_enabled {
@@ -91,6 +92,40 @@ pub(crate) mod tests {
         assert_eq!(send(&two, Some("Of"), null.clone()).await, refused);
         // A variable that may be null goes on to the resolver, which asks who it is.
         assert_eq!(send(&id("ID"), None, null).await, "missing authentication");
+    }
+
+    #[tokio::test]
+    async fn a_mutation_that_is_there_twice_is_refused() {
+        let schema = build_schema(test_state());
+        let says = |query: String| {
+            let response = schema.execute(Request::new(query));
+            async move { response.await.errors.into_iter().next().unwrap().message }
+        };
+        let make = "createEntity(input: { kind: service, name: \"a\" }) { id }";
+        let twice = "`createEntity` is there twice: ask for it once, or give one of them an alias";
+        for query in [
+            format!("mutation {{ {make} {make} }}"),
+            format!("mutation {{ {make} ... on MutationRoot {{ {make} }} }}"),
+            format!("mutation {{ ...A ...A }} fragment A on MutationRoot {{ {make} }}"),
+        ] {
+            assert_eq!(says(query).await, twice);
+        }
+        // Two of them, which goes on to the resolver.
+        let two = format!("mutation {{ __typename {make} b: {make} __typename }}");
+        assert_eq!(says(two).await, "missing authentication");
+
+        // Fragments in fragments are not read again and again.
+        let mut nested =
+            "mutation { ...F0 } fragment F40 on MutationRoot { __typename }".to_string();
+        for n in 0..40 {
+            let next = n + 1;
+            nested += &format!(" fragment F{n} on MutationRoot {{ ...F{next} ...F{next} }}");
+        }
+        let document = async_graphql::parser::parse_query(&nested).unwrap();
+        crate::graphql::sent_ext::twice(&document).unwrap();
+        // A cycle is for the validation to refuse.
+        let cycle = "mutation { ...A } fragment A on MutationRoot { ...B } fragment B on MutationRoot { ...A }";
+        assert!(!says(cycle.into()).await.contains("twice"));
     }
 
     #[tokio::test]

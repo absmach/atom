@@ -12,6 +12,7 @@ pub mod pki_authorities;
 pub mod platform;
 pub mod query;
 pub mod schema;
+pub(crate) mod sent_ext;
 pub mod tenants;
 pub mod types;
 

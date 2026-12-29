@@ -33,6 +33,7 @@ axum = { version = "0.7", features = ["json", "macros"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "service", "tokio"] }
 async-graphql = { version = "=7.2.1", default-features = false, features = ["dynamic-schema"] }
 async-graphql-axum = "=7.0.13"
+async-graphql-value = "=7.2.1"
 async-trait = "0.1"
 regex = "1"
 libsqlite3-sys = { version = "0.30", default-features = false }

@@ -13,6 +13,10 @@ and MCP, and the same rules decide in each.
 | GraphQL for the rest | `POST /graphql` | People, tenants, tokens and keys, several things in one request |
 | MCP | `POST /mcp` | AI agents |
 
+Over `POST /graphql`, a value whose variable you do not send stays as it is; one
+that you send as `null` is cleared. A mutation that is there twice under one
+name in the answer is refused: give one an alias to make both.
+
 The examples use two variables:
 
 ```bash

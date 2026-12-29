@@ -658,6 +658,20 @@ async fn create_list_and_get_tenant() {
         tenant_id
     );
 
+    // A variable that was not sent says nothing, also in a fragment.
+    for query in [
+        "mutation($id: ID!, $name: String, $alias: String) { updateTenant(id: $id, input: { name: $name, alias: $alias }) { alias } }",
+        "mutation($id: ID!, $name: String, $alias: String) { ...F } fragment F on MutationRoot { updateTenant(id: $id, input: { name: $name, alias: $alias }) { alias } }",
+    ] {
+        let sent = serde_json::json!({ "id": tenant_id, "name": format!("kept-{tenant_id}") });
+        let kept = schema
+            .execute(authed(query).variables(async_graphql::Variables::from_json(sent)))
+            .await;
+        assert!(kept.errors.is_empty(), "{:?}", kept.errors);
+        let kept = &kept.data.into_json().expect("json data")["updateTenant"]["alias"];
+        assert!(kept.is_string(), "{kept}");
+    }
+
     let cleared = schema
         .execute(authed(format!(
             r#"

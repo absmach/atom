@@ -11,6 +11,7 @@ anyhow = { workspace = true }
 base64 = { workspace = true }
 async-graphql = { workspace = true }
 async-graphql-axum = { workspace = true }
+async-graphql-value = { workspace = true }
 async-trait = { workspace = true }
 atom-broker = { workspace = true }
 atom-core = { workspace = true }
