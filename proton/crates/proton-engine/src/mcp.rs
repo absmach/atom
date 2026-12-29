@@ -303,7 +303,13 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
         }
         "release" => {
             let base = args["base"].as_str();
-            let on = args["for"].as_str().and_then(Dialect::parse);
+            let on = match &args["for"] {
+                Value::Null => None,
+                said => Some(
+                    (said.as_str().and_then(Dialect::parse))
+                        .with_context(|| format!("`for` is postgres or sqlite, not {said}"))?,
+                ),
+            };
             let report = crate::release::report(&at(root, args, "dir"), base, false, on)?;
             let mut report = serde_json::to_value(report)?;
             // Each is in `access` too, with its example.
@@ -543,6 +549,16 @@ mod tests {
         assert_eq!(tools.as_array().unwrap().len(), 27);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn a_release_for_no_database_is_refused() {
+        for wrong in [json!("postgresql"), json!(1)] {
+            let r = call_tool("release", json!({ "base": "HEAD", "for": wrong }));
+            assert_eq!(r["isError"], true, "{r}");
+            let says = r["content"][0]["text"].as_str().unwrap();
+            assert!(says.contains("postgres or sqlite"), "{says}");
+        }
     }
 
     #[test]
