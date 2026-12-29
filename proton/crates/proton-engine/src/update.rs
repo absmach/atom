@@ -205,9 +205,12 @@ fn hold(prefix: PathBuf) -> Result<Alone> {
 }
 
 /// Install release `version` in place of this one, with its output on the
-/// terminal.
-pub fn install(at: &Alone, version: &str) -> Result<()> {
+/// terminal. With `yes` it asks nothing.
+pub fn install(at: &Alone, version: &str, yes: bool) -> Result<()> {
     let (dir, mut command) = installer(version, &at.prefix)?;
+    if yes {
+        command.arg("--yes");
+    }
     let status = command.status();
     let _ = std::fs::remove_dir_all(&dir);
     ensure!(status?.success(), "the installer of {version} failed");

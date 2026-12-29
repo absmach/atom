@@ -116,7 +116,8 @@ download() {
 		step "Installing Atom Studio $version"
 		tar -xzf "$dir.tar.gz"
 	)
-	"$tmp/$dir/install.sh" "$prefix"
+	if $yes; then set -- --yes; else set --; fi
+	"$tmp/$dir/install.sh" "$@" "$prefix"
 }
 
 # As root: this user if it is, else through sudo.
