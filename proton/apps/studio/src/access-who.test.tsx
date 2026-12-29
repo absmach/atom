@@ -101,11 +101,11 @@ const SAID: Parameters<typeof find>[0] = [
 
 test("a model is found by its name, a rule by its role or action", () => {
   const names = (sought: string) =>
-    find(SAID, sought).map(({ model, who }) => [
+    find(SAID, sought, ["admin", "guest"]).map(({ model, who }) => [
       model,
       ...who.map(([role, may]) => `${role} ${may.flatMap((m) => m.actions)}`),
     ]);
-  expect(find(SAID, "  ")).toBe(SAID);
+  expect(find(SAID, "  ", [])).toBe(SAID);
   expect(names("pag")).toEqual([
     ["Page", "admin read,update,delete", "guest read"],
   ]);
@@ -118,6 +118,38 @@ test("a model is found by its name, a rule by its role or action", () => {
   expect(names("guest page")).toEqual([["Page", "guest read"]]);
   expect(names("draft")).toEqual([["Draft"]]);
   expect(names("guest delete")).toEqual([]);
+});
+
+test("a role is found with what everyone may do, which it is not said to", () => {
+  const said: typeof SAID = [
+    {
+      model: "Booking",
+      who: [
+        ["Everyone", [may("read"), may("create")]],
+        ["provider", [may("update")]],
+      ],
+    },
+    { model: "Review", who: [["Everyone", [may("read")]]] },
+  ];
+  const names = (sought: string) =>
+    find(said, sought, ["provider", "customer"]).map(({ model, who }) => [
+      model,
+      ...who.map(([role, may]) => `${role} ${may.flatMap((m) => m.actions)}`),
+    ]);
+  expect(names("booking provider")).toEqual([
+    ["Booking", "Everyone read,create", "provider update"],
+  ]);
+  expect(names("booking provider read")).toEqual([
+    ["Booking", "Everyone read"],
+  ]);
+  expect(names("customer")).toEqual([
+    ["Booking", "Everyone read,create"],
+    ["Review", "Everyone read"],
+  ]);
+  expect(names("everyone create")).toEqual([["Booking", "Everyone create"]]);
+  // No one role is both.
+  expect(names("provider customer")).toEqual([]);
+  expect(names("nurse")).toEqual([]);
 });
 
 test("the page shows only what is sought, and / goes there", async () => {

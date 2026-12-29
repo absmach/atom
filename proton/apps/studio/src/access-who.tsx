@@ -17,7 +17,7 @@ export function Who() {
         Reading the rules…
       </p>
     );
-  const said = found(data.said, sought);
+  const said = found(data.said, sought, data.roles);
   return (
     <div className="mx-auto grid max-w-5xl gap-5">
       <header className="flex flex-wrap items-center gap-x-6 gap-y-2">
@@ -76,18 +76,25 @@ export function Who() {
 
 type Said = Matrix["said"][number];
 
+/** Whose rules hold for every role, which has only what it may beyond them. */
+const EVERYONE = "Everyone";
+
 /** What has every word of `sought` in it: a model by its name, with all its
  * rules, or else those of its rules where the rest is a role or an action.
- * Conditions are left out, as they name other models. */
-export function found(said: Said[], sought: string): Said[] {
+ * What everyone may do is found by each of the `roles`. Conditions are left
+ * out, as they name other models. */
+export function found(said: Said[], sought: string, roles: string[]): Said[] {
   const words = sought.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return said;
   return said.flatMap(({ model, who }) => {
     const left = words.filter((w) => !model.toLowerCase().includes(w));
     if (!left.length) return { model, who };
     const has = (role: string, { actions }: { actions: string[] }) => {
-      const text = [role, ...actions].join("\n").toLowerCase();
-      return left.every((w) => text.includes(w));
+      const whose = role === EVERYONE ? [role, ...roles] : [role];
+      return whose.some((r) => {
+        const text = [r, ...actions].join("\n").toLowerCase();
+        return left.every((w) => text.includes(w));
+      });
     };
     const rules = who
       .map(([role, may]): Said["who"][number] => [
