@@ -7,11 +7,12 @@
 //! `:now`, and `:role_<name>` when roles are not folded in. Tenant membership
 //! is checked when the request starts, before any query runs.
 
+use crate::diag::Diagnostic;
 use crate::policy::Op;
 use crate::policy::{Action, Pred, Target, Term};
 use crate::schema::{Field, FieldType, Lit, Model, Runtime, Scalar, Schema, Scope, Stamp};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -356,6 +357,41 @@ fn principals_table(schema: &Schema, d: Dialect) -> Table {
         constraints: vec!["UNIQUE (id, \"kind\")".into()],
         indexes: Vec::new(),
     }
+}
+
+/// Fields of a model that want one column, which no database takes. SQLite
+/// reads no difference between large and small letters.
+pub(crate) fn same_columns(schema: &Schema) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    for m in schema.models.values().filter(|m| !m.external) {
+        let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+        for (column, _) in table(schema, m, Dialect::Postgres).columns {
+            *seen.entry(column.to_lowercase()).or_default() += 1;
+        }
+        for (column, _) in seen.into_iter().filter(|(_, n)| *n > 1) {
+            let fields: Vec<&Field> = (m.fields.values())
+                .filter(|f| f.column.to_lowercase() == column)
+                .collect();
+            let mut names: Vec<String> = fields.iter().map(|f| format!("`{}`", f.name)).collect();
+            if names.len() < 2 {
+                names.insert(0, format!("the record's own `{column}`"));
+            }
+            let mut d = Diagnostic::new(
+                "P0180",
+                format!(
+                    "{} in {} both want the column `{column}`",
+                    names.join(" and "),
+                    m.name
+                ),
+            )
+            .help("rename one of them, or give it a column of its own: @column(\"…\")");
+            if let Some(f) = fields.last() {
+                d = d.at(format!("{}.{}", m.name, f.name));
+            }
+            out.push(d);
+        }
+    }
+    out
 }
 
 fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {

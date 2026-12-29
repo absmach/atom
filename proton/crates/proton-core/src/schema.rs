@@ -720,6 +720,7 @@ pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
     if diagnostics.is_empty() {
         diagnostics = crate::materialize::problems(&schema);
     }
+    diagnostics.extend(crate::sql::same_columns(&schema));
     if runtime == Runtime::Atom {
         diagnostics.extend(schema.models.values().filter(|m| m.materialize).map(|m| {
             Diagnostic::new(
@@ -3273,6 +3274,41 @@ mod tests {
         // Policies cannot read it yet.
         let read = r#"permit (principal, action == Action::"read", resource is Note) when { resource.tags.isEmpty() };"#;
         assert!(!code(&app(r#"@reverse("note") tags: Set<Tag>"#), read).is_empty());
+    }
+
+    #[test]
+    fn two_fields_never_want_one_column() {
+        let wrong = |fields: &str| -> Vec<String> {
+            let text = format!(
+                "@tenant entity Shop {{ admin: Role }};\n\
+                 entity Note in [Shop] {{ shop: Shop, {fields} }};"
+            );
+            let source = Source {
+                name: "schema/app.cedarschema".into(),
+                text,
+            };
+            let all = compile_for(&[source], Runtime::Atom).diagnostics;
+            assert!(all.iter().all(|d| d.code == "P0180"), "{all:?}");
+            all.into_iter().map(|d| d.message).collect()
+        };
+        for (fields, of) in [
+            ("author: Human, authorId: String", "`author` and `authorId`"),
+            (
+                "noteText: String, note_text: String",
+                "`noteText` and `note_text`",
+            ),
+            ("a: String, @column(\"A\") b: String", "`a` and `b`"),
+            (
+                "@column(\"id\") name: String",
+                "the record's own `id` and `name`",
+            ),
+        ] {
+            let got = wrong(fields);
+            assert_eq!(got.len(), 1, "{fields}: {got:?}");
+            let says = format!("{of} in Note both want the column");
+            assert!(got[0].starts_with(&says), "{got:?}");
+        }
+        assert!(wrong("author: Human, authorName: String").is_empty());
     }
 
     #[test]
