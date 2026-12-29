@@ -419,17 +419,17 @@ enum Cmd {
         dir: PathBuf,
     },
     /// Install the newest release in place of this one, with Atom's image of
-    /// that version, close every open Studio, and bring along what the coding
-    /// agents on this machine were told of it. An app in production stays as
-    /// it is until you deploy it again.
+    /// that version, close every open Studio, and offer to update the plugin
+    /// of the coding agents on this machine. An app in production stays as it
+    /// is until you deploy it again.
     Update {
         /// Only say whether there is a newer one.
         #[arg(long, conflicts_with = "agents")]
         check: bool,
-        /// Only the coding agents.
+        /// Only the plugin of the coding agents.
         #[arg(long)]
         agents: bool,
-        /// Change the settings of the agents without asking.
+        /// Update the plugin without asking.
         #[arg(long, short)]
         yes: bool,
     },
@@ -555,18 +555,18 @@ fn update(check: bool, only_agents: bool, yes: bool) -> Result<bool> {
     Ok(true)
 }
 
-/// Nothing when no agent was told of an older one.
+/// Nothing when no agent has an older plugin.
 fn update_agents(yes: bool) -> Result<bool> {
     let stale = newest::agents::stale();
     if stale.is_empty() {
         return Ok(true);
     }
-    println!("Coding agents on this machine are set up for an older one:");
+    println!("Coding agents on this machine have an older plugin:");
     for s in &stale {
         println!("  {}", s.what);
     }
-    if !yes && !says_yes("Change their settings?") {
-        println!("Left as they are. `{CLI} update --agents` changes them");
+    if !yes && !says_yes("Update it?") {
+        println!("Left as it is. `{CLI} update --agents` updates it");
         return Ok(true);
     }
     let mut all = true;

@@ -1,8 +1,7 @@
 //! A newer release of Studio and its command line: whether there is one, and
-//! how this installation gets it. The release brings its own `install.sh`,
-//! which knows what an older one left behind. Everything else follows the
-//! program: Atom's image and the skills are those of its version, and
-//! [`agents`] brings along what coding agents were told of it.
+//! how this installation gets it. The release brings its own `install.sh`.
+//! Everything else follows the program: Atom's image and the skills are those
+//! of its version, and [`agents`] brings the plugin of coding agents along.
 
 pub mod agents;
 pub mod studios;
@@ -230,7 +229,6 @@ mod tests {
             draft,
             release("v2.0.0-rc.10", &[linux]),
             release("v2.0.0-rc.9", &both),
-            release("proton-v2.0.0-rc.3", &both),
             release("v1.0.0", &[]),
         ]);
         let of = |current, machine| found(&all, current, machine);

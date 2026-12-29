@@ -312,23 +312,9 @@ refresh() {
 icons=$prefix/share/icons/hicolor
 desktop=$prefix/share/applications/atom-studio.desktop
 
-# Studio's program, menu entry and icons, by the name they have.
-remove_studio() {
-	rm -f "$prefix/bin/$1" "$prefix/share/applications/$1.desktop" \
-		"$icons/scalable/apps/$1.svg" "$icons/512x512/apps/$1.png"
-}
-
-# What the command was called: `proton` up to 2.0.0-rc.3, `studio` in rc.4.
-remove_old_commands() {
-	rm -f "$prefix/bin/proton" "$prefix/bin/studio"
-}
-
 uninstall() {
-	rm -f "$prefix/bin/atom" "$prefix/bin/proton-server"
-	remove_old_commands
-	remove_studio atom-studio
-	# Its name up to 2.0.0-rc.1.
-	remove_studio proton-studio
+	rm -f "$prefix/bin/atom" "$prefix/bin/proton-server" "$prefix/bin/atom-studio" "$desktop" \
+		"$icons/scalable/apps/atom-studio.svg" "$icons/512x512/apps/atom-studio.png"
 	rm -rf "$prefix/share/proton"
 	refresh
 	say "removed atom and atom-studio from $prefix"
@@ -343,11 +329,6 @@ install_studio() {
 	done
 	rm -rf "$prefix/share/proton/plugin"
 	cp -R "$from/plugin" "$prefix/share/proton/plugin"
-	# What an older one installed: pages beside its programs, the command under
-	# its other names, and Studio under its name up to 2.0.0-rc.1.
-	rm -rf "$prefix/share/proton/studio"
-	remove_old_commands
-	remove_studio proton-studio
 	if [ "$os" = linux ]; then
 		mkdir -p "$icons/scalable/apps" "$icons/512x512/apps" "$(dirname "$desktop")"
 		install -m 644 "$from/atom-studio.svg" "$icons/scalable/apps/atom-studio.svg"
@@ -367,7 +348,7 @@ ENTRY
 	fi
 	say "installed atom and atom-studio into $prefix/bin"
 	case ":$PATH:" in *":$prefix/bin:"*) ;; *) say "note: $prefix/bin is not on PATH" ;; esac
-	# What agents were told of an older one, which may have had another name.
+	# The plugin that agents have may be an older one.
 	if $yes; then set -- --yes; else set --; fi
 	"$prefix/bin/atom" update --agents "$@" ||
 		say "the coding agents: run atom update --agents"
