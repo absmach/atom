@@ -3,11 +3,11 @@
 //! the database: all of a request's records are read by its root fields.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_graphql::dynamic::{FieldValue, ResolverContext};
-use async_graphql::{Error, Name, SelectionField, Value as Gql};
-use atom_app::{Filter, ListQuery, Op, Related, Sort};
+use async_graphql::{Error, SelectionField, Value as Gql};
+use atom_app::{Filter, ListQuery, Op, Related, Sort, MAX_RECORDS};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -186,7 +186,9 @@ impl Want {
                     let args = Args::of(&same[0])?;
                     for other in &same[1..] {
                         if Args::of(other)? != args {
-                            return Err(two_ways(key));
+                            return Err(Error::new(format!(
+                                "`{key}` is asked for in two ways: give one of them another alias"
+                            )));
                         }
                     }
                     self.related.push(Related {
@@ -213,15 +215,8 @@ impl Want {
     }
 }
 
-/// One field of the answer cannot be both.
-pub fn two_ways(key: &str) -> Error {
-    Error::new(format!(
-        "`{key}` is asked for in two ways: give one of them another alias"
-    ))
-}
-
 /// The arguments of a field, as JSON.
-#[derive(Clone, PartialEq)]
+#[derive(PartialEq)]
 pub struct Args(Map<String, Value>);
 
 impl Args {
@@ -233,30 +228,9 @@ impl Args {
         Ok(Self(args))
     }
 
-    /// The arguments of a write. Where a variable stands that was not sent,
-    /// nothing was said, and [`Args::of`] has a null: that would clear a value.
-    pub fn sent(ctx: &ResolverContext<'_>) -> Result<Self, Error> {
-        let (field, asked) = (&ctx.ctx.item.node, ctx.ctx.query_env);
-        let mut args = Map::new();
-        for (name, value) in &field.arguments {
-            let value = value.node.clone().into_const_with(|name| {
-                if let Some(sent) = asked.variables.get(&name) {
-                    return Ok(sent.clone());
-                }
-                let mut all = asked.operation.node.variable_definitions.iter();
-                match all.find(|d| d.node.name.node == name).map(|d| &d.node) {
-                    Some(d) if d.default_value.is_some() || !d.var_type.node.nullable => d
-                        .default_value()
-                        .cloned()
-                        .ok_or_else(|| Error::new(format!("`${name}` is needed"))),
-                    _ => Ok(unsent()),
-                }
-            })?;
-            if value != unsent() {
-                args.insert(name.node.to_string(), said(value).into_json()?);
-            }
-        }
-        Ok(Self(args))
+    /// An argument that was given, perhaps as null.
+    pub fn given(&self, name: &str) -> Option<&Value> {
+        self.0.get(name)
     }
 
     /// An argument that was given, and not as null.
@@ -330,30 +304,9 @@ impl Args {
     }
 }
 
-/// In place of a variable that was not sent: no name of an enum is empty.
-fn unsent() -> Gql {
-    Gql::Enum(Name::new(""))
-}
-
-/// `value` without the fields that were not sent. An item of a list keeps its
-/// place, as null.
-fn said(value: Gql) -> Gql {
-    match value {
-        Gql::Object(of) => Gql::Object(
-            of.into_iter()
-                .filter(|(_, v)| *v != unsent())
-                .map(|(k, v)| (k, said(v)))
-                .collect(),
-        ),
-        Gql::List(of) => Gql::List(of.into_iter().map(said).collect()),
-        value if value == unsent() => Gql::Null,
-        value => value,
-    }
-}
-
 /// What `filter` asks of a record of `of`, all of it. A null is refused where
-/// a value belongs, and so is a variable that was not sent: left out by
-/// mistake, it would find more, and not less.
+/// a value belongs, and a query has one for a variable that was not sent: left
+/// out by mistake, it would find more, and not less.
 fn filters(catalog: &Catalog, of: &Of, filter: &Value) -> Result<Vec<Filter>, Error> {
     let none = |name: &str| {
         Error::new(format!(
@@ -423,6 +376,29 @@ pub fn listed(value: Value) -> Value {
     }
 }
 
+/// The records that a request may still bring, over all of its root fields: a
+/// list on its own is held to the same number.
+pub struct Left(Mutex<u64>);
+
+impl Default for Left {
+    fn default() -> Self {
+        Self(Mutex::new(MAX_RECORDS))
+    }
+}
+
+impl Left {
+    fn take(ctx: &ResolverContext<'_>, of: &ListQuery) -> Result<(), Error> {
+        let left = &ctx.data::<Self>()?.0;
+        let mut left = left.lock().unwrap_or_else(|e| e.into_inner());
+        *left = left.checked_sub(of.most()).ok_or_else(|| {
+            Error::new(format!(
+                "{MAX_RECORDS} is the most records that one request may bring, all its fields together: ask for smaller limits"
+            ))
+        })?;
+        Ok(())
+    }
+}
+
 /// Who asks, and of what Atom.
 pub fn caller<'a>(ctx: &'a ResolverContext<'_>) -> Result<(&'a AppState, &'a AuthContext), Error> {
     let auth = ctx.data_opt::<AuthContext>();
@@ -479,6 +455,7 @@ pub async fn many(
             },
         }
     };
+    Left::take(&ctx, &req.query)?;
     let mut page = app::list(state, auth, req).await.map_err(gql_error)?;
     let rows = match page["items"].take() {
         Value::Array(items) => items.into_iter().map(Row::new).collect(),
@@ -505,7 +482,7 @@ pub async fn one(
         let (id, tenant) = (args.needed("id")?, args.id("tenantId")?);
         record(catalog, of, field.selection_set().collect(), id, tenant)?
     };
-    read(state, auth, req).await
+    read(&ctx, state, auth, req).await
 }
 
 /// What reads record `id` with everything `fields` ask of it.
@@ -528,10 +505,21 @@ pub fn record(
 }
 
 pub async fn read(
+    ctx: &ResolverContext<'_>,
     state: &AppState,
     auth: &AuthContext,
     req: GetRequest,
 ) -> Result<Option<FieldValue<'static>>, Error> {
+    let of = ListQuery {
+        related: req.related,
+        limit: Some(1),
+        ..ListQuery::default()
+    };
+    Left::take(ctx, &of)?;
+    let req = GetRequest {
+        related: of.related,
+        ..req
+    };
     match app::get(state, auth, req).await {
         Ok(record) => Ok(Some(Node::first(&Row::new(record), String::new()))),
         Err(AppError::NotFound(_)) => Ok(None),

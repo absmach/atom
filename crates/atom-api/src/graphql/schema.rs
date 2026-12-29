@@ -24,7 +24,7 @@ pub fn build_schema(state: AppState) -> AtomSchema {
         .limit_complexity(limits.max_complexity)
         .extension(super::deprecation_ext::DeprecationExtensionFactory)
         .extension(super::null_variables_ext::NullVariablesExtensionFactory)
-        .extension(super::sent_ext::SentExtensionFactory)
+        .extension(super::sent_ext::SentExtensionFactory { queries: true })
         .data(state)
         .disable_suggestions();
     if limits.introspection_enabled {

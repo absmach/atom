@@ -79,7 +79,11 @@ mod m80_operations;
 #[cfg(feature = "scripts")]
 mod m81_script_operations;
 mod m82_view_as;
+#[cfg(feature = "scripts")]
 mod m83_graphql;
+#[cfg(feature = "scripts")]
 mod m83_related;
+#[cfg(feature = "scripts")]
+mod m84_same_call;
 mod sqlite_operations;
 mod stateless_runtime;

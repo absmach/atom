@@ -17,15 +17,19 @@ use async_graphql::{
 };
 use async_graphql_value::Value;
 
-pub struct SentExtensionFactory;
+pub struct SentExtensionFactory {
+    /// Leave out what was not sent of a query too. An app's filter refuses it
+    /// instead: with less asked of a record, it would find more.
+    pub queries: bool,
+}
 
 impl ExtensionFactory for SentExtensionFactory {
     fn create(&self) -> Arc<dyn Extension> {
-        Arc::new(SentExtension)
+        Arc::new(SentExtension(self.queries))
     }
 }
 
-struct SentExtension;
+struct SentExtension(bool);
 
 #[async_trait::async_trait]
 impl Extension for SentExtension {
@@ -38,7 +42,7 @@ impl Extension for SentExtension {
     ) -> ServerResult<ExecutableDocument> {
         let mut document = next.run(ctx, query, variables).await?;
         twice(&document)?;
-        leave_out_unsent(&mut document, variables);
+        leave_out_unsent(&mut document, variables, self.0);
         Ok(document)
     }
 }
@@ -101,7 +105,7 @@ impl<'a> Root<'a> {
     }
 }
 
-fn leave_out_unsent(document: &mut ExecutableDocument, variables: &Variables) {
+fn leave_out_unsent(document: &mut ExecutableDocument, variables: &Variables, queries: bool) {
     let mut operations: Vec<&mut Positioned<OperationDefinition>> = match &mut document.operations {
         DocumentOperations::Single(operation) => vec![operation],
         DocumentOperations::Multiple(operations) => operations.values_mut().collect(),
@@ -111,11 +115,12 @@ fn leave_out_unsent(document: &mut ExecutableDocument, variables: &Variables) {
     for operation in &mut operations {
         let operation = &mut operation.node;
         let mut unsent = HashSet::new();
+        let held = queries || operation.ty == OperationType::Mutation;
         // One that is used nowhere any more would be refused.
         operation.variable_definitions.retain(|d| {
             let d = &d.node;
             let sent = variables.contains_key(&d.name.node) || d.default_value.is_some();
-            let left_out = d.var_type.node.nullable && !sent;
+            let left_out = held && d.var_type.node.nullable && !sent;
             if left_out {
                 unsent.insert(d.name.node.clone());
             }

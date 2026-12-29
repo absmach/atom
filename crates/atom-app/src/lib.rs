@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use atom_core::db::{Database, DatabaseKind, DbTransaction};
 use atom_core::metrics::AppTimer;
 use proton_core::contract::{self, AccessContext, Plan};
-pub use proton_core::list::{Filter, ListQuery, Op, Related, Sort, Summary};
+pub use proton_core::list::{Filter, ListQuery, Op, Related, Sort, Summary, MAX_RECORDS};
 use proton_core::list::{Strategy, Value};
 use proton_core::migrate::Snapshot;
 use proton_core::sql::{self, Dialect};

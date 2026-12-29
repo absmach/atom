@@ -47,6 +47,7 @@ fn schema(limits: &GraphqlLimitConfig) -> Result<&'static Schema, AppError> {
             .limit_depth(limits.max_depth)
             .limit_complexity(limits.max_complexity)
             .extension(graphql::null_variables_ext::NullVariablesExtensionFactory)
+            .extension(graphql::sent_ext::SentExtensionFactory { queries: false })
             .finish()
             .map_err(|e| e.to_string())
     });
@@ -71,7 +72,7 @@ pub async fn handler(
     let request =
         graphql::request(&state, &headers, caller, client, &request_id, body, admit).await;
     let mut request = match request {
-        Ok(request) => request.data(state).data(write::Made::default()),
+        Ok(request) => request.data(state).data(read::Left::default()),
         Err(e) => return graphql::graphql_error(e, &request_id),
     };
     if !limits.introspection_enabled {

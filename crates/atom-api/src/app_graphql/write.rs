@@ -1,9 +1,6 @@
 //! The writes of the app's records and its operations: each is the call that
 //! REST makes, and its answer can read the record that was written.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
-
 use async_graphql::dynamic::{FieldValue, ResolverContext};
 use async_graphql::{Error, SelectionField};
 use proton_core::api::{Kind, Value as Described};
@@ -34,48 +31,11 @@ pub enum Do<'a> {
 }
 
 /// What was written.
-#[derive(Clone)]
 pub struct Written {
     pub id: String,
     pub revision: Option<i64>,
     /// The tenant the request named.
     tenant: Option<Uuid>,
-}
-
-/// What a request has written, by what its answer calls it. The library runs
-/// a field as often as it is there, such as in two fragments.
-#[derive(Default)]
-pub struct Made(Mutex<HashMap<String, (String, Args, Written)>>);
-
-pub async fn write(
-    of: &Of<'_>,
-    what: Do<'_>,
-    ctx: ResolverContext<'_>,
-) -> Result<Option<FieldValue<'static>>, Error> {
-    let args = Args::sent(&ctx)?;
-    let (name, key) = (
-        ctx.field().name().to_string(),
-        read::key(&ctx.field()).to_string(),
-    );
-    let made = ctx.data::<Made>()?;
-    // One after the other: no write of the same request is under way.
-    let before = made
-        .0
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&key)
-        .cloned();
-    let written = match before {
-        Some((n, a, written)) if n == name && a == args => written,
-        Some(_) => return Err(read::two_ways(&key)),
-        None => {
-            let written = once(of, what, &ctx, &args).await?;
-            let all = &mut made.0.lock().unwrap_or_else(|e| e.into_inner());
-            all.insert(key, (name, args, written.clone()));
-            written
-        }
-    };
-    Ok(Some(FieldValue::owned_any(written)))
 }
 
 /// `values` with a list where one role was given for a list of one.
@@ -88,15 +48,20 @@ fn listed(mut values: Map<String, Value>, of: &[Described]) -> Map<String, Value
     values
 }
 
-async fn once(
+pub async fn write(
     of: &Of<'_>,
     what: Do<'_>,
-    ctx: &ResolverContext<'_>,
-    args: &Args,
-) -> Result<Written, Error> {
-    let (state, auth) = read::caller(ctx)?;
+    ctx: ResolverContext<'_>,
+) -> Result<Option<FieldValue<'static>>, Error> {
+    let (state, auth) = read::caller(&ctx)?;
+    let args = Args::of(&ctx.field())?;
     let (tenant_id, retry_key) = (args.id("tenantId")?, args.text("retryKey")?);
-    let (model, expected_revision) = (of.model().to_string(), args.long("revision")?);
+    let model = of.model().to_string();
+    // An operation may have an input of this name.
+    let expected_revision = match what {
+        Do::Execute(..) | Do::Create => None,
+        _ => args.long("revision")?,
+    };
     let id = || args.needed("id");
     let done = match what {
         Do::Create => {
@@ -156,7 +121,7 @@ async fn once(
         }
         Do::Execute(operation, named) => {
             let input: Map<String, Value> = (named.iter())
-                .filter_map(|(arg, name)| Some((name.clone(), args.get(arg)?.clone())))
+                .filter_map(|(arg, name)| Some((name.clone(), args.given(arg)?.clone())))
                 .collect();
             let req = ExecuteRequest {
                 operation: operation.name.clone(),
@@ -174,11 +139,11 @@ async fn once(
         // Taken out of a set, or deleted: the request says which it was.
         None => id()?.to_string(),
     };
-    Ok(Written {
+    Ok(Some(FieldValue::owned_any(Written {
         id,
         revision: done["revision"].as_i64(),
         tenant: tenant_id,
-    })
+    })))
 }
 
 /// The record that was written, as the caller may read it now.
@@ -194,5 +159,5 @@ pub async fn record(
         let fields: Vec<SelectionField> = ctx.field().selection_set().collect();
         read::record(catalog, of, fields, id, written.tenant)?
     };
-    read::read(state, auth, req).await
+    read::read(&ctx, state, auth, req).await
 }

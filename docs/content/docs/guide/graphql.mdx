@@ -54,8 +54,10 @@ A field that some callers may not read is `null` for them, so its type allows
 that. A model whose plural is the same word, such as `News`, has `newsList` and
 `news`.
 
-However deep a query goes, each level is one statement in the database. A
-query reads 10,000 records at most, counted from what it asks for.
+However many records there are, each set, reverse or reference that you follow
+is one statement in the database. One request brings 10,000 records at most, all
+of its fields together, counted from the limits it asks for and not from what is
+there: 100 records with 10 of a set each are 1,100.
 
 ## Write
 
@@ -76,8 +78,9 @@ one you read, and `retryKey` makes [a repeat](/guide/writes#send-it-again) safe.
 is `itemReserve`.
 
 A value whose variable you do not send stays as it is; one that you send as
-`null` is cleared. A mutation that is there twice under one name in the answer,
-such as in two fragments, is made once. To make it twice, give one an alias.
+`null` is cleared. An operation gets both as you sent them. A mutation that is
+there twice under one name in the answer, such as in two fragments, is refused.
+To make it twice, give one an alias.
 
 The schema has only the writes that a rule allows someone. What only an
 operation may do is not there by itself. Each field of a mutation is a
