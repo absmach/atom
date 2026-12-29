@@ -5,9 +5,9 @@ on:
     branches: [v2]
   pull_request:
     branches: [main, certificates, v2]
-  # Pushes to main and release tags run this through the image workflow, which
-  # gates publishing on it. Keeping a separate push trigger here would just run
-  # the same job twice for every one of those events.
+  # Pushes to main run this through the image workflow and release tags through
+  # the release workflow, which gate publishing on it. Keeping a separate push
+  # trigger here would just run the same job twice for every one of those events.
   workflow_call:
 
 permissions:
@@ -142,6 +142,13 @@ jobs:
 
       - name: Compile tests
         run: cargo test --no-run --locked
+
+      # As someone runs them who has just cloned this: with no database. And
+      # without the script engine, which is a feature.
+      - name: Run tests without a database
+        run: |
+          cargo test --locked
+          cargo check --locked -p atom --tests --no-default-features --features metrics,storage-s3
 
       # The DB-gated tests (#[ignore]) need Postgres. They share global rows
       # (the seeded admin, tenants, roles) and some assert on listings, so they

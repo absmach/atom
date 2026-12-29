@@ -23,9 +23,9 @@ on:
       - "pnpm-*.yaml"
       - "docs/**"
       - ".github/workflows/frontend.yml"
-  # Pushes to main and release tags run this through the image workflow, which
-  # gates publishing on it. Keeping a separate push trigger here would just run
-  # the same job twice for every one of those events.
+  # Pushes to main run this through the image workflow and release tags through
+  # the release workflow, which gate publishing on it. Keeping a separate push
+  # trigger here would just run the same job twice for every one of those events.
   workflow_call:
   # Keeps the dependency audit running against main between pull requests.
   schedule:

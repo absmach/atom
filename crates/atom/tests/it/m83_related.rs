@@ -144,6 +144,7 @@ impl House {
 }
 
 #[tokio::test]
+#[ignore]
 async fn related_records_are_what_a_list_of_them_gives() {
     let h = House::new().await;
     for by in [0, 1] {
@@ -189,6 +190,7 @@ async fn related_records_are_what_a_list_of_them_gives() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn sets_nest_and_references_are_followed_over_several_steps() {
     let h = House::new().await;
     // The tags of an item are for its owner.
@@ -240,6 +242,7 @@ async fn sets_nest_and_references_are_followed_over_several_steps() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn one_record_meets_every_condition_of_has() {
     let h = House::new().await;
     let long_and_open = [
@@ -265,6 +268,7 @@ async fn one_record_meets_every_condition_of_has() {
 }
 
 #[tokio::test]
+#[ignore]
 async fn what_may_not_be_asked_is_refused_before_anything_is_read() {
     let h = House::new().await;
     // Refused where there is no record as well.
