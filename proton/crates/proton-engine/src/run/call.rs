@@ -13,6 +13,19 @@ use std::collections::BTreeMap;
 /// What a call answers when the code itself failed: why is in the app's log.
 pub const BROKEN: &str = "500: the code is broken";
 
+/// Atom did not say whether it did what it was asked, so it may have. Called
+/// again under the same retry key, it is done once.
+#[derive(Debug)]
+pub struct Unanswered(String);
+
+impl std::fmt::Display for Unanswered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}, so it may have been done", self.0)
+    }
+}
+
+impl std::error::Error for Unanswered {}
+
 /// Ask the running app on `port` for `path` with the `token` of a person.
 fn ask(port: u16, token: &str, path: &str, body: Value) -> Result<Value> {
     let bearer = format!("Bearer {token}");
@@ -21,10 +34,21 @@ fn ask(port: u16, token: &str, path: &str, body: Value) -> Result<Value> {
         ("Authorization", bearer.as_str()),
     ];
     let a = http::ask(port, "POST", path, &headers, &body.to_string())
-        .context("no answer, so it may have been done. Called again as it is, it is done once")?;
+        .map_err(|e| Unanswered(format!("no answer ({e:#})")))?;
     let said = a.json();
     match (a.status, said["error"].as_str()) {
+        // An answer that broke off is none.
+        (200..=299, _) if said.is_null() => bail!(Unanswered("no whole answer".into())),
         (200..=299, _) => Ok(said),
+        // It ran out of time, or lost its database, maybe as it wrote.
+        (408 | 502..=504, why) => {
+            bail!(Unanswered(format!(
+                "{}: {}",
+                a.status,
+                why.unwrap_or(&a.body)
+            )))
+        }
+        (500, Some(why @ "database error")) => bail!(Unanswered(format!("500: {why}"))),
         (500, _) => bail!(BROKEN),
         (status, Some(why)) => bail!("{status}: {why}"),
         (status, None) => bail!("{status}: {}", a.body),
@@ -115,6 +139,46 @@ fn has(item: &Value, words: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+
+    #[test]
+    fn a_call_without_an_answer_is_told_from_one_that_was_refused() {
+        let to = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = to.local_addr().unwrap().port();
+        let answers = [
+            ("200 OK", r#"{"id":"1"}"#, None),
+            ("200 OK", r#"{"id":"#, Some(true)),
+            ("", "", Some(true)),
+            (
+                "504 Gateway Timeout",
+                r#"{"error":"took too long"}"#,
+                Some(true),
+            ),
+            ("500 Internal", r#"{"error":"database error"}"#, Some(true)),
+            ("500 Internal", r#"{"error":"internal error"}"#, Some(false)),
+            ("422 No", r#"{"error":"not enough"}"#, Some(false)),
+        ];
+        let sent = answers.map(|(status, body, _)| (status, body));
+        let atom = std::thread::spawn(move || {
+            for (status, body) in sent {
+                let mut s = BufReader::new(to.accept().unwrap().0);
+                let mut line = String::new();
+                while s.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                s.read_exact(&mut [0; 2]).unwrap();
+                if !status.is_empty() {
+                    write!(s.get_mut(), "HTTP/1.0 {status}\r\n\r\n{body}").unwrap();
+                }
+            }
+        });
+        for (status, body, unanswered) in answers {
+            let said = ask(port, "t", "/app/execute", json!({}));
+            let was = said.err().map(|e| e.is::<Unanswered>());
+            assert_eq!(was, unanswered, "{status} {body}");
+        }
+        atom.join().unwrap();
+    }
 
     #[test]
     fn what_is_typed_is_sent_as_it_is() {

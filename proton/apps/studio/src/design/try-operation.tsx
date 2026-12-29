@@ -6,16 +6,22 @@ import { Label } from "@atom/ui/label";
 import { Link } from "@atom/ui/navigation";
 import { useMutation } from "@tanstack/react-query";
 import * as React from "react";
+import { useProject } from "../project";
 import { useRun } from "../running";
 import { ask } from "../server";
+import { type Asked, forget, make, placeOf, useCalls } from "./calls";
 import { Choice } from "./generated";
 import type { Operation } from "./operations";
 
 /** A call on the app as it runs, as one of its people. */
 export function Try({ of }: { of: Operation }) {
   const { data: run } = useRun();
+  const place = placeOf(useProject().data);
+  const open = useCalls(place, of.name);
   const [as, setAs] = React.useState("0 0");
   const [id, setId] = React.useState("");
+  /** How the records chosen are called, by their ids. */
+  const [names, setNames] = React.useState<Record<string, string>>({});
   const [typed, setTyped] = React.useState<Record<string, string>>({});
   const callers = (run?.heard.people ?? []).flatMap((p, i) =>
     p.tenants.map((t, j) => ({ key: `${i} ${j}`, p, t })),
@@ -23,21 +29,23 @@ export function Try({ of }: { of: Operation }) {
   const caller = callers.find((c) => c.key === as) ?? callers[0];
   const from = { who: caller?.p.identifier ?? "", tenant: caller?.t.id ?? "" };
   const asked = { ...from, operation: of.name, id, typed };
-  // The same call again, after one that did not answer, is done once.
-  const last = React.useRef({ asked: "", key: "" });
+  const words = [
+    caller && `${caller.p.name} in ${caller.t.name}`,
+    names[id] ?? id,
+    ...Object.entries(typed)
+      .filter(([, v]) => v)
+      .map(([k, v]) => `${k} ${names[v] ?? v}`),
+  ].join(", ");
   const call = useMutation({
-    mutationFn: () => {
-      const now = JSON.stringify(asked);
-      if (last.current.asked !== now)
-        last.current = { asked: now, key: crypto.randomUUID() };
-      return ask<{ id: string }>("/operations/call", {
-        body: { ...asked, retry_key: last.current.key },
-      });
-    },
-    onSuccess: () => {
-      last.current.asked = "";
-    },
+    mutationFn: (c: { asked: Asked; words: string }) =>
+      make(place, c.asked, c.words),
   });
+  // What came of a call is not said of another, nor when it comes late.
+  const now = JSON.stringify(asked);
+  const again = open.find((c) => JSON.stringify(c.asked) === now);
+  const { reset } = call;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: for each change of what is asked
+  React.useLayoutEffect(reset, [now, reset]);
   if (!run?.up)
     return (
       <p className="border-t pt-3">
@@ -58,7 +66,7 @@ export function Try({ of }: { of: Operation }) {
       className="grid max-w-md animate-in gap-3 border-t pt-3 fade-in"
       onSubmit={(e) => {
         e.preventDefault();
-        call.mutate();
+        call.mutate({ asked, words });
       }}
     >
       <Labelled label="As">
@@ -80,7 +88,10 @@ export function Try({ of }: { of: Operation }) {
         label={of.model}
         model={of.model}
         value={id}
-        onChange={setId}
+        onChange={(id, name) => {
+          setNames({ ...names, [id]: name });
+          setId(id);
+        }}
       />
       {Object.entries(of.input).map(([name, t]) => {
         const value = typed[name] ?? "";
@@ -94,7 +105,10 @@ export function Try({ of }: { of: Operation }) {
               label={label}
               model={t.model}
               value={value}
-              onChange={set}
+              onChange={(id, name) => {
+                setNames({ ...names, [id]: name });
+                set(id);
+              }}
             />
           );
         return (
@@ -121,18 +135,63 @@ export function Try({ of }: { of: Operation }) {
         );
       })}
       <div className="flex items-center gap-3">
-        <Button size="sm" type="submit" disabled={!id || call.isPending}>
+        <Button
+          size="sm"
+          type="submit"
+          disabled={!id || call.isPending || again?.waiting}
+        >
           Call {of.name}
         </Button>
         <span className="text-muted-foreground">What it writes stays.</span>
       </div>
-      {call.isPending ? null : call.error ? (
+      {open.length > 0 ? (
+        <section
+          aria-label="Calls without an answer"
+          className="grid gap-3 border-l-2 border-amber-500 pl-3"
+        >
+          {open.map((c) => (
+            <div key={c.key} className="grid justify-items-start gap-1.5">
+              <p className="font-medium">{c.words}</p>
+              {c.waiting ? (
+                <p className="text-muted-foreground">Waiting for the answer…</p>
+              ) : (
+                <>
+                  <p className="whitespace-pre-wrap">
+                    {c.why ?? "No answer came, so it may have been done"}.
+                    Called again from here, it is done once.
+                  </p>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={call.isPending}
+                      onClick={() => call.mutate(c)}
+                    >
+                      Call it again
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => forget(c.key)}
+                    >
+                      Forget it
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          ))}
+        </section>
+      ) : null}
+      {/* One without an answer is said above. */}
+      {call.isPending ||
+      open.some((c) => c.why === call.error?.message) ? null : call.error ? (
         <p role="alert" className="whitespace-pre-wrap text-destructive">
           {call.error.message}
         </p>
       ) : call.data ? (
         <output className="text-emerald-700 dark:text-emerald-400">
-          Done: {of.result}{" "}
+          Done for {call.variables.words}: {of.result}{" "}
           <Link
             href={tableHref("/data", of.table, {
               column: "id",
@@ -190,7 +249,7 @@ function Pick({
   label: string;
   model: string;
   value: string;
-  onChange: (id: string) => void;
+  onChange: (id: string, name: string) => void;
 }) {
   const at = React.useId();
   return (
@@ -201,7 +260,7 @@ function Pick({
       <AsyncCombobox
         aria-labelledby={at}
         value={value}
-        onChange={onChange}
+        onChange={(id, option) => onChange(id, option.label)}
         // With the database's own answers, which its news makes old.
         queryKey={["state", "records", who, tenant, model]}
         fetchPage={async ({ search }) => {

@@ -37,7 +37,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
 | Done | [M83](#m83--graphql-for-each-app) · GraphQL for each app | A nested screen is one typed request, made from the app's own models, and the generic `appList` kind of GraphQL is gone | Done, 29 December 2026: `POST /app/graphql`, made from the models, and `related` in `/app/list` and `/app/get`. [How it works](../../docs/content/docs/guide/graphql.mdx) |
-| Next | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Planned. A stable release waits for its first three steps |
+| Next | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Its first three steps, which a stable release waited for, are done |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
 | Done | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Done, 29 December 2026: `POST /auth/view-as`, off by default, and **View as** in the console. [How it works](../../docs/content/docs/operations/view-as.mdx) |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
@@ -111,18 +111,17 @@ found is against another release candidate. They found places where a page shows
 another person than it says, and two where Studio is slower or larger than it has to be. The first three
 steps are defects, and a stable release waits for them.
 
-1. **An open page never becomes the superadmin's.** When a [viewing](#m81--view-as-a-user-in-production)
-   ends, the browser drops its cookie, or Atom takes it away as it refuses the next request. The request
-   after that is the superadmin's own, who may write. The console opens itself anew then. An app's page on
-   the same domain does not: it still shows the user's records, and its next button writes as the
-   superadmin. Proposed: the browser keeps the ended viewing, and is refused, until the superadmin stops
-   it, signs out or opens the console.
-2. **A call without an answer can be finished.** The form that calls an operation keeps the retry key in
-   the page. Whoever leaves the page, or makes another call in between, gets a new key for the same call,
-   and one that had gone through is done twice. Keep a call without an answer, with its key and what was
-   asked, while Studio is open on that database. Offer to call it again as it was, or to start a new one.
-3. **A result names its call.** The result stays when the caller, the record or an input changes, and one
-   that comes late shows under the new inputs. Show it with what was asked, or clear it.
+1. **An open page never becomes the superadmin's.** Done. When a [viewing](#m81--view-as-a-user-in-production)
+   ended, the browser dropped its cookie, and the next button of a page that was still open wrote as the
+   superadmin. The browser now keeps the ended viewing and is refused until the superadmin goes on as
+   themselves or signs in. That does not cover **Stop**, nor someone else signing in in another tab. So
+   Atom names a cookie's person in `atom-caller`, a page sends it back, and is refused once it is somebody
+   else. The console and the TypeScript client do that. A page with `fetch` of its own has to do it itself.
+2. **A call without an answer can be finished.** Done. Studio keeps it with its key and what was asked while
+   the tab is open, for that project and database, until it is answered, forgotten or the database is reset.
+   It offers to call it again as it was. Its server tells "no answer" from a refusal.
+3. **A result names its call.** Done. It is cleared when the caller, the record or an input changes, also
+   for an answer that comes late, and says what it was for.
 4. **Two people side by side.** Opening the app as Ben turns the tab that is open as Ana into Ben, since
    both are at `localhost` and share its cookie. Only the guide says so. Give each person an address of
    their own, such as `ana.localhost`. Chromium finds it, and only the run's own gateway refuses it today.

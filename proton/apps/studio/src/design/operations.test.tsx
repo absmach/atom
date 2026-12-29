@@ -1,10 +1,13 @@
 import { NavigationProvider } from "@atom/ui/navigation";
 import { CompletionContext } from "@codemirror/autocomplete";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { EditorState } from "@uiw/react-codemirror";
-import { expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Project } from "../project";
+import { ServerError } from "../server";
+import { forgetCalls, placeOf } from "./calls";
 import { calls, place } from "./cedar";
 import { type Operation, Operations } from "./operations";
 import { script } from "./source";
@@ -42,27 +45,37 @@ globalThis.ResizeObserver ??= class {
 };
 
 const server = vi.hoisted(() => ({ ask: vi.fn() }));
-vi.mock("../server", () => server);
+vi.mock("../server", async (actual) => ({
+  ...(await actual<typeof import("../server")>()),
+  ...server,
+}));
 
-test("a call is tried as one of the app's people", async () => {
+const project = { database: "sqlite", dir: "/shop" } as Project;
+beforeEach(() => forgetCalls(placeOf(project)));
+afterEach(cleanup);
+
+/** The page with "Try it" open, and what Atom does with a call. */
+async function trying(called: () => Promise<{ id: string }>) {
   const people = [
     {
       identifier: "ben",
       name: "Ben",
-      tenants: [{ id: "t1", name: "North", roles: ["buyer"] }],
+      tenants: [
+        { id: "t1", name: "North", roles: ["buyer"] },
+        { id: "t2", name: "South", roles: ["buyer"] },
+      ],
     },
   ];
   const answers: Record<string, unknown> = {
     "/operations": { operations: [reserve], settings: [] },
     "/run": { up: true, heard: { people } },
     "/operations/records": { items: [{ id: "item-1234", title: "Lamp" }] },
-    "/operations/call": { id: "made" },
+    "/project": project,
   };
-  let fails = false;
-  server.ask.mockImplementation(async (path: string) => {
-    if (fails && path === "/operations/call") throw new Error("no answer");
-    return answers[path];
-  });
+  server.ask.mockReset();
+  server.ask.mockImplementation(async (path: string) =>
+    path === "/operations/call" ? called() : answers[path],
+  );
   const open = vi.fn();
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -89,21 +102,33 @@ test("a call is tried as one of the app's people", async () => {
   await userEvent.click(
     await screen.findByRole("option", { name: "Lamp · 1234" }),
   );
+  const call = screen.getByRole("button", { name: "Call Item.reserve" });
+  return {
+    call: () => userEvent.click(call),
+    bodies: () =>
+      server.ask.mock.calls
+        .filter(([path]) => path === "/operations/call")
+        .map(([, { body }]) => body),
+  };
+}
+
+const lost = () => new ServerError("no answer, so it may have been done", 504);
+
+test("a call is tried as one of the app's people, once until it answers", async () => {
+  let answer = async (): Promise<{ id: string }> => {
+    throw lost();
+  };
+  const { call, bodies } = await trying(() => answer());
   // One more than a page can count to.
   await userEvent.type(screen.getByLabelText("quantity"), "9007199254740993");
-  const call = () => userEvent.click(screen.getByText("Call Item.reserve"));
-  const bodies = () =>
-    server.ask.mock.calls
-      .filter(([path]) => path === "/operations/call")
-      .map(([, { body }]) => body);
-  fails = true;
   await call();
-  await screen.findByText("no answer");
-  fails = false;
+  await screen.findByText(/may have been done/);
+  answer = async () => ({ id: "made" });
   await call();
   expect((await screen.findByText("made")).closest("a")?.href).toContain(
     "table=reservation&column=id&value=made",
   );
+  expect(screen.queryByText(/may have been done/)).toBeNull();
   await call();
   await vi.waitFor(() => expect(bodies()).toHaveLength(3));
   const [first, again, another] = bodies();
@@ -115,9 +140,69 @@ test("a call is tried as one of the app's people", async () => {
     typed: { quantity: "9007199254740993" },
     retry_key: expect.any(String),
   });
-  // Once, however often it is asked until it answers; then it is a new call.
   expect(again).toEqual(first);
   expect(another.retry_key).not.toBe(first.retry_key);
+});
+
+test("a call without an answer is there after the page was left", async () => {
+  const none = await trying(() => Promise.reject(lost()));
+  await userEvent.type(screen.getByLabelText("quantity"), "2");
+  await none.call();
+  await screen.findByText(/may have been done/);
+  const [first] = none.bodies();
+  cleanup();
+
+  // It is refused for now, which says nothing of the first time.
+  let answer = async (): Promise<{ id: string }> => {
+    throw new ServerError("the app does not run", 400);
+  };
+  const { bodies } = await trying(() => answer());
+  const again = () => userEvent.click(screen.getByText("Call it again"));
+  screen.getByText("Ben in North, Lamp · 1234, quantity 2");
+  await again();
+  await screen.findByText("the app does not run");
+  answer = async () => ({ id: "made" });
+  await again();
+  await screen.findByText("made");
+  expect(bodies()).toEqual([first, first]);
+  expect(screen.queryByText("Call it again")).toBeNull();
+});
+
+test("a refused call is a new one the next time", async () => {
+  const { call, bodies } = await trying(() =>
+    Promise.reject(new ServerError("422: not enough", 400)),
+  );
+  await userEvent.type(screen.getByLabelText("quantity"), "50");
+  await call();
+  await screen.findByText("422: not enough");
+  expect(screen.queryByText("Call it again")).toBeNull();
+  await call();
+  await vi.waitFor(() => expect(bodies()).toHaveLength(2));
+  const [first, second] = bodies();
+  expect(second.retry_key).not.toBe(first.retry_key);
+});
+
+test("what came of a call is not said of another", async () => {
+  const waits: ((made: { id: string }) => void)[] = [];
+  const { call } = await trying(() => new Promise((done) => waits.push(done)));
+  const quantity = screen.getByLabelText("quantity");
+  await userEvent.type(quantity, "2");
+  await call();
+  waits[0]({ id: "first" });
+  await screen.findByText("first");
+  await userEvent.type(quantity, "0");
+  expect(screen.queryByText("first")).toBeNull();
+
+  // Nor when the answer comes after the change.
+  await call();
+  await userEvent.click(screen.getByRole("combobox", { name: "As" }));
+  await userEvent.click(screen.getByRole("option", { name: /South/ }));
+  screen.getByText("Waiting for the answer…");
+  waits[1]({ id: "late" });
+  await vi.waitFor(() =>
+    expect(screen.queryByText("Waiting for the answer…")).toBeNull(),
+  );
+  expect(screen.queryByText("late")).toBeNull();
 });
 
 test("a record is named by its first text", () => {

@@ -37,9 +37,12 @@ pub struct Error(anyhow::Error);
 impl IntoResponse for Error {
     fn into_response(self) -> Response {
         // What was asked for was worked out from what a file no longer says.
-        let (status, code) = match self.0.downcast_ref::<proton_engine::kept::Stale>() {
-            Some(_) => (StatusCode::CONFLICT, "CONFLICT"),
-            None => (StatusCode::BAD_REQUEST, "BAD_REQUEST"),
+        let (status, code) = if self.0.is::<proton_engine::kept::Stale>() {
+            (StatusCode::CONFLICT, "CONFLICT")
+        } else if self.0.is::<run::call::Unanswered>() {
+            (StatusCode::GATEWAY_TIMEOUT, "NO_ANSWER")
+        } else {
+            (StatusCode::BAD_REQUEST, "BAD_REQUEST")
         };
         let why = json!({ "error": format!("{:#}", self.0), "code": code });
         (status, Json(why)).into_response()

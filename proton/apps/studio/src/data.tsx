@@ -37,8 +37,9 @@ import * as React from "react";
 import { useAgents } from "./agent-context";
 import { copy } from "./copy";
 import { IndexAdvice, Migrations, Seeds } from "./data-pages";
+import { forgetCalls, placeOf } from "./design/calls";
 import { useEmbedded } from "./embedded";
-import type { Project } from "./project";
+import { type Project, useProject } from "./project";
 import { ask, send } from "./server";
 import { useView } from "./views";
 import { DATABASES, type State, useDatabaseState, useWork } from "./work";
@@ -209,9 +210,13 @@ function DatabaseKind({ dialect }: { dialect: State["dialect"] }) {
 }
 
 export function Reset() {
+  const { data: project } = useProject();
   const reset = useWork(
     () => ask<{ said: string }>("/database/reset", { method: "POST" }),
-    ({ said }) => said,
+    ({ said }) => {
+      forgetCalls(placeOf(project));
+      return said;
+    },
   );
   return (
     <AlertDialog>
