@@ -4,7 +4,7 @@ members = ["crates/proton-core", "crates/proton-script", "crates/proton-harness"
 default-members = ["crates/proton-core", "crates/proton-script", "crates/proton-harness", "crates/proton-z3", "crates/proton-engine", "crates/atom-cli", "crates/proton-server"]
 
 [workspace.package]
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/absmach/proton"

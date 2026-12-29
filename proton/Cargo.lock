@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "atom-cli"
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 dependencies = [
  "anyhow",
  "clap",
@@ -3980,7 +3980,7 @@ dependencies = [
 
 [[package]]
 name = "proton-core"
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 dependencies = [
  "cedar-policy",
  "indexmap 2.14.2",
@@ -3994,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "proton-desktop"
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 dependencies = [
  "anyhow",
  "gtk",
@@ -4010,7 +4010,7 @@ dependencies = [
 
 [[package]]
 name = "proton-engine"
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4042,7 +4042,7 @@ dependencies = [
 
 [[package]]
 name = "proton-harness"
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 dependencies = [
  "anyhow",
  "serde",
@@ -4052,7 +4052,7 @@ dependencies = [
 
 [[package]]
 name = "proton-script"
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 dependencies = [
  "oxc",
  "proton-core",
@@ -4061,7 +4061,7 @@ dependencies = [
 
 [[package]]
 name = "proton-server"
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 dependencies = [
  "anyhow",
  "axum",
@@ -4079,7 +4079,7 @@ dependencies = [
 
 [[package]]
 name = "proton-z3"
-version = "2.0.0-rc.5"
+version = "2.0.0-rc.6"
 dependencies = [
  "proton-core",
  "z3",
