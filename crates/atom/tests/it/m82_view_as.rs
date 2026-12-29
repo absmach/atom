@@ -102,6 +102,24 @@ async fn it_reads_what_the_user_reads_and_no_more() {
     let token = s.view().await;
     // The app's records, as Bob has them, over REST and GraphQL.
     assert_eq!(s.w.devices(&token, s.acme).await.len(), 1);
+    let app = async |query: &str| {
+        let body = json!({ "query": query, "variables": { "t": s.acme, "id": s.device } });
+        let sent = (s.w).send(Method::POST, "/app/graphql", &token, Some(body));
+        sent.await.1
+    };
+    let seen = app("query($t: ID) { devices(tenantId: $t) { nodes { id } } }").await;
+    assert_eq!(
+        seen["data"]["devices"]["nodes"][0]["id"],
+        json!(s.device),
+        "{seen}"
+    );
+    for write in [
+        "mutation($t: ID, $id: ID!) { deleteDevice(tenantId: $t, id: $id) { id } }",
+        "query A { devices { total } } mutation B { __typename }",
+    ] {
+        let said = app(write).await["errors"][0]["message"].to_string();
+        assert!(said.contains("only reads"), "{said}");
+    }
     let q = json!({ "query": format!(r#"query Look {{ tenant(id: "{}") {{ id }} entity(id: "{}") {{ name }} }}"#, s.acme, s.device) });
     let mine = (s.w).send(Method::POST, "/graphql", &s.bob.1, Some(q.clone()));
     let mine = mine.await.1;

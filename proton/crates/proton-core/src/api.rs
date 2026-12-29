@@ -82,10 +82,19 @@ pub struct Shape<'a> {
 }
 
 impl Shape<'_> {
-    /// Whether a rule lets anyone do `action`, whoever and whenever.
+    /// Whether a rule lets anyone do `action`, whoever and whenever, without
+    /// an operation of the app that does it for them.
     pub fn allows(&self, action: Action) -> bool {
         let rule = self.model.access.action(action);
-        rule.is_some_and(|r| r.allow.is_some())
+        let allow = rule.and_then(|r| r.allow.as_ref());
+        allow.is_some_and(|p| !p.in_operation())
+    }
+
+    /// The same for a change of `field`.
+    pub fn changes(&self, field: &str) -> bool {
+        let rule = self.model.access.field(field, FieldAction::Update);
+        let allow = rule.and_then(|r| r.allow.as_ref());
+        self.allows(Action::Update) || allow.is_some_and(|p| !p.in_operation())
     }
 }
 

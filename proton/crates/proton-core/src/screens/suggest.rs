@@ -22,7 +22,8 @@ fn words(name: &str) -> String {
     out
 }
 
-fn plural(s: &str) -> String {
+/// More than one of `s`, in English.
+pub fn plural(s: &str) -> String {
     let before_y = s
         .strip_suffix('y')
         .filter(|b| !b.ends_with(['a', 'e', 'o', 'u']));
@@ -30,6 +31,8 @@ fn plural(s: &str) -> String {
         Some(b) => format!("{b}ies"),
         // Plural already, as in "working hours".
         None if s.ends_with('s') && !["ss", "us", "is"].iter().any(|e| s.ends_with(e)) => s.into(),
+        // Shelves and halves; but proofs and roofs.
+        None if s.ends_with("lf") => format!("{}ves", &s[..s.len() - 1]),
         None if ["s", "x", "ch", "sh"].iter().any(|e| s.ends_with(e)) => format!("{s}es"),
         None => format!("{s}s"),
     }

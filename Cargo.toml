@@ -31,7 +31,7 @@ proton-script = { path = "proton/crates/proton-script" }
 rquickjs = { version = "0.15", default-features = false, features = ["std", "futures", "loader"] }
 axum = { version = "0.7", features = ["json", "macros"] }
 hyper-util = { version = "0.1", features = ["server", "server-auto", "service", "tokio"] }
-async-graphql = { version = "=7.2.1", default-features = false }
+async-graphql = { version = "=7.2.1", default-features = false, features = ["dynamic-schema"] }
 async-graphql-axum = "=7.0.13"
 async-trait = "0.1"
 regex = "1"
@@ -66,6 +66,7 @@ hex = "0.4"
 ipnet = "2"
 p256 = { version = "0.13", features = ["pkcs8", "pem"] }
 base64 = "0.22"
+indexmap = "2"
 tonic = { version = "0.12", features = ["tls"] }
 tonic-health = "0.12"
 prost = "0.13"

@@ -1,0 +1,98 @@
+---
+title: GraphQL for your app
+description: Read related records, write and run operations with types made from your own models.
+---
+
+`POST /app/graphql` speaks your models: a query for each, their references and
+the records that belong to them, their writes and your operations. Nothing has
+to be written or generated for it. It follows the models that Atom runs.
+
+It is the same calls as [REST](/guide/queries), so the rules, hidden fields,
+token scopes, limits, events and callouts are the same.
+
+## Read
+
+```graphql
+query Services($tenant: ID, $after: String) {
+  services(
+    tenantId: $tenant
+    filter: { name: { ne: "Old" }, bookings: { status: { eq: confirmed } } }
+    sort: { field: name }
+    first: 20
+    after: $after
+  ) {
+    nodes {
+      name
+      bookings(sort: { field: startsAt }, first: 3) {
+        startsAt
+        customer { name }
+      }
+    }
+    next
+    total
+  }
+}
+```
+
+```bash
+curl -fsS "$base/app/graphql" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' \
+  -d '{"query": "query($t: ID) { services(tenantId: $t) { nodes { id name } } }",
+       "variables": {"t": "00000000-0000-4000-8000-000000000001"}}'
+```
+
+| In the schema | Means |
+|---|---|
+| `services` and `service(id)` | A page of a model, and one record: `null` when it is not there or not yours to read |
+| `filter` | All of it has to hold. A reference, a set or a reverse takes a filter of the record it leads to |
+| `sort`, `search`, `first`, `after` | As [in a list](/guide/queries). `after` is the `next` of the page before |
+| `total` | Counts everything that matches, when you ask for it |
+| `customer` and `customerId` | The record that a reference leads to, and its id alone. The record is `null` when you may not read it |
+| `bookings` | The first 10 records of a set or a reverse, or as many as `first` says |
+
+A field that some callers may not read is `null` for them, so its type allows
+that. A model whose plural is the same word, such as `News`, has `newsList` and
+`news`.
+
+However deep a query goes, each level is one statement in the database. A
+query reads 10,000 records at most, counted from what it asks for.
+
+## Write
+
+```graphql
+mutation {
+  createNote(input: { title: "New" }) { id record { title } }
+  updateStock(id: "…", add: { left: -2 }) { id }
+  updateNote(id: "…", revision: 3, set: { title: "Newer" }) { revision }
+  addToNoteTags(id: "…", member: "…") { id }
+  itemReserve(id: "…", quantity: 2, retryKey: "order-17") { id record { total } }
+}
+```
+
+`set` and `add` are the values of [a write](/guide/writes), `revision` is the
+one you read, and `retryKey` makes [a repeat](/guide/writes#send-it-again) safe.
+`record` reads what was written, as you may read it then. An
+[operation](/guide/code) is named after its model and its action: `Item.reserve`
+is `itemReserve`.
+
+The schema has only the writes that a rule allows someone. What only an
+operation may do is not there by itself. Each field of a mutation is a
+transaction of its own, one after the other: for a step that has to hold
+together, write an operation.
+
+## Numbers and other types
+
+| In the model | In GraphQL |
+|---|---|
+| `Long` | `Long`, up to 64 bits. JavaScript rounds beyond 2^53 |
+| A time | `Timestamp`, in Unix seconds |
+| JSON | `JSON` |
+| An enum | An enum, or a `String` when one of its values is no name in GraphQL, such as `2XL` |
+
+## The schema for your tools
+
+An editor or a code generator asks Atom for the schema. That is off until you
+set `ATOM_GRAPHQL_INTROSPECTION_ENABLED=true`; leave it off in production.
+
+Atom's own operations, for people, tenants, tokens and keys, are at
+`POST /graphql`. See [the operations](/guide/operations).

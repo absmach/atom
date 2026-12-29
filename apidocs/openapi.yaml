@@ -221,6 +221,46 @@ paths:
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
+  /app/graphql:
+    post:
+      tags: [Apps]
+      operationId: appGraphql
+      summary: Read, write and run operations with the types of the app
+      description: |
+        GraphQL made from the app's models and operations: `items` and `item`
+        for a model `Item`, `createItem`, `updateItem`, `deleteItem`, and
+        `itemReserve` for its operation `Item.reserve`. Its fields are the
+        calls under `/app`, with their rules, token scopes, limits, events and
+        callouts. The guide "GraphQL for your app" describes the schema.
+        Someone who views as another may only query.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GraphQLRequest"
+      responses:
+        "200":
+          description: |
+            The answer. What went wrong is in `errors`, as at `/graphql`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GraphQLResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "415":
+          $ref: "#/components/responses/JsonUnsupportedMediaType"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
   /app/list:
     post:
       tags: [Apps]

@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 atom-app = { workspace = true }
 anyhow = { workspace = true }
+base64 = { workspace = true }
 async-graphql = { workspace = true }
 async-graphql-axum = { workspace = true }
 async-trait = { workspace = true }
@@ -20,7 +21,9 @@ atom-platform = { workspace = true }
 atom-proto = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
+indexmap = { workspace = true }
 jsonschema = { workspace = true }
+proton-core = { workspace = true }
 rcgen = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

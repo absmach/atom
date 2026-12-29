@@ -105,6 +105,10 @@ pub fn create_router(state: AppState) -> Router {
                 .layer(DefaultBodyLimit::max(custom_body_limit)),
         )
         // Apps on Atom: the models of Atom's Proton project
+        .route(
+            "/app/graphql",
+            post(crate::app_graphql::handler).layer(DefaultBodyLimit::max(graphql_body_limit)),
+        )
         .route("/app/models", get(crate::rest::app::models))
         .route("/app/list", post(crate::rest::app::list))
         .route("/app/get", post(crate::rest::app::get))

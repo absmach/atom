@@ -281,6 +281,7 @@ fn contract_body_limited_primary_operations_document_payload_too_large() {
         ("/auth/password/reset", "post"),
         ("/auth/oauth/exchange", "post"),
         ("/graphql", "post"),
+        ("/app/graphql", "post"),
         ("/mcp", "post"),
         ("/certs/issuers/{issuer_id}/ocsp", "post"),
         ("/api/custom/{path}", "get"),

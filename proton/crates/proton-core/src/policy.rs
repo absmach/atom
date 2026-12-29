@@ -273,6 +273,16 @@ impl Pred {
         Pred::Or { args }
     }
 
+    /// Whether it holds only while one of the app's operations runs.
+    pub fn in_operation(&self) -> bool {
+        match self {
+            Pred::Context { name, value, like } => name == OPERATION && !like && !value.is_empty(),
+            Pred::And { args } => args.iter().any(Pred::in_operation),
+            Pred::Or { args } => !args.is_empty() && args.iter().all(Pred::in_operation),
+            _ => false,
+        }
+    }
+
     #[allow(clippy::should_implement_trait)]
     pub fn not(p: Pred) -> Pred {
         Pred::Not { arg: Box::new(p) }

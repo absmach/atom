@@ -1,0 +1,439 @@
+//! The GraphQL made for an app: the same records as over REST for each
+//! caller, with types, and the same writes and operations. On PostgreSQL and
+//! SQLite.
+
+use crate::common::app::World;
+use atom_app::operations::Operations;
+use axum::http::{Method, StatusCode};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+// A size is there to be no name in GraphQL, and News to be its own plural.
+const MODELS: &str = r#"
+entity Color enum ["red", "blue"];
+entity Size enum ["S", "2XL"];
+entity Shelf in [Tenant] {
+  tenant: Tenant, name: String,
+  @reverse("shelf") items: Set<Item>,
+};
+entity Tag in [Tenant] { tenant: Tenant, name: String };
+entity Item in [Tenant] {
+  tenant: Tenant, @revision version: Long, @search name: String, owner: Human,
+  color?: Color, size?: Size, shelf?: Shelf,
+  price?: Long, @type("bigint") left: Long, @type("timestamp") due?: Long,
+  @type("json") about?: String, tags: Set<Tag>,
+};
+entity News in [Tenant] { tenant: Tenant, text: String };
+action "take" appliesTo { principal: [Human], resource: [Item] };
+"#;
+
+// The price is for the owner of an item. News is only read.
+const RULES: &str = r#"
+permit (principal, action in [Action::"read", Action::"create", Action::"delete"], resource is Shelf)
+when { principal in resource.tenant.member };
+permit (principal, action in [Action::"read", Action::"create"], resource is Tag)
+when { principal in resource.tenant.member };
+permit (principal, action == Action::"read", resource is News)
+when { principal in resource.tenant.member };
+permit (principal, action in [Action::"read", Action::"create", Action::"update", Action::"take"], resource is Item)
+when { principal in resource.tenant.member };
+permit (principal, action == Action::"read.price", resource is Item)
+when { resource.owner == principal };
+"#;
+
+const SETTINGS: &str = r#"
+runtime = "atom"
+[operations."Item.take"]
+input = { id = "Long", "color?" = "Color" }
+result = "Item"
+handler = "operations/take.ts#take"
+"#;
+
+const TAKE: &str = r#"
+import type { Operation } from "./atom"
+
+export const take: Operation<"Item.take"> = async ({ db, target, fail }, input) => {
+  if (input.id > 5n) fail("five at most")
+  await db.Item.update(target, { left: { add: -input.id }, color: input.color ?? "red" }, (await db.Item.get(target)).version)
+  return target
+}
+"#;
+
+struct Shop {
+    w: World,
+    id: Uuid,
+    tokens: Vec<String>,
+    people: Vec<Uuid>,
+}
+
+impl Shop {
+    async fn new() -> Self {
+        let files = [("operations/take.ts", TAKE)];
+        let db = crate::common::pool_for("Item", MODELS, RULES, SETTINGS, &files).await;
+        let mut w = World::start(db).await;
+        let app = atom_app::atom_project().expect("app");
+        let code = atom_js::with_scripts(app, Operations::new()).await;
+        w.state = w.state.with_operations(code.expect("scripts"));
+        let id = w.tenant("Shop").await;
+        let mut shop = Self {
+            w,
+            id,
+            tokens: Vec::new(),
+            people: Vec::new(),
+        };
+        for name in ["ana", "ben"] {
+            let (person, token) = shop.w.person(name).await;
+            shop.w.join(id, person, "member").await;
+            shop.tokens.push(token);
+            shop.people.push(person);
+        }
+        shop
+    }
+
+    async fn send(&self, token: &str, query: &str, variables: Value) -> Value {
+        let body = json!({ "query": query, "variables": variables });
+        let sent = self.w.send(Method::POST, "/app/graphql", token, Some(body));
+        let (status, said) = sent.await;
+        assert_eq!(status, StatusCode::OK, "{said}");
+        said
+    }
+
+    /// The data of a request that is answered in full.
+    async fn ask(&self, by: usize, query: &str, mut variables: Value) -> Value {
+        variables["t"] = json!(self.id);
+        let said = self.send(&self.tokens[by], query, variables).await;
+        assert!(said["errors"].is_null(), "{said}");
+        said["data"].clone()
+    }
+
+    /// What is wrong with one that is not: its message, and its code.
+    async fn refused(&self, by: usize, query: &str, mut variables: Value) -> (String, String) {
+        variables["t"] = json!(self.id);
+        let said = self.send(&self.tokens[by], query, variables).await;
+        let error = &said["errors"][0];
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        assert!(error.is_object(), "{said}");
+        (text(&error["message"]), text(&error["extensions"]["code"]))
+    }
+
+    async fn rest(&self, by: usize, call: &str, mut body: Value) -> Value {
+        body["tenant_id"] = json!(self.id);
+        let path = format!("/app/{call}");
+        let sent = self
+            .w
+            .send(Method::POST, &path, &self.tokens[by], Some(body));
+        let (status, said) = sent.await;
+        assert!(status.is_success(), "{said}");
+        said
+    }
+
+    /// Two shelves with items of both people, tagged.
+    async fn filled() -> (Self, Vec<String>) {
+        let shop = Self::new().await;
+        let mut items = Vec::new();
+        let make = "mutation($t: ID, $name: String!) { createShelf(tenantId: $t, input: { name: $name }) { id } }";
+        for shelf in ["top", "low"] {
+            let made = shop.ask(0, make, json!({ "name": shelf })).await;
+            let shelf_id = &made["createShelf"]["id"];
+            for (n, by) in [(1, 0), (2, 1), (3, 0)] {
+                let input = json!({ "name": format!("{shelf} {n}"), "owner": shop.people[by], "color": if n == 1 { "red" } else { "blue" },
+                    "size": "2XL", "shelf": shelf_id, "price": n * 100, "left": 9007199254740993i64,
+                    "due": 1893456000 + n, "about": { "n": [n, null] } });
+                let made = shop.ask(by, "mutation($t: ID, $input: ItemInput!) {
+                    createItem(tenantId: $t, input: $input) { id revision record { name shelf { name } } }
+                }", json!({ "input": input })).await;
+                let made = &made["createItem"];
+                assert_eq!(
+                    made["record"],
+                    json!({ "name": format!("{shelf} {n}"), "shelf": { "name": shelf } })
+                );
+                items.push(made["id"].as_str().unwrap().to_string());
+            }
+        }
+        (shop, items)
+    }
+}
+
+#[tokio::test]
+async fn a_nested_answer_is_what_rest_says() {
+    let (shop, _) = Shop::filled().await;
+    for by in [0, 1] {
+        let data = shop
+            .ask(
+                by,
+                r#"query($t: ID, $n: Int) {
+                  shelves(tenantId: $t, sort: { field: name }) {
+                    total next
+                    nodes {
+                      id name
+                      dear: items(filter: { price: { ge: 200 } }, sort: { field: price, desc: true }, first: $n) { ...I }
+                      items(sort: { field: name }, first: 2) { ...I shelf { name items(first: 1) { __typename } } }
+                    }
+                  }
+                }
+                fragment I on Item { id name color size shelf { id } shelfId owner { id } ownerId price left due about version }"#,
+                json!({ "n": 5 }),
+            )
+            .await;
+        let shelves = &data["shelves"];
+        assert_eq!(
+            (&shelves["total"], &shelves["next"]),
+            (&json!(2), &Value::Null)
+        );
+        assert_eq!(shelves["nodes"][0]["name"], "low");
+        for shelf in shelves["nodes"].as_array().unwrap() {
+            let own = json!({ "field": "shelf", "op": "eq", "value": shelf["id"] });
+            let dear = json!({ "field": "price", "op": "ge", "value": 200 });
+            for (field, filters, sort, limit) in [
+                (
+                    "dear",
+                    json!([own, dear]),
+                    json!({ "field": "price", "desc": true }),
+                    5,
+                ),
+                ("items", json!([own]), json!({ "field": "name" }), 2),
+            ] {
+                let list =
+                    json!({ "model": "Item", "filters": filters, "sort": sort, "limit": limit });
+                let right = shop.rest(by, "list", list).await;
+                let (got, right) = (
+                    shelf[field].as_array().unwrap(),
+                    right["items"].as_array().unwrap(),
+                );
+                assert_eq!(got.len(), right.len(), "{field}: {shelf}");
+                for (got, right) in got.iter().zip(right) {
+                    for name in [
+                        "id", "name", "color", "size", "price", "left", "due", "about", "version",
+                    ] {
+                        assert_eq!(got[name], right[name], "{name}");
+                    }
+                    assert_eq!(got["shelfId"], right["shelf"]);
+                    assert_eq!(got["shelf"]["id"], shelf["id"]);
+                    assert_eq!(got["ownerId"], right["owner"]);
+                }
+            }
+            // By price there are only one's own: another's is hidden.
+            assert_eq!(shelf["dear"].as_array().unwrap().len(), 1);
+            assert_eq!(shelf["items"][0]["shelf"]["items"][0]["__typename"], "Item");
+        }
+    }
+}
+
+#[tokio::test]
+async fn pages_filters_and_single_records() {
+    let (shop, items) = Shop::filled().await;
+    // Every page once, by a sort that has equals.
+    let page = "query($t: ID, $after: String) { items(tenantId: $t, sort: { field: color }, first: 4, after: $after) { nodes { id } next } }";
+    let (mut seen, mut after) = (Vec::new(), Value::Null);
+    loop {
+        let data = shop.ask(0, page, json!({ "after": after })).await;
+        let nodes = data["items"]["nodes"].as_array().unwrap().clone();
+        seen.extend(nodes.iter().map(|n| n["id"].as_str().unwrap().to_string()));
+        after = data["items"]["next"].clone();
+        if after.is_null() {
+            break;
+        }
+    }
+    let mut all = items.clone();
+    seen.sort();
+    all.sort();
+    assert_eq!(seen, all);
+
+    let count = "query($t: ID, $f: ItemFilter) { items(tenantId: $t, filter: $f) { total } }";
+    for (filter, total) in [
+        (json!({}), 6),
+        (json!({ "color": { "eq": "red" } }), 2),
+        (
+            json!({ "color": { "in": ["red", "blue"] }, "name": { "eq": "top 1" } }),
+            1,
+        ),
+        (json!({ "shelf": { "name": { "eq": "low" } } }), 3),
+        (
+            json!({ "shelf": { "items": { "price": { "eq": 300 }, "name": { "eq": "low 3" } } } }),
+            3,
+        ),
+        (
+            json!({ "shelf": { "items": { "price": { "eq": 300 }, "name": { "eq": "low 1" } } } }),
+            0,
+        ),
+        (json!({ "due": { "gt": 1893456001, "le": 1893456002 } }), 2),
+        (json!({ "shelfId": { "isNull": false } }), 6),
+        (json!({ "price": { "isNull": true } }), 0),
+        (json!({ "tags": {} }), 0),
+        (json!({ "about": { "isNull": true } }), 0),
+    ] {
+        let data = shop.ask(0, count, json!({ "f": filter })).await;
+        assert_eq!(data["items"]["total"], total, "{filter}");
+    }
+    // Under two names, each has what it asks for.
+    let both = shop.ask(0, "query($t: ID) { items(tenantId: $t, sort: { field: name }, first: 1) { a: nodes { x: name } b: nodes { x: color shelf { name } } } }", json!({})).await;
+    assert_eq!(
+        both["items"],
+        json!({ "a": [{ "x": "low 1" }], "b": [{ "x": "red", "shelf": { "name": "low" } }] })
+    );
+    let found = shop
+        .ask(
+            0,
+            "query($t: ID) { items(tenantId: $t, search: \"LOW\") { nodes { name } } }",
+            json!({}),
+        )
+        .await;
+    assert_eq!(found["items"]["nodes"].as_array().unwrap().len(), 3);
+
+    let one = "query($t: ID, $id: ID!, $more: Boolean!) { item(tenantId: $t, id: $id) { name shelf @include(if: $more) { name } } newsList(tenantId: $t) { nodes { text } } news(tenantId: $t, id: $id) { text } }";
+    let data = shop
+        .ask(0, one, json!({ "id": items[0], "more": false }))
+        .await;
+    assert_eq!(
+        data,
+        json!({ "item": { "name": "top 1" }, "newsList": { "nodes": [] }, "news": null })
+    );
+    let data = shop
+        .ask(0, one, json!({ "id": items[0], "more": true }))
+        .await;
+    assert_eq!(data["item"]["shelf"]["name"], "top");
+}
+
+#[tokio::test]
+async fn writes_are_those_of_rest() {
+    let (shop, items) = Shop::filled().await;
+    let update = "mutation($t: ID, $id: ID!, $v: Long!, $set: ItemSet, $add: ItemAdd, $key: String) {
+        updateItem(tenantId: $t, id: $id, revision: $v, set: $set, add: $add, retryKey: $key) { id revision record { name left color } }
+    }";
+    let change = json!({ "id": items[0], "v": 0, "set": { "name": "new", "color": null }, "add": { "left": -3 }, "key": "once" });
+    let first = shop
+        .ask(
+            0,
+            "query($t: ID, $id: ID!) { item(tenantId: $t, id: $id) { version } }",
+            json!({ "id": items[0] }),
+        )
+        .await;
+    let mut change = change;
+    change["v"] = first["item"]["version"].clone();
+    let done = shop.ask(0, update, change.clone()).await["updateItem"].clone();
+    assert_eq!(
+        done["record"],
+        json!({ "name": "new", "left": 9007199254740990i64, "color": null })
+    );
+    // Sent again under its name it is not made again; under another, someone
+    // else wrote the record since.
+    let again = shop.ask(0, update, change.clone()).await["updateItem"].clone();
+    assert_eq!(
+        (&again["revision"], &again["record"]["left"]),
+        (&done["revision"], &done["record"]["left"])
+    );
+    change["key"] = json!("twice");
+    let (_, code) = shop.refused(0, update, change.clone()).await;
+    assert_eq!(code, "CONFLICT");
+    change["v"] = done["revision"].clone();
+    change["set"] = json!({ "left": 1 });
+    let (says, _) = shop.refused(0, update, change).await;
+    assert!(says.contains("not both"), "{says}");
+
+    let tag = shop
+        .ask(
+            0,
+            "mutation($t: ID) { createTag(tenantId: $t, input: { name: \"old\" }) { id } }",
+            json!({}),
+        )
+        .await;
+    let set = |what: &str| {
+        format!("mutation($t: ID, $id: ID!, $v: Long!, $tag: ID!) {{ {what}ItemTags(tenantId: $t, id: $id, revision: $v, member: $tag) {{ revision record {{ tags {{ name }} }} }} }}")
+    };
+    let mut vars = json!({ "id": items[0], "v": done["revision"], "tag": tag["createTag"]["id"] });
+    let added = shop.ask(0, &set("addTo"), vars.clone()).await["addToItemTags"].clone();
+    assert_eq!(added["record"]["tags"], json!([{ "name": "old" }]));
+    vars["v"] = added["revision"].clone();
+    let taken = shop.ask(0, &set("removeFrom"), vars).await["removeFromItemTags"].clone();
+    assert_eq!(taken["record"]["tags"], json!([]));
+
+    // The input of an operation that has the name of an argument gives way.
+    let take = "mutation($t: ID, $id: ID!, $n: Long!) { itemTake(tenantId: $t, id: $id, id_: $n, color: blue) { id record { left color } } }";
+    let took = shop.ask(1, take, json!({ "id": items[0], "n": 4 })).await["itemTake"].clone();
+    assert_eq!(
+        took,
+        json!({ "id": items[0], "record": { "left": 9007199254740986i64, "color": "blue" } })
+    );
+    let (says, code) = shop
+        .refused(1, take, json!({ "id": items[0], "n": 6 }))
+        .await;
+    assert!(
+        says.contains("five at most") && code == "BAD_REQUEST",
+        "{says} {code}"
+    );
+
+    let shelf = shop
+        .ask(
+            0,
+            "mutation($t: ID) { createShelf(tenantId: $t, input: { name: \"gone\" }) { id } }",
+            json!({}),
+        )
+        .await;
+    let delete = "mutation($t: ID, $id: ID!) { deleteShelf(tenantId: $t, id: $id) { id } }";
+    let vars = json!({ "id": shelf["createShelf"]["id"] });
+    assert_eq!(
+        shop.ask(0, delete, vars.clone()).await["deleteShelf"]["id"],
+        vars["id"]
+    );
+}
+
+#[tokio::test]
+async fn what_rest_refuses_is_refused() {
+    let (shop, items) = Shop::filled().await;
+    let list = "query($t: ID) { items(tenantId: $t) { nodes { name } } }";
+    let vars = json!({ "t": shop.id });
+    let code = |said: Value| said["errors"][0]["extensions"]["code"].clone();
+    assert_eq!(
+        code(shop.send("", list, vars.clone()).await),
+        "UNAUTHENTICATED"
+    );
+    let (_, stranger) = shop.w.person("eve").await;
+    assert_eq!(
+        code(shop.send(&stranger, list, vars.clone()).await),
+        "FORBIDDEN"
+    );
+
+    // A token for items reads no shelves by them, and writes nothing.
+    let scopes = json!([{ "tenant_id": shop.id, "model": "Item", "action": "read" }]);
+    let token = shop.w.token(&shop.tokens[0], scopes).await;
+    let said = shop.send(&token, list, vars.clone()).await;
+    assert!(said["errors"].is_null(), "{said}");
+    for query in [
+        "query($t: ID) { items(tenantId: $t) { nodes { shelf { name } } } }",
+        "query($t: ID) { items(tenantId: $t, filter: { shelf: { name: { eq: \"top\" } } }) { nodes { name } } }",
+        "query($t: ID) { shelves(tenantId: $t) { nodes { items { name } } } }",
+        "mutation($t: ID) { createShelf(tenantId: $t, input: { name: \"x\" }) { id } }",
+    ] {
+        let said = shop.send(&token, query, vars.clone()).await;
+        let nothing = said["data"]["shelves"]["nodes"] == json!([]);
+        assert!(said["errors"].is_array() || nothing, "{query}: {said}");
+    }
+
+    for (query, says) in [
+        ("query($t: ID) { items(tenantId: $t, first: 1000) { nodes { shelf { items(first: 100) { id } } } } }", "10000 is the most"),
+        ("query($t: ID) { items(tenantId: $t, first: 0) { total } }", "1 or more"),
+        ("query($t: ID) { items(tenantId: $t, after: \"nonsense\") { total } }", "`next` of a page"),
+        ("query($t: ID) { items(tenantId: $t, filter: { name: { eq: null } }) { total } }", "is null"),
+        ("query($t: ID) { items(tenantId: $t, filter: { name: null }) { total } }", "is null"),
+        ("query($t: ID) { items(tenantId: $t) { nodes { nothing } } }", "nothing"),
+        ("query($t: ID) { shelves(tenantId: $t) { a: nodes { x: items(first: 1) { id } } b: nodes { x: items(first: 2) { id } } } }", "in two ways"),
+        ("query($t: ID) { items(tenantId: $t) { nodes { a: shelf { x: items(first: 1) { id } } b: shelf { x: items(first: 2) { id } } } } }", "in two ways"),
+        ("mutation($t: ID) { createNews(tenantId: $t, input: { text: \"x\" }) { id } }", "createNews"),
+        ("{ __schema { types { name } } }", "introspection is off"),
+    ] {
+        let (said, _) = shop.refused(0, query, json!({})).await;
+        assert!(said.contains(says), "{query}: {said}");
+    }
+    // No record is the same as one that is not theirs to read.
+    let (_, code) = shop
+        .refused(
+            0,
+            "mutation($t: ID, $id: ID!) { deleteShelf(tenantId: $t, id: $id) { id } }",
+            json!({ "id": items[0] }),
+        )
+        .await;
+    assert!(
+        ["NOT_FOUND", "FORBIDDEN"].contains(&code.as_str()),
+        "{code}"
+    );
+}

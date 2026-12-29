@@ -1,0 +1,146 @@
+//! The writes of the app's records and its operations: each is the call that
+//! REST makes, and its answer can read the record that was written.
+
+use async_graphql::dynamic::{FieldValue, ResolverContext};
+use async_graphql::{Error, SelectionField};
+use proton_core::operations::Operation;
+use serde_json::{json, Map, Value};
+use uuid::Uuid;
+
+use super::names::{Catalog, Of};
+use super::read::{self, Args};
+use crate::app::{
+    self, CreateRequest, DeleteRequest, ExecuteRequest, MemberRequest, UpdateRequest,
+};
+use crate::graphql::auth::gql_error;
+
+/// What a mutation does.
+#[derive(Clone, Copy)]
+pub enum Do<'a> {
+    Create,
+    Update,
+    Delete,
+    /// Add to the set of this name, or take from it.
+    Member {
+        field: &'a str,
+        remove: bool,
+    },
+    /// With what the arguments are called, and what the operation calls them.
+    Execute(&'a Operation, &'a [(String, String)]),
+}
+
+/// What was written.
+pub struct Written {
+    pub id: String,
+    pub revision: Option<i64>,
+    /// The tenant the request named.
+    tenant: Option<Uuid>,
+}
+
+pub async fn write(
+    of: &Of<'_>,
+    what: Do<'_>,
+    ctx: ResolverContext<'_>,
+) -> Result<Option<FieldValue<'static>>, Error> {
+    let (state, auth) = read::caller(&ctx)?;
+    let args = Args::of(&ctx.field())?;
+    let (tenant_id, retry_key) = (args.id("tenantId")?, args.text("retryKey")?);
+    let (model, expected_revision) = (of.model().to_string(), args.long("revision")?);
+    let id = || args.needed("id");
+    let done = match what {
+        Do::Create => {
+            let values = args.object("input");
+            let req = CreateRequest {
+                tenant_id,
+                model,
+                values,
+                retry_key,
+            };
+            app::create(state, auth, req).await
+        }
+        Do::Update => {
+            let mut values = args.object("set");
+            for (field, n) in args.object("add") {
+                if n.is_null() {
+                    continue;
+                }
+                let twice = format!("`{field}` is set or added to, not both");
+                if values.insert(field, json!({ "add": n })).is_some() {
+                    return Err(Error::new(twice));
+                }
+            }
+            let req = UpdateRequest {
+                tenant_id,
+                model,
+                id: id()?,
+                expected_revision,
+                values,
+                retry_key,
+            };
+            app::update(state, auth, req).await
+        }
+        Do::Delete => {
+            let req = DeleteRequest {
+                tenant_id,
+                model,
+                id: id()?,
+                expected_revision,
+                retry_key,
+            };
+            app::delete(state, auth, req).await.map(|()| json!({}))
+        }
+        Do::Member { field, remove } => {
+            let req = MemberRequest {
+                tenant_id,
+                model,
+                id: id()?,
+                expected_revision,
+                field: field.into(),
+                member: args.needed("member")?,
+                remove,
+                retry_key,
+            };
+            app::members(state, auth, req).await
+        }
+        Do::Execute(operation, named) => {
+            let input: Map<String, Value> = (named.iter())
+                .filter_map(|(arg, name)| Some((name.clone(), args.get(arg)?.clone())))
+                .collect();
+            let req = ExecuteRequest {
+                operation: operation.name.clone(),
+                tenant_id,
+                id: id()?,
+                input,
+                retry_key,
+            };
+            app::execute(state, auth, req).await
+        }
+    };
+    let done = done.map_err(gql_error)?;
+    let id = match done["id"].as_str() {
+        Some(id) => id.to_string(),
+        // Taken out of a set, or deleted: the request says which it was.
+        None => id()?.to_string(),
+    };
+    Ok(Some(FieldValue::owned_any(Written {
+        id,
+        revision: done["revision"].as_i64(),
+        tenant: tenant_id,
+    })))
+}
+
+/// The record that was written, as the caller may read it now.
+pub async fn record(
+    catalog: &Catalog<'_>,
+    of: &Of<'_>,
+    ctx: ResolverContext<'_>,
+) -> Result<Option<FieldValue<'static>>, Error> {
+    let (state, auth) = read::caller(&ctx)?;
+    let req = {
+        let written = ctx.parent_value.try_downcast_ref::<Written>()?;
+        let id = Uuid::parse_str(&written.id)?;
+        let fields: Vec<SelectionField> = ctx.field().selection_set().collect();
+        read::record(catalog, of, fields, id, written.tenant)?
+    };
+    read::read(state, auth, req).await
+}

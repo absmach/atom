@@ -479,6 +479,12 @@ fn owned(
     if owners.is_empty() {
         return Ok(out);
     }
+    // The worlds number their records, in an app for Atom too, whose own ids
+    // are UUIDs.
+    let mut numbered = schema.clone();
+    if matches!(owners[0], V::Int(_)) {
+        numbered.runtime = proton_core::Runtime::Proton;
+    }
     for (field, target) in fields {
         let of = &schema.models[target];
         let sort = (columns(of).into_iter().find(|f| sorts(of, f))).map(|f| Sort {
@@ -489,7 +495,7 @@ fn owned(
         q.sort = sort;
         let mut two = q.clone();
         two.limit = Some(2);
-        let l = list::related_using(schema, (m, field), &two, roles, member, d, strategy)
+        let l = list::related_using(&numbered, (m, field), &two, roles, member, d, strategy)
             .map_err(anyhow::Error::msg)?;
         let got = run(db, l, &owners)?;
         // Whose set the caller may see, and what is in it by its own table.

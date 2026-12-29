@@ -8,7 +8,7 @@ pub mod credentials;
 pub mod deprecation_ext;
 pub mod entities;
 pub mod mutation;
-mod null_variables_ext;
+pub(crate) mod null_variables_ext;
 pub mod operations;
 pub mod pki_authorities;
 pub mod platform;
@@ -55,14 +55,29 @@ pub async fn graphql_handler(
     headers: HeaderMap,
     Json(body): Json<GraphqlHttpRequest>,
 ) -> GraphQLResponse {
-    let auth = match token_from_headers(&headers) {
+    let admit = crate::view_as::admit_graphql;
+    match request(&state, &headers, client, &request_id, body, admit).await {
+        Ok(req) => attach_error_metadata(schema.execute(req).await, &request_id).into(),
+        Err(err) => graphql_error(err, &request_id),
+    }
+}
+
+/// `body` as a request of whoever sent it. `admit` says whether someone who
+/// views as another may make it.
+pub(crate) async fn request(
+    state: &AppState,
+    headers: &HeaderMap,
+    client: Option<Extension<rate_limit::Client>>,
+    request_id: &RequestId,
+    body: GraphqlHttpRequest,
+    admit: fn(&str, Option<&str>) -> Result<(), AppError>,
+) -> Result<Request, AppError> {
+    let auth = match token_from_headers(headers) {
         Ok(Some((token, source))) => {
             if source == AuthTokenSource::Cookie {
-                if let Err(err) = require_trusted_origin(&headers, &state.config) {
-                    return graphql_error(err, &request_id);
-                }
+                require_trusted_origin(headers, &state.config)?;
             }
-            match authenticate_token(&state, token).await {
+            match authenticate_token(state, token).await {
                 Ok(auth) => Some(auth),
                 Err(err) => {
                     // Many GraphQL clients attach a stored bearer token to every
@@ -75,20 +90,18 @@ pub async fn graphql_handler(
                     {
                         None
                     } else {
-                        return graphql_error(err, &request_id);
+                        return Err(err);
                     }
                 }
             }
         }
         Ok(None) => None,
-        Err(err) => return graphql_error(err, &request_id),
+        Err(err) => return Err(err),
     };
 
     if auth.as_ref().is_some_and(|a| a.viewer.is_some()) {
         let name = body.operation_name.as_deref();
-        if let Err(err) = crate::view_as::admit_graphql(&body.query, name) {
-            return graphql_error(err, &request_id);
-        }
+        admit(&body.query, name)?;
     }
 
     let mut req = Request::new(body.query).data(request_id.clone());
@@ -109,8 +122,7 @@ pub async fn graphql_handler(
         // explicitly by each gate; no request wrapper needed.
         req = req.data(auth);
     }
-
-    attach_error_metadata(schema.execute(req).await, &request_id).into()
+    Ok(req)
 }
 
 /// True only for a request whose sole top-level selection is a single
@@ -144,7 +156,7 @@ fn is_solely_refresh_token_mutation(query: &str, operation_name: Option<&str>) -
 /// extension hook in the schema's execution chain ever sees it. Derives the
 /// full public contract from `AppError::public_contract` (issue #101), the
 /// same mapping `graphql::auth::gql_error` uses for in-resolver failures.
-fn graphql_error(err: AppError, request_id: &RequestId) -> GraphQLResponse {
+pub(crate) fn graphql_error(err: AppError, request_id: &RequestId) -> GraphQLResponse {
     let contract = err.public_contract();
     let mut extensions = ErrorExtensionValues::default();
     extensions.set("code", contract.code.as_str());
@@ -170,7 +182,7 @@ fn graphql_error(err: AppError, request_id: &RequestId) -> GraphQLResponse {
 /// non-retryable code. Errors `gql_error` already coded (the overwhelming
 /// majority — every resolver failure) are left exactly as set; this only
 /// adds `requestId` to those. See `api/v1/graphql-error-contract.md`.
-fn attach_error_metadata(mut response: Response, request_id: &RequestId) -> Response {
+pub(crate) fn attach_error_metadata(mut response: Response, request_id: &RequestId) -> Response {
     for error in &mut response.errors {
         let extensions = error
             .extensions

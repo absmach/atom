@@ -24,7 +24,7 @@ use atom_domain::view_as;
 
 /// The routes that only read. None answers with a credential, an invitation
 /// or a link that works without signing in, and none runs an app's own code.
-pub const READS: [(Method, &str); 28] = [
+pub const READS: [(Method, &str); 29] = [
     (Method::GET, "/health"),
     (Method::GET, "/health/live"),
     (Method::GET, "/health/ready"),
@@ -32,6 +32,7 @@ pub const READS: [(Method, &str); 28] = [
     (Method::GET, "/auth/public-config"),
     (Method::GET, "/auth/session"),
     (Method::POST, "/graphql"),
+    (Method::POST, "/app/graphql"),
     (Method::GET, "/app/models"),
     (Method::POST, "/app/list"),
     (Method::POST, "/app/get"),
@@ -131,6 +132,20 @@ pub async fn middleware(State(state): State<AppState>, req: Request<Body>, next:
 
 /// Refuses a GraphQL request that is not a query of listed fields alone.
 pub fn admit_graphql(query: &str, operation_name: Option<&str>) -> Result<(), AppError> {
+    admit(query, operation_name, |field| FIELDS.contains(&field))
+}
+
+/// The same for the app's own GraphQL, whose queries are all reads of its
+/// records.
+pub fn admit_app_graphql(query: &str, operation_name: Option<&str>) -> Result<(), AppError> {
+    admit(query, operation_name, |_| true)
+}
+
+fn admit(
+    query: &str,
+    operation_name: Option<&str>,
+    listed: impl Fn(&str) -> bool,
+) -> Result<(), AppError> {
     let doc = parse_query(query).map_err(|e| AppError::bad_request(e.to_string()))?;
     let operation = match &doc.operations {
         DocumentOperations::Single(op) => Some(op),
@@ -141,14 +156,14 @@ pub fn admit_graphql(query: &str, operation_name: Option<&str>) -> Result<(), Ap
             None => None,
         },
     };
-    let listed = operation.is_some_and(|op| {
+    let admitted = operation.is_some_and(|op| {
         op.node.ty == OperationType::Query
             && (op.node.selection_set.node.items.iter()).all(|item| match &item.node {
-                Selection::Field(f) => FIELDS.contains(&f.node.name.node.as_str()),
+                Selection::Field(f) => listed(f.node.name.node.as_str()),
                 _ => false,
             })
     });
-    match listed {
+    match admitted {
         true => Ok(()),
         false => Err(refused()),
     }
