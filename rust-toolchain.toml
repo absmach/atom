@@ -1,0 +1,5 @@
+# The Rust that builds all of Atom: here, in CI and, by the same version in the
+# Dockerfile, the image. rustup installs it.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

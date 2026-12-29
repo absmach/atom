@@ -88,7 +88,8 @@ jobs:
         with:
           fetch-depth: 0
 
-      - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b # 1.95.0
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
 
       # The committed .cargo/config.toml links with mold on GNU hosts; the
       # contract tests and schema export below link binaries.

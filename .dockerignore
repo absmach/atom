@@ -3,6 +3,8 @@
 .codex
 target
 proton/target
+# The image has its Rust, and rustup would install that one again.
+rust-toolchain.toml
 **/node_modules
 docs/.next
 docs/out

@@ -21,7 +21,8 @@ COPY packages packages
 COPY ui ui
 RUN pnpm build
 
-FROM rust:1.89-alpine AS base
+# The version of rust-toolchain.toml: CI compares them.
+FROM rust:1.100.1-alpine AS base
 # BuildKit apk cache lets repeated builds skip re-downloading the toolchain
 # packages when the tag hasn't rolled forward. `--no-cache` is dropped so
 # apk actually writes to /etc/apk/cache, which is the cache mount target.

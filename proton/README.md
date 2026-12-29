@@ -11,7 +11,7 @@ The [v2 roadmap](../product-docs/roadmap/MASTER-PLAN.md) tracks planned work.
 
 ## Getting started
 
-You need Rust (`rust-toolchain.toml` pins the version; rustup installs it),
+You need Rust (`rust-toolchain.toml` at the root pins the version; rustup installs it),
 a C compiler and [Z3](#z3). Studio also needs desktop libraries, and the
 new Studio WebKitGTK and pnpm, for its pages. On
 Ubuntu, install the build dependencies with

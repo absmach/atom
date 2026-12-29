@@ -8,6 +8,10 @@ Start with the [local setup](/quickstart). The Rust server lives in
 solver integration and native Studio. The server depends only on the
 compiler core.
 
+One version of Rust builds everything: the one in `rust-toolchain.toml`, which
+rustup installs here and in CI. The `Dockerfile` names the same, and CI checks
+that. To move to a new stable release, change both and run the checks below.
+
 ## Make targets
 
 `make` at the root lists them all.
