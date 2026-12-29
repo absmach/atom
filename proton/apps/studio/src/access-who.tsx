@@ -33,34 +33,81 @@ export function Who() {
         </p>
       </header>
       <div className="grid items-start gap-4 md:grid-cols-2">
-        {data.said.map(({ model, who }) => (
-          <section
-            key={model}
-            aria-label={model}
-            className="grid gap-3 rounded-xl border bg-card p-4 shadow-card"
+        {columns(data.said).map((cards, side) => (
+          // Narrow, there is one column, in the models' own order.
+          <div
+            key={side === 0 ? "left" : "right"}
+            className="contents md:grid md:gap-4"
           >
-            <h2 className="font-semibold">{model}</h2>
-            {who.length ? null : (
-              <p className="text-sm text-muted-foreground">
-                Nobody may do anything with it yet.
-              </p>
-            )}
-            <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5 text-sm">
-              {who.map(([role, may]) => (
-                <div key={role} className="contents">
-                  <dt className="font-medium text-link">{role}</dt>
-                  <dd className="grid gap-1">
-                    {may.map(({ when, actions }) => (
-                      <Rule key={when} when={when} actions={actions} />
-                    ))}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
+            {cards.map(({ at, of }) => (
+              <Card key={of.model} of={of} at={at} />
+            ))}
+          </div>
         ))}
       </div>
     </div>
+  );
+}
+
+type Said = Matrix["said"][number];
+
+/** The models in two columns that end about as low, each in the one that is
+ * shorter so far: side by side in rows, a short one would leave a gap. Told
+ * from the rules, not from the page, so that none moves when a rule is opened. */
+export function columns(said: Said[]) {
+  const all = [0, 1].map(() => ({
+    lines: 0,
+    cards: [] as { at: number; of: Said }[],
+  }));
+  said.forEach((of, at) => {
+    const [left, right] = all;
+    const to = right.lines < left.lines ? right : left;
+    to.cards.push({ at, of });
+    to.lines += lines(of);
+  });
+  return all.map((c) => c.cards);
+}
+
+/** How many letters of a rule fit in a line of a column, about. */
+const LINE = 56;
+
+/** How many lines a model takes, about: its name and the space around it, and
+ * its rules as they are before one is opened. */
+function lines({ who }: Said) {
+  const rules = who.flatMap(([, may]) => may);
+  const each = rules.map(({ when, actions }) => {
+    const shown = when && when.length <= SHORT ? when.length : 0;
+    return Math.ceil((actions.join(", ").length + shown) / LINE);
+  });
+  return 3 + each.reduce((all, n) => all + n, 0);
+}
+
+function Card({ of: { model, who }, at }: { of: Said; at: number }) {
+  return (
+    <section
+      aria-label={model}
+      style={{ order: at }}
+      className="grid gap-3 rounded-xl border bg-card p-4 shadow-card"
+    >
+      <h2 className="font-semibold">{model}</h2>
+      {who.length ? null : (
+        <p className="text-sm text-muted-foreground">
+          Nobody may do anything with it yet.
+        </p>
+      )}
+      <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-4 gap-y-2.5 text-sm">
+        {who.map(([role, may]) => (
+          <div key={role} className="contents">
+            <dt className="font-medium text-link">{role}</dt>
+            <dd className="grid gap-1">
+              {may.map(({ when, actions }) => (
+                <Rule key={when} when={when} actions={actions} />
+              ))}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
