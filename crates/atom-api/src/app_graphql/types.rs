@@ -19,7 +19,7 @@ pub fn build(catalog: &'static Catalog<'static>) -> Result<SchemaBuilder, Schema
     let mut mutation = Object::new("Mutation");
     let mut types = Types {
         catalog,
-        writes: 0,
+        writes: Names::default(),
         all: Vec::new(),
     };
     for of in catalog.models.values() {
@@ -36,7 +36,7 @@ pub fn build(catalog: &'static Catalog<'static>) -> Result<SchemaBuilder, Schema
         });
         query = query.field(none.description("This Atom has no app yet"));
     }
-    let writes = (types.writes > 0).then_some("Mutation");
+    let writes = (!types.writes.is_empty()).then_some("Mutation");
     let mut schema = Schema::build("Query", writes, None).register(query);
     if writes.is_some() {
         schema = schema.register(mutation);
@@ -51,10 +51,9 @@ pub fn build(catalog: &'static Catalog<'static>) -> Result<SchemaBuilder, Schema
     schema = schema.register(Scalar::new("JSON").description("Any JSON"));
     let written = Object::new("Written").field(written_id());
     schema = schema.register(written.description("The record that was written"));
-    for (ty, values) in catalog.enums.values() {
-        schema = schema.register(Enum::new(ty).items(values.iter().map(EnumItem::new)));
-        let own = tests(InputObject::new(format!("{ty}Filter")), ty, false);
-        schema = schema.register(own);
+    for of in catalog.enums.values() {
+        schema = schema.register(Enum::new(&of.ty).items(of.values.iter().map(EnumItem::new)));
+        schema = schema.register(tests(InputObject::new(&of.filter), &of.ty, false));
     }
     for (ty, ranks) in [
         ("String", true),
@@ -139,7 +138,9 @@ enum Made {
 
 struct Types {
     catalog: &'static Catalog<'static>,
-    writes: usize,
+    /// What the mutations are called: a write of a model and an operation, or
+    /// the operations `Item.reserve` and `Item.Reserve`, may want one name.
+    writes: Names,
     all: Vec<Made>,
 }
 
@@ -155,8 +156,22 @@ impl Types {
             Kind::Json => "JSON",
             Kind::Roles => TypeRef::STRING,
             Kind::OneOf(name, _) => {
-                (self.catalog.enum_of(name, model, &v.name)).unwrap_or(TypeRef::STRING)
+                (self.catalog.enum_of(name, model, &v.name)).map_or(TypeRef::STRING, |e| &e.ty)
             }
+        }
+    }
+
+    /// What a filter asks of `v`, a value of `model`, with.
+    fn filter(&self, model: &str, v: &Described) -> String {
+        if let Kind::OneOf(name, _) = v.kind {
+            if let Some(of) = self.catalog.enum_of(name, model, &v.name) {
+                return of.filter.clone();
+            }
+        }
+        match (&v.kind, self.of(model, v)) {
+            (Kind::Roles, _) => "JSONFilter".into(),
+            (_, TypeRef::ID) => "IdFilter".into(),
+            (_, ty) => format!("{ty}Filter"),
         }
     }
 
@@ -276,12 +291,8 @@ impl Types {
         for (name, by) in &of.filters {
             filter = filter.field(match by {
                 By::Value(field) => {
-                    let ty = described(field).map_or(TypeRef::ID, |v| match v.kind {
-                        Kind::Roles => "JSON",
-                        _ => self.of(of.model(), v),
-                    });
-                    let ty = if ty == TypeRef::ID { "Id" } else { ty };
-                    InputValue::new(name, may(&format!("{ty}Filter")))
+                    let v = described(field).map(|v| self.filter(of.model(), v));
+                    InputValue::new(name, may(v.as_deref().unwrap_or("IdFilter")))
                 }
                 By::Has { field, target } => {
                     let says = match of.out.get(name) {
@@ -350,8 +361,7 @@ impl Types {
         ty: &str,
         what: Do<'static>,
     ) -> Field {
-        self.writes += 1;
-        Field::new(name, must(ty), move |ctx| {
+        Field::new(self.writes.take(name), must(ty), move |ctx| {
             FieldFuture::new(async move { write::write(of, what, ctx).await })
         })
     }
@@ -459,7 +469,7 @@ impl Types {
                 InputType::Bool => TypeRef::BOOLEAN,
                 InputType::Record { .. } => TypeRef::ID,
                 InputType::Enum { name, .. } => {
-                    (self.catalog.enum_of(Some(name), "", "")).unwrap_or(TypeRef::STRING)
+                    (self.catalog.enum_of(Some(name), "", "")).map_or(TypeRef::STRING, |e| &e.ty)
                 }
             };
             field = field.argument(InputValue::new(

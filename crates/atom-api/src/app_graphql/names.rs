@@ -36,6 +36,10 @@ const OURS: [&str; 18] = [
 pub struct Names(HashSet<String>);
 
 impl Names {
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// `wanted` as GraphQL takes it, or the next one that is free.
     pub fn take(&mut self, wanted: &str) -> String {
         let fits = |c: char| c.is_ascii_alphanumeric() || c == '_';
@@ -119,10 +123,17 @@ impl Of<'_> {
     }
 }
 
+/// An enum: its type, and what a filter asks of it with.
+pub struct OneOf<'a> {
+    pub ty: String,
+    pub filter: String,
+    pub values: &'a [String],
+}
+
 pub struct Catalog<'a> {
     pub models: IndexMap<String, Of<'a>>,
-    /// The name of each enum's type, by its own or by the field it is of.
-    pub enums: IndexMap<String, (String, &'a [String])>,
+    /// Each enum, by its name or by the field it is of.
+    pub enums: IndexMap<String, OneOf<'a>>,
     pub operations: Vec<(String, &'a Operation)>,
 }
 
@@ -150,7 +161,9 @@ impl<'a> Catalog<'a> {
                             Some(name) => name.to_string(),
                             None => format!("{ty}{}", upper(&v.name)),
                         };
-                        enums.insert(own, (types.take(&wanted), values));
+                        let ty = types.take(&wanted);
+                        let filter = types.take(&format!("{ty}Filter"));
+                        enums.insert(own, OneOf { ty, filter, values });
                     }
                 }
             }
@@ -237,10 +250,9 @@ impl<'a> Catalog<'a> {
         }
     }
 
-    /// The type of an enum's values, where GraphQL can name them.
-    pub fn enum_of(&self, name: Option<&str>, model: &str, field: &str) -> Option<&str> {
-        let of = self.enums.get(&enum_key(name, model, field));
-        of.map(|(ty, _)| ty.as_str())
+    /// An enum whose values GraphQL can name.
+    pub fn enum_of(&self, name: Option<&str>, model: &str, field: &str) -> Option<&OneOf<'a>> {
+        self.enums.get(&enum_key(name, model, field))
     }
 }
 

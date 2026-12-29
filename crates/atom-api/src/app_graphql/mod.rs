@@ -93,11 +93,67 @@ mod tests {
     /// The GraphQL of an example, as text.
     fn sdl(example: &str) -> String {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
-        let project = proton_core::project::load(&dir.join(example)).expect("the example");
+        sdl_of(&dir.join(example))
+    }
+
+    fn sdl_of(dir: &Path) -> String {
+        let project = proton_core::project::load(dir).expect("the project");
         let operations = Box::leak(Box::new(project.operations));
         let schema = Box::leak(Box::new(project.schema.expect("its schema")));
         let made = super::made_for(schema, operations).and_then(|s| s.finish());
-        made.unwrap_or_else(|e| panic!("{example}: {e}")).sdl()
+        made.unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+            .sdl()
+    }
+
+    /// The files of the shop, with some changed.
+    fn shop_with(name: &str, changes: &[(&str, &str, &str)]) -> std::path::PathBuf {
+        let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/shop");
+        let to = std::env::temp_dir().join(format!("atom-{name}-{}", std::process::id()));
+        for dir in ["schema", "operations"] {
+            std::fs::create_dir_all(to.join(dir)).unwrap();
+            for file in std::fs::read_dir(from.join(dir)).unwrap() {
+                let file = file.unwrap();
+                if file.file_type().unwrap().is_file() {
+                    std::fs::copy(file.path(), to.join(dir).join(file.file_name())).unwrap();
+                }
+            }
+        }
+        std::fs::copy(from.join("proton.toml"), to.join("proton.toml")).unwrap();
+        for (file, old, new) in changes {
+            let text = std::fs::read_to_string(to.join(file)).unwrap();
+            assert!(text.contains(old), "{file}: {old}");
+            std::fs::write(to.join(file), text.replacen(old, new, 1)).unwrap();
+        }
+        to
+    }
+
+    #[test]
+    fn what_would_have_one_name_gets_two() {
+        let models = "schema/app.cedarschema";
+        let dir = shop_with(
+            "graphql-names",
+            &[
+                // An enum's filter, and a model.
+                (models, "@tenant\n", "entity Color enum [\"red\"];\nentity ColorFilter in [Shop] { shop: Shop, name: String };\n@tenant\n"),
+                (models, "  price: Long,", "  price: Long,\n  color?: Color,"),
+                // Two operations, and one that is called as a write is.
+                (models, "action \"reserve\"", "entity Create in [Shop] { shop: Shop };\naction \"item\" appliesTo { principal: [Human], resource: [Create] };\naction \"Reserve\", \"reserve\""),
+                ("proton.toml", "[operations.\"Item.reserve\"]", "[operations.\"Item.Reserve\"]\nresult = \"Item\"\nhandler = \"operations/reserve.ts#reserve\"\n[operations.\"Create.item\"]\nresult = \"Create\"\nhandler = \"operations/reserve.ts#reserve\"\n[operations.\"Item.reserve\"]"),
+            ],
+        );
+        let made = sdl_of(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        for part in [
+            "\ntype ColorFilter {",
+            "\ninput ColorFilter_ {",
+            "\ncolor: ColorFilter_",
+            "\nitemReserve(",
+            "\nitemReserve_(",
+            "\ncreateItem(",
+            "\ncreateItem_(",
+        ] {
+            assert!(made.replace('\t', "").contains(part), "{part}\n{made}");
+        }
     }
 
     #[test]
