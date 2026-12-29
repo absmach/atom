@@ -62,6 +62,9 @@ const TABS: {
 ];
 /** What there is of Studio in another program's page. */
 const EMBEDDED = TABS.filter((t) => t.tab !== "app" && t.tab !== "run");
+/** What there is of Studio in a folder without an app: the way back from the
+ * guide too, which a window of its own has no other button for. */
+const NEW: typeof TABS = [{ tab: "model", label: "New app", Page: NewApp }];
 
 /** The tab Studio opens on, loaded: Studio is shown once it is, so that the
  * tab is never first shown empty and then revealed only by React's throttle. */
@@ -107,7 +110,7 @@ export function Shell() {
     addEventListener("keydown", hear);
     return () => removeEventListener("keydown", hear);
   }, []);
-  const tabs = embedded ? EMBEDDED : TABS;
+  const tabs = embedded ? EMBEDDED : project?.empty ? NEW : TABS;
   const { tab, Page } = tabs.find((t) => PATHS[t.tab] === pathname) ?? tabs[0];
 
   if (!project) {
@@ -148,14 +151,12 @@ export function Shell() {
       <header className="flex h-12 shrink-0 items-center gap-1 border-b bg-card px-3">
         <Mark className="mr-1" />
         <ProjectMenu project={project} />
-        {project.empty ? null : (
-          <Tabs
-            tabs={tabs}
-            current={guide ? null : tab}
-            tones={next?.tones}
-            className="ml-3"
-          />
-        )}
+        <Tabs
+          tabs={tabs}
+          current={guide ? null : tab}
+          tones={project.empty ? undefined : next?.tones}
+          className="ml-3"
+        />
         <div className="ml-auto flex items-center gap-1">
           {guide || project.empty ? null : (
             <Advanced tab={tab} project={project} />
@@ -196,14 +197,11 @@ export function Shell() {
       <div className="flex min-h-0 grow">
         <main className="min-w-0 grow overflow-auto">
           <React.Suspense fallback={null}>
-            <div key={guide ? GUIDE : tab} className="h-full animate-arrive">
-              {guide ? (
-                <Guide />
-              ) : tab === "model" && project.empty ? (
-                <NewApp />
-              ) : (
-                <Page project={project} />
-              )}
+            <div
+              key={guide ? GUIDE : project.empty ? "new" : tab}
+              className="h-full animate-arrive"
+            >
+              {guide ? <Guide /> : <Page project={project} />}
             </div>
           </React.Suspense>
         </main>
