@@ -363,7 +363,7 @@ fn principals_table(schema: &Schema, d: Dialect) -> Table {
 /// reads no difference between large and small letters, and PostgreSQL only the
 /// first [`LONGEST`] bytes.
 pub(crate) fn same_columns(schema: &Schema) -> Vec<Diagnostic> {
-    let read = |column: &str| cut(&column.to_lowercase()).to_string();
+    let read = |column: &str| cut(&column.to_lowercase(), LONGEST).to_string();
     let mut out = Vec::new();
     for m in schema.models.values().filter(|m| !m.external) {
         let mut seen: BTreeMap<String, usize> = BTreeMap::new();
@@ -892,9 +892,13 @@ fn index_name(table: &str, cols: &[&str]) -> String {
 /// The most bytes of a name that PostgreSQL reads.
 const LONGEST: usize = 63;
 
-/// `name` as PostgreSQL reads it.
-fn cut(name: &str) -> &str {
-    &name[..name.floor_char_boundary(LONGEST)]
+/// The start of `name` in at most `most` bytes, as PostgreSQL cuts a longer one.
+fn cut(name: &str, most: usize) -> &str {
+    let mut end = most.min(name.len());
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    &name[..end]
 }
 
 pub(crate) fn short(name: String) -> String {
@@ -902,11 +906,7 @@ pub(crate) fn short(name: String) -> String {
         return name;
     }
     let sum = crate::migrate::checksum(&name);
-    let mut end = LONGEST - sum.len() - 1;
-    while !name.is_char_boundary(end) {
-        end -= 1;
-    }
-    format!("{}_{sum}", &name[..end])
+    format!("{}_{sum}", cut(&name, LONGEST - sum.len() - 1))
 }
 
 /// The tenant of a row that has none, so such rows share a scope in a unique
