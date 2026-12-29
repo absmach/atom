@@ -5,6 +5,7 @@
 //! [`agents`] brings along what coding agents were told of it.
 
 pub mod agents;
+pub mod studios;
 
 use crate::CLI;
 use anyhow::{bail, ensure, Context as _, Result};
@@ -142,7 +143,7 @@ fn installer(version: &str, prefix: &Path) -> Result<(PathBuf, Command)> {
 }
 
 /// Where `update` installs, or why it does not.
-fn prefix() -> Result<PathBuf> {
+pub fn prefix() -> Result<PathBuf> {
     match installed()? {
         Installed::Here(prefix) => Ok(prefix),
         Installed::Otherwise(how) => {

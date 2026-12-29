@@ -1,0 +1,120 @@
+//! The Studios that are open from one installation: windows, and the servers
+//! of `serve`. After an update they still are the old version, so they are
+//! closed as a person would, which stops the apps and agents in them.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+const WINDOW: &str = "atom-studio";
+const SERVER: &str = "proton-server";
+/// An app that runs in a container is given time to stop.
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// Those of the installation in `prefix`, by process; not this one.
+pub fn open(prefix: &Path) -> Vec<u32> {
+    let ours = [WINDOW, SERVER].map(|name| prefix.join("bin").join(name));
+    let mut all = running();
+    all.retain(|(pid, program)| *pid != std::process::id() && ours.contains(program));
+    all.into_iter().map(|(pid, _)| pid).collect()
+}
+
+/// This user's processes and their programs. One whose file was replaced
+/// meanwhile still has the name it was started by.
+#[cfg(target_os = "linux")]
+fn running() -> Vec<(u32, PathBuf)> {
+    let Ok(all) = std::fs::read_dir("/proc") else {
+        return Vec::new();
+    };
+    all.flatten()
+        .filter_map(|p| {
+            let pid = p.file_name().to_str()?.parse().ok()?;
+            let program = std::fs::read_link(p.path().join("exe")).ok()?;
+            let name = program.to_str()?;
+            Some((pid, name.strip_suffix(" (deleted)").unwrap_or(name).into()))
+        })
+        .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn running() -> Vec<(u32, PathBuf)> {
+    let out = Command::new("ps").args(["-xo", "pid=,comm="]).output();
+    let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+    text.unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (pid, program) = line.trim().split_once(' ')?;
+            Some((pid.parse().ok()?, program.trim().into()))
+        })
+        .collect()
+}
+
+/// Ask a process to end, as the system does when a person signs out.
+fn end(pid: u32) {
+    let _ = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Close all that are open but this one, and wait for it. Returns those that
+/// are still there: none is killed, as it may be in the middle of something.
+pub fn close(prefix: &Path) -> Vec<u32> {
+    let mut left = open(prefix);
+    left.iter().copied().for_each(end);
+    let began = Instant::now();
+    while !left.is_empty() && began.elapsed() < PATIENCE {
+        std::thread::sleep(Duration::from_millis(200));
+        let there = open(prefix);
+        left.retain(|pid| there.contains(pid));
+    }
+    left
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_studios_of_this_installation_are_closed() {
+        let base = std::env::temp_dir().join(format!("proton-studios-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let start = |of: &str, name: &str| {
+            let bin = base.join(of).join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            // A program that waits, by the name of ours.
+            std::fs::copy("/bin/sleep", bin.join(name)).unwrap();
+            // Busy while a process that another test forks still has it open.
+            (0..100)
+                .find_map(|_| {
+                    let started = Command::new(bin.join(name)).arg("60").spawn();
+                    if started.is_err() {
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    started.ok()
+                })
+                .expect("a program that waits")
+        };
+        let mut window = start("here", WINDOW);
+        let mut server = start("here", SERVER);
+        let mut other = start("elsewhere", WINDOW);
+        let mut tool = start("here", "atom");
+        let base = base.canonicalize().unwrap();
+        // The update has put new files in their place.
+        std::fs::remove_file(base.join("here/bin").join(WINDOW)).unwrap();
+
+        let mut found = open(&base.join("here"));
+        found.sort_unstable();
+        let mut both = [window.id(), server.id()];
+        both.sort_unstable();
+        assert_eq!(found, both);
+        assert!(close(&base.join("here")).is_empty());
+        assert!(window.try_wait().unwrap().is_some() && server.try_wait().unwrap().is_some());
+        for still in [&mut other, &mut tool] {
+            assert!(still.try_wait().unwrap().is_none());
+            still.kill().unwrap();
+            still.wait().unwrap();
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+}

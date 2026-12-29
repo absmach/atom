@@ -419,9 +419,9 @@ enum Cmd {
         dir: PathBuf,
     },
     /// Install the newest release in place of this one, with Atom's image of
-    /// that version, and bring along what the coding agents on this machine
-    /// were told of it. An app in production stays as it is until you deploy
-    /// it again.
+    /// that version, close every open Studio, and bring along what the coding
+    /// agents on this machine were told of it. An app in production stays as
+    /// it is until you deploy it again.
     Update {
         /// Only say whether there is a newer one.
         #[arg(long, conflicts_with = "agents")]
@@ -543,7 +543,15 @@ fn update(check: bool, only_agents: bool, yes: bool) -> Result<bool> {
         return Ok(true);
     }
     // It ends with the agents, by the program it installed.
+    let prefix = newest::prefix()?;
     newest::install(version)?;
+    let open = newest::studios::open(&prefix).len();
+    if open > 0 {
+        println!("Closing Atom Studio, which is open ({open})");
+        for pid in newest::studios::close(&prefix) {
+            println!("still open: close it yourself (process {pid})");
+        }
+    }
     Ok(true)
 }
 
