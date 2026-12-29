@@ -66,6 +66,7 @@ writeFileSync(join(home, ".config/proton/studio-recent"), `${other}\n`);
 const env = {
   ...process.env,
   HOME: home,
+  ATOM_UPDATE_CHECK: "off",
   XDG_CONFIG_HOME: join(home, ".config"),
   PATH: `${agents}:${process.env.PATH}`,
   ATOM_STUDIO_DIR: resolve(here, "../dist"),

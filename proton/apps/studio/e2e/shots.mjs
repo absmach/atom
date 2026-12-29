@@ -49,6 +49,7 @@ chmodSync(join(agents, "claude"), 0o755);
 const env = {
   ...process.env,
   HOME: join(scratch, "home"),
+  ATOM_UPDATE_CHECK: "off",
   PATH: `${agents}:${process.env.PATH}`,
   ATOM_STUDIO_DIR: resolve(here, "../dist"),
 };

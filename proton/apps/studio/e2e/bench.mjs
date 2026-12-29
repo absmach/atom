@@ -46,6 +46,7 @@ if (!/^database\s*=/m.test(readFileSync(toml, "utf8")))
 const env = {
   ...process.env,
   HOME: join(scratch, "home"),
+  ATOM_UPDATE_CHECK: "off",
   ATOM_STUDIO_DIR: resolve(here, "../dist"),
 };
 

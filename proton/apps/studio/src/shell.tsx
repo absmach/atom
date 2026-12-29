@@ -45,6 +45,7 @@ const RunTab = lazily(() => import("./run").then((m) => m.RunTab));
 const Guide = lazily(() => import("./guide").then((m) => m.Guide));
 const NewApp = lazily(() => import("./new-app").then((m) => m.NewApp));
 const AgentPane = lazily(() => import("./agents").then((m) => m.AgentPane));
+const Update = lazily(() => import("./update").then((m) => m.Update));
 
 const TABS: {
   tab: Tab;
@@ -159,6 +160,9 @@ export function Shell() {
           {guide || project.empty ? null : (
             <Advanced tab={tab} project={project} />
           )}
+          <React.Suspense fallback={null}>
+            <Update />
+          </React.Suspense>
           {connected ? null : <NotConnected />}
           {project.empty ? null : <RunButton project={project} />}
           <Button

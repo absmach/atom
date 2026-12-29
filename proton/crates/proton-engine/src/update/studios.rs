@@ -2,11 +2,12 @@
 //! of `serve`. After an update they still are the old version, so they are
 //! closed as a person would, which stops the apps and agents in them.
 
+use anyhow::Result;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const WINDOW: &str = "atom-studio";
+pub const WINDOW: &str = "atom-studio";
 const SERVER: &str = "proton-server";
 /// An app that runs in a container is given time to stop.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -71,6 +72,32 @@ pub fn close(prefix: &Path) -> Vec<u32> {
     left
 }
 
+/// End this Studio too, once its last answer was sent.
+pub fn close_this() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(1));
+        end(std::process::id());
+    });
+}
+
+/// Start `program` on `dir` once process `pid` has ended, which this one may
+/// be: the shell that waits is not ended with it.
+pub fn start_after(pid: u32, program: &Path, dir: &Path) -> Result<()> {
+    let mut wait = Command::new("sh");
+    wait.arg("-c")
+        .arg("while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; exec \"$2\" \"$3\"")
+        .arg("sh")
+        .arg(pid.to_string())
+        .args([program, dir])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut wait, 0);
+    wait.spawn()?;
+    Ok(())
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
@@ -116,5 +143,25 @@ mod tests {
             still.wait().unwrap();
         }
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn the_new_studio_starts_once_the_old_one_has_ended() {
+        let dir = std::env::temp_dir().join(format!("proton-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut old = Command::new("sleep").arg("60").spawn().unwrap();
+        // It makes this folder: there is no window to look at.
+        let made = dir.join("opened");
+        start_after(old.id(), Path::new("mkdir"), &made).unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(!made.exists());
+        old.kill().unwrap();
+        old.wait().unwrap();
+        let began = Instant::now();
+        while !made.exists() && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(made.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

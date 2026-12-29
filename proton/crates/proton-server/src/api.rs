@@ -22,7 +22,8 @@ use proton_engine::run::{self, gateway, Options, Runner};
 use proton_engine::studio::project::Open;
 use proton_engine::studio::run::{Console, Web};
 use proton_engine::studio::{checks, data, database, operations as code, recent, why};
-use proton_engine::{explain, reset};
+use proton_engine::update::studios;
+use proton_engine::{explain, reset, update};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -88,6 +89,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/next", get(asked::next))
         .route("/review", get(review))
         .route("/release", get(release))
+        .route("/update", get(newest).post(update).put(not_now))
         .route("/review/accept", post(accept))
         .route("/questions", get(asked::questions))
         .route("/new-app", get(new_app::get).put(new_app::put))
@@ -389,6 +391,55 @@ struct Since {
 async fn release(State(app): Shared, Query(of): Query<Since>) -> Answer {
     work(app, move |app| {
         proton_engine::release::report(&app.dir, Some(&of.base), false)
+    })
+    .await
+}
+
+/// Whether a newer release of Studio is out. A page asks by itself, so
+/// `ATOM_UPDATE_CHECK=off` keeps it from asking GitHub.
+async fn newest(State(app): Shared) -> Answer {
+    work(app, |app| {
+        if std::env::var_os("ATOM_UPDATE_CHECK").is_some_and(|v| v == "off") {
+            return Ok(Value::Null);
+        }
+        let found = update::find()?;
+        let later = found.newest.as_deref().is_some_and(update::is_later);
+        Ok(json!({ "found": found, "later": later, "windows": app.windows.is_some() }))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct Update {
+    version: String,
+}
+
+/// The person was told, and does not want it now.
+async fn not_now(State(app): Shared, Json(of): Json<Update>) -> Answer {
+    work(app, move |_| update::later(&of.version)).await
+}
+
+/// Install the release a person agreed to in place of this one. Then every
+/// open Studio closes, this one last; a window comes back in the new version.
+async fn update(State(app): Shared, Json(to): Json<Update>) -> Answer {
+    work(app, move |app| {
+        let prefix = update::prefix()?;
+        let found = update::find()?;
+        ensure!(
+            found.newest.as_ref() == Some(&to.version),
+            "{} is not the newest release any more",
+            to.version
+        );
+        let mut said = update::install_quietly(&to.version)?;
+        for pid in studios::close(&prefix) {
+            said += &format!("\nstill open: close it yourself (process {pid})");
+        }
+        if app.windows.is_some() {
+            let window = prefix.join("bin").join(studios::WINDOW);
+            studios::start_after(std::process::id(), &window, &app.dir)?;
+        }
+        studios::close_this();
+        Ok(json!({ "said": said }))
     })
     .await
 }

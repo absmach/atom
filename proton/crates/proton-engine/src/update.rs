@@ -7,13 +7,14 @@
 pub mod agents;
 pub mod studios;
 
+use crate::studio::recent::setting;
 use crate::CLI;
 use anyhow::{bail, ensure, Context as _, Result};
 use semver::Version;
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 
 const RELEASES: &str = "https://api.github.com/repos/absmach/atom/releases?per_page=30";
 pub const PAGE: &str = "https://github.com/absmach/atom/releases";
@@ -122,6 +123,24 @@ fn of(program: &Path) -> Installed {
     }
 }
 
+/// The file that holds the version a person said "not now" to.
+const LATER: &str = "studio-update-later";
+
+/// Do not offer `version` again when Studio starts.
+pub fn later(version: &str) -> Result<()> {
+    let file = setting(LATER).context("no folder for settings")?;
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    Ok(std::fs::write(file, version)?)
+}
+
+/// Whether a person said "not now" to `version`.
+pub fn is_later(version: &str) -> bool {
+    let said = setting(LATER).and_then(|f| std::fs::read_to_string(f).ok());
+    said.is_some_and(|s| s.trim() == version)
+}
+
 /// The installer of release `version`, to run on `prefix`. It asks on the
 /// terminal, when there is one, before it changes the settings of an agent.
 fn installer(version: &str, prefix: &Path) -> Result<(PathBuf, Command)> {
@@ -160,6 +179,28 @@ pub fn install(version: &str) -> Result<()> {
     let _ = std::fs::remove_dir_all(&dir);
     ensure!(status?.success(), "the installer of {version} failed");
     Ok(())
+}
+
+/// The same without a terminal: what the installer said.
+pub fn install_quietly(version: &str) -> Result<String> {
+    let (dir, mut command) = installer(version, &prefix()?)?;
+    // Without a session of its own it would ask on the terminal that Studio
+    // was started from.
+    command.env("ATOM_ASK", "no").stdin(Stdio::null());
+    let out = command.output();
+    let _ = std::fs::remove_dir_all(&dir);
+    let Output {
+        status,
+        stdout,
+        stderr,
+    } = out?;
+    let said = String::from_utf8_lossy(&stdout).trim().to_owned();
+    ensure!(
+        status.success(),
+        "the installer of {version} failed: {}",
+        String::from_utf8_lossy(&stderr).trim()
+    );
+    Ok(said)
 }
 
 #[cfg(test)]

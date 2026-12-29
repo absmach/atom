@@ -88,6 +88,7 @@ for (const name of ["claude", "codex", "opencode", "pi"]) {
 const env = {
   ...process.env,
   HOME: join(scratch, "home"),
+  ATOM_UPDATE_CHECK: "off",
   PATH: `${agents}:${process.env.PATH}`,
   ATOM_STUDIO_DIR: pages,
 };
