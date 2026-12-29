@@ -3309,6 +3309,14 @@ mod tests {
             assert!(got[0].starts_with(&says), "{got:?}");
         }
         assert!(wrong("author: Human, authorName: String").is_empty());
+        // PostgreSQL reads 63 bytes of a name.
+        let long = |same: usize| {
+            let same = "c".repeat(same);
+            wrong(&format!(
+                "@column(\"{same}a\") a: String, @column(\"{same}b\") b: String"
+            ))
+        };
+        assert_eq!((long(62).len(), long(63).len()), (0, 1));
     }
 
     #[test]

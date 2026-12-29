@@ -360,17 +360,19 @@ fn principals_table(schema: &Schema, d: Dialect) -> Table {
 }
 
 /// Fields of a model that want one column, which no database takes. SQLite
-/// reads no difference between large and small letters.
+/// reads no difference between large and small letters, and PostgreSQL only the
+/// first [`LONGEST`] bytes.
 pub(crate) fn same_columns(schema: &Schema) -> Vec<Diagnostic> {
+    let read = |column: &str| cut(&column.to_lowercase()).to_string();
     let mut out = Vec::new();
     for m in schema.models.values().filter(|m| !m.external) {
         let mut seen: BTreeMap<String, usize> = BTreeMap::new();
         for (column, _) in table(schema, m, Dialect::Postgres).columns {
-            *seen.entry(column.to_lowercase()).or_default() += 1;
+            *seen.entry(read(&column)).or_default() += 1;
         }
         for (column, _) in seen.into_iter().filter(|(_, n)| *n > 1) {
             let fields: Vec<&Field> = (m.fields.values())
-                .filter(|f| f.column.to_lowercase() == column)
+                .filter(|f| read(&f.column) == column)
                 .collect();
             let mut names: Vec<String> = fields.iter().map(|f| format!("`{}`", f.name)).collect();
             if names.len() < 2 {
@@ -887,8 +889,15 @@ fn index_name(table: &str, cols: &[&str]) -> String {
     short(format!("{table}_{}_ix", cols.join("_")))
 }
 
+/// The most bytes of a name that PostgreSQL reads.
+const LONGEST: usize = 63;
+
+/// `name` as PostgreSQL reads it.
+fn cut(name: &str) -> &str {
+    &name[..name.floor_char_boundary(LONGEST)]
+}
+
 pub(crate) fn short(name: String) -> String {
-    const LONGEST: usize = 63;
     if name.len() <= LONGEST {
         return name;
     }
