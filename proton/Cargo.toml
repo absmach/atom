@@ -39,6 +39,7 @@ getrandom = "0.3"
 sha2 = "0.10"
 semver = "1"
 base64 = "0.22"
+open = "5"
 rusqlite = { version = "0.37", features = ["bundled", "functions", "hooks"] }
 regex = "1"
 # The time zone database inside the binary: images without tzdata

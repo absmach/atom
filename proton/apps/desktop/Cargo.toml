@@ -22,7 +22,7 @@ tauri-build = { version = "2", features = [] }
 proton-engine.workspace = true
 proton-server.workspace = true
 anyhow.workspace = true
-open = "5"
+open.workspace = true
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tokio.workspace = true

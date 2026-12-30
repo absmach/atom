@@ -226,6 +226,24 @@ enum Cmd {
         #[arg(long)]
         accept_wider: bool,
     },
+    /// Sign in to Atom Cloud, in your browser. Git then pushes and pulls the
+    /// code of the apps there without asking for a password.
+    Login {
+        /// The cloud's address. Without it, ATOM_CLOUD_URL, the one of last
+        /// time, or the one on this machine.
+        url: Option<String>,
+        /// Only print the address to open.
+        #[arg(long)]
+        no_browser: bool,
+    },
+    /// End the sign-in to Atom Cloud on this machine.
+    Logout,
+    /// Keep the project's code in Atom Cloud. Commit and push with git, or in
+    /// Studio.
+    Cloud {
+        #[command(subcommand)]
+        cmd: CloudCmd,
+    },
     /// Have a coding agent work on the project without a window, check what it
     /// did, and undo it.
     Agent {
@@ -610,6 +628,148 @@ fn says_yes(question: &str) -> bool {
             .read_line(&mut answer)
             .is_ok_and(|n| n > 0)
         && matches!(answer.trim().to_lowercase().as_str(), "" | "y" | "yes")
+}
+
+#[derive(Subcommand)]
+enum CloudCmd {
+    /// Who is signed in, where the project's code is, and what is not
+    /// committed or pushed yet.
+    Status {
+        #[arg(default_value = ".")]
+        dir: PathBuf,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Keep the project's code in an app's repository. Makes the project a git
+    /// repository if it is none, and adds a remote. Without an app, lists
+    /// those you may choose from.
+    Connect {
+        /// `workspace/app`, as in the app's address.
+        #[arg(value_name = "WORKSPACE/APP")]
+        app: Option<String>,
+        /// Add the app to the workspace first, with this name.
+        #[arg(long, value_name = "NAME", requires = "app")]
+        new: Option<String>,
+        #[arg(long, short = 'C', default_value = ".")]
+        dir: PathBuf,
+    },
+    /// Gives git what it signs in with. Git calls it.
+    #[command(hide = true)]
+    Credential { what: String },
+}
+
+fn login(url: Option<String>, no_browser: bool) -> Result<bool> {
+    use proton_engine::cloud::{self, login::Login};
+    let login = Login::begin(&url.unwrap_or_else(cloud::address))?;
+    if no_browser || open::that_detached(&login.address).is_err() {
+        println!("open this in a browser on this machine:");
+    } else {
+        println!("finish signing in in your browser. If none opened, go to:");
+    }
+    println!("{}", login.address);
+    let kept = login.wait(&std::sync::atomic::AtomicBool::new(false))?;
+    let who = match kept.name.as_str() {
+        "" => String::new(),
+        name => format!(" as {name}"),
+    };
+    println!("\x1b[32m✓\x1b[0m signed in to {}{who}", kept.url);
+    let here = cloud::code::state(Path::new("."));
+    if Path::new("proton.toml").exists() && here.is_ok_and(|s| s.remote.is_none()) {
+        println!("`{CLI} cloud connect` keeps this project's code there");
+    }
+    Ok(true)
+}
+
+fn logout() -> Result<bool> {
+    match proton_engine::cloud::login::logout()? {
+        None => println!("nobody was signed in"),
+        Some((url, true)) => println!("signed out of {url}"),
+        Some((url, false)) => println!(
+            "signed out here, but {url} did not hear of it: end it there too, on your profile \
+             under what acts for you"
+        ),
+    }
+    Ok(true)
+}
+
+fn cloud(cmd: CloudCmd) -> Result<bool> {
+    use proton_engine::cloud::{self, code};
+    match cmd {
+        CloudCmd::Status { dir, json } => {
+            let is = code::state(&dir)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&is)?);
+                return Ok(true);
+            }
+            match (&is.cloud, is.name.as_str()) {
+                (None, _) => println!("not signed in: `{CLI} login`"),
+                (Some(url), "") => println!("signed in to {url}"),
+                (Some(url), name) => println!("signed in to {url} as {name}"),
+            }
+            match (&is.remote, &is.within) {
+                (Some(r), _) => println!("code: {}/{} in {}", r.workspace, r.app, r.cloud),
+                (None, Some(top)) => println!("a folder of the git repository {top}"),
+                (None, None) => println!("not connected to an app: `{CLI} cloud connect`"),
+            }
+            if is.repository {
+                println!(
+                    "branch {}: {} changed since the last commit, {} to push, {} to pull",
+                    is.branch.as_deref().unwrap_or("(none)"),
+                    is.changed,
+                    is.ahead,
+                    is.behind
+                );
+            }
+            Ok(true)
+        }
+        CloudCmd::Connect { app, new, dir } => {
+            let Some(app) = app else {
+                let all = cloud::workspaces()?;
+                if all.is_empty() {
+                    println!(
+                        "you are in no workspace yet: start one at {}",
+                        cloud::address()
+                    );
+                }
+                for w in &all {
+                    let add = if w.may_add {
+                        ""
+                    } else {
+                        " (you may not add apps)"
+                    };
+                    println!("{}{add}", w.name);
+                    for a in &w.apps {
+                        let read = if a.may_push { "" } else { ", only to read" };
+                        println!("  {}/{}  {}{read}", w.name, a.slug, a.name);
+                    }
+                }
+                println!("`{CLI} cloud connect <workspace>/<app>` takes one of them,");
+                println!("`{CLI} cloud connect <workspace>/<app> --new <name>` adds one");
+                return Ok(true);
+            };
+            let (workspace, slug) = app
+                .split_once('/')
+                .context("name the app as `workspace/app`")?;
+            let is = code::connect(&dir, workspace, slug, new.as_deref())?;
+            let remote = is.remote.context("the project has no remote")?;
+            println!(
+                "\x1b[32m✓\x1b[0m connected to {workspace}/{slug}. When your work is committed: \
+                 git push -u {} {}",
+                remote.name,
+                is.branch.as_deref().unwrap_or("main")
+            );
+            Ok(true)
+        }
+        CloudCmd::Credential { what } => {
+            let answer = code::credential(&what, std::io::stdin().lock());
+            if answer.is_err() {
+                // Or git would ask for a password that nobody has.
+                println!("quit=1");
+            }
+            print!("{}", answer?);
+            Ok(true)
+        }
+    }
 }
 
 #[derive(Subcommand)]
@@ -1596,6 +1756,9 @@ fn run(cli: Cli) -> Result<bool> {
             Ok(true)
         }
         Cmd::Client { dir, check } => client(&dir, check),
+        Cmd::Login { url, no_browser } => login(url, no_browser),
+        Cmd::Logout => logout(),
+        Cmd::Cloud { cmd } => cloud(cmd),
         Cmd::Agent { cmd } => agent(cmd),
         Cmd::Serve { dir, port } => {
             // A program of its own, built on what this one is made of.

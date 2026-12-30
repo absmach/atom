@@ -37,6 +37,17 @@ else.
 | `atom new my-app --tenant Library` | Writes only what every app needs, around a tenant of that name. With `.`, it takes the place of an example you have not changed |
 | `atom guide cedar` | Prints a guide: `new-app`, `cedar`, `operations` or `backend`. It is for coding agents, and for you |
 
+## Atom Cloud
+
+| Command | Does |
+|---|---|
+| `atom login` | Opens Atom Cloud in your browser to sign in: the one at `ATOM_CLOUD_URL`, the one of last time, or `http://localhost:9000`. Name another: `atom login https://cloud.example.com` |
+| `atom cloud connect` | Lists your workspaces and their apps. `atom cloud connect acme/booking` keeps the project's code in that app's repository; with `--new Booking`, it adds the app first |
+| `atom cloud status` | Who is signed in, and what is not committed or pushed yet |
+| `atom logout` | Ends the sign-in on this machine |
+
+Once a project is connected, `git push` and `git pull` work without a password: git asks `atom` for it.
+
 ## Update
 
 | Command | Does |
