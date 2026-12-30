@@ -50,6 +50,7 @@ pub async fn mine(
         })
     })
     .await?;
+    in_person(auth)?;
     repo::list_user_invitations(state.pool(), auth.entity_id, params).await
 }
 

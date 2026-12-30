@@ -323,12 +323,14 @@ pub async fn purge(state: &AppState, auth: &AuthContext, id: Uuid) -> Result<(),
 }
 
 /// May the caller read `tenant`: whoever may list every tenant, a member
-/// (even of an inactive tenant), or whom the app's rules allow.
+/// (even of an inactive tenant), or whom the app's rules allow. For a scoped
+/// token the rules alone decide, with its scopes.
 async fn require_read(state: &AppState, auth: &AuthContext, tenant: Uuid) -> Result<(), AppError> {
     if reads_every_tenant(state.pool(), auth).await?
-        || repo::member_roles(state.pool(), tenant, auth.entity_id)
-            .await?
-            .is_some()
+        || !auth.scoped
+            && repo::member_roles(state.pool(), tenant, auth.entity_id)
+                .await?
+                .is_some()
     {
         return Ok(());
     }

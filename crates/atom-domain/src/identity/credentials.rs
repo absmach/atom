@@ -154,6 +154,8 @@ pub async fn access_tokens(
         }))
     })
     .await?;
+    // Which tokens there are is no record that a scope could name.
+    auth.reject_scoped_credential_management()?;
     let owner = query.subject_id.unwrap_or(auth.entity_id);
     if owner != auth.entity_id {
         require_management(state, auth, owner).await?;

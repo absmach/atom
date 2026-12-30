@@ -166,7 +166,7 @@ pub async fn expiring_credentials(
 }
 
 /// The platform roles held, by `principal` when given. A caller sees its
-/// own; seeing anyone's is reading the platform.
+/// own, unless its token is scoped; seeing anyone's is reading the platform.
 pub async fn platform_roles(
     state: &AppState,
     auth: &AuthContext,
@@ -174,7 +174,7 @@ pub async fn platform_roles(
 ) -> Result<Vec<PlatformRole>, AppError> {
     let args = || graphql_args(&json!({ "principal_id": principal }));
     callout(state, auth, "platformRoles", args).await?;
-    if principal != Some(auth.entity_id) {
+    if principal != Some(auth.entity_id) || auth.scoped {
         require(state, auth, "read_platform").await?;
     }
     platform_roles::list(state.pool(), principal).await
