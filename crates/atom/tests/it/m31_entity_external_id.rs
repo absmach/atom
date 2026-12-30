@@ -821,7 +821,7 @@ async fn latest_outbox_details(pool: &Database, target_id: Uuid, event: &str) ->
         r#"SELECT payload -> 'details'
          FROM event_outbox
          WHERE event = $1 AND payload ->> 'target_id' = $2
-         ORDER BY created_at DESC
+         ORDER BY created_at DESC, rowid DESC
          LIMIT 1"#,
     )
     .bind(event)
