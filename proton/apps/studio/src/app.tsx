@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { BeforeRelease } from "./release";
+import { SaveCode } from "./save-code";
 import { ask } from "./server";
 import { Canvas } from "./ui/canvas";
 import { Look } from "./ui/look";
@@ -11,7 +12,8 @@ export function AppTab() {
   const view = useView();
   if (view === "release")
     return (
-      <div className="mx-auto max-w-4xl p-6">
+      <div className="mx-auto grid max-w-4xl gap-8 p-6">
+        <SaveCode />
         <BeforeRelease />
       </div>
     );

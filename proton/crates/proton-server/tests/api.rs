@@ -54,6 +54,8 @@ async fn an_embedded_studio_shows_the_project_and_changes_only_rows() {
         "POST /api/database/reset",
         "POST /api/migrations",
         "GET /api/projects",
+        "GET /api/cloud",
+        "POST /api/cloud/push",
     ] {
         assert_eq!(s.ask(line, Value::Null).await.0, 404, "{line}");
     }

@@ -21,6 +21,9 @@ release on GitHub.
   connect to `/mcp` with a sign-in in the browser instead of a token, and people sign in to your other apps with
   their account here. They see what an app asks for, can give it less, and disconnect it on their profile. Off by default:
   `ATOM_OAUTH_PROVIDER_ENABLED=true`.
+- **Atom Cloud keeps the code.** `atom login` signs you in in your browser, and `atom cloud connect` keeps a project's
+  code in an app's repository there: `git push` and `git pull` then work without a password. In Studio, commit and push
+  under **App → Before a release**. A coding agent has the tools `code`, `commit` and `push`, and a guide that says when to use them.
 - The file that `ATOM_BOOTSTRAP_FILE` names can register apps that people sign in to, under `oauth_clients`.
 - The list of access tokens takes `connected`: only the apps their owner let in, or only the other tokens.
 

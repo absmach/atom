@@ -62,6 +62,7 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   // Not the database's tables or rows: a project that names another
   // database is told as database news too.
   project: [
+    "cloud",
     "project",
     "new-app",
     "design",
@@ -72,7 +73,7 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
     "ui",
     "next",
   ],
-  screens: ["project", "ui", "next"],
+  screens: ["cloud", "project", "ui", "next"],
   notes: ["notes"],
   made: ["new-app"],
   database: [
@@ -90,6 +91,7 @@ const OLD: Record<Exclude<News["what"], "all">, string[]> = {
   turns: ["turns"],
   tasks: ["tasks"],
   outside: ["outside"],
+  cloud: ["cloud"],
   // Forgotten, not asked again: see `useNews`.
   release: [],
 };

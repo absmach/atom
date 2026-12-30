@@ -7,6 +7,7 @@
 
 mod api;
 mod asked;
+mod cloud;
 mod design;
 mod files;
 mod guard;
@@ -119,6 +120,8 @@ struct App {
     unmade: Mutex<Option<(u64, String)>>,
     /// The version that could not be started when it was built.
     unrun: Mutex<Option<u64>>,
+    /// The sign-in to Atom Cloud that waits for the person.
+    signing: Mutex<cloud::Signing>,
     /// Held while what a person agreed to is written, or compared with.
     accepting: Mutex<()>,
     /// Held while the planned screens change, or an agent is asked for them.
@@ -246,7 +249,7 @@ impl App {
     }
 
     /// Say that `what` changed: `project`, `screens`, `database`, `run`,
-    /// `terminals`, `turns`, `notes`, `review` or `made`, how far a new app is.
+    /// `terminals`, `turns`, `notes`, `review`, `cloud` or `made`, how far a new app is.
     fn tell(&self, what: &str, more: Value) {
         // Nobody listens while no window is open.
         let _ = self.news.send(json!({ "what": what, "more": more }));
@@ -351,6 +354,7 @@ impl Server {
             updating: Mutex::new(None),
             unmade: Default::default(),
             unrun: Default::default(),
+            signing: Default::default(),
             accepting: Default::default(),
             screens: Default::default(),
             dir: dir.clone(),

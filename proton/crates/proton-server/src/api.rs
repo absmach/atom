@@ -1,6 +1,6 @@
 //! The calls. Those that work do so on a thread that may block.
 
-use crate::{asked, design, files, made, new_app, terminal, turns, ui, App};
+use crate::{asked, cloud, design, files, made, new_app, terminal, turns, ui, App};
 use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use axum::extract::{DefaultBodyLimit, Query, State};
 use axum::http::StatusCode;
@@ -89,6 +89,12 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/next", get(asked::next))
         .route("/review", get(review))
         .route("/release", get(release))
+        .route("/cloud", get(cloud::state))
+        .route("/cloud/login", post(cloud::login).delete(cloud::logout))
+        .route("/cloud/apps", get(cloud::apps))
+        .route("/cloud/connect", post(cloud::connect))
+        .route("/cloud/commit", post(cloud::commit))
+        .route("/cloud/push", post(cloud::push))
         .route("/update", get(newest).post(update).put(not_now))
         .route("/update/progress", get(updating))
         .route("/review/accept", post(accept))

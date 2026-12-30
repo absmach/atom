@@ -116,6 +116,23 @@ they read. The data in a named volume stays.
 | `compose.yaml`, or its `.env` | What changed starts again. `atom run` waits until you agree |
 | A seed, or a migration already applied | Needs **Reset and reseed** |
 
+## Save the code
+
+**App → Advanced → Before a release** also commits the project's code, and keeps
+it in Atom Cloud.
+
+1. Choose **Sign in**. Atom Cloud opens in your browser. Sign in there and
+   choose **Allow**.
+2. Choose the app this project is, or give a new one a name. A project that is no Git
+   repository yet becomes one.
+3. Write what changed, leave out files that do not belong to it, and choose
+   **Commit and push**. **Commit** alone keeps it on this machine.
+
+It is plain Git: a commit in your terminal or by your agent shows here too. A
+file that looks like a secret, such as `.env`, is refused: add it to
+`.gitignore`. If somebody else pushed first, Studio says which `git pull` brings their work
+in. A push does not publish the app.
+
 ## From the command line
 
 ```bash

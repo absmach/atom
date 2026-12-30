@@ -98,6 +98,7 @@ export type News = {
     | "turns"
     | "tasks"
     | "outside"
+    | "cloud"
     | "notes"
     | "review"
     | "made"
