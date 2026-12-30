@@ -12,6 +12,7 @@
 // are Studio's `dist`, built first, unless the program has them built in.
 
 import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import {
   appendFileSync,
   chmodSync,
@@ -283,10 +284,10 @@ const driver = spawn("tauri-driver", ["--port", String(PORT)], {
 });
 // WebKit's process of a page may crash as it closes. That fails nothing here,
 // but the run says so: all there is to see is a line of the C library's.
-let crash = "";
-driver.stderr.on("data", (said) => {
-  process.stderr.write(said);
-  crash ||= /^(corrupted|double free|free\(\)|malloc).*/m.exec(said)?.[0] ?? "";
+let said = "";
+driver.stderr.setEncoding("utf8").on("data", (part) => {
+  process.stderr.write(part);
+  said += part;
 });
 const numbers = {};
 let pid = 0;
@@ -509,7 +510,10 @@ try {
 } finally {
   if (session) await wd("DELETE", "/session/:s").catch(() => {});
   driver.kill("SIGTERM");
+  // The last of what it and the window said, which may end after it.
+  await Promise.race([once(driver.stderr, "close"), sleep(5000)]);
   driver.stderr.destroy();
+  const crash = /^(corrupted|double free|free\(\)|malloc).*/m.exec(said)?.[0];
   if (crash) {
     const note = process.env.GITHUB_ACTIONS ? "::warning::" : "note: ";
     console.log(`${note}a program of the window crashed: ${crash}`);
