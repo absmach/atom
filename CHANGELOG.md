@@ -9,7 +9,7 @@ release on GitHub.
 
 - An access token with scopes can no longer accept or decline an invitation. That takes the person, signed in.
 - An access token with scopes no longer reads what is its owner's own but no record: their invitations, their
-  access tokens and their platform roles. It reads a tenant only with a scope for that, `Tenant:read`, also one its owner is in.
+  access tokens, their sessions and their platform roles. It reads a tenant only with a scope for that, `Tenant:read`, also one its owner is in.
 - The scopes of an access token never include `manage_access`, on any model. It was allowed on models that nobody
   could be given a grant on, where it did nothing.
 

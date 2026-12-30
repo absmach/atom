@@ -34,11 +34,12 @@ pub async fn health(state: &AppState, auth: &AuthContext) -> Result<&'static str
     Ok("ok")
 }
 
-/// One session: the caller's own, or one of an entity the caller reads.
+/// One session: the caller's own, unless its token is scoped, or one of an
+/// entity the caller reads.
 pub async fn session(state: &AppState, auth: &AuthContext, id: Uuid) -> Result<Session, AppError> {
     callout(state, auth, "session", || json!({ "id": id })).await?;
     let session = repo::get_session(state.pool(), id).await?;
-    if session.entity_id != auth.entity_id {
+    if session.entity_id != auth.entity_id || auth.scoped {
         let entity = repo::get_entity(state.pool(), session.entity_id).await?;
         require_read_access(state.pool(), auth, entity.tenant_id, session.entity_id).await?;
     }

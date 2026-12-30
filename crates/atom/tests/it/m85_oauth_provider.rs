@@ -558,15 +558,7 @@ async fn a_connection_has_one_line_of_refresh_tokens() {
 async fn one_sign_in_ends_alone() {
     let s = scene().await;
     let (done, kept) = (s.connect("openid").await, s.connect("openid").await);
-    let knows = |tokens: &Value| {
-        let token = text(tokens, "access_token").to_string();
-        let request = Request::get("/oauth/userinfo")
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
-            .unwrap();
-        let answer = s.ask(request);
-        async move { answer.await.status }
-    };
+    let knows = |tokens| s.userinfo(tokens);
     assert_eq!((knows(&done).await, knows(&kept).await), (200, 200));
     for _ in 0..2 {
         let token = text(&done, "access_token");
@@ -589,6 +581,45 @@ async fn one_sign_in_ends_alone() {
     assert!(s.works(&got.body).await && !s.works(&done).await);
 }
 
+/// What was ended stays ended: neither the cleanup nor a shorter lifetime
+/// brings an access token back while its own time lasts.
+#[tokio::test]
+#[ignore = "requires a test database"]
+async fn cleaning_up_revives_no_access_token() {
+    let mut s = scene().await;
+    let signed_in = s.connect("openid").await;
+    let kept = s.connect("openid").await;
+    let stays = s.connect("openid offline_access").await;
+    let copied = s.code(&[("scope", "openid")], json!({})).await;
+    let reused = s.exchange(&copied, &[]).await.body;
+
+    // Whoever runs Atom has tokens last a second from now on.
+    s.w.state.config.oauth_provider.access_token_secs = 1;
+    for ended in [&signed_in, &stays] {
+        let token = text(ended, "access_token");
+        assert_eq!(s.post_revoke(s.client_id(), token).await, 200);
+    }
+    assert_eq!(s.exchange(&copied, &[]).await.status, 400);
+
+    // Even if every row of theirs were gone.
+    for all in [false, true] {
+        if all {
+            query("DELETE FROM oauth_refresh_tokens WHERE revoked_at IS NOT NULL")
+                .execute(s.w.state.pool())
+                .await
+                .expect("gone");
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2100)).await;
+        oauth::tokens::purge(&s.w.state, 100_000)
+            .await
+            .expect("purge");
+        for ended in [&signed_in, &stays, &reused] {
+            assert_eq!(s.userinfo(ended).await, 401, "rows gone: {all}");
+        }
+        assert_eq!(s.userinfo(&kept).await, 200, "it lasts as it was given");
+    }
+}
+
 /// Every route that reads, asked with the token of an app that may only know
 /// who Bob is.
 #[tokio::test]
@@ -605,17 +636,32 @@ async fn knowing_who_somebody_is_reads_nothing_else() {
 
     let tokens = s.connect("openid").await;
     let token = text(&tokens, "access_token");
+    let (_, session) = s.w.send(Method::GET, "/auth/session", &s.bob.1, None).await;
+    let session = text(&session["session"], "sessionId").to_string();
+    let its_own = format!("/auth/sessions/{session}");
+    assert_eq!(s.status(Method::GET, &its_own, &s.bob.1, None).await, 200);
     let mut asked = 0;
     for (method, path) in crate::m82_view_as::operations() {
         let public = path.contains("well-known") || path.starts_with("/health");
         if method != Method::GET || public {
             continue;
         }
-        let bob = path.starts_with("/entities") || path.starts_with("/platform");
-        let whom = if bob { s.bob.0 } else { s.acme };
+        // Bob's own, or what there is none of: a new path has to be put here.
+        let whom = match path.split("/{").next().unwrap_or_default() {
+            "/entities" => s.bob.0.to_string(),
+            "/tenants" => s.acme.to_string(),
+            "/auth/sessions" => session.clone(),
+            "/certificates" | "/authorities" | "/certs/issuers" | "/files" | "/auth/oauth" => {
+                Uuid::new_v4().to_string()
+            }
+            _ => {
+                assert!(!path.contains('{'), "{path}: whose is it?");
+                String::new()
+            }
+        };
         let of: Vec<_> = (path.split('/'))
             .map(|part| match part.starts_with('{') {
-                true => whom.to_string(),
+                true => whom.clone(),
                 false => part.to_string(),
             })
             .collect();
@@ -628,11 +674,13 @@ async fn knowing_who_somebody_is_reads_nothing_else() {
             let leaks = known.iter().any(|name| said.contains(name))
                 || (said.contains("bob") || said.contains("admin")) && path != "/oauth/userinfo";
             assert!(!leaks, "{path}: {status} {said}");
+            let one = of.contains(&whom) && !whom.is_empty() && status.is_success();
+            assert!(!one, "{path}: {status} {said}");
         }
     }
     assert!(asked > 80, "{asked}");
     let mine = format!("/platform-roles?principal_id={}", s.bob.0);
-    for path in ["/invitations", "/access-tokens", mine.as_str()] {
+    for path in ["/invitations", "/access-tokens", &mine, &its_own] {
         assert_eq!(
             s.status(Method::GET, path, token, None).await,
             403,
@@ -697,6 +745,13 @@ async fn both_the_person_and_the_app_end_a_connection() {
 }
 
 impl Scene {
+    async fn userinfo(&self, tokens: &Value) -> u16 {
+        let token = text(tokens, "access_token");
+        let request = Request::get("/oauth/userinfo")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"));
+        self.ask(request.body(Body::empty()).unwrap()).await.status
+    }
+
     async fn post_revoke(&self, client: &str, token: &str) -> u16 {
         let pairs = [("client_id", client), ("token", token)];
         self.post("/oauth/revoke", &pairs, None).await.status
@@ -783,13 +838,38 @@ async fn a_site_is_asked_about_once_and_a_program_every_time() {
     assert_eq!(asked["sign_in_again"], true);
     let now = json!({ "query": s.request(&[("prompt", "login")]), "allow": true });
     assert_eq!(s.decide(&s.bob.1, now).await.0, StatusCode::CONFLICT);
-    let asked_at = (chrono::Utc::now().timestamp() - 7200).to_string();
-    let since = [("prompt", "login"), ("asked_at", asked_at.as_str())];
+    // When the app asked is Atom's word: nobody else can say it, and it is
+    // worth nothing with another request.
+    let marked = of(&query, "asked_at").expect("asked_at").to_string();
+    let long_ago = (chrono::Utc::now().timestamp() - 7200).to_string();
+    let forged = marked.replacen(|c: char| c.is_ascii_digit(), "0", 1);
+    let login = ("prompt", "login");
+    let since = [login, ("asked_at", marked.as_str())];
+    for with in [
+        vec![login, ("asked_at", long_ago.as_str())],
+        vec![("max_age", "60"), ("asked_at", long_ago.as_str())],
+        vec![login, ("asked_at", forged.as_str())],
+        since.to_vec(),
+    ] {
+        let (_, asked) = s.question(&with).await;
+        assert_eq!(asked["sign_in_again"], true, "{with:?}: {asked}");
+        let yes = json!({ "query": s.request(&with), "allow": true });
+        let (status, _) = s.decide(&s.bob.1, yes).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{with:?}");
+    }
+    crate::common::db::query("UPDATE sessions SET created_at = now() WHERE entity_id = $1")
+        .bind(s.bob.0)
+        .execute(s.w.state.pool())
+        .await
+        .expect("signs in again");
     let (_, answer) = s.question(&since).await;
     assert!(
         answer["redirect_to"].is_string(),
         "Bob did, since: {answer}"
     );
+    let other = [login, ("nonce", "n"), ("asked_at", marked.as_str())];
+    let (_, asked) = s.question(&other).await;
+    assert_eq!(asked["sign_in_again"], true, "another request: {asked}");
 }
 
 #[tokio::test]
