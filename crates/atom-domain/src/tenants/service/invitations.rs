@@ -122,9 +122,21 @@ pub async fn accept(state: &AppState, auth: &AuthContext, tenant: Uuid) -> Resul
     )
     .await?;
     let events = state.config.events.enabled();
-    let result = repo::accept_invitation(state.pool(), events, tenant, auth.entity_id).await;
+    let result = match in_person(auth) {
+        Ok(()) => repo::accept_invitation(state.pool(), events, tenant, auth.entity_id).await,
+        Err(refused) => Err(refused),
+    };
     let meta = on_tenant(auth, tenant, "tenant_invitation.accept");
     audited(state, meta, json!({}), result).await
+}
+
+/// Refuses a scoped token: which tenants its owner is in is no record of the
+/// app that a scope could name.
+fn in_person(auth: &AuthContext) -> Result<(), AppError> {
+    match auth.scoped {
+        true => Err(AppError::Forbidden),
+        false => Ok(()),
+    }
 }
 
 /// Join the tenant an emailed `token` invites the caller to. Returns its id.
@@ -136,7 +148,10 @@ pub async fn accept_token(
 ) -> Result<Uuid, AppError> {
     callout(state, auth, "acceptTenantInvitationToken", || json!({})).await?;
     let events = state.config.events.enabled();
-    let result = repo::accept_invitation_token(state.pool(), events, token, auth.entity_id).await;
+    let result = match in_person(auth) {
+        Ok(()) => repo::accept_invitation_token(state.pool(), events, token, auth.entity_id).await,
+        Err(refused) => Err(refused),
+    };
     let meta = AuditMeta {
         actor_entity_id: Some(auth.entity_id),
         tenant_id: None,
@@ -157,7 +172,10 @@ pub async fn reject(state: &AppState, auth: &AuthContext, tenant: Uuid) -> Resul
     )
     .await?;
     let events = state.config.events.enabled();
-    let result = repo::reject_invitation(state.pool(), events, tenant, auth.entity_id).await;
+    let result = match in_person(auth) {
+        Ok(()) => repo::reject_invitation(state.pool(), events, tenant, auth.entity_id).await,
+        Err(refused) => Err(refused),
+    };
     let meta = on_tenant(auth, tenant, "tenant_invitation.reject");
     audited(state, meta, json!({}), result).await
 }

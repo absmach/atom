@@ -182,9 +182,11 @@ pub fn declares(schema: &Schema, model: &str, action: &str) -> bool {
 
 /// Whether `action` on `model` is one that Atom's own APIs check, such as
 /// `manage_access`: not for a scoped token, which would widen itself with it.
+/// That one is Atom's on every model, also where no grant can be made yet.
 pub fn reserves(schema: &Schema, model: &str, action: &str) -> bool {
-    Action::parse(action).is_none()
-        && (requirements(schema).iter()).any(|r| r.model == model && r.action == action)
+    action == MANAGE_ACCESS
+        || Action::parse(action).is_none()
+            && (requirements(schema).iter()).any(|r| r.model == model && r.action == action)
 }
 
 /// What of [`requirements`] `schema` does not declare.
