@@ -137,8 +137,13 @@ impl Report {
 
 /// Check `only` these screens, or all; `say` hears how it goes. Uses the app
 /// as it runs, else runs it meanwhile. Keeps the results for the project, each
-/// screen's as soon as it is done.
-pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report> {
+/// screen's as soon as it is done. `compose` is for a run of its own.
+pub fn test(
+    dir: &Path,
+    only: &[String],
+    compose: compose::Runs,
+    say: &dyn Fn(String),
+) -> Result<Report> {
     let dir = &dir.canonicalize()?;
     let plan = super::screens(dir)?;
     for id in only {
@@ -149,7 +154,7 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
     }
     let p = project::load(dir)?;
     let schema = p.schema.as_ref().context("the project does not compile")?;
-    let (url, _run) = app(dir, say)?;
+    let (url, _run) = app(dir, compose, say)?;
     // As it is before the first page opens: a change meanwhile makes what
     // was seen old.
     let now = source(dir).context("ui/ cannot be read")?;
@@ -215,7 +220,11 @@ pub fn test(dir: &Path, only: &[String], say: &dyn Fn(String)) -> Result<Report>
 }
 
 /// The app's address: where it runs already, or a run of our own.
-fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
+fn app(
+    dir: &Path,
+    compose: compose::Runs,
+    say: &dyn Fn(String),
+) -> Result<(String, Option<Runner>)> {
     if let Ok(url) = fs::read_to_string(dir.join(run::UI_ADDRESS)) {
         // Where nothing answers, the run that wrote it is over.
         let session =
@@ -232,7 +241,10 @@ fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
     );
     say("starting the app".into());
     let (tx, rx) = mpsc::channel();
-    let options = run::Options::default();
+    let options = run::Options {
+        compose,
+        ..run::Options::default()
+    };
     let runner = Runner::start(dir, options, move |e| {
         let _ = tx.send(e);
     })?;
@@ -253,7 +265,7 @@ fn app(dir: &Path, say: &dyn Fn(String)) -> Result<(String, Option<Runner>)> {
             }
             Ok(Event::Compose(Said::Wrong(why))) => without(why),
             Ok(Event::Compose(Said::Waits(_))) => without(format!(
-                "a person has to agree to {} first, in Studio's Run tab",
+                "a person has to agree to {} first, with `{CLI} run --accept-services`",
                 compose::FILE
             )),
             Ok(_) => {}

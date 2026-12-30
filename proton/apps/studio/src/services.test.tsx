@@ -36,33 +36,6 @@ it("has nothing to say of a project without a compose.yaml", () => {
   expect(show({}).container.textContent).toBe("");
 });
 
-it("runs only the file the person was shown", async () => {
-  show({
-    compose: {
-      waits: {
-        id: "a1",
-        changed: false,
-        services: [["redis", "redis:8-alpine"]],
-        text: '{ "privileged": true }',
-      },
-    },
-  });
-  screen.getByText("redis:8-alpine");
-  screen.getByText(/privileged/);
-  await userEvent.click(screen.getByRole("button", { name: "Run them" }));
-  expect(asked).toEqual([["/run/services", { id: "a1" }]]);
-});
-
-it("offers a changed file after a failed start", () => {
-  show({
-    state: { failed: "Atom does not start" },
-    compose: { waits: { id: "a1", changed: true, services: [], text: "" } },
-  });
-  screen.getByText("compose.yaml changed");
-  screen.getByText(/started without this change/);
-  screen.getByRole("button", { name: "Start with it" });
-});
-
 it("says how each is and starts them again", async () => {
   show({
     services: [

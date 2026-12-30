@@ -473,7 +473,12 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                 Value::Null => Vec::new(),
                 v => serde_json::from_value(v.clone()).context("screens is a list of ids")?,
             };
-            Ok(serde_json::to_value(ui::test::test(&dir, &only, &|_| {})?)?)
+            Ok(serde_json::to_value(ui::test::test(
+                &dir,
+                &only,
+                Default::default(),
+                &|_| {},
+            )?)?)
         }
         "cedar" => {
             let p = load(root, args, "dir")?;

@@ -896,11 +896,12 @@ that `atom` depends on starts before it. The file is
 read by `docker compose config`, so includes, `.env` and profiles work as they
 do there.
 
-A container can be given any part of the machine, and an agent may edit the
-file. So nothing of it runs before a person agreed to exactly what Compose read
-from it: **Run them** in the Run tab, or `atom run --accept-services`. The
-checksum of that is kept in `~/.config/proton/run-services/`, outside the
-project. Until they agree to a change, what runs stays as it was.
+Studio always runs the file with the app, and what changed in it as soon as it
+does. A container can be given any part of the machine, and an agent may edit
+the file, so `atom run` runs nothing of it before a person agreed to exactly
+what Compose read from it, with `--accept-services`. The checksum of that is
+kept in `~/.config/proton/run-services/`, outside the project. Until they agree
+to a change, what runs stays as it was.
 
 `atom deploy` takes the same services into `deploy/compose.yml` with
 `extends`, so `compose.yaml` stays the one place that says what they are.

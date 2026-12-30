@@ -35,6 +35,15 @@ pub fn name(dir: &Path) -> String {
     }
 }
 
+/// Have `c` run in the project's folder, wherever this program was started:
+/// Studio's own folder says nothing of the project. `$PWD` goes with it, as
+/// Compose files and scripts read that.
+pub fn within(dir: &Path, mut c: Command) -> Command {
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    c.env("PWD", &dir).current_dir(dir);
+    c
+}
+
 /// What docker says to `args`.
 pub fn docker(args: &[&str]) -> Result<String> {
     let out = Command::new("docker")
@@ -78,7 +87,8 @@ pub struct Service {
 impl Service {
     pub fn new(dir: &Path, service: &'static str) -> Self {
         Self {
-            dir: dir.to_path_buf(),
+            // Its files are named to programs that run in the folder itself.
+            dir: dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()),
             service,
         }
     }
@@ -132,7 +142,8 @@ impl Service {
     }
 
     /// `docker compose` with `args`, on this service's files, given to `c`.
-    fn compose(&self, mut c: Command, args: &[&str]) -> Command {
+    fn compose(&self, c: Command, args: &[&str]) -> Command {
+        let mut c = within(&self.dir, c);
         c.args(["compose", "--progress", "quiet", "-p", &self.stack()])
             .arg("-f")
             .arg(self.file());

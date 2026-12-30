@@ -4,7 +4,7 @@ import { Alert, AlertDescription, AlertTitle } from "@atom/ui/alert";
 import { Badge } from "@atom/ui/badge";
 import { Button } from "@atom/ui/button";
 import { RotateCcw } from "lucide-react";
-import { type Offer, type Run, type Service, said } from "./running";
+import type { Run, Service } from "./running";
 import { ask } from "./server";
 import { useWork } from "./work";
 
@@ -12,17 +12,9 @@ export function Services({ heard }: { heard: Run["heard"] }) {
   const { compose, services, no_services } = heard;
   const again = useWork(() => ask("/run/services", { body: {} }));
   const wrong =
-    no_services ??
-    (typeof compose === "object" && "wrong" in compose ? compose.wrong : null);
+    no_services ?? (typeof compose === "object" ? compose.wrong : null);
   return (
     <>
-      {typeof compose === "object" && "waits" in compose ? (
-        <Agree
-          offer={compose.waits}
-          runs={services.length > 0}
-          failed={said(heard.state, "failed") !== undefined}
-        />
-      ) : null}
       {wrong ? (
         <Alert variant="destructive">
           <AlertTitle>
@@ -90,60 +82,5 @@ function State({ of }: { of: Service["state"] }) {
     <Badge variant={bad ? "destructive" : "secondary"}>
       {typeof of === "object" ? `Ended with code ${of.failed}` : STATES[of]}
     </Badge>
-  );
-}
-
-/** Nothing of the file runs before the person agrees: an agent may have
- * written it, and a container can be given all there is on this machine. */
-function Agree({
-  offer,
-  runs,
-  failed,
-}: {
-  offer: Offer;
-  runs: boolean;
-  /** Atom did not start, maybe for what this mends. */
-  failed: boolean;
-}) {
-  const agree = useWork(() => ask("/run/services", { body: { id: offer.id } }));
-  return (
-    <Alert>
-      <AlertTitle>
-        {offer.changed ? "compose.yaml changed" : "Run what compose.yaml adds?"}
-      </AlertTitle>
-      <AlertDescription>
-        <p>
-          {failed
-            ? "Atom was started without this change. "
-            : runs
-              ? "What you agreed to before still runs. "
-              : null}
-          A service can reach any file and program of this machine that it asks
-          for, so look at what each is given.
-        </p>
-        <ul className="w-full">
-          {offer.services.map(([name, of]) => (
-            <li key={name}>
-              <span className="font-medium text-foreground">{name}</span>{" "}
-              <span className="font-mono text-xs">{of}</span>
-            </li>
-          ))}
-        </ul>
-        <details className="w-full">
-          <summary className="cursor-pointer">All it says</summary>
-          <pre className="mt-2 max-h-96 overflow-auto rounded border bg-muted p-3 font-mono text-xs">
-            {offer.text}
-          </pre>
-        </details>
-        <Button
-          size="sm"
-          className="mt-1"
-          disabled={agree.isPending}
-          onClick={() => agree.mutate()}
-        >
-          {failed ? "Start with it" : "Run them"}
-        </Button>
-      </AlertDescription>
-    </Alert>
   );
 }

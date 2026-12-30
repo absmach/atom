@@ -182,8 +182,9 @@ script that starts them.
 - Pass the UI's development server the address of yours under `web`, and proxy
   to it there.
 - Publish ports on `127.0.0.1` only, and give a service no more of the machine
-  than it needs: the person reads the file and agrees to it before any of it
-  runs, after each change. Tell them that it waits in Studio's Run tab.
+  than it needs. While the app runs in Studio, each change to the file runs at
+  once: finish it before you save it, and tell the person what it adds.
+  `atom run` waits for them to agree, with `--accept-services`.
 
 ## 8. Testing
 

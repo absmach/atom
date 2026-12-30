@@ -1,8 +1,8 @@
 //! What the project runs beside Atom and its UI: `compose.yaml` in its folder,
 //! as Docker Compose has it. What it says under `atom` or `web` is added to
 //! those two; any other service is the project's own. A service can be given
-//! any part of this machine, and an agent may write the file: nothing of it
-//! runs before a person agreed to it as it is.
+//! any part of this machine, and an agent may write the file: `atom run` runs
+//! nothing of it before a person agreed to it as it is. Studio runs it always.
 
 use crate::stack;
 use crate::studio::recent;
@@ -13,6 +13,18 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const FILE: &str = "compose.yaml";
+
+/// Whose word it takes to run the file.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Runs {
+    /// As a person agreed to it before; a change waits for them.
+    #[default]
+    Agreed,
+    /// They agree to it as it is now.
+    Now,
+    /// As it is, and as it changes.
+    Always,
+}
 
 /// What became of the file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
@@ -30,14 +42,10 @@ pub enum Said {
 /// What a person agrees to.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Offer {
-    /// Of all it says, with the files and variables it takes in.
-    pub id: String,
     /// They agreed to it before, as it was then.
     pub changed: bool,
     /// Each service, and what it is made of.
     pub services: Vec<(String, String)>,
-    /// All it says, as Docker Compose reads it.
-    pub text: String,
 }
 
 /// The file, taken apart: each a Compose file of its own.
@@ -60,14 +68,12 @@ pub fn inputs(dir: &Path) -> [Option<String>; 2] {
 
 /// Have Docker Compose read the project's file, if there is one.
 pub fn read(dir: &Path) -> Result<Compose> {
-    let file = dir.join(FILE);
-    if !file.exists() {
+    if !dir.join(FILE).exists() {
         return Ok(Compose::default());
     }
-    let out = Command::new("docker")
+    let out = stack::within(dir, Command::new("docker"))
         .args(["compose", "-p", &format!("proton-{}", stack::name(dir))])
-        .arg("-f")
-        .arg(&file)
+        .args(["-f", FILE])
         // `atom` and `web` are not whole here.
         .args(["config", "--no-consistency", "--format", "json"])
         .output()
@@ -185,12 +191,10 @@ impl Compose {
         };
         let services = self.all["services"].as_object().into_iter().flatten();
         Offer {
-            id: self.id(),
             changed: agreed(dir).is_some_and(|at| at.exists()),
             services: services
                 .map(|(name, s)| (name.clone(), made_of(name, s)))
                 .collect(),
-            text: format!("{:#}", self.all),
         }
     }
 }
@@ -233,6 +237,21 @@ mod tests {
                 said("redis", "redis")
             ]
         );
+    }
+
+    #[test]
+    fn it_is_read_in_the_projects_folder() {
+        let dir = std::env::temp_dir().join(format!("proton_compose_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let dir = dir.canonicalize().unwrap();
+        let text = "services: { bus: { image: bus, volumes: [\"${PWD}/a:/a\", \"./b:/b\"] } }";
+        fs::write(dir.join(FILE), text).unwrap();
+        let c = read(&dir);
+        fs::remove_dir_all(&dir).unwrap();
+        let bus = &c.unwrap().services.unwrap()["services"]["bus"];
+        let from = |n: usize| bus["volumes"][n]["source"].as_str().map(PathBuf::from);
+        assert_eq!(from(0), Some(dir.join("a")));
+        assert_eq!(from(1), Some(dir.join("b")));
     }
 
     #[test]

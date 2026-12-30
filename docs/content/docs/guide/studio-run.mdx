@@ -91,9 +91,10 @@ restarts them all and builds your images anew: use it after a change to a file
 they read. The data in a named volume stays.
 
 > **Important** A service can be given any file of your machine, and an agent
-> may write `compose.yaml`. So nothing of it runs before you agree to it, once
-> for each change: with **Run them** in Studio, or
-> `atom run --accept-services`.
+> may write `compose.yaml`. Studio runs what it says with the app, and each
+> change to it at once, without asking: read the file before you run a project
+> that is not yours. `atom run` waits for `--accept-services`, once for each
+> change.
 
 | In `compose.yaml` | Is |
 |---|---|
@@ -112,7 +113,7 @@ they read. The data in a named volume stays.
 | The model, without a migration | The last version keeps running, and the state says why |
 | A file of `ui/` | The open page follows |
 | `.env`, in an app with [settings](/guide/code#settings) | Atom starts again with them |
-| `compose.yaml`, or its `.env` | Waits until you agree, then what changed starts again |
+| `compose.yaml`, or its `.env` | What changed starts again. `atom run` waits until you agree |
 | A seed, or a migration already applied | Needs **Reset and reseed** |
 
 ## From the command line

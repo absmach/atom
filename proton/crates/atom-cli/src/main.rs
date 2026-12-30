@@ -1272,7 +1272,7 @@ fn run(cli: Cli) -> Result<bool> {
         Cmd::Ui {
             cmd: UiCmd::Test { dir, screen, json },
         } => {
-            let report = ui::test::test(&dir, &screen, &|s| {
+            let report = ui::test::test(&dir, &screen, Default::default(), &|s| {
                 if !json {
                     println!("{s}");
                 }
@@ -1351,7 +1351,10 @@ fn run(cli: Cli) -> Result<bool> {
             let options = app::Options {
                 fresh,
                 built,
-                services: accept_services,
+                compose: match accept_services {
+                    true => app::compose::Runs::Now,
+                    false => app::compose::Runs::Agreed,
+                },
             };
             let said = std::sync::Mutex::new(Vec::new());
             let runner = app::Runner::start(&dir, options, move |mut e| {

@@ -9,6 +9,7 @@ use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use proton_core::screens::{fix_all, suggest, Level, Rules, Screens, FILE};
+use proton_engine::run::compose::Runs;
 use proton_engine::run::gateway;
 use proton_engine::studio::next;
 use proton_engine::studio::project::Open;
@@ -315,7 +316,7 @@ pub async fn check(State(app): Shared) -> Answer {
         app.tell("screens", Value::Null);
         // Also when it panics, or it would be checked for ever.
         let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            test::test(&app.dir, &[], &|now| {
+            test::test(&app.dir, &[], Runs::Always, &|now| {
                 *app.checking() = Some(now);
                 app.tell("screens", Value::Null);
             })

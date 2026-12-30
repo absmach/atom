@@ -10,6 +10,8 @@ release on GitHub.
 - An access token with scopes can no longer accept or decline an invitation. That takes the person, signed in.
 - An access token with scopes no longer reads what is its owner's own but no record: their invitations, their
   access tokens, their sessions and their platform roles. It reads a tenant only with a scope for that, `Tenant:read`, also one its owner is in.
+- Studio runs a project's `compose.yaml` with the app, and each change to it, without asking first. Read the file before
+  you run a project that is not yours. `atom run` still asks for `--accept-services`.
 - The scopes of an access token never include `manage_access`, on any model. It was allowed on models that nobody
   could be given a grant on, where it did nothing.
 
@@ -25,6 +27,8 @@ release on GitHub.
 
 - The console went back to the page it came from, instead of letting you sign in as someone else, when that page had
   asked for it.
+- Studio reads `compose.yaml` in the project's folder. `${PWD}` in it, and the `PWD` of an agent, were the folder
+  that Studio was started in.
 
 ## 2.0.0-rc.7
 

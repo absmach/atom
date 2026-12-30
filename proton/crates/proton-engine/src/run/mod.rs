@@ -84,14 +84,12 @@ pub struct Options {
     pub fresh: bool,
     /// The app's UI as it is built for production, in place of the live one.
     pub built: bool,
-    /// The person agrees to `compose.yaml` as it is.
-    pub services: bool,
+    /// What it takes to run `compose.yaml`.
+    pub compose: compose::Runs,
 }
 
 enum Order {
     Reset,
-    /// The person agrees to the `compose.yaml` with this id.
-    Accept(String),
     /// Start the project's own services again.
     Services,
     /// Show the UI built, or live.
@@ -126,6 +124,7 @@ impl Runner {
             web: web::Web::start(&dir, &ports[0], options.built)?,
             services: services::Services::new(&dir),
             compose: compose::Compose::default(),
+            always: options.compose == compose::Runs::Always,
             ports,
             dir,
             server: None,
@@ -138,7 +137,7 @@ impl Runner {
         let thread = std::thread::spawn(move || {
             let mut seen = inputs(&run.dir);
             let mut composed = compose::inputs(&run.dir);
-            run.adopt(|_| options.services);
+            run.adopt(options.compose == compose::Runs::Now);
             run.launch(options.fresh);
             loop {
                 run.web
@@ -154,11 +153,6 @@ impl Runner {
                         run.launch(true);
                     }
                     Ok(Order::Built(built)) => run.web.show(built),
-                    Ok(Order::Accept(id)) => {
-                        if run.adopt(|now| now == id) {
-                            run.launch(false);
-                        }
-                    }
                     Ok(Order::Services) => {
                         run.services.stop();
                         // They follow Atom, which may have failed for want of them.
@@ -172,7 +166,7 @@ impl Runner {
                         if compose::inputs(&run.dir) != composed {
                             std::thread::sleep(Duration::from_millis(200));
                             composed = compose::inputs(&run.dir);
-                            if run.adopt(|_| false) {
+                            if run.adopt(false) {
                                 run.launch(false);
                             }
                         } else if now != seen {
@@ -198,12 +192,6 @@ impl Runner {
     /// Build the database anew from the migrations and seeds, and run on it.
     pub fn reset(&self) {
         let _ = self.orders.send(Order::Reset);
-    }
-
-    /// Run what the project's `compose.yaml` says, which a person agreed to
-    /// as it was with this id.
-    pub fn accept(&self, id: String) {
-        let _ = self.orders.send(Order::Accept(id));
     }
 
     /// Start the project's own services again, as after a change to a file
@@ -314,8 +302,10 @@ struct Run {
     ports: [Port; 2],
     web: web::Web,
     services: services::Services,
-    /// What the project's `compose.yaml` says, as a person agreed to it.
+    /// What the project's `compose.yaml` says, as it was last taken in.
     compose: compose::Compose,
+    /// It is taken in as it is, without asking a person.
+    always: bool,
     server: Option<Process>,
     /// The kind of database it ran on last, and the migrations that has,
     /// with their checksums.
@@ -347,16 +337,19 @@ impl Run {
     }
 
     /// Take in the project's `compose.yaml`, if a person agreed to it as it
-    /// is, or does so now; what runs stays as it is until then. Whether Atom
-    /// is to start with it: it is another for Atom, or Atom does not run.
-    fn adopt(&mut self, agrees: impl Fn(&str) -> bool) -> bool {
+    /// is, does so now, or need not; what runs stays as it is until then.
+    /// Whether Atom is to start with it: it is another for Atom, or Atom does
+    /// not run.
+    fn adopt(&mut self, agrees: bool) -> bool {
         let taken = compose::read(&self.dir).and_then(|c| {
-            let offer = (!c.accepted(&self.dir)).then(|| c.offer(&self.dir));
-            match offer {
-                Some(offer) if !agrees(&offer.id) => return Ok(Err(offer)),
-                Some(_) => c.accept(&self.dir)?,
-                None => {}
+            // Not kept as agreed to: `atom run` still asks.
+            if self.always || c.accepted(&self.dir) {
+                return Ok(Ok(c));
             }
+            if !agrees {
+                return Ok(Err(c.offer(&self.dir)));
+            }
+            c.accept(&self.dir)?;
             Ok(Ok(c))
         });
         let (said, new) = match taken {

@@ -102,6 +102,8 @@ pub fn command(kind: &str, dir: &Path, tools: &Tools, begin: Begin) -> Result<Co
         ("TERM".to_string(), "xterm-256color".to_string()),
         ("COLORTERM".to_string(), "truecolor".to_string()),
         (INSIDE.to_string(), "1".to_string()),
+        // With `cwd`, or it would be the folder Studio was started in.
+        ("PWD".to_string(), dir_s.clone()),
     ]);
     let has_plugin = plugin.join(".claude-plugin/plugin.json").exists();
     if matches!(kind, "codex" | "opencode") {

@@ -15,16 +15,6 @@ type Person = {
 /** `"starting"`, or one of these with an address or a reason. */
 type Said = string | { [state: string]: string } | null;
 
-/** A `compose.yaml` the person has not agreed to yet as it is. */
-export type Offer = {
-  id: string;
-  /** They agreed to it before, as it was then. */
-  changed: boolean;
-  /** Each service, and what it is made of. */
-  services: [string, string][];
-  text: string;
-};
-
 /** One of the project's own services. */
 export type Service = {
   name: string;
@@ -54,7 +44,7 @@ export type Run = {
     /** The UI is shown as it is built for production, not live. */
     built: boolean;
     /** What became of the project's `compose.yaml`. */
-    compose: "taken" | { waits: Offer } | { wrong: string };
+    compose: "taken" | { wrong: string };
     services: Service[];
     no_services: string | null;
     people: Person[];
