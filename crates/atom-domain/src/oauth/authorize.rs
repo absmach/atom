@@ -21,6 +21,7 @@ use crate::{
     audit::{self, AuditEvent, AuditMeta},
     auth::AuthContext,
     config::Config,
+    crypto,
     db::{on_pool, on_tx, DbTransaction},
     error::{db_err, AppError},
     identity::{access_tokens, repo},
@@ -114,7 +115,7 @@ struct Wanted {
     nonce: Option<String>,
     prompt: Vec<String>,
     max_age: Option<i64>,
-    /// When the person was first sent to the consent page with this.
+    /// When Atom first sent the person to the consent page with this.
     asked_at: Option<i64>,
 }
 
@@ -183,10 +184,47 @@ async fn read(state: &AppState, query: &str, fetch: bool) -> Result<Wanted, Stop
             nonce: params.get("nonce").map(str::to_string),
             prompt,
             max_age,
-            asked_at: params.get("asked_at").and_then(|at| at.parse().ok()),
+            asked_at: asked_at(&state.config, &params),
         }),
         Err(error) => Err(back.error(&state.config, &error)),
     }
+}
+
+/// How long after signing in for a request somebody has to answer it.
+const ANSWER_SECS: i64 = 600;
+
+/// The request `query` with `asked_at`: that Atom sends the person to the
+/// consent page with it now. It is signed with the whole request, as it goes
+/// through the person's browser.
+pub fn asked_now(config: &Config, query: &str) -> Result<String, AppError> {
+    // What cannot be read is no request; the page says so.
+    let Ok(params) = Params::read(query) else {
+        return Ok(query.to_string());
+    };
+    let kek = (config.signing_keys.key_encryption_key.as_ref())
+        .ok_or_else(|| AppError::Internal(anyhow::anyhow!("no key to sign requests")))?;
+    let now = Utc::now().timestamp();
+    let by = crypto::hmac_sha256(kek.expose(), &signed(&params, now));
+    Ok(format!("{query}&asked_at={now}.{}", hex::encode(by)))
+}
+
+/// What `asked_at` says, when Atom wrote it for just this request.
+fn asked_at(config: &Config, params: &Params) -> Option<i64> {
+    let (at, by) = params.get("asked_at")?.split_once('.')?;
+    let (at, by) = (at.parse().ok()?, hex::decode(by).ok()?);
+    let kek = config.signing_keys.key_encryption_key.as_ref()?;
+    crypto::hmac_sha256_verify(kek.expose(), &signed(params, at), &by).then_some(at)
+}
+
+fn signed(params: &Params, at: i64) -> Vec<u8> {
+    let rest = params.without("asked_at");
+    format!("atom oauth asked {at} {rest}").into_bytes()
+}
+
+/// Whether somebody signed in at `at` because of a request from `asked`, and
+/// not so long ago that it may be somebody else by now.
+fn signed_in_for(asked: i64, at: i64, now: i64) -> bool {
+    at >= asked && now - at <= ANSWER_SECS
 }
 
 /// What the app asks for: the scopes, `prompt` and `max_age`.
@@ -254,13 +292,9 @@ impl Wanted {
 
     /// Whether somebody who signed in at `signed_in` has to do so again.
     fn sign_in_again(&self, signed_in: DateTime<Utc>) -> bool {
-        let at = signed_in.timestamp();
-        // They did, since the app asked.
-        if self.asked_at.is_some_and(|asked| at >= asked) {
-            return false;
-        }
-        self.prompts("login")
-            || (self.max_age).is_some_and(|most| Utc::now().timestamp() - at > most)
+        let (at, now) = (signed_in.timestamp(), Utc::now().timestamp());
+        let did = (self.asked_at).is_some_and(|asked| signed_in_for(asked, at, now));
+        !did && (self.prompts("login") || self.max_age.is_some_and(|most| now - at > most))
     }
 }
 
@@ -584,4 +618,23 @@ async fn grant(
     )?;
     // What it allows is written with the first tokens.
     Ok(credential)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_in_for_a_request_counts_for_a_while() {
+        let (asked, minute) = (1_000_000, 60);
+        assert!(signed_in_for(asked, asked, asked));
+        assert!(signed_in_for(
+            asked,
+            asked + 5 * minute,
+            asked + 14 * minute
+        ));
+        // Before the app asked, and too long ago.
+        assert!(!signed_in_for(asked, asked - 1, asked));
+        assert!(!signed_in_for(asked, asked, asked + 11 * minute));
+    }
 }

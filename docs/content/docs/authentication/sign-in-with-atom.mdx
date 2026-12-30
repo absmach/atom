@@ -99,9 +99,10 @@ the next one was used, somebody copied it, and Atom ends the whole connection.
 
 ## When somebody has to sign in again
 
-An app can ask for that with `prompt=login` or `max_age`. The request goes through the
-person's browser, where they can change it, so do not take the answer as proof:
-check `auth_time` in the ID token, which says when they really signed in.
+An app can ask for that with `prompt=login` or `max_age`, and Atom then has them sign in. They
+have ten minutes after that to say yes. The request itself goes through the person's browser, where
+they can take `prompt` or `max_age` out of it, so check `auth_time` in the ID token too: it says
+when they really signed in.
 
 ## A server of your own
 

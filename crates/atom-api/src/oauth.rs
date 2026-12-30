@@ -62,11 +62,8 @@ pub async fn authorize(
     let to = match authorize::consider(&state, auth.as_ref(), &asked).await {
         Ok(Answer::Go { redirect_to }) => redirect_to,
         Ok(Answer::Ask(_)) | Err(_) => {
-            let now = chrono::Utc::now().timestamp();
-            format!(
-                "{}?{asked}&asked_at={now}",
-                state.config.oauth_provider.consent_url
-            )
+            let asked = authorize::asked_now(&state.config, &asked)?;
+            format!("{}?{asked}", state.config.oauth_provider.consent_url)
         }
     };
     see_other(&to)

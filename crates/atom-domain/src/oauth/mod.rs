@@ -123,6 +123,13 @@ impl Params {
         found.map(|(_, value)| value.as_str())
     }
 
+    /// All of them but `name`, written as a query.
+    pub fn without(&self, name: &str) -> String {
+        url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(self.0.iter().filter(|(known, _)| known != name))
+            .finish()
+    }
+
     pub fn need(&self, name: &str) -> Result<&str, OAuthError> {
         self.get(name)
             .ok_or_else(|| OAuthError::request(format!("{name} is missing")))

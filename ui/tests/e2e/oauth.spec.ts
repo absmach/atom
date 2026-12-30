@@ -116,3 +116,18 @@ test("someone else can sign in on the way, and say no", async ({ page }) => {
   await expect(page.getByText("Back in the app")).toBeVisible();
   expect(new URL(page.url()).searchParams.get("error")).toBe("access_denied");
 });
+
+test("an app has somebody sign in again first", async ({ page }) => {
+  await signIn(page);
+  const made = await ask(page, "/oauth-clients", {
+    name: `Bank ${Date.now()}`,
+    redirect_uris: [BACK],
+  });
+  // Atom counts in seconds: this sign-in is from before the app asked.
+  await page.waitForTimeout(1_100);
+  await page.goto(`${link(made.client.client_id, "read")}&prompt=login`);
+  await fillIn(page);
+  await page.getByRole("button", { name: "Allow" }).click();
+  await expect(page.getByText("Back in the app")).toBeVisible();
+  expect(new URL(page.url()).searchParams.get("code")).toBeTruthy();
+});
