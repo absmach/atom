@@ -37,7 +37,7 @@ Write the split down before you write code, with the reason for each kind.
 
 | | As the person | As a service |
 |---|---|---|
-| Token | theirs, from `POST /auth/login` | the service's own |
+| Token | theirs: see below where it comes from | the service's own |
 | Atom decides | with the write, in one step | only what you ask, before you act |
 | Good for | reads and writes a person makes | jobs, and work with no person present |
 
@@ -45,6 +45,28 @@ Prefer the person's token: Atom then checks what is written, and a forgotten
 check in the server lets nobody in. A server that calls as a service can reach
 everything, so **each** entry point must ask first. Put that in one module that
 the rest of the code goes through.
+
+Where the person's token comes from:
+
+- **Your pages are on Atom's own domain:** they sign in with `POST /auth/login`,
+  and the browser keeps the session in a cookie.
+- **Your app is on another site, or is not yours alone to run:** send the person to Atom with
+  OAuth, and never ask for their Atom password. Atom has to run with
+  `ATOM_OAUTH_PROVIDER_ENABLED=true`, and be newer than 2.0.0-rc.7. Whoever
+  manages the platform registers the app in the console, under **Sign-in apps**.
+  Use an OpenID Connect library, not code of your own: it needs the issuer
+  (Atom's address), the client ID and the secret, with PKCE on and `ES256` for ID
+  tokens.
+- Ask for the least: `openid` alone to know who it is (keep people by `sub`,
+  not by email), `read` or `write` to act for them, or one action by name,
+  `Order:read`. The person may allow less than you asked for: read `scope` in the
+  answer.
+- Such a token may do less than its person. Ask Atom with the token itself; an
+  answer about the person (`subject_id`) can say yes to what the token may
+  not. A server that checks tokens by itself finds the audience `<yours>#oauth`.
+- Keep the refresh token on the server. It works once and brings the next one,
+  so save that before you go on, and let one request at a time renew it: an old
+  one that comes back ends the connection.
 
 A service needs an identity and rules of its own:
 
