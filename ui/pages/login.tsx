@@ -12,15 +12,17 @@ import { openSession } from "@/lib/auth/session";
 export default function LoginPage() {
   const { search } = useNavigation();
   const registration = useQuery(registrationQuery);
-  // `reauth` is for signing in as someone else.
+  // `reauth` is for signing in anew, or as someone else.
+  const anew = search.has("reauth");
   const session = useQuery({
     queryKey: ["open-session"],
     queryFn: openSession,
-    enabled: !search.has("reauth"),
+    enabled: !anew,
     gcTime: 0,
     staleTime: 0,
   });
-  if (session.data)
+  // The page before may have left its answer behind.
+  if (session.data && !anew)
     return <Navigate to={afterSignIn(search.get("next"))} replace />;
   if (session.isLoading) return null;
 
