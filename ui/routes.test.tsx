@@ -21,7 +21,7 @@ function links(file: string, pattern: RegExp) {
 
 describe("the pages that emails and providers send people to", () => {
   it.each([
-    ["crates/atom-core/src/config.rs", /public_url\(&\w+, "([^"]+)"\)/g, 4],
+    ["crates/atom-core/src/config.rs", /public_url\(&?\w+, "([^"]+)"\)/g, 5],
     [".env.example", /_REDIRECT=https:\/\/[^/]+(\S+)/g, 5],
     ["docker-compose.yml", /_REDIRECT:-http:\/\/[^/]+([^}]+)\}/g, 8],
   ])("are there for the settings of %s", (file, pattern, count) => {
@@ -249,6 +249,91 @@ describe("a link opened in the console", () => {
     await userEvent.click(await screen.findByText("Accept invitation"));
     expect(await screen.findByText("You have joined")).toBeVisible();
     expect(sent).toEqual([["/invitations/accept", { token: "t1" }]]);
+  });
+
+  describe("that asks to let an app in", () => {
+    const link = "/oauth/authorize?client_id=c1&state=s%201&asked_at=5";
+    const path = "/oauth/authorization";
+    const question = {
+      app: "Planner",
+      host: null,
+      returns_to: "app.example.com",
+      scopes: ["openid", "read", "write"],
+      fixed: ["openid"],
+      name: "Bob",
+      email: "bob@x.test",
+      tenants: [],
+      sign_in_again: false,
+    };
+    const assign = vi.fn();
+    beforeEach(() => {
+      assign.mockClear();
+      session = true;
+      vi.stubGlobal("location", { ...window.location, assign });
+    });
+
+    function asks(answer: object, status = 200) {
+      answers[`${path}?client_id=c1&state=s+1&asked_at=5`] = () =>
+        Response.json(answer, { status });
+      answers[path] = () => Response.json({ redirect_to: "https://back" });
+    }
+
+    it("sends what is left of it, and the person on", async () => {
+      asks(question);
+      open(link);
+      expect(await screen.findByText(/Planner wants/)).toBeVisible();
+      expect(screen.queryByText(/Nobody here has checked/)).toBeNull();
+      expect(screen.getByLabelText(/which account is yours/)).toBeDisabled();
+      await userEvent.click(screen.getByLabelText(/Change the records/));
+      await userEvent.click(screen.getByRole("button", { name: "Allow" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://back"));
+      const query = "client_id=c1&state=s+1&asked_at=5";
+      const scopes = ["openid", "read"];
+      expect(sent).toEqual([
+        [path, { query, allow: true, scopes, tenant_id: null }],
+      ]);
+    });
+
+    it("says no, and whose app it is when nobody checked it", async () => {
+      asks({ ...question, host: "agent.example", returns_to: "127.0.0.1" });
+      open(link);
+      expect(await screen.findByText("agent.example")).toBeVisible();
+      expect(screen.getByText("a program on this device")).toBeVisible();
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("https://back"));
+      expect(sent[0]?.[1]).toMatchObject({ allow: false });
+    });
+
+    it("goes on without asking when Atom says so", async () => {
+      asks({ redirect_to: "https://back?code=1" });
+      open(link);
+      await waitFor(() =>
+        expect(assign).toHaveBeenCalledWith("https://back?code=1"),
+      );
+    });
+
+    it("has the person sign in, or sign in again, and come back", async () => {
+      session = false;
+      const back = `next=${encodeURIComponent("/oauth/authorize?client_id=c1&state=s+1&asked_at=5")}`;
+      const first = open(link);
+      await screen.findByText("Create account");
+      expect(first.state.location.search).toBe(`?${back}`);
+      cleanup();
+      session = true;
+      asks({ ...question, sign_in_again: true });
+      const again = open(link);
+      await screen.findByText("Create account");
+      expect(again.state.location.search).toBe(`?reauth=1&${back}`);
+    });
+
+    it("says what is wrong with the request", async () => {
+      asks({ error: "there is no such app here" }, 400);
+      open(link);
+      expect(
+        await screen.findByText("there is no such app here"),
+      ).toBeVisible();
+      expect(assign).not.toHaveBeenCalled();
+    });
   });
 
   it("ends a sign-in with a provider where it began, once", async () => {

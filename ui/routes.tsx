@@ -52,6 +52,11 @@ export const routes: RouteObject[] = [
         () => import("@/pages/accept-invitation"),
       ),
       page(
+        "oauth/authorize",
+        "Connect an App",
+        () => import("@/pages/oauth-authorize"),
+      ),
+      page(
         "auth/callback",
         "Sign In",
         () => import("@/pages/provider-sign-in"),
@@ -84,6 +89,11 @@ export const routes: RouteObject[] = [
                 "operations/signing-keys",
                 "Signing Keys",
                 () => import("@/pages/signing-keys"),
+              ),
+              page(
+                "operations/apps",
+                "Sign-in Apps",
+                () => import("@/pages/oauth-apps"),
               ),
               page(
                 "pki/authorities",

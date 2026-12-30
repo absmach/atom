@@ -39,9 +39,11 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import * as z from "zod";
 import { DisplayTimeCell } from "@/components/display-time";
+import { ConnectedApps } from "@/components/profile/connected-apps";
 import { EmailSection } from "@/components/profile/email-section";
 import { ViewedSection } from "@/components/profile/viewed-section";
 import { graphqlClient } from "@/lib/graphql/client";
+import { isConnection } from "@/lib/oauth";
 import { Action } from "@/lib/utils";
 
 const ENTITY_QUERY = `
@@ -297,6 +299,7 @@ export function ProfileForm({ entityId }: { entityId: string }) {
       />
       <EmailSection />
       <PasswordSection entityId={entityId} />
+      <ConnectedApps />
       <AccessTokenSection />
       <ViewedSection />
     </div>
@@ -619,7 +622,10 @@ function AccessTokenSection() {
     onError: (err) => toast.error(err.message),
   });
 
-  const tokens = data?.accessTokens.items ?? [];
+  // An app's connection is listed as one, by itself.
+  const tokens = (data?.accessTokens.items ?? []).filter(
+    (token) => !isConnection(token),
+  );
 
   function updateScope(index: number, patch: Partial<ScopeDraft>) {
     setScopes((prev) =>

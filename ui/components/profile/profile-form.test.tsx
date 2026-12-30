@@ -129,6 +129,7 @@ describe("ProfileForm access tokens", () => {
     mocks.toastSuccess.mockReset();
     mocks.graphqlClient.mockImplementation(async ({ query }) => {
       if (query.includes("ProfileEntity")) return profileResponse;
+      if (query.includes("ConnectedApps")) return tokensResponse;
       if (query.includes("ProfileAccessTokens")) return tokensResponse;
       if (query.includes("CreateAccessToken")) {
         return {
@@ -181,6 +182,7 @@ describe("ProfileForm access tokens", () => {
   it("renders scopes on one record and in one tenant", async () => {
     mocks.graphqlClient.mockImplementation(async ({ query }) => {
       if (query.includes("ProfileEntity")) return profileResponse;
+      if (query.includes("ConnectedApps")) return tokensResponse;
       if (query.includes("ProfileAccessTokens")) return objectTokensResponse;
       return {};
     });
@@ -336,6 +338,55 @@ describe("ProfileForm access tokens", () => {
   });
 });
 
+/** What an app's connection looks like among the tokens. */
+const connection = {
+  ...tokensResponse.accessTokens.items[0],
+  credentialId: "tok-app",
+  name: "Planner",
+  description: null,
+  identifier: "oauth",
+  scopes: [
+    { model: "Order", action: "read", tenantId: "t1", recordId: null },
+    { model: "Order", action: "update", tenantId: "t1", recordId: null },
+  ],
+};
+
+describe("ProfileForm connected apps", () => {
+  afterEach(cleanup);
+
+  it("lists an app by itself, not as a token, and disconnects it", async () => {
+    const items = [...tokensResponse.accessTokens.items, connection];
+    mocks.graphqlClient.mockReset();
+    mocks.graphqlClient.mockImplementation(async ({ query }) => {
+      if (query.includes("ProfileEntity")) return profileResponse;
+      if (query.includes("ConnectedApps") || query.includes("AccessTokens"))
+        return { accessTokens: { items, total: 2 } };
+      return {};
+    });
+    renderProfileForm();
+    await screen.findByText("Connected apps");
+    expect(
+      screen.getByText("Reads and changes your records in one tenant"),
+    ).toBeVisible();
+    await screen.findByText("Laptop CLI");
+    expect(screen.getAllByText("Planner")).toHaveLength(1);
+
+    const user = userEvent.setup();
+    await user.click(
+      screen.getByRole("button", { name: "Disconnect Planner" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Disconnect" }));
+    await waitFor(() =>
+      expect(mocks.graphqlClient).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: expect.stringContaining("DisconnectApp"),
+          variables: { credentialId: "tok-app" },
+        }),
+      ),
+    );
+  });
+});
+
 describe("ProfileForm password", () => {
   afterEach(() => {
     cleanup();
@@ -347,6 +398,7 @@ describe("ProfileForm password", () => {
     mocks.toastSuccess.mockReset();
     mocks.graphqlClient.mockImplementation(async ({ query }) => {
       if (query.includes("ProfileEntity")) return profileResponse;
+      if (query.includes("ConnectedApps")) return tokensResponse;
       if (query.includes("ProfileAccessTokens")) return tokensResponse;
       if (query.includes("ProfileCredentials")) {
         return { credentials: { items: credentials } };
