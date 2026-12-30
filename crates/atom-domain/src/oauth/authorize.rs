@@ -309,10 +309,15 @@ async fn consider_or_stop(
         return Err(refuse("login_required", "the person has to sign in again"));
     }
     if !again && !wanted.prompts("consent") && !wanted.prompts("select_account") {
-        if let Some(tenant) = remembered(state, auth, &wanted).await? {
-            let scopes = wanted.scopes.clone();
-            let redirect_to = agree(state, auth, &wanted, scopes, tenant, signed_in).await?;
-            return Ok(Answer::Go { redirect_to });
+        if let Some((before, tenant)) = remembered(state, auth, &wanted).await? {
+            let said = Said {
+                scopes: wanted.scopes.clone(),
+                tenant,
+                before: Some(before),
+            };
+            if let Some(redirect_to) = agree(state, auth, &wanted, said, signed_in).await? {
+                return Ok(Answer::Go { redirect_to });
+            }
         }
     }
     if silent {
@@ -323,7 +328,8 @@ async fn consider_or_stop(
     )))
 }
 
-/// Whether the person already let this app have as much, and in which tenant.
+/// The connection by which the person already let this app have just this, and
+/// its tenant.
 /// Only a site's owner gets what is sent to it, so any other app is asked
 /// about each time: a program on the person's machine can call itself as it
 /// likes.
@@ -331,30 +337,23 @@ async fn remembered(
     state: &AppState,
     auth: &AuthContext,
     wanted: &Wanted,
-) -> Result<Option<Option<Uuid>>, AppError> {
+) -> Result<Option<(Uuid, Option<Uuid>)>, AppError> {
     if !leads_to_site(&wanted.back.uri) {
         return Ok(None);
     }
-    let given: Vec<(String, Option<Uuid>)> = on_pool!(state.pool(), |pool| sqlx::query_as(
-        "SELECT g.scope, g.tenant_id FROM oauth_grants g
+    on_pool!(state.pool(), |pool| sqlx::query_as(
+        "SELECT g.credential_id, g.tenant_id FROM oauth_grants g
          JOIN oauth_clients c ON c.id = g.client
          JOIN credentials k ON k.id = g.credential_id AND k.status = 'active'
-         WHERE c.client_id = $1 AND g.entity_id = $2
-         ORDER BY g.created_at DESC LIMIT 20"
+         WHERE c.client_id = $1 AND g.entity_id = $2 AND g.scope = $3
+         ORDER BY g.created_at DESC LIMIT 1"
     )
     .bind(&wanted.client.client_id)
     .bind(auth.entity_id)
-    .fetch_all(pool)
+    .bind(wanted.scopes.join(" "))
+    .fetch_optional(pool)
     .await)
-    .map_err(db_err)?;
-    let covers = |given: &str| {
-        let mut asked = wanted.scopes.iter();
-        asked.all(|asked| given.split(' ').any(|has| has == asked))
-    };
-    Ok(given
-        .into_iter()
-        .find(|(scope, _)| covers(scope))
-        .map(|(_, tenant)| tenant))
+    .map_err(db_err)
 }
 
 /// The scopes the person cannot take out: without them the app gets an answer
@@ -445,19 +444,37 @@ pub async fn decide(
             return Err(AppError::bad_request("you are not a member of this tenant"));
         }
     }
-    let (tenant, signed_in) = (decision.tenant_id, signed_in);
-    agree(state, auth, &wanted, scopes, tenant, signed_in).await
+    let said = Said {
+        scopes,
+        tenant: decision.tenant_id,
+        before: None,
+    };
+    let redirect_to = agree(state, auth, &wanted, said, signed_in).await?;
+    redirect_to.ok_or(AppError::Forbidden)
 }
 
-/// Lets the app have `scopes`, and returns the address with its code.
+/// What the person lets the app have.
+struct Said {
+    scopes: Vec<String>,
+    tenant: Option<Uuid>,
+    /// They are not asked now: this connection says that they agreed before.
+    before: Option<Uuid>,
+}
+
+/// Lets the app have what was said, and returns the address with its code.
+/// None when it was said before, and the person has disconnected the app since.
 async fn agree(
     state: &AppState,
     auth: &AuthContext,
     wanted: &Wanted,
-    scopes: Vec<String>,
-    tenant: Option<Uuid>,
+    said: Said,
     signed_in: DateTime<Utc>,
-) -> Result<String, AppError> {
+) -> Result<Option<String>, AppError> {
+    let Said {
+        scopes,
+        tenant,
+        before,
+    } = said;
     let details = json!({
         "client_id": wanted.client.client_id,
         "scope": scopes.join(" "),
@@ -475,7 +492,16 @@ async fn agree(
         if (repo::lock_active_entity(&mut tx, auth.entity_id).await?).is_none() {
             return Err(AppError::Forbidden);
         }
-        let credential_id = grant(&mut tx, auth.entity_id, wanted, &scopes, tenant).await?;
+        let credential_id = match before {
+            // Only what is still there: a new one takes asking the person.
+            Some(before) => {
+                if !access_tokens::hold_grant_in_tx(&mut tx, auth.entity_id, before).await? {
+                    return Ok(None);
+                }
+                before
+            }
+            None => grant(&mut tx, auth.entity_id, wanted, &scopes, tenant).await?,
+        };
         let code = NewCode {
             credential_id,
             redirect_uri: &wanted.back.uri,
@@ -496,7 +522,7 @@ async fn agree(
         };
         let events = state.config.events.enabled();
         audit::commit_with_audit(state.pool(), tx, events, &event).await?;
-        Ok(redirect_to)
+        Ok(Some(redirect_to))
     }
     .await;
     audited(state, meta, details, result).await

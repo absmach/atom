@@ -29,8 +29,9 @@ pub(crate) const REFRESH_PREFIX: &str = "atom_ort_";
 
 /// How long an app has to exchange its code.
 const CODE_SECS: i64 = 60;
-/// How long a refresh token still works once it was used: the answer may have
-/// been lost, or two processes of one app may share the token.
+/// How long a refresh token that was used still brings the one that came of it,
+/// the same each time: the answer may have been lost, or two processes of one
+/// app may share the token.
 const LEEWAY_SECS: i64 = 30;
 
 /// What an app gets for its code or refresh token.
@@ -249,6 +250,7 @@ async fn exchange_code(
         family: id,
         auth_time: code.auth_time,
         nonce: code.nonce.as_deref(),
+        next: Next::first(&state.config)?,
         event: "oauth.exchange",
     };
     issue(state, tx, client, &grant, of).await
@@ -262,6 +264,7 @@ async fn exchange_refresh(
     let (id, secret) = parse_prefixed_token(REFRESH_PREFIX, params.need("refresh_token")?)
         .ok_or_else(OAuthError::grant)?;
 
+    let next = Next::after(&state.config, id, &secret)?;
     let mut tx = state.begin().await.map_err(db_err)?;
     let grant = hold(&mut tx, "oauth_refresh_tokens", id, client).await?;
     let token = lock_refresh(&mut tx, id).await?;
@@ -272,7 +275,13 @@ async fn exchange_refresh(
     {
         return Err(OAuthError::grant());
     }
-    if (token.consumed_at).is_some_and(|at| at + Duration::seconds(LEEWAY_SECS) < now) {
+    let reused = match token.consumed_at {
+        None => false,
+        Some(at) => {
+            at + Duration::seconds(LEEWAY_SECS) < now || !is_unused(&mut tx, next.id).await?
+        }
+    };
+    if reused {
         drop(tx);
         end(state, &grant, token.family, Ending::Reused("refresh_token")).await?;
         return Err(OAuthError::grant());
@@ -299,6 +308,7 @@ async fn exchange_refresh(
         family: token.family,
         auth_time: token.auth_time,
         nonce: None,
+        next,
         event: "oauth.refresh",
     };
     issue(state, tx, client, &grant, of).await
@@ -321,7 +331,56 @@ struct Of<'a> {
     family: Uuid,
     auth_time: DateTime<Utc>,
     nonce: Option<&'a str>,
+    next: Next,
     event: &'static str,
+}
+
+/// The refresh token an app gets next. After the first, each one is made of the
+/// one before and Atom's key, so that asking twice with one token brings the
+/// same: a family is one line of tokens, and never branches.
+struct Next {
+    id: Uuid,
+    secret: [u8; 32],
+    digest: Vec<u8>,
+}
+
+impl Next {
+    fn first(config: &Config) -> Result<Self, AppError> {
+        let (secret, digest) = new_secret(&config.signing_keys)?;
+        let id = Uuid::new_v4();
+        Ok(Self { id, secret, digest })
+    }
+
+    fn after(config: &Config, id: Uuid, secret: &[u8]) -> Result<Self, AppError> {
+        let kek = (config.signing_keys.key_encryption_key.as_ref())
+            .ok_or_else(|| AppError::Internal(anyhow::anyhow!("no key for refresh tokens")))?;
+        let made = |what: &[u8]| -> [u8; 32] {
+            let of = [b"atom oauth refresh ", what, b" ", id.as_bytes(), secret].concat();
+            let mut out = [0; 32];
+            out.copy_from_slice(&crypto::hmac_sha256(kek.expose(), &of));
+            out
+        };
+        let mut id = [0; 16];
+        id.copy_from_slice(&made(b"id")[..16]);
+        let secret = made(b"secret");
+        Ok(Self {
+            id: uuid::Builder::from_random_bytes(id).into_uuid(),
+            digest: crypto::hmac_sha256(kek.expose(), &secret),
+            secret,
+        })
+    }
+}
+
+/// Whether the refresh token `id` is there and was not used yet.
+async fn is_unused(tx: &mut DbTransaction<'_>, id: Uuid) -> Result<bool, AppError> {
+    on_tx!(tx, |conn| sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM oauth_refresh_tokens
+                        WHERE id = $1 AND consumed_at IS NULL AND revoked_at IS NULL)"
+    )
+    .bind(id)
+    .fetch_one(conn)
+    .await)
+    .map_err(db_err)
 }
 
 /// New tokens for `grant`, and the end of `tx`.
@@ -401,14 +460,14 @@ async fn new_refresh(
     grant: &Grant,
     of: &Of<'_>,
 ) -> Result<String, AppError> {
-    let id = Uuid::new_v4();
-    let (secret, digest) = new_secret(&config.signing_keys)?;
+    let Next { id, secret, digest } = &of.next;
     let lasts = i64::try_from(config.oauth_provider.refresh_token_secs).unwrap_or(i64::MAX / 1000);
     let until = Utc::now() + Duration::try_seconds(lasts).unwrap_or(Duration::days(3650));
     on_tx!(tx, |conn| sqlx::query(
         "INSERT INTO oauth_refresh_tokens
              (id, family, credential_id, secret_hash, auth_time, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6)",
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
     .bind(of.family)
@@ -420,7 +479,7 @@ async fn new_refresh(
     .await
     .map(drop))
     .map_err(db_err)?;
-    Ok(make_prefixed_token(REFRESH_PREFIX, id, &secret))
+    Ok(make_prefixed_token(REFRESH_PREFIX, *id, secret))
 }
 
 // ─── The end of a connection ─────────────────────────────────────────────────
@@ -433,7 +492,8 @@ enum Ending {
 }
 
 /// Ends the family `family`; the grant too, when nothing else lives of it, so
-/// that the person no longer sees the app as connected.
+/// that the person no longer sees the app as connected. One without refresh
+/// tokens stays: whether another sign-in of it still counts is not written down.
 async fn end(
     state: &AppState,
     grant: &Grant,
@@ -458,18 +518,28 @@ async fn end(
             .await
             .map(drop))
             .map_err(db_err)?;
-            on_tx!(&mut tx, |conn| sqlx::query(
-                "UPDATE credentials SET status = 'revoked'
-                 WHERE id = $1 AND status = 'active' AND NOT EXISTS (
-                     SELECT 1 FROM oauth_refresh_tokens
-                     WHERE credential_id = $1 AND revoked_at IS NULL
-                       AND consumed_at IS NULL AND expires_at > now())"
-            )
-            .bind(credential)
-            .execute(conn)
-            .await
-            .map(drop))
-            .map_err(db_err)?;
+            let agreed: Vec<String> = grant.scope.split(' ').map(str::to_string).collect();
+            if scopes::stays(&agreed) {
+                on_tx!(&mut tx, |conn| sqlx::query(
+                    "UPDATE credentials SET status = 'revoked'
+                     WHERE id = $1 AND status = 'active'
+                       AND NOT EXISTS (
+                         SELECT 1 FROM oauth_refresh_tokens
+                         WHERE credential_id = $1 AND revoked_at IS NULL
+                           AND consumed_at IS NULL AND expires_at > now())
+                       AND NOT EXISTS (
+                         SELECT 1 FROM oauth_codes
+                         WHERE credential_id = $1 AND consumed_at IS NULL
+                           AND expires_at > now())"
+                )
+                .bind(credential)
+                .execute(conn)
+                .await
+                .map(drop))
+                .map_err(db_err)?;
+            } else {
+                mark_ended(&mut tx, &state.config, credential, family).await?;
+            }
             let (event, outcome, details) = match ending {
                 Ending::Reused(what) => (
                     "oauth.reuse_detected",
@@ -496,6 +566,32 @@ async fn end(
         },
     )
     .await
+}
+
+/// Writes down that `family`, which has no refresh token, ended: a row that no
+/// token opens, for as long as its access tokens could last.
+async fn mark_ended(
+    tx: &mut DbTransaction<'_>,
+    config: &Config,
+    credential: Uuid,
+    family: Uuid,
+) -> Result<(), AppError> {
+    let lasts = i64::try_from(config.oauth_provider.access_token_secs).unwrap_or(i64::MAX / 1000);
+    let until = Utc::now() + Duration::try_seconds(lasts).unwrap_or(Duration::days(3650));
+    on_tx!(tx, |conn| sqlx::query(
+        "INSERT INTO oauth_refresh_tokens
+             (id, family, credential_id, secret_hash, auth_time, expires_at, revoked_at)
+         VALUES ($1, $1, $2, $3, now(), $4, now())
+         ON CONFLICT (id) DO NOTHING"
+    )
+    .bind(family)
+    .bind(credential)
+    .bind(Vec::<u8>::new())
+    .bind(At(until))
+    .execute(conn)
+    .await
+    .map(drop))
+    .map_err(db_err)
 }
 
 /// `POST /oauth/revoke` (RFC 7009): the app is done with a token, and so with
@@ -547,7 +643,8 @@ async fn grant_of(db: &Database, credential: Uuid) -> Result<Option<Grant>, AppE
 }
 
 /// Whether the family of an access token was ended before the token's time.
-/// Its refresh tokens are kept longer than any access token lasts.
+/// Its refresh tokens are kept longer than any access token lasts, and one
+/// without any has a row that says so.
 pub(crate) async fn ended(db: &Database, family: Uuid) -> Result<bool, AppError> {
     on_pool!(db, |pool| sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM oauth_refresh_tokens
