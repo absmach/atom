@@ -150,12 +150,13 @@ fn built(files: &[File]) -> Vec<(Found, String)> {
 pub fn list(schema: &Schema, m: &Migrations) -> Vec<Row> {
     let mut built = built(&m.files);
     let mut out: Vec<Row> = Vec::new();
+    let now = advise::all(schema, m.dialect);
     for ix in sql::indexes(schema, m.dialect) {
         let at = built
             .iter()
             .position(|(b, _)| Some(&b.name) == ix.name.as_ref());
         let used = match &ix.origin {
-            Origin::Declared(fields) => advise::without(schema, &ix.model, fields, m.dialect)
+            Origin::Declared(fields) => advise::without(schema, &now, &ix.model, fields, m.dialect)
                 .into_iter()
                 .map(|a| a.reason)
                 .collect(),

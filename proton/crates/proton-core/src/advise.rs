@@ -25,7 +25,7 @@
 
 use crate::policy::{Action, FieldAction, Pred, Rule, Target, Term};
 use crate::schema::{Field, FieldType, Model, Origin, Schema, Scope};
-use crate::sql::Dialect;
+use crate::sql::{Dialect, Lookups};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -272,13 +272,18 @@ pub(crate) fn orders_held(m: &Model, held: &str, field: Option<&str>) -> bool {
 
 /// Whether an index finds the records of `m` by a field: alone, or after the
 /// tenant, which a list always has.
-fn finds(schema: &Schema, m: &Model, field: &str, d: Dialect) -> bool {
-    let within = |t: String| crate::sql::led_by(schema, m, &[&t, field], d);
-    crate::sql::led_by(schema, m, &[field], d) || tenant_field(m).is_some_and(within)
+fn finds(by: &Lookups, m: &Model, field: &str) -> bool {
+    let within = |t: String| by.led_by(m, &[&t, field]);
+    by.led_by(m, &[field]) || tenant_field(m).is_some_and(within)
 }
 
 /// Every index the read rules would use and the schema lacks.
 pub fn advise(schema: &Schema, d: Dialect) -> Vec<Advice> {
+    for_rules(&Lookups::new(schema, d))
+}
+
+fn for_rules(by: &Lookups) -> Vec<Advice> {
+    let schema = by.schema;
     let mut out: Vec<Advice> = Vec::new();
     for m in schema.models.values() {
         let mut rules: Vec<(&str, &Pred)> = Vec::new();
@@ -296,7 +301,7 @@ pub fn advise(schema: &Schema, d: Dialect) -> Vec<Advice> {
             }
         }
         for (what, p) in rules {
-            visit(schema, m, what, true, p, d, &mut out);
+            visit(by, m, what, true, p, &mut out);
         }
         let of = |what: String, r: &'_ Rule| -> Vec<(String, Pred)> {
             let preds = r.allow.iter().chain(r.deny.iter());
@@ -315,7 +320,7 @@ pub fn advise(schema: &Schema, d: Dialect) -> Vec<Advice> {
             others.extend(of(name.clone(), r));
         }
         for (what, p) in &others {
-            visit(schema, m, what, false, p, d, &mut out);
+            visit(by, m, what, false, p, &mut out);
         }
     }
     let mut kept: Vec<Advice> = Vec::new();
@@ -326,8 +331,8 @@ pub fn advise(schema: &Schema, d: Dialect) -> Vec<Advice> {
             continue;
         }
         let fields: Vec<&str> = a.fields.iter().map(String::as_str).collect();
-        let covered = existing(m).iter().any(|ix| ix.starts_with(&a.fields))
-            || crate::sql::led_by(schema, m, &fields, d);
+        let covered =
+            existing(m).iter().any(|ix| ix.starts_with(&a.fields)) || by.led_by(m, &fields);
         if !covered
             && !kept
                 .iter()
@@ -350,7 +355,12 @@ fn declared(m: &Model) -> bool {
 /// still do: in the tenant, where the key holds it too, and otherwise (a
 /// person may be in several) by the reference alone.
 pub fn references(schema: &Schema, d: Dialect) -> Vec<Advice> {
-    let advised = advise(schema, d);
+    let by = Lookups::new(schema, d);
+    for_references(&by, &for_rules(&by))
+}
+
+fn for_references(by: &Lookups, advised: &[Advice]) -> Vec<Advice> {
+    let schema = by.schema;
     let mut out = Vec::new();
     for m in schema.models.values().filter(|m| declared(m)) {
         let tenant = tenant_field(m);
@@ -369,8 +379,8 @@ pub fn references(schema: &Schema, d: Dialect) -> Vec<Advice> {
                 let after = tied && a.fields.first() == tenant.as_ref();
                 a.model == m.name && a.fields.get(usize::from(after)) == Some(&f.name)
             };
-            let alone = crate::sql::led_by(schema, m, &[&f.name], d);
-            let listed = finds(schema, m, &f.name, d);
+            let alone = by.led_by(m, &[&f.name]);
+            let listed = finds(by, m, &f.name);
             if alone || (tied && listed) || advised.iter().any(named) {
                 continue;
             }
@@ -445,16 +455,28 @@ pub fn unindexed_names(schema: &Schema) -> Vec<String> {
     bare.map(|m| m.name.clone()).collect()
 }
 
-/// What would be advised if `model` did not declare its index on `fields`:
-/// what that index is for. Empty when nothing needs it.
-pub fn without(schema: &Schema, model: &str, fields: &[String], d: Dialect) -> Vec<Advice> {
+/// All that is advised, for the rules and for the references.
+pub fn all(schema: &Schema, d: Dialect) -> Vec<Advice> {
+    let by = Lookups::new(schema, d);
+    let mut out = for_rules(&by);
+    out.extend(for_references(&by, &out));
+    out
+}
+
+/// What would be advised beside `now` ([`all`]) if `model` did not declare its
+/// index on `fields`: what that index is for. Empty when nothing needs it.
+pub fn without(
+    schema: &Schema,
+    now: &[Advice],
+    model: &str,
+    fields: &[String],
+    d: Dialect,
+) -> Vec<Advice> {
     let mut less = schema.clone();
     if let Some(m) = less.models.get_mut(model) {
         m.indexes.retain(|ix| ix != fields);
     }
-    let all = |s: &Schema| [advise(s, d), references(s, d)].concat();
-    let now = all(schema);
-    let mut then = all(&less);
+    let mut then = all(&less, d);
     then.retain(|a| {
         !now.iter()
             .any(|n| n.model == a.model && n.fields == a.fields)
@@ -463,15 +485,7 @@ pub fn without(schema: &Schema, model: &str, fields: &[String], d: Dialect) -> V
 }
 
 /// `lists`: the rule filters lists, rather than being asked about one record.
-fn visit(
-    schema: &Schema,
-    m: &Model,
-    what: &str,
-    lists: bool,
-    p: &Pred,
-    d: Dialect,
-    out: &mut Vec<Advice>,
-) {
+fn visit(by: &Lookups, m: &Model, what: &str, lists: bool, p: &Pred, out: &mut Vec<Advice>) {
     let rule = match (lists, what) {
         (true, "read") => "the read rule".to_string(),
         (true, field) => format!("the read rule of `{field}`"),
@@ -511,7 +525,7 @@ fn visit(
                 ix.first() == Some(seg)
                     || (tenant_field(owner).as_ref() == ix.first() && ix.get(1) == Some(seg))
             };
-            if lists && !existing(owner).iter().any(led) && !finds(schema, owner, seg, d) {
+            if lists && !existing(owner).iter().any(led) && !finds(by, owner, seg) {
                 out.push(Advice {
                     model: owner.name.clone(),
                     fields: vec![seg.clone()],
@@ -523,15 +537,15 @@ fn visit(
                     declarable: !owner.join,
                 });
             }
-            owner = &schema.models[target];
+            owner = &by.schema.models[target];
         }
         Some(owner)
     };
     match p {
-        Pred::And { args } | Pred::Or { args } => args
-            .iter()
-            .for_each(|a| visit(schema, m, what, lists, a, d, out)),
-        Pred::Not { arg } => visit(schema, m, what, lists, arg, d, out),
+        Pred::And { args } | Pred::Or { args } => {
+            args.iter().for_each(|a| visit(by, m, what, lists, a, out))
+        }
+        Pred::Not { arg } => visit(by, m, what, lists, arg, out),
         Pred::Cmp { lhs, rhs, .. } => {
             for (a, b) in [(lhs, rhs), (rhs, lhs)] {
                 // Past a reference only a comparison with the caller is
@@ -568,7 +582,7 @@ fn visit(
             else {
                 return;
             };
-            let t = &schema.models[through];
+            let t = &by.schema.models[through];
             // A generated join table has its indexes, by either end.
             if t.join {
                 return;

@@ -12,6 +12,7 @@ use crate::policy::Op;
 use crate::policy::{Action, Pred, Target, Term};
 use crate::schema::{Field, FieldType, Lit, Model, Runtime, Scalar, Schema, Scope, Stamp};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -400,14 +401,36 @@ fn table(schema: &Schema, m: &Model, d: Dialect) -> Table {
     build(schema, m, d).0
 }
 
-/// Whether an index of `m`'s table starts with these fields, in this order:
-/// declared, or one that Proton makes.
-pub(crate) fn led_by(schema: &Schema, m: &Model, fields: &[&str], d: Dialect) -> bool {
-    let t = table(schema, m, d);
-    let columns: Vec<String> = (fields.iter())
-        .map(|f| m.fields.get(*f).map_or(ident(f), |f| ident(&f.column)))
-        .collect();
-    let start = format!(" ({}", columns.join(", "));
+/// What the tables are looked up by. Each is read once, when it is asked for.
+pub(crate) struct Lookups<'a> {
+    pub schema: &'a Schema,
+    d: Dialect,
+    of: RefCell<HashMap<String, Vec<String>>>,
+}
+
+impl<'a> Lookups<'a> {
+    pub fn new(schema: &'a Schema, d: Dialect) -> Self {
+        let of = RefCell::default();
+        Self { schema, d, of }
+    }
+
+    /// Whether an index of `m`'s table starts with these fields, in this
+    /// order: declared, or one that Proton makes.
+    pub fn led_by(&self, m: &Model, fields: &[&str]) -> bool {
+        let columns: Vec<String> = (fields.iter())
+            .map(|f| m.fields.get(*f).map_or(ident(f), |f| ident(&f.column)))
+            .collect();
+        let start = format!(" ({}", columns.join(", "));
+        let mut of = self.of.borrow_mut();
+        if !of.contains_key(&m.name) {
+            of.insert(m.name.clone(), lookups(&table(self.schema, m, self.d)));
+        }
+        of[&m.name].iter().any(|sql| sql.contains(&start))
+    }
+}
+
+/// The indexes and keys of a table that find any of its records.
+fn lookups(t: &Table) -> Vec<String> {
     let keys = (t.constraints.iter())
         .filter(|c| c.starts_with("UNIQUE") || c.contains(crate::overlap::GIST));
     // One with a condition holds only some of the records, and one of
@@ -415,7 +438,8 @@ pub(crate) fn led_by(schema: &Schema, m: &Model, fields: &[&str], d: Dialect) ->
     (t.indexes.iter().map(|(_, sql)| sql).chain(keys))
         .filter(|sql| !sql.starts_with("CREATE TRIGGER"))
         .filter(|sql| !sql.contains(" WHERE ") && !sql.contains(TRIGRAMS))
-        .any(|sql| sql.replace(" WITH =", "").contains(&start))
+        .map(|sql| sql.replace(" WITH =", ""))
+        .collect()
 }
 
 /// A model's table, and why it has each of its indexes, by the index's name
