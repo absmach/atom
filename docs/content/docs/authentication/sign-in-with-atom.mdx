@@ -1,0 +1,136 @@
+---
+title: Sign in with Atom
+description: Let other apps and agents sign people in with their account in Atom, or use it on their behalf, with OAuth 2.1 and OpenID Connect.
+---
+
+Atom can be the server that other programs sign in with. An app sends a person
+to Atom, Atom asks them, and the app gets a token of its own. It never sees
+their password. Two uses:
+
+- **An agent or an app works for a person**: Claude connects to [`/mcp`](/operations/mcp),
+  or a dashboard calls Atom's API. That is OAuth.
+- **People sign in to another app with their account here**: a wiki, or an
+  internal tool. That is OpenID Connect.
+
+This is the other way round from [signing in to Atom](/authentication) with
+Google, GitHub or Apple.
+
+## Turn it on
+
+```bash
+ATOM_OAUTH_PROVIDER_ENABLED=true
+ATOM_PUBLIC_BASE_URL=https://atom.example.com
+ATOM_KEY_ENCRYPTION_KEY=...   # keeps the refresh tokens' digests safe
+```
+
+It is off by default. The address has to be `https`, or `http` on localhost.
+It is the issuer, so apps have to be told anew if it changes.
+
+| Setting | Default | |
+|---|---|---|
+| `ATOM_OAUTH_PROVIDER_CONSENT_URL` | the console's `/console/oauth/authorize` | The page that asks the person |
+| `ATOM_OAUTH_PROVIDER_CLIENT_HOSTS` | `*` | Which apps may [describe themselves](#an-app-that-nobody-registered): `*`, `none`, or hosts separated by commas |
+| `ATOM_OAUTH_PROVIDER_ACCESS_TOKEN_SECS` | `3600` | How long an access token lasts |
+| `ATOM_OAUTH_PROVIDER_REFRESH_TOKEN_SECS` | `2592000` | How long a connection lasts that is not used |
+
+## Register an app
+
+In the console, under **Advanced**, open **Sign-in apps** and press **Register an app**. Give
+it a name, which people see, and the addresses it may send them back to. Whoever
+manages the platform can do that, there or over the API:
+
+```bash
+curl -X POST "$ATOM/oauth-clients" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{ "name": "Wiki", "redirect_uris": ["https://wiki.example.com/callback"], "confidential": true }'
+```
+
+An app with a server of its own is `confidential` and gets a secret, shown once.
+One in a browser, on a phone or on a computer cannot keep a secret, and gets none.
+
+Most apps then need three values: the issuer, which is `ATOM_PUBLIC_BASE_URL`, the client ID and
+the secret. They read the rest from
+`/.well-known/openid-configuration`. Two things to check when an app does not:
+it has to send a PKCE challenge (`S256`), and accept ID tokens signed with
+`ES256`.
+
+## An app that nobody registered
+
+An agent cannot be registered with every Atom there is. Instead, its client ID is
+the `https` address of a document that describes it
+([client ID metadata document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/)).
+Atom fetches it, and the person sees the host it comes from and that nobody here
+has checked it. Claude does this.
+
+Name the hosts you trust in `ATOM_OAUTH_PROVIDER_CLIENT_HOSTS`, or turn it off with
+`none`. Atom fetches from public addresses alone and follows no redirect.
+
+## What an app may ask for
+
+| Scope | What it gives |
+|---|---|
+| `read` | Reading every record the person may read. What an app gets that asks for nothing |
+| `write` | Reading them, changing them and the app's own actions, but not changing people or tenants |
+| `Order:read`, `Order:refund` | One action on one model |
+| `openid` | An ID token with the person's id (`sub`) |
+| `profile`, `email` | Their name and picture, and their email address |
+| `offline_access` | A refresh token, for an app that asks for nothing on the records |
+
+A scope only narrows. The app can never do more than the person may at that
+moment, and never what Atom [checks for itself](/reference/access-tokens), such as sharing records,
+managing members or creating devices.
+
+The person can take scopes out, and hold the app to one tenant. An app that was
+allowed once is not asked about again until it wants more, if it goes back to an `https`
+address. A program on the person's computer is asked about every time, since
+another one could pretend to be it.
+
+## End a connection
+
+People see their apps on their **Profile** page under **Connected apps**, and **Disconnect** ends one at
+once. So does the app with `POST /oauth/revoke`, or whoever manages the platform by removing the app,
+for everybody. A disabled person's connections stop as well: Atom asks
+on every request.
+
+A refresh token works once and brings the next one. If an old one comes back,
+somebody copied it, and Atom ends the whole connection.
+
+## A server of your own
+
+A server that gets an app's access token can ask Atom with it, like with any
+other token. One that checks tokens by itself, with the
+[public keys](/authentication/jwks), refuses these: their type is `at+jwt` and
+their audience is your usual one followed by `#oauth`. Before you accept that
+audience, note that such a token may do less than its person: ask Atom what it may.
+
+## Endpoints
+
+| | |
+|---|---|
+| `GET /.well-known/openid-configuration`, `GET /.well-known/oauth-authorization-server` | What Atom offers |
+| `GET /.well-known/oauth-protected-resource/mcp` | Where an MCP client finds Atom |
+| `GET /oauth/authorize` | Where an app sends the person |
+| `POST /oauth/token` | A code or a refresh token for new tokens |
+| `POST /oauth/revoke` | Ends a connection |
+| `GET /oauth/userinfo` | Who the person is |
+
+## A consent page of your own
+
+Set `ATOM_OAUTH_PROVIDER_CONSENT_URL`. Atom sends the person there with the app's
+request as the query. The page has to be on Atom's domain, since it asks with
+the person's cookie: `GET /oauth/authorization?<the query>` says who asks for
+what, and `POST /oauth/authorization` with `query`, `allow`, `scopes` and
+`tenant_id` answers. Go on to the `redirect_to` of the answer. When it says
+`sign_in_again`, have the person sign in first.
+
+## What it does not do
+
+- No single sign-out: signing out of Atom does not sign anyone out of the app.
+- No registration by the app itself (RFC 7591).
+- No tokens for a program without a person. Give it an entity and an
+  [access token](/reference/access-tokens).
+
+## What is recorded
+
+The [audit log](/capabilities) has `oauth.authorize`, `oauth.exchange`, `oauth.refresh`,
+`oauth.revoke` and `oauth.reuse_detected`, and `oauth_client.*` for the apps themselves.

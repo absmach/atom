@@ -3,6 +3,26 @@
 What a release changes for those who use Atom, newest first. The section of a version is the text of its
 release on GitHub.
 
+## Not released yet
+
+### When you upgrade
+
+- An access token with scopes can no longer accept or decline an invitation. That takes the person, signed in.
+- The scopes of an access token never include `manage_access`, on any model. It was allowed on models that nobody
+  could be given a grant on, where it did nothing.
+
+### New
+
+- **Sign in with Atom.** Atom can be the OAuth 2.1 and OpenID Connect provider of other apps: Claude and other agents
+  connect to `/mcp` with a sign-in in the browser instead of a token, and people sign in to your other apps with
+  their account here. They see what an app asks for, can give it less, and disconnect it on their profile. Off by default:
+  `ATOM_OAUTH_PROVIDER_ENABLED=true`.
+
+### Fixed
+
+- The console went back to the page it came from, instead of letting you sign in as someone else, when that page had
+  asked for it.
+
 ## 2.0.0-rc.7
 
 ### When you upgrade

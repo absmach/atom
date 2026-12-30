@@ -15,7 +15,7 @@ scope and current membership. Explore [the model](/guide/models),
 | Area | Atom provides |
 |---|---|
 | **Identity** | First-class entities for humans, devices, agents, services, workloads, and applications |
-| **Authentication** | Passwords, JWT sessions, access tokens, shared keys, OAuth/OIDC, and certificate identity |
+| **Authentication** | Passwords, JWT sessions, access tokens, shared keys, OAuth/OIDC sign-in, OAuth/OIDC provider for other apps, and certificate identity |
 | **Authorization** | Cedar rules compiled by Proton: online decisions, lists filtered in SQL, and rules proved before they run |
 | **Multi-tenancy** | Tenant isolation, tenant membership, tenant-owned objects, and lifecycle enforcement |
 | **Machine identity** | Managed multi-tenant PKI, enrollment, renewal, revocation, CRL, OCSP, and EST |
@@ -55,6 +55,7 @@ Atom supports:
 - scoped access tokens holding `Model:action` scopes;
 - shared-key credentials;
 - configured OAuth/OIDC federation;
+- [signing in to other apps with an account here](/authentication/sign-in-with-atom), and letting agents use it;
 - certificate credentials for machine identity;
 - credential rotation and revocation;
 - JWKS publication for external JWT verification;

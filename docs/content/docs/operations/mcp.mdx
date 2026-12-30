@@ -16,7 +16,16 @@ The endpoint is always mounted; there is nothing to enable. Every tool makes
 a call of Atom's API as the token's owner, so an agent can do exactly what that
 token can do over REST or GraphQL and nothing more.
 
-## 1. Mint a token for the agent
+## 1. Let the agent in
+
+There are two ways. With `ATOM_OAUTH_PROVIDER_ENABLED=true`, give the client the address
+of `/mcp` and nothing else: it opens the browser, the person signs in and says what
+the agent may do, and can [end it](/authentication/sign-in-with-atom#end-a-connection) on their
+profile. Atom has to be reachable at an `https` address for clients that run
+elsewhere, as Claude on the web does.
+
+Or mint a token, for an agent that no person sits in front of. The rest of this
+section is about that.
 
 MCP requests authenticate with `Authorization: Bearer <token>`. Cookies are
 refused. Give the agent a **scoped access token** whose scopes allow only what
@@ -91,12 +100,22 @@ Or share it with a project through `.mcp.json`; Claude Code expands
 
 Run `/mcp` inside Claude Code to confirm `atom` is connected.
 
+With the OAuth provider on, leave the header out, and choose **Authenticate**
+in `/mcp`:
+
+```bash
+claude mcp add --transport http atom https://atom.example.com/mcp
+```
+
 ### Claude Desktop
 
-Claude Desktop's custom connectors expect OAuth, which Atom's MCP endpoint does
-not offer yet (see [Limitations](#limitations)). Use the
+With the [OAuth provider](/authentication/sign-in-with-atom) on, add
+`https://atom.example.com/mcp` as a custom connector, on claude.ai too. Claude
+connects from Anthropic's servers, so the address has to be public.
+
+Without it, or for an Atom on your own network, use the
 [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) bridge (requires
-Node.js) in `claude_desktop_config.json` instead:
+Node.js) in `claude_desktop_config.json` with a token:
 
 ```json
 {
@@ -278,9 +297,10 @@ the agent's token.
 
 ## Limitations
 
-- **No OAuth sign-in.** Atom does not yet act as the OAuth authorization server
-  the MCP authorization spec describes, so clients cannot discover a login
-  flow. They must be configured with a token as shown above.
+- **OAuth sign-in is off by default**, and a client that wants to register
+  itself (RFC 7591) cannot: it needs a [client ID metadata
+  document](/authentication/sign-in-with-atom#an-app-that-nobody-registered), or to be registered by
+  whoever runs Atom.
 - **Stateless transport.** Each request is answered directly with JSON. There
   are no sessions, server-sent events, progress notifications, or
   server-initiated requests; `GET /mcp` returns 405.
