@@ -121,7 +121,10 @@ files back when told. Rows in a database are never undone.
 `atom mcp .` gives the same tools to any MCP client: `check`, `prove`,
 `diff`, `matrix`, `explain`, `test`, `list`, `advise`, `migrate`, `rls`,
 `materialize`, `cedar`, `ui_check`, `ui_prepare` and `ui_test`, and `tasks` and
-`task_done` for what was asked for in Studio.
+`task_done` for what was asked for in Studio. With `code`, `commit` and `push`, the
+agent saves its work: it commits a piece once it is whole and its checks pass,
+and pushes it if the project is [connected to Atom Cloud](/guide/studio-run#save-the-code).
+If you want to be asked first, write that in the project's `AGENTS.md`.
 
 These agents write the project. For an agent that uses the running app, see
 [Agents at runtime](/guide/agents).

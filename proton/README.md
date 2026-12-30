@@ -511,14 +511,15 @@ each agent. `atom mcp .` serves the folder the agent runs in.
 
 ### The plugin
 
-`plugin/` holds four skills. Each only says when it is for, and to read the guide of
+`plugin/` holds five skills. Each only says when it is for, and to read the guide of
 that name with the `guide` tool or `atom guide`: the guides are in the program, in
 `crates/proton-engine/src/guides`, so they always fit its version. They are the **proton-cedar** skill (how to write and annotate the
 Cedar schema, policies, properties and tests, and how to fix what the proofs
 refute), the **proton-new-app** skill (from a sentence to an app that
 runs), the **proton-operations** skill (code of
 the app that runs in Atom, in TypeScript or Rust), the **proton-backend** skill (how a server
-of your own asks Atom, and what each of the two keeps). Beside them is the MCP server above. Claude Code and
+of your own asks Atom, and what each of the two keeps), and the **proton-cloud** skill (when to commit
+the code, and when to push it to Atom Cloud). Beside them is the MCP server above. Claude Code and
 Codex install it from the marketplace at the root of the repository. In Claude
 Code it runs `atom` from PATH, or what `PROTON_BIN` names; the others are
 given the MCP server by a command of their own.

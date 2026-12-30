@@ -3,6 +3,7 @@
 //! JSON-RPC 2.0, one per line. Every tool reads the project from disk when it
 //! is called, so it always sees the agent's latest edits.
 
+mod cloud;
 mod studio;
 
 pub use studio::TOUCHED;
@@ -35,7 +36,8 @@ access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\")
 decides, or whose writes must all hold or none, is an operation: code in operations/*.ts that Atom runs in one \
 transaction under the rules, declared in proton.toml; read operations/atom.d.ts, which `check` writes, before you write it. A value that differs between installations \
 is a setting of that code: [settings] in proton.toml, which `check` lists, never a secret. When the person says that something waits in Studio, call \
-`tasks`, do what it gives, and call `task_done`.";
+`tasks`, do what it gives, and call `task_done`. When a piece of work is whole and its checks pass, save it: read the guide \
+`cloud`, then `code`, `commit` and `push`.";
 
 pub fn serve(root: PathBuf) -> Result<()> {
     let stdin = std::io::stdin();
@@ -116,7 +118,7 @@ fn tools() -> Value {
     let only_dir = json!({ "type": "object", "properties": { "dir": dir } });
     let guides = crate::new::GUIDES.map(|g| g.0);
     let mut all = json!([
-        { "name": "guide", "description": "How to write a part of an app, one page for exactly this version. new-app: an app from a sentence. cedar: models, rules, tests, sample data. operations: a step that reads and decides, or changes several records at once. backend: a server of your own beside Atom. Read the one for the task before you write.",
+        { "name": "guide", "description": "How to write a part of an app, one page for exactly this version. new-app: an app from a sentence. cedar: models, rules, tests, sample data. operations: a step that reads and decides, or changes several records at once. backend: a server of your own beside Atom. cloud: when and how to commit the code and push it to Atom Cloud. Read the one for the task before you write.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "enum": guides } }, "required": ["name"] } },
         { "name": "check", "description": "Compile the Cedar schema and policies, and read the app's operations (proton.toml, operations/*.ts), whose types it writes to operations/atom.d.ts. Returns problems with codes, places and hints, or a summary of models, scopes, rules, operations and `settings` (environment variables the operations read; one without a default must be set, or Atom does not start), with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
@@ -186,6 +188,7 @@ fn tools() -> Value {
     ]);
     if let Some(all) = all.as_array_mut() {
         all.extend(studio::tools(&dir));
+        all.extend(cloud::tools(&dir));
     }
     all
 }
@@ -486,6 +489,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
             Ok(json!({ "schema": c.schema, "policies": c.policies }))
         }
         other => studio::call(&at(root, args, "dir"), other, args)
+            .or_else(|| cloud::call(&at(root, args, "dir"), other, args))
             .unwrap_or_else(|| bail!("unknown tool `{other}`")),
     }
 }
@@ -553,7 +557,7 @@ mod tests {
         assert!(handle(&example(), &note).is_none());
         let list = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
         let tools = handle(&example(), &list).unwrap()["result"]["tools"].clone();
-        assert_eq!(tools.as_array().unwrap().len(), 27);
+        assert_eq!(tools.as_array().unwrap().len(), 30);
         let bad = json!({ "jsonrpc": "2.0", "id": 3, "method": "nope" });
         assert_eq!(handle(&example(), &bad).unwrap()["error"]["code"], -32601);
     }

@@ -27,6 +27,7 @@ Read the guide for the task. Each is one page, for exactly this version:
 - `atom guide cedar`: models, rules, tests, sample data
 - `atom guide operations`: a step that reads and decides, or changes several records at once
 - `atom guide backend`: a server of your own beside Atom
+- `atom guide cloud`: when and how to commit the code, and push it to Atom Cloud
 
 Where a guide names a tool, it is the command of that name: `check` is `atom check`, and
 `ui_test` is `atom ui test`. With Proton's MCP server, use either.
@@ -45,3 +46,10 @@ atom ui prepare     # when the screens should follow the models
 
 A refuted proof comes with an example of who gets in. Fix the rule. Do not weaken a test or a
 property to make it pass: ask the person when the rule was meant that way.
+
+## Save it
+
+Commit each piece of work once it is whole and the checks above pass, in a commit of its own,
+and push it when the project is connected to Atom Cloud: `atom guide cloud` says how, and
+`atom cloud status` whether it is. Ask first where the person or a rule of theirs wants that.
+Do not publish, and never push with `--force`.

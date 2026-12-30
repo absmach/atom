@@ -76,7 +76,7 @@ pub fn new(dir: &Path, tenant: Option<&str>) -> Result<Vec<&'static str>> {
     let agents = [
         ("AGENTS.md", AGENTS),
         ("CLAUDE.md", "@AGENTS.md\n"),
-        (".gitignore", ".proton/\nnode_modules/\ndist/\n"),
+        (".gitignore", ".proton/\nnode_modules/\ndist/\n.env\n"),
     ];
     let mut wrote = Vec::new();
     for (file, text) in files.iter().chain(&agents) {
@@ -100,11 +100,12 @@ pub fn new(dir: &Path, tenant: Option<&str>) -> Result<Vec<&'static str>> {
 /// The guides for whoever writes a project, by name: `guide` prints them, and
 /// the plugin's skills say to read them there, so that they are always those of
 /// the program that does the work.
-pub const GUIDES: [(&str, &str); 4] = [
+pub const GUIDES: [(&str, &str); 5] = [
     ("new-app", include_str!("guides/new-app.md")),
     ("cedar", include_str!("guides/cedar.md")),
     ("operations", include_str!("guides/operations.md")),
     ("backend", include_str!("guides/backend.md")),
+    ("cloud", include_str!("guides/cloud.md")),
 ];
 
 pub fn guide(name: &str) -> Result<&'static str> {
