@@ -258,6 +258,48 @@ pub(crate) async fn keep_in_tx(
     .map_err(db_err)
 }
 
+/// Makes sure the bootstrap file's app `client_id` is registered, without a
+/// secret. One that is there already has to be as declared.
+pub async fn declare_in_tx(
+    tx: &mut DbTransaction<'_>,
+    client_id: &str,
+    name: &str,
+    redirect_uris: &[String],
+) -> Result<(), AppError> {
+    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_".contains(c);
+    if !client_id.starts_with(|c: char| c.is_ascii_lowercase()) || !client_id.chars().all(plain) {
+        return Err(AppError::bad_request(
+            "client_id takes lowercase letters, digits, `-` and `_`, and begins with a letter",
+        ));
+    }
+    let name = app_name(name)?;
+    checked_redirects(redirect_uris)?;
+    on_tx!(tx, |conn| sqlx::query(
+        "INSERT INTO oauth_clients (client_id, name, redirect_uris)
+         VALUES ($1, $2, $3) ON CONFLICT (client_id) DO NOTHING",
+    )
+    .bind(client_id)
+    .bind(&name)
+    .bind(Json(redirect_uris))
+    .execute(conn)
+    .await
+    .map(drop))
+    .map_err(db_err)?;
+    let kept: Client = on_tx!(tx, |conn| sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM oauth_clients WHERE client_id = $1"
+    ))
+    .bind(client_id)
+    .fetch_one(conn)
+    .await)
+    .map_err(db_err)?;
+    match kept.name == name && kept.redirect_uris.0 == redirect_uris && kept.secret_hash.is_none() {
+        true => Ok(()),
+        false => Err(AppError::conflict(
+            "the app is registered with another name or other addresses",
+        )),
+    }
+}
+
 // ─── Running them ────────────────────────────────────────────────────────────
 
 async fn admit(state: &AppState, auth: &AuthContext) -> Result<(), AppError> {

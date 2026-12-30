@@ -128,6 +128,33 @@
       ],
       "type": "object"
     },
+    "BootstrapOauthClient": {
+      "additionalProperties": false,
+      "description": "An app that signs people in with Atom. It gets no secret, so this is for\none that could not keep it: on a person's computer or phone, or in a browser.",
+      "properties": {
+        "client_id": {
+          "description": "What the app calls itself in its requests. Lowercase letters, digits,\n`-` and `_`, starting with a letter.",
+          "type": "string"
+        },
+        "name": {
+          "description": "What people see when it asks them.",
+          "type": "string"
+        },
+        "redirect_uris": {
+          "description": "Where it may send them back to. The port of one on this machine does\nnot count.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "client_id",
+        "name",
+        "redirect_uris"
+      ],
+      "type": "object"
+    },
     "BootstrapPlatformRole": {
       "additionalProperties": false,
       "description": "A role a caller holds outside any tenant.",
@@ -222,6 +249,13 @@
     "entities": {
       "items": {
         "$ref": "#/$defs/BootstrapEntity"
+      },
+      "type": "array"
+    },
+    "oauth_clients": {
+      "description": "Apps that people sign in to with their account here, or let work for\nthem.",
+      "items": {
+        "$ref": "#/$defs/BootstrapOauthClient"
       },
       "type": "array"
     },

@@ -21,6 +21,7 @@ release on GitHub.
   connect to `/mcp` with a sign-in in the browser instead of a token, and people sign in to your other apps with
   their account here. They see what an app asks for, can give it less, and disconnect it on their profile. Off by default:
   `ATOM_OAUTH_PROVIDER_ENABLED=true`.
+- The file that `ATOM_BOOTSTRAP_FILE` names can register apps that people sign in to, under `oauth_clients`.
 - The list of access tokens takes `connected`: only the apps their owner let in, or only the other tokens.
 
 ### Fixed

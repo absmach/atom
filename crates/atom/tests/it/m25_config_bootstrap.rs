@@ -8,7 +8,8 @@
 use crate::common;
 
 use atom::bootstrap::{
-    apply, BootstrapConfig, BootstrapCredential, BootstrapEntity, BootstrapTenant,
+    apply, BootstrapConfig, BootstrapCredential, BootstrapEntity, BootstrapOauthClient,
+    BootstrapTenant,
 };
 use atom::config::Config;
 use atom::models::enums::{EntityKind, EntityStatus, TenantStatus};
@@ -463,4 +464,42 @@ async fn bootstrap_refuses_tenant_attributes_it_cannot_keep() {
     apply(&p, &signing_keys, &tenant(vec![], None))
         .await
         .expect("and replaying it is idempotent");
+}
+
+/// The app of the file is there under its own name, once, and one registered
+/// otherwise is not taken over.
+#[tokio::test]
+#[ignore = "requires a database"]
+async fn an_app_that_people_sign_in_to() {
+    let pool = pool().await;
+    let keys = Config::for_tests().signing_keys;
+    let id = format!("cli-{}", Uuid::new_v4().simple());
+    let file = |name: &str, to: &str| BootstrapConfig {
+        oauth_clients: vec![BootstrapOauthClient {
+            client_id: id.clone(),
+            name: name.into(),
+            redirect_uris: vec![to.into()],
+        }],
+        ..Default::default()
+    };
+    let here = "http://127.0.0.1/callback";
+    for _ in 0..2 {
+        apply(&pool, &keys, &file("CLI", here)).await.unwrap();
+    }
+    let kept: i64 = crate::common::db::query_scalar(
+        "SELECT COUNT(*) FROM oauth_clients WHERE client_id = $1 AND secret_hash IS NULL",
+    )
+    .bind(&id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kept, 1);
+    for wrong in [
+        file("Other", here),
+        file("CLI", "http://127.0.0.1/other"),
+        file("CLI", "http://example.com/"),
+    ] {
+        let why = apply(&pool, &keys, &wrong).await.unwrap_err().to_string();
+        assert!(why.contains(&id), "{why}");
+    }
 }

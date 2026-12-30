@@ -48,6 +48,18 @@ curl -X POST "$ATOM/oauth-clients" \
 An app with a server of its own is `confidential` and gets a secret, shown once.
 One in a browser, on a phone or on a computer cannot keep a secret, and gets none.
 
+An app that comes with your deployment can be in the file that `ATOM_BOOTSTRAP_FILE` names,
+if it keeps no secret. Atom registers it when it starts, under the `client_id` you choose:
+
+```yaml
+oauth_clients:
+  - client_id: factory-cli
+    name: Factory's command line
+    redirect_uris: [http://127.0.0.1/callback]
+```
+
+If the app is registered already with another name or other addresses, Atom does not start.
+
 Most apps then need three values: the issuer, which is `ATOM_PUBLIC_BASE_URL`, the client ID and
 the secret. They read the rest from
 `/.well-known/openid-configuration`. Two things to check when an app does not:

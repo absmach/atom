@@ -14,7 +14,7 @@
 //! env-var bootstrap, not instead of it.
 //!
 //! It provisions, in dependency order: tenants → entities (+ credentials) →
-//! platform roles. Who may do what is the app's Cedar rules, not data here.
+//! platform roles, and the apps that people sign in to. Who may do what is the app's Cedar rules, not data here.
 //! Records may reference rows that already exist in the database (for example
 //! the pre-seeded `admin` entity); foreign-key violations for genuinely missing
 //! references abort startup.
@@ -39,6 +39,11 @@
 //! platform_roles:
 //!   - principal_id: 00000000-0000-0000-0000-000000000001
 //!     role: atom-admin
+//!
+//! oauth_clients:
+//!   - client_id: factory-cli
+//!     name: Factory's command line
+//!     redirect_uris: [http://127.0.0.1/callback]
 //! ```
 
 mod storage;
@@ -77,6 +82,10 @@ pub struct BootstrapConfig {
     /// rules name as `context.platform_roles`.
     #[serde(default)]
     pub platform_roles: Vec<BootstrapPlatformRole>,
+    /// Apps that people sign in to with their account here, or let work for
+    /// them.
+    #[serde(default)]
+    pub oauth_clients: Vec<BootstrapOauthClient>,
 }
 
 /// A tenant (domain). `None` `tenant_id` on other records means platform scope.
@@ -160,6 +169,21 @@ pub struct BootstrapPlatformRole {
     pub principal_id: Uuid,
     /// Lowercase letters, digits, `_` and `-`, starting with a letter.
     pub role: String,
+}
+
+/// An app that signs people in with Atom. It gets no secret, so this is for
+/// one that could not keep it: on a person's computer or phone, or in a browser.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BootstrapOauthClient {
+    /// What the app calls itself in its requests. Lowercase letters, digits,
+    /// `-` and `_`, starting with a letter.
+    pub client_id: String,
+    /// What people see when it asks them.
+    pub name: String,
+    /// Where it may send them back to. The port of one on this machine does
+    /// not count.
+    pub redirect_uris: Vec<String>,
 }
 
 impl BootstrapConfig {
@@ -380,6 +404,13 @@ async fn apply_in_tx(
     }
     for role in &cfg.platform_roles {
         ensure_platform_role(tx, role).await?;
+    }
+    for app in &cfg.oauth_clients {
+        let declared =
+            crate::oauth::clients::declare_in_tx(tx, &app.client_id, &app.name, &app.redirect_uris);
+        declared
+            .await
+            .map_err(|e| anyhow!("bootstrap oauth client {:?}: {e}", app.client_id))?;
     }
     Ok(())
 }
