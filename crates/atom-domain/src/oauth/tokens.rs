@@ -33,6 +33,9 @@ const CODE_SECS: i64 = 60;
 /// the same each time: the answer may have been lost, or two processes of one
 /// app may share the token.
 const LEEWAY_SECS: i64 = 30;
+/// How long a family is kept after its time. An access token may be a little
+/// younger than its family's last row, and a clock a little behind.
+const KEPT_SECS: i64 = 120;
 
 /// What an app gets for its code or refresh token.
 #[derive(Debug, Serialize)]
@@ -398,7 +401,12 @@ async fn issue(
     access_tokens::set_grant_scopes_in_tx(&mut tx, grant.credential_id, &allowed).await?;
     let refresh_token = match scopes::stays(&agreed) {
         true => Some(new_refresh(&mut tx, config, grant, &of).await?),
-        false => None,
+        false => {
+            // No token opens this row: it says that the sign-in lives.
+            let lasts = config.oauth_provider.access_token_secs;
+            keep(&mut tx, grant, &of, (of.family, &[]), lasts).await?;
+            None
+        }
     };
     on_tx!(&mut tx, |conn| sqlx::query(
         "UPDATE credentials SET last_used_at = now() WHERE id = $1"
@@ -461,8 +469,21 @@ async fn new_refresh(
     of: &Of<'_>,
 ) -> Result<String, AppError> {
     let Next { id, secret, digest } = &of.next;
-    let lasts = i64::try_from(config.oauth_provider.refresh_token_secs).unwrap_or(i64::MAX / 1000);
-    let until = Utc::now() + Duration::try_seconds(lasts).unwrap_or(Duration::days(3650));
+    let lasts = config.oauth_provider.refresh_token_secs;
+    keep(tx, grant, of, (*id, digest), lasts).await?;
+    Ok(make_prefixed_token(REFRESH_PREFIX, *id, secret))
+}
+
+/// Writes down a row of the family, for `lasts` seconds from now.
+async fn keep(
+    tx: &mut DbTransaction<'_>,
+    grant: &Grant,
+    of: &Of<'_>,
+    (id, digest): (Uuid, &[u8]),
+    lasts: u64,
+) -> Result<(), AppError> {
+    let lasts = i64::try_from(lasts).ok().and_then(Duration::try_seconds);
+    let until = Utc::now() + lasts.unwrap_or(Duration::days(3650));
     on_tx!(tx, |conn| sqlx::query(
         "INSERT INTO oauth_refresh_tokens
              (id, family, credential_id, secret_hash, auth_time, expires_at)
@@ -478,8 +499,7 @@ async fn new_refresh(
     .execute(conn)
     .await
     .map(drop))
-    .map_err(db_err)?;
-    Ok(make_prefixed_token(REFRESH_PREFIX, *id, secret))
+    .map_err(db_err)
 }
 
 // ─── The end of a connection ─────────────────────────────────────────────────
@@ -537,8 +557,6 @@ async fn end(
                 .await
                 .map(drop))
                 .map_err(db_err)?;
-            } else {
-                mark_ended(&mut tx, &state.config, credential, family).await?;
             }
             let (event, outcome, details) = match ending {
                 Ending::Reused(what) => (
@@ -566,32 +584,6 @@ async fn end(
         },
     )
     .await
-}
-
-/// Writes down that `family`, which has no refresh token, ended: a row that no
-/// token opens, for as long as its access tokens could last.
-async fn mark_ended(
-    tx: &mut DbTransaction<'_>,
-    config: &Config,
-    credential: Uuid,
-    family: Uuid,
-) -> Result<(), AppError> {
-    let lasts = i64::try_from(config.oauth_provider.access_token_secs).unwrap_or(i64::MAX / 1000);
-    let until = Utc::now() + Duration::try_seconds(lasts).unwrap_or(Duration::days(3650));
-    on_tx!(tx, |conn| sqlx::query(
-        "INSERT INTO oauth_refresh_tokens
-             (id, family, credential_id, secret_hash, auth_time, expires_at, revoked_at)
-         VALUES ($1, $1, $2, $3, now(), $4, now())
-         ON CONFLICT (id) DO NOTHING"
-    )
-    .bind(family)
-    .bind(credential)
-    .bind(Vec::<u8>::new())
-    .bind(At(until))
-    .execute(conn)
-    .await
-    .map(drop))
-    .map_err(db_err)
 }
 
 /// `POST /oauth/revoke` (RFC 7009): the app is done with a token, and so with
@@ -642,13 +634,14 @@ async fn grant_of(db: &Database, credential: Uuid) -> Result<Option<Grant>, AppE
     .map_err(db_err)
 }
 
-/// Whether the family of an access token was ended before the token's time.
-/// Its refresh tokens are kept longer than any access token lasts, and one
-/// without any has a row that says so.
-pub(crate) async fn ended(db: &Database, family: Uuid) -> Result<bool, AppError> {
+/// Whether the family of an access token goes on: something is written down of
+/// it, and nothing says that it ended. What nobody knows of has ended, so that
+/// deleting rows brings no token back.
+pub(crate) async fn lives(db: &Database, family: Uuid) -> Result<bool, AppError> {
     on_pool!(db, |pool| sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM oauth_refresh_tokens
-                        WHERE family = $1 AND revoked_at IS NOT NULL)"
+        "SELECT EXISTS (SELECT 1 FROM oauth_refresh_tokens WHERE family = $1)
+            AND NOT EXISTS (SELECT 1 FROM oauth_refresh_tokens
+                            WHERE family = $1 AND revoked_at IS NOT NULL)"
     )
     .bind(family)
     .fetch_one(pool)
@@ -689,7 +682,7 @@ pub async fn purge(state: &AppState, batch: i64) -> Result<u64, AppError> {
         (
             "DELETE FROM oauth_refresh_tokens WHERE id IN (
                  SELECT id FROM oauth_refresh_tokens WHERE expires_at < $1 LIMIT $2)",
-            now,
+            now - Duration::seconds(KEPT_SECS),
         ),
         (
             "DELETE FROM credentials WHERE id IN (

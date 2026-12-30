@@ -302,7 +302,7 @@ async fn auth_from_oauth(state: &AppState, token: &str) -> Result<AuthContext, A
     }
     check_credential_state(&snapshot)?;
     // Of several connections of one app, one may have ended alone.
-    if crate::oauth::tokens::ended(state.pool(), claims.family).await? {
+    if !crate::oauth::tokens::lives(state.pool(), claims.family).await? {
         return Err(AppError::unauthorized("invalid token"));
     }
     stamp_usage(state, claims.cid).await;
