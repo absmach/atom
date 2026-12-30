@@ -20,27 +20,31 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { DisplayTimeCell } from "@/components/display-time";
+import { LoadProblem } from "@/components/load-problem";
 import { graphqlClient } from "@/lib/graphql/client";
-import { isConnection } from "@/lib/oauth";
 
 type Connection = {
   credentialId: string;
   name: string;
   description: string | null;
-  identifier: string | null;
   scopes: { action: string; tenantId: string | null }[];
   createdAt: string;
   lastUsedAt: string | null;
 };
 
 const CONNECTIONS_QUERY = `
-  query ConnectedApps {
-    accessTokens(status: "active", limit: 100) {
+  query ConnectedApps($offset: Int!) {
+    accessTokens(
+      status: "active"
+      connected: true
+      limit: 100
+      offset: $offset
+    ) {
+      total
       items {
         credentialId
         name
         description
-        identifier
         scopes { action tenantId }
         createdAt
         lastUsedAt
@@ -65,17 +69,30 @@ function mayDo({ scopes }: Connection) {
   }`;
 }
 
+/** Every one of them: what is not listed could not be disconnected. */
+async function connections(signal: AbortSignal) {
+  const all: Connection[] = [];
+  for (;;) {
+    const { accessTokens } = await graphqlClient<{
+      accessTokens: { items: Connection[]; total: number };
+    }>({
+      query: CONNECTIONS_QUERY,
+      variables: { offset: all.length },
+      signal,
+    });
+    all.push(...accessTokens.items);
+    if (accessTokens.items.length === 0 || all.length >= accessTokens.total)
+      return all;
+  }
+}
+
 /** The apps the caller let in, each with a way out; nothing without any. */
 export function ConnectedApps() {
   const queryClient = useQueryClient();
   const queryKey = ["connected-apps"];
-  const { data } = useQuery({
+  const { data: apps = [], error } = useQuery({
     queryKey,
-    queryFn: ({ signal }) =>
-      graphqlClient<{ accessTokens: { items: Connection[] } }>({
-        query: CONNECTIONS_QUERY,
-        signal,
-      }),
+    queryFn: ({ signal }) => connections(signal),
   });
   const disconnect = useMutation({
     mutationFn: ({ credentialId }: Connection) =>
@@ -89,7 +106,7 @@ export function ConnectedApps() {
     },
     onError: (error) => toast.error(error.message),
   });
-  const apps = (data?.accessTokens.items ?? []).filter(isConnection);
+  if (error) return <LoadProblem what="Connected apps" error={error} />;
   if (apps.length === 0) return null;
   return (
     <Card>

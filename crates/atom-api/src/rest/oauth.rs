@@ -3,16 +3,19 @@
 use axum::{extract::State, http::StatusCode};
 use uuid::Uuid;
 
-use super::{Json, Path};
+use super::{Json, Path, Query};
 use crate::{auth::AuthContext, error::AppError, state::AppState};
-use atom_domain::oauth::clients::{self, ClientChange, ClientSummary, NewClient, RegisteredClient};
+use atom_domain::oauth::clients::{
+    self, ClientChange, ClientList, ClientSummary, ListClients, NewClient, RegisteredClient,
+};
 
 /// `GET /oauth-clients`
 pub async fn list(
     State(state): State<AppState>,
     auth: AuthContext,
-) -> Result<axum::Json<Vec<ClientSummary>>, AppError> {
-    clients::list(&state, &auth).await.map(axum::Json)
+    Query(page): Query<ListClients>,
+) -> Result<axum::Json<ClientList>, AppError> {
+    clients::list(&state, &auth, page).await.map(axum::Json)
 }
 
 /// `POST /oauth-clients`

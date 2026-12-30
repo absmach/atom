@@ -284,7 +284,12 @@ describe("a link opened in the console", () => {
       expect(await screen.findByText(/Planner wants/)).toBeVisible();
       expect(screen.queryByText(/Nobody here has checked/)).toBeNull();
       expect(screen.getByLabelText(/which account is yours/)).toBeDisabled();
-      await userEvent.click(screen.getByLabelText(/Change the records/));
+      // Changing includes seeing: that goes only once changing has.
+      const see = screen.getByLabelText("See everything you may see");
+      expect(see).toBeChecked();
+      expect(see).toBeDisabled();
+      await userEvent.click(screen.getByLabelText(/change it where you may/));
+      expect(see).toBeEnabled();
       await userEvent.click(screen.getByRole("button", { name: "Allow" }));
       await waitFor(() => expect(assign).toHaveBeenCalledWith("https://back"));
       const query = "client_id=c1&state=s+1&asked_at=5";

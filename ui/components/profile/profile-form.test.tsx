@@ -71,6 +71,8 @@ const tokensResponse = {
   },
 };
 
+const noTokens = { accessTokens: { items: [], total: 0 } };
+
 const objectTokensResponse = {
   accessTokens: {
     items: [
@@ -129,7 +131,7 @@ describe("ProfileForm access tokens", () => {
     mocks.toastSuccess.mockReset();
     mocks.graphqlClient.mockImplementation(async ({ query }) => {
       if (query.includes("ProfileEntity")) return profileResponse;
-      if (query.includes("ConnectedApps")) return tokensResponse;
+      if (query.includes("ConnectedApps")) return noTokens;
       if (query.includes("ProfileAccessTokens")) return tokensResponse;
       if (query.includes("CreateAccessToken")) {
         return {
@@ -182,7 +184,7 @@ describe("ProfileForm access tokens", () => {
   it("renders scopes on one record and in one tenant", async () => {
     mocks.graphqlClient.mockImplementation(async ({ query }) => {
       if (query.includes("ProfileEntity")) return profileResponse;
-      if (query.includes("ConnectedApps")) return tokensResponse;
+      if (query.includes("ConnectedApps")) return noTokens;
       if (query.includes("ProfileAccessTokens")) return objectTokensResponse;
       return {};
     });
@@ -338,13 +340,12 @@ describe("ProfileForm access tokens", () => {
   });
 });
 
-/** What an app's connection looks like among the tokens. */
+/** What an app's connection looks like. */
 const connection = {
   ...tokensResponse.accessTokens.items[0],
   credentialId: "tok-app",
   name: "Planner",
   description: null,
-  identifier: "oauth",
   scopes: [
     { model: "Order", action: "read", tenantId: "t1", recordId: null },
     { model: "Order", action: "update", tenantId: "t1", recordId: null },
@@ -354,20 +355,25 @@ const connection = {
 describe("ProfileForm connected apps", () => {
   afterEach(cleanup);
 
-  it("lists an app by itself, not as a token, and disconnects it", async () => {
-    const items = [...tokensResponse.accessTokens.items, connection];
+  it("lists every app by itself, not as a token, and disconnects one", async () => {
+    const other = { ...connection, credentialId: "tok-2", name: "Wiki" };
+    const apps = [connection, other];
     mocks.graphqlClient.mockReset();
-    mocks.graphqlClient.mockImplementation(async ({ query }) => {
+    mocks.graphqlClient.mockImplementation(async ({ query, variables }) => {
       if (query.includes("ProfileEntity")) return profileResponse;
-      if (query.includes("ConnectedApps") || query.includes("AccessTokens"))
-        return { accessTokens: { items, total: 2 } };
+      if (query.includes("ConnectedApps")) {
+        const items = apps.slice(variables.offset, variables.offset + 1);
+        return { accessTokens: { items, total: apps.length } };
+      }
+      if (query.includes("AccessTokens")) return tokensResponse;
       return {};
     });
     renderProfileForm();
     await screen.findByText("Connected apps");
     expect(
-      screen.getByText("Reads and changes your records in one tenant"),
-    ).toBeVisible();
+      screen.getAllByText("Reads and changes your records in one tenant"),
+    ).toHaveLength(2);
+    expect(screen.getByText("Wiki")).toBeVisible();
     await screen.findByText("Laptop CLI");
     expect(screen.getAllByText("Planner")).toHaveLength(1);
 
@@ -398,7 +404,7 @@ describe("ProfileForm password", () => {
     mocks.toastSuccess.mockReset();
     mocks.graphqlClient.mockImplementation(async ({ query }) => {
       if (query.includes("ProfileEntity")) return profileResponse;
-      if (query.includes("ConnectedApps")) return tokensResponse;
+      if (query.includes("ConnectedApps")) return noTokens;
       if (query.includes("ProfileAccessTokens")) return tokensResponse;
       if (query.includes("ProfileCredentials")) {
         return { credentials: { items: credentials } };

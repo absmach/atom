@@ -136,6 +136,7 @@ async fn a_row_is_on_one_page_whatever_was_made_with_it() {
     whole("access tokens", |offset| async move {
         let params = ListAccessTokens {
             status: None,
+            connected: None,
             limit: PAGE,
             offset,
         };

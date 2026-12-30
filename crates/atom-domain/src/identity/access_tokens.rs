@@ -279,6 +279,8 @@ fn valid_scopes(scopes: Vec<AccessTokenScope>) -> Result<Vec<AccessTokenScope>, 
 #[derive(Debug, Default)]
 pub struct ListAccessTokens {
     pub status: Option<CredentialStatus>,
+    /// Only the apps the owner let in, or only the tokens somebody made.
+    pub connected: Option<bool>,
     pub limit: i64,
     pub offset: i64,
 }

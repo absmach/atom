@@ -692,6 +692,11 @@ type OauthClient {
 	createdAt: String!
 }
 
+type OauthClientList {
+	items: [OauthClient!]!
+	total: Int!
+}
+
 type Ownership {
 	ownerId: ID!
 	ownedId: ID!
@@ -738,8 +743,9 @@ type QueryRoot {
 	a *delegated* listing gated exactly like delegated minting (unscoped
 	caller with `manage` on the target or its tenant), so the admin who
 	provisions a service token can inspect its ceiling and usage afterwards.
+	`connected` takes only the apps the owner let in, or only other tokens.
 	"""
-	accessTokens(subjectId: ID, status: String, limit: Int, offset: Int): AccessTokenList!
+	accessTokens(subjectId: ID, status: String, connected: Boolean, limit: Int, offset: Int): AccessTokenList!
 	certificates(entityId: ID, tenantId: ID, issuerId: ID, status: String, expiresFrom: String, expiresBefore: String, limit: Int, offset: Int): CertificateList!
 	certificate(credentialId: ID!): Certificate!
 	pkiAuthority(id: ID!): Authority!
@@ -757,7 +763,7 @@ type QueryRoot {
 	"""
 	The apps that are registered, or that somebody let in.
 	"""
-	oauthClients: [OauthClient!]!
+	oauthClients(limit: Int, offset: Int): OauthClientList!
 }
 
 type RateLimitPolicyStatus {

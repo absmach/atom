@@ -67,6 +67,8 @@ Where the person's token comes from:
 - Keep the refresh token on the server. It works once and brings the next one,
   so save that before you go on, and let one request at a time renew it: an old
   one that comes back ends the connection.
+- To have the person sign in again first, send `prompt=login` and then check
+  `auth_time` in the ID token: they can take the request apart in their browser.
 
 A service needs an identity and rules of its own:
 

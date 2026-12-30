@@ -651,15 +651,27 @@ paths:
       security:
         - bearerAuth: []
         - cookieAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
       responses:
         "200":
-          description: The apps that are registered, or that somebody let in
+          description: A page of the apps that are registered, or that somebody let in
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/OAuthClient"
+                $ref: "#/components/schemas/OAuthClientList"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -3329,6 +3341,11 @@ paths:
           schema:
             type: string
             enum: [active, revocation_pending, revoked]
+        - name: connected
+          in: query
+          description: Only the apps the owner let in (`true`), or only the tokens somebody made (`false`)
+          schema:
+            type: boolean
         - name: limit
           in: query
           schema:
@@ -6695,6 +6712,12 @@ components:
         picture: { type: string }
         email: { type: string }
         email_verified: { type: boolean }
+    OAuthClientList:
+      type: object
+      required: [items, total]
+      properties:
+        items: { type: array, items: { $ref: "#/components/schemas/OAuthClient" } }
+        total: { type: integer, format: int64 }
     OAuthClient:
       type: object
       additionalProperties: false

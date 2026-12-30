@@ -168,7 +168,7 @@ async fn it_reads_what_the_user_reads_and_no_more() {
 
 /// Every operation Atom's API document has, which another test holds to the
 /// routes that are mounted.
-fn operations() -> Vec<(Method, String)> {
+pub(crate) fn operations() -> Vec<(Method, String)> {
     let document = include_str!("../../../../apidocs/openapi.yaml");
     let document: serde_yaml::Value = serde_yaml::from_str(document).unwrap();
     let mut all = Vec::new();

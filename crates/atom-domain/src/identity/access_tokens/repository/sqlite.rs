@@ -49,11 +49,14 @@ pub(super) async fn list_access_tokens(
            FROM credentials
            WHERE entity_id = $1
              AND kind = $2
-             AND ($3 IS NULL OR status = $3)"#,
+             AND ($3 IS NULL OR status = $3)
+             AND ($4 IS NULL OR $4 = EXISTS (
+                 SELECT 1 FROM oauth_grants g WHERE g.credential_id = credentials.id))"#,
     )
     .bind(entity_id)
     .bind(CredentialKind::AccessToken)
     .bind(params.status.clone())
+    .bind(params.connected)
     .fetch_one(pool)
     .await
     .map_err(db_err)?;
@@ -73,12 +76,15 @@ pub(super) async fn list_access_tokens(
            WHERE entity_id = $1
              AND kind = $2
              AND ($3 IS NULL OR status = $3)
+             AND ($4 IS NULL OR $4 = EXISTS (
+                 SELECT 1 FROM oauth_grants g WHERE g.credential_id = credentials.id))
            ORDER BY created_at DESC, id
-           LIMIT $4 OFFSET $5"#,
+           LIMIT $5 OFFSET $6"#,
     )
     .bind(entity_id)
     .bind(CredentialKind::AccessToken)
     .bind(params.status)
+    .bind(params.connected)
     .bind(limit)
     .bind(offset)
     .fetch_all(pool)

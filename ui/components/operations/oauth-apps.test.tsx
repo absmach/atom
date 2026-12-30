@@ -36,8 +36,11 @@ beforeEach(() => {
     },
   );
   client.mockReset();
-  client.mockImplementation(async ({ query }) => {
-    if (query.startsWith("query")) return { oauthClients: [shop, agent] };
+  client.mockImplementation(async ({ query, variables }) => {
+    if (query.startsWith("query")) {
+      const items = [shop, agent].slice(variables.offset, variables.offset + 1);
+      return { oauthClients: { items, total: 2 } };
+    }
     if (query.includes("made:"))
       return { made: { client: shop, clientSecret: "atom_cs_1" } };
     return {};
@@ -97,8 +100,10 @@ it("removes an app only once that is confirmed", async () => {
 
 it("only lets an app that nobody registered here be removed", async () => {
   const user = open();
+  await user.click(await screen.findByRole("button", { name: "Show more" }));
   await user.click(await screen.findByLabelText("Change Agent"));
   expect(await screen.findByText("Remove")).toBeVisible();
   expect(screen.queryByText("Edit")).toBeNull();
   expect(screen.queryByText("New secret")).toBeNull();
+  expect(screen.queryByText("Show more")).toBeNull();
 });

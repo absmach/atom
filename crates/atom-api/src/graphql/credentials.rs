@@ -40,11 +40,13 @@ impl CredentialQuery {
     /// a *delegated* listing gated exactly like delegated minting (unscoped
     /// caller with `manage` on the target or its tenant), so the admin who
     /// provisions a service token can inspect its ceiling and usage afterwards.
+    /// `connected` takes only the apps the owner let in, or only other tokens.
     async fn access_tokens(
         &self,
         ctx: &Context<'_>,
         subject_id: Option<ID>,
         status: Option<String>,
+        connected: Option<bool>,
         limit: Option<i32>,
         offset: Option<i32>,
     ) -> Result<AccessTokenList> {
@@ -53,6 +55,7 @@ impl CredentialQuery {
         let query = AccessTokenQuery {
             subject_id: subject_id.map(|id| parse_id(id, "subjectId")).transpose()?,
             status: parse_credential_status(status.as_deref())?,
+            connected,
             limit: limit.map(i64::from),
             offset: offset.map(i64::from),
         };

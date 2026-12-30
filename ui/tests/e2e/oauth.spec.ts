@@ -75,7 +75,7 @@ test("an app is registered, let in and disconnected", async ({ page }) => {
   await expect(page.getByText(`${name} is ready`)).toBeVisible();
   await page.getByRole("button", { name: "Done" }).click();
   const apps = await ask(page, "/oauth-clients");
-  const items: { name: string; client_id: string }[] = apps.items ?? apps;
+  const items: { name: string; client_id: string }[] = apps.items;
   const clientId = items.find((item) => item.name === name)?.client_id ?? "";
 
   // Somebody who is not signed in yet signs in on the way.
@@ -83,7 +83,7 @@ test("an app is registered, let in and disconnected", async ({ page }) => {
   await page.goto(link(clientId, "openid email read write"));
   await fillIn(page);
   await expect(page.getByText(`${name} wants to use`)).toBeVisible();
-  await page.getByLabel(/Change the records/).click();
+  await page.getByLabel(/change it where you may/).click();
   await page.getByRole("button", { name: "Allow" }).click();
   await expect(page.getByText("Back in the app")).toBeVisible();
   const back = new URL(page.url()).searchParams;

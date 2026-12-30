@@ -149,6 +149,7 @@ pub async fn access_tokens(
         without_nulls(json!({
             "subjectId": query.subject_id,
             "status": query.status,
+            "connected": query.connected,
             "limit": query.limit,
             "offset": query.offset,
         }))
@@ -162,6 +163,7 @@ pub async fn access_tokens(
     }
     let params = service::ListAccessTokens {
         status: query.status,
+        connected: query.connected,
         limit: query.limit.unwrap_or(100),
         offset: query.offset.unwrap_or(0),
     };

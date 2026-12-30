@@ -38,7 +38,11 @@ import {
   TableRow,
 } from "@atom/ui/table";
 import { Textarea } from "@atom/ui/textarea";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueryClient,
+} from "@tanstack/react-query";
 import { MoreHorizontal, Plus } from "lucide-react";
 import { useId, useState } from "react";
 import { toast } from "sonner";
@@ -58,7 +62,9 @@ type Registered = { client: App; clientSecret: string | null };
 type Values = { name: string; redirectUris: string[]; confidential: boolean };
 
 const FIELDS = "id clientId name redirectUris confidential fromDocument people";
-const LIST = `query OauthClients { oauthClients { ${FIELDS} } }`;
+const LIST = `query OauthClients($offset: Int!) {
+  oauthClients(limit: 100, offset: $offset) { total items { ${FIELDS} } }
+}`;
 const CREATE = `mutation CreateOauthClient($input: CreateOauthClientInput!) {
   made: createOauthClient(input: $input) { clientSecret client { ${FIELDS} } }
 }`;
@@ -82,11 +88,22 @@ type Open =
 export function OAuthApps() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState<Open | null>(null);
-  const { data, error, isLoading } = useQuery({
+  const list = useInfiniteQuery({
     queryKey,
-    queryFn: ({ signal }) =>
-      graphqlClient<{ oauthClients: App[] }>({ query: LIST, signal }),
+    queryFn: async ({ signal, pageParam }) => {
+      const variables = { offset: pageParam };
+      const page = await graphqlClient<{
+        oauthClients: { items: App[]; total: number };
+      }>({ query: LIST, variables, signal });
+      return page.oauthClients;
+    },
+    initialPageParam: 0,
+    getNextPageParam: ({ items, total }, _, offset) => {
+      const next = offset + items.length;
+      return items.length > 0 && next < total ? next : undefined;
+    },
   });
+  const { data, error, isLoading } = list;
   const change = useMutation({
     mutationFn: (request: {
       query: string;
@@ -108,7 +125,7 @@ export function OAuthApps() {
         <AlertDescription>{error.message}</AlertDescription>
       </Alert>
     );
-  const apps = data?.oauthClients ?? [];
+  const apps = data?.pages.flatMap((page) => page.items) ?? [];
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -160,6 +177,17 @@ export function OAuthApps() {
           </TableBody>
         </Table>
       </div>
+      {list.hasNextPage ? (
+        <Button
+          className="justify-self-center"
+          size="sm"
+          variant="outline"
+          disabled={list.isFetchingNextPage}
+          onClick={() => list.fetchNextPage()}
+        >
+          Show more
+        </Button>
+      ) : null}
 
       {open?.what === "new" ? (
         <AppForm

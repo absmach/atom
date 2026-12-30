@@ -43,7 +43,6 @@ import { ConnectedApps } from "@/components/profile/connected-apps";
 import { EmailSection } from "@/components/profile/email-section";
 import { ViewedSection } from "@/components/profile/viewed-section";
 import { graphqlClient } from "@/lib/graphql/client";
-import { isConnection } from "@/lib/oauth";
 import { Action } from "@/lib/utils";
 
 const ENTITY_QUERY = `
@@ -86,7 +85,7 @@ const CREATE_PASSWORD_MUTATION = `
 
 const ACCESS_TOKENS_QUERY = `
   query ProfileAccessTokens($status: String) {
-    accessTokens(status: $status) {
+    accessTokens(status: $status, connected: false) {
       items {
         credentialId
         name
@@ -622,10 +621,7 @@ function AccessTokenSection() {
     onError: (err) => toast.error(err.message),
   });
 
-  // An app's connection is listed as one, by itself.
-  const tokens = (data?.accessTokens.items ?? []).filter(
-    (token) => !isConnection(token),
-  );
+  const tokens = data?.accessTokens.items ?? [];
 
   function updateScope(index: number, patch: Partial<ScopeDraft>) {
     setScopes((prev) =>

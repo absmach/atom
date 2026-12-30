@@ -110,6 +110,8 @@ pub struct AccessTokenScopes {
 pub struct AccessTokenQuery {
     pub subject_id: Option<Uuid>,
     pub status: Option<CredentialStatus>,
+    /// Only the apps the person let in, or only the tokens somebody made.
+    pub connected: Option<bool>,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
 }

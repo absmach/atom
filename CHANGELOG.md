@@ -8,6 +8,8 @@ release on GitHub.
 ### When you upgrade
 
 - An access token with scopes can no longer accept or decline an invitation. That takes the person, signed in.
+- An access token with scopes no longer reads what is its owner's own but no record: their invitations, their
+  access tokens and their platform roles. It reads a tenant only with a scope for that, `Tenant:read`, also one its owner is in.
 - The scopes of an access token never include `manage_access`, on any model. It was allowed on models that nobody
   could be given a grant on, where it did nothing.
 
@@ -17,6 +19,7 @@ release on GitHub.
   connect to `/mcp` with a sign-in in the browser instead of a token, and people sign in to your other apps with
   their account here. They see what an app asks for, can give it less, and disconnect it on their profile. Off by default:
   `ATOM_OAUTH_PROVIDER_ENABLED=true`.
+- The list of access tokens takes `connected`: only the apps their owner let in, or only the other tokens.
 
 ### Fixed
 

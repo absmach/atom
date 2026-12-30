@@ -124,6 +124,8 @@ function Ask({
   });
   // Kept while the browser goes there, or a second press would ask again.
   const busy = decide.isPending || decide.isSuccess;
+  // Changing includes seeing, so that cannot be taken out alone.
+  const implied = (scope: string) => scope === "read" && left.includes("write");
   const onRecords = left.some((s) => !fixed.includes(s) && !isAboutPerson(s));
 
   return (
@@ -156,8 +158,8 @@ function Ask({
             <div key={scope} className="flex items-start gap-3">
               <Checkbox
                 id={`${id}-${scope}`}
-                checked={left.includes(scope)}
-                disabled={fixed.includes(scope) || busy}
+                checked={left.includes(scope) || implied(scope)}
+                disabled={fixed.includes(scope) || implied(scope) || busy}
                 onCheckedChange={(on) =>
                   setLeft((now) =>
                     scopes.filter((s) =>

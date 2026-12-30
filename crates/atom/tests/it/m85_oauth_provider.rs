@@ -450,8 +450,11 @@ async fn a_refresh_token_works_once_and_a_copied_one_ends_the_connection() {
     let second = s.refresh(refresh).await;
     assert_eq!(second.status, 200, "{}", second.body);
     assert_ne!(second.body["refresh_token"], first["refresh_token"]);
-    // The answer may have been lost: for a moment it works again.
-    assert_eq!(s.refresh(refresh).await.status, 200);
+    // The answer may have been lost: for a moment the same one comes again.
+    let again = s.refresh(refresh).await;
+    assert_eq!(again.status, 200, "{}", again.body);
+    assert_eq!(again.body["refresh_token"], second.body["refresh_token"]);
+    assert!(s.works(&again.body).await);
     assert!(s.works(&second.body).await && s.works(&first).await);
     let more = [
         ("grant_type", "refresh_token"),
@@ -502,6 +505,142 @@ async fn a_refresh_token_works_once_and_a_copied_one_ends_the_connection() {
     assert_eq!(s.exchange(&code, &[]).await.body["error"], "invalid_grant");
 }
 
+/// Bob disconnects the app while it asks for a code without asking him.
+#[tokio::test]
+#[ignore = "requires a test database"]
+async fn disconnecting_wins_over_an_app_that_is_let_in_silently() {
+    let s = scene().await;
+    s.connect("read").await;
+    let silent = [("scope", "read"), ("prompt", "none")];
+    let mut tx = s.w.state.begin().await.expect("begin");
+    query(
+        "UPDATE credentials SET status = 'revoked' WHERE entity_id = $1 AND identifier = 'oauth'",
+    )
+    .bind(s.bob.0)
+    .execute(&mut tx)
+    .await
+    .expect("disconnect");
+    let disconnect = async {
+        // The app's request has seen the connection by now, and waits for it.
+        tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+        tx.commit().await.expect("commit");
+    };
+    let (sent, ()) = tokio::join!(s.authorize(&s.bob.1, &silent), disconnect);
+    let (_, query) = sent.sent();
+    assert_eq!(of(&query, "error"), Some("consent_required"), "{query:?}");
+    let left = "/access-tokens?status=active&connected=true";
+    let (_, left) = s.w.send(Method::GET, left, &s.bob.1, None).await;
+    assert_eq!(left["total"], 0, "{left}");
+}
+
+/// Two that hold one refresh token never get two lines of them: once the next
+/// one was used, the old one is a copy, however soon.
+#[tokio::test]
+#[ignore = "requires a test database"]
+async fn a_connection_has_one_line_of_refresh_tokens() {
+    let s = scene().await;
+    let first = s.connect("read").await;
+    let first = text(&first, "refresh_token");
+    let (one, two) = tokio::join!(s.refresh(first), s.refresh(first));
+    assert_eq!((one.status, two.status), (200, 200));
+    assert_eq!(one.body["refresh_token"], two.body["refresh_token"]);
+    let third = s.refresh(text(&one.body, "refresh_token")).await;
+    assert_eq!(third.status, 200, "{}", third.body);
+    assert_eq!(s.refresh(first).await.body["error"], "invalid_grant");
+    assert!(!s.works(&third.body).await, "the whole connection ended");
+    let last = s.refresh(text(&third.body, "refresh_token")).await;
+    assert_eq!(last.body["error"], "invalid_grant");
+}
+
+/// An app that only signs people in ends one sign-in, not the others.
+#[tokio::test]
+#[ignore = "requires a test database"]
+async fn one_sign_in_ends_alone() {
+    let s = scene().await;
+    let (done, kept) = (s.connect("openid").await, s.connect("openid").await);
+    let knows = |tokens: &Value| {
+        let token = text(tokens, "access_token").to_string();
+        let request = Request::get("/oauth/userinfo")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let answer = s.ask(request);
+        async move { answer.await.status }
+    };
+    assert_eq!((knows(&done).await, knows(&kept).await), (200, 200));
+    for _ in 0..2 {
+        let token = text(&done, "access_token");
+        assert_eq!(s.post_revoke(s.client_id(), token).await, 200);
+        assert_eq!((knows(&done).await, knows(&kept).await), (401, 200));
+    }
+    // So does one whose code came back.
+    let code = s.code(&[("scope", "openid")], json!({})).await;
+    let copied = s.exchange(&code, &[]).await.body;
+    assert_eq!(s.exchange(&code, &[]).await.status, 400);
+    assert_eq!((knows(&copied).await, knows(&kept).await), (401, 200));
+
+    // Ending one connection leaves a code that is on its way.
+    let done = s.connect("read").await;
+    let code = s.code(&[], json!({})).await;
+    let token = text(&done, "refresh_token");
+    assert_eq!(s.post_revoke(s.client_id(), token).await, 200);
+    let got = s.exchange(&code, &[]).await;
+    assert_eq!(got.status, 200, "{}", got.body);
+    assert!(s.works(&got.body).await && !s.works(&done).await);
+}
+
+/// Every route that reads, asked with the token of an app that may only know
+/// who Bob is.
+#[tokio::test]
+#[ignore = "requires a test database"]
+async fn knowing_who_somebody_is_reads_nothing_else() {
+    let s = scene().await;
+    let invited = json!({ "invitee_user_id": s.bob.0, "roles": ["admin"] });
+    let other = s.w.tenant("Secretly").await;
+    let path = format!("/tenants/{other}/invitations");
+    let (status, made) = s.w.send(Method::POST, &path, &s.ada, Some(invited)).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let (_, mine) = s.w.send(Method::GET, "/invitations", &s.bob.1, None).await;
+    assert_eq!(mine["total"], 1, "Bob sees it himself: {mine}");
+
+    let tokens = s.connect("openid").await;
+    let token = text(&tokens, "access_token");
+    let mut asked = 0;
+    for (method, path) in crate::m82_view_as::operations() {
+        let public = path.contains("well-known") || path.starts_with("/health");
+        if method != Method::GET || public {
+            continue;
+        }
+        let bob = path.starts_with("/entities") || path.starts_with("/platform");
+        let whom = if bob { s.bob.0 } else { s.acme };
+        let of: Vec<_> = (path.split('/'))
+            .map(|part| match part.starts_with('{') {
+                true => whom.to_string(),
+                false => part.to_string(),
+            })
+            .collect();
+        for query in ["".to_string(), format!("?principal_id={}", s.bob.0)] {
+            let path = of.join("/") + &query;
+            let (status, said) = s.w.send(Method::GET, &path, token, None).await;
+            asked += 1;
+            let said = said.to_string();
+            let known = ["Acme", "Umbrella", "Secretly", "pump", "fan", "Planner"];
+            let leaks = known.iter().any(|name| said.contains(name))
+                || (said.contains("bob") || said.contains("admin")) && path != "/oauth/userinfo";
+            assert!(!leaks, "{path}: {status} {said}");
+        }
+    }
+    assert!(asked > 80, "{asked}");
+    let mine = format!("/platform-roles?principal_id={}", s.bob.0);
+    for path in ["/invitations", "/access-tokens", mine.as_str()] {
+        assert_eq!(
+            s.status(Method::GET, path, token, None).await,
+            403,
+            "{path}"
+        );
+    }
+}
+
 #[tokio::test]
 #[ignore = "requires a test database"]
 async fn both_the_person_and_the_app_end_a_connection() {
@@ -512,6 +651,17 @@ async fn both_the_person_and_the_app_end_a_connection() {
     let listed = listed.await.1;
     let row = &listed["items"][0];
     assert_eq!(row["name"], "Planner", "{listed}");
+    let made = json!({ "name": "laptop", "scopes": [{ "model": "Device", "action": "read" }] });
+    let status = s.status(Method::POST, "/access-tokens", &s.bob.1, Some(made));
+    assert_eq!(status.await, 201);
+    for (connected, name) in [(true, "Planner"), (false, "laptop")] {
+        let path = format!("/access-tokens?connected={connected}");
+        let (_, some) = s.w.send(Method::GET, &path, &s.bob.1, None).await;
+        assert_eq!(
+            (&some["total"], &some["items"][0]["name"]),
+            (&json!(1), &json!(name))
+        );
+    }
     let path = format!("/access-tokens/{}", text(row, "credential_id"));
 
     // What it may do was agreed on with the app.
@@ -586,6 +736,13 @@ async fn a_site_is_asked_about_once_and_a_program_every_time() {
         "the page is told too"
     );
     let page = format!("{BASE}/console/oauth/authorize");
+    // Less than that is another connection, so Bob is asked for it too.
+    s.connect("read write").await;
+    let less = [("scope", "write"), ("prompt", "none")];
+    assert_eq!(
+        back(&s.authorize(&s.bob.1, &less).await),
+        refused("consent_required")
+    );
     for asked in [
         [("scope", "write"), ("prompt", "")],
         [("scope", "read"), ("prompt", "consent")],
@@ -803,11 +960,18 @@ async fn an_app_with_a_secret_shows_it_and_who_runs_the_platform_manages_apps() 
     let new = s.post("/oauth/token", &again, Some((&id, fresh))).await;
     assert_eq!(new.status, 200, "Bob stays connected: {}", new.body);
 
+    let (_, page) =
+        s.w.send(Method::GET, "/oauth-clients?limit=1&offset=1", &s.ada, None)
+            .await;
+    let shown = page["items"].as_array().map(Vec::len);
+    let more = page["total"].as_i64().is_some_and(|total| total > 1);
+    assert_eq!((shown, more), (Some(1), true), "{page}");
+
     assert!(s.works(&new.body).await);
     assert_eq!(s.status(Method::DELETE, &path, &s.ada, None).await, 204);
     assert!(!s.works(&new.body).await);
     let (_, all) = s.w.send(Method::GET, "/oauth-clients", &s.ada, None).await;
-    let left = all
+    let left = all["items"]
         .as_array()
         .expect("apps")
         .iter()
@@ -976,7 +1140,7 @@ async fn an_app_describes_itself_at_its_own_address() {
     assert_eq!(asked.load(Ordering::SeqCst), 1, "read once");
 
     let (_, all) = s.w.send(Method::GET, "/oauth-clients", &s.ada, None).await;
-    let all = all.as_array().expect("apps").clone();
+    let all = all["items"].as_array().expect("apps").clone();
     let kept = all.iter().find(|c| c["client_id"] == *id).expect("kept");
     assert_eq!(
         (&kept["from_document"], &kept["people"]),
@@ -1145,7 +1309,7 @@ async fn what_no_longer_works_is_deleted() {
     assert!(!s.works(&idle).await && s.works(&used).await);
     // The app Ada registered stays.
     let (_, all) = s.w.send(Method::GET, "/oauth-clients", &s.ada, None).await;
-    let mut all = all.as_array().expect("apps").iter();
+    let mut all = all["items"].as_array().expect("apps").iter();
     assert!(all.any(|c| c["client_id"] == *s.client_id()));
 }
 

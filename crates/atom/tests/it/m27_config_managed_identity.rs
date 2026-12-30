@@ -151,6 +151,7 @@ async fn bootstrap_access_token_is_visible_read_only() {
         entity_id,
         access_tokens::ListAccessTokens {
             status: None,
+            connected: None,
             limit: 100,
             offset: 0,
         },

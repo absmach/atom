@@ -1,7 +1,9 @@
 use async_graphql::{Context, InputObject, Object, Result, SimpleObject, ID};
 
 use crate::state::AppState;
-use atom_domain::oauth::clients::{self, ClientChange, ClientSummary, NewClient, RegisteredClient};
+use atom_domain::oauth::clients::{
+    self, ClientChange, ClientSummary, ListClients, NewClient, RegisteredClient,
+};
 
 use super::{
     auth::{gql_error, require_auth},
@@ -35,6 +37,13 @@ pub struct GqlOauthClient {
 }
 
 #[derive(SimpleObject)]
+#[graphql(name = "OauthClientList")]
+pub struct GqlOauthClientList {
+    pub items: Vec<GqlOauthClient>,
+    pub total: i64,
+}
+
+#[derive(SimpleObject)]
 #[graphql(name = "RegisteredOauthClient")]
 pub struct GqlRegisteredOauthClient {
     pub client: GqlOauthClient,
@@ -61,11 +70,23 @@ pub struct UpdateOauthClientInput {
 #[Object]
 impl OauthQuery {
     /// The apps that are registered, or that somebody let in.
-    async fn oauth_clients(&self, ctx: &Context<'_>) -> Result<Vec<GqlOauthClient>> {
+    async fn oauth_clients(
+        &self,
+        ctx: &Context<'_>,
+        limit: Option<i32>,
+        offset: Option<i32>,
+    ) -> Result<GqlOauthClientList> {
         let auth = require_auth(ctx)?;
         let state = ctx.data::<AppState>()?;
-        let all = clients::list(state, &auth).await.map_err(gql_error)?;
-        Ok(all.into_iter().map(Into::into).collect())
+        let page = ListClients {
+            limit: limit.map(i64::from),
+            offset: offset.map(i64::from),
+        };
+        let all = clients::list(state, &auth, page).await.map_err(gql_error)?;
+        Ok(GqlOauthClientList {
+            items: all.items.into_iter().map(Into::into).collect(),
+            total: all.total,
+        })
     }
 }
 

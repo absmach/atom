@@ -81,19 +81,27 @@ moment, and never what Atom [checks for itself](/reference/access-tokens), such 
 managing members or creating devices.
 
 The person can take scopes out, and hold the app to one tenant. An app that was
-allowed once is not asked about again until it wants more, if it goes back to an `https`
+allowed once is not asked about again while it asks for the same, if it goes back to an `https`
 address. A program on the person's computer is asked about every time, since
 another one could pretend to be it.
 
 ## End a connection
 
 People see their apps on their **Profile** page under **Connected apps**, and **Disconnect** ends one at
-once. So does the app with `POST /oauth/revoke`, or whoever manages the platform by removing the app,
+once. So does the app with `POST /oauth/revoke` (one that only signs people in ends that sign-in
+alone), or whoever manages the platform by removing the app,
 for everybody. A disabled person's connections stop as well: Atom asks
 on every request.
 
-A refresh token works once and brings the next one. If an old one comes back,
-somebody copied it, and Atom ends the whole connection.
+A refresh token works once and brings the next one. For 30 seconds the old one
+brings that same next one again, in case the answer was lost. If it comes back later, or after
+the next one was used, somebody copied it, and Atom ends the whole connection.
+
+## When somebody has to sign in again
+
+An app can ask for that with `prompt=login` or `max_age`. The request goes through the
+person's browser, where they can change it, so do not take the answer as proof:
+check `auth_time` in the ID token, which says when they really signed in.
 
 ## A server of your own
 

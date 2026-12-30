@@ -1210,7 +1210,7 @@ async fn shared_operations_ask_their_callout_once() {
         ),
         (
             "oauthClients",
-            "{ oauthClients { id } }".to_string(),
+            "{ oauthClients { total } }".to_string(),
             serde_json::json!({}),
         ),
         (

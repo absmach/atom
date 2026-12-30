@@ -59,6 +59,20 @@ pub struct ClientSummary {
     pub created_at: DateTime<Utc>,
 }
 
+/// Which page of the apps to list.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListClients {
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ClientList {
+    pub items: Vec<ClientSummary>,
+    pub total: i64,
+}
+
 /// An app that was registered, or got a new secret. The secret is shown once.
 #[derive(Debug, Serialize)]
 pub struct RegisteredClient {
@@ -297,15 +311,35 @@ fn no_client() -> AppError {
 }
 
 /// Every app that is registered, or was let in by somebody.
-pub async fn list(state: &AppState, auth: &AuthContext) -> Result<Vec<ClientSummary>, AppError> {
-    callout(state, auth, "oauthClients", || json!({})).await?;
+pub async fn list(
+    state: &AppState,
+    auth: &AuthContext,
+    page: ListClients,
+) -> Result<ClientList, AppError> {
+    callout(state, auth, "oauthClients", || {
+        let mut args = json!({ "limit": page.limit, "offset": page.offset });
+        if let Some(args) = args.as_object_mut() {
+            args.retain(|_, value| !value.is_null());
+        }
+        args
+    })
+    .await?;
     admit(state, auth).await?;
-    on_pool!(state.pool(), |pool| sqlx::query_as(&format!(
-        "{SUMMARY} ORDER BY c.name, c.id LIMIT 1000"
+    let total = on_pool!(state.pool(), |pool| sqlx::query_scalar(
+        "SELECT count(*) FROM oauth_clients"
+    )
+    .fetch_one(pool)
+    .await)
+    .map_err(db_err)?;
+    let items = on_pool!(state.pool(), |pool| sqlx::query_as(&format!(
+        "{SUMMARY} ORDER BY c.name, c.id LIMIT $1 OFFSET $2"
     ))
+    .bind(page.limit.unwrap_or(100).clamp(1, 100))
+    .bind(page.offset.unwrap_or(0).max(0))
     .fetch_all(pool)
     .await)
-    .map_err(db_err)
+    .map_err(db_err)?;
+    Ok(ClientList { items, total })
 }
 
 fn checked_redirects(uris: &[String]) -> Result<(), AppError> {
