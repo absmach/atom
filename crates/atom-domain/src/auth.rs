@@ -213,7 +213,103 @@ pub fn encode_jwt_with(
     sign(&claims, "JWT", signer)
 }
 
-fn sign(claims: &Claims, typ: &str, signer: &JwtSigner) -> Result<String, AppError> {
+/// What the header of an OAuth access token says it is (RFC 9068).
+const OAUTH_TYPE: &str = "at+jwt";
+
+/// Whom an OAuth access token is for. Not the audience of a session's token,
+/// for the reason a viewing's has its own: an app's own server that checks
+/// Atom's tokens by itself would let another app do all that the person may.
+fn oauth_audience(audience: &str) -> String {
+    format!("{audience}#oauth")
+}
+
+/// An app's access to a person's account. What it may do is not here: that is
+/// asked of the database each time, by `cid`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OAuthClaims {
+    pub iss: String,
+    pub aud: String,
+    pub sub: Uuid,
+    pub client_id: String,
+    /// The scopes the person agreed to, for whoever reads the token.
+    pub scope: String,
+    /// The grant's credential.
+    pub cid: Uuid,
+    /// The sign-in this came of: its refresh tokens have the same.
+    pub family: Uuid,
+    pub jti: Uuid,
+    pub iat: i64,
+    pub exp: i64,
+}
+
+/// What an OAuth access token says, but for what follows from the deployment.
+pub(crate) struct OAuthToken<'a> {
+    pub entity_id: Uuid,
+    pub client_id: &'a str,
+    pub scope: &'a str,
+    pub credential_id: Uuid,
+    pub family: Uuid,
+}
+
+/// Who a person is, for one app (OpenID Connect's ID token). It opens nothing
+/// here: it names the app, not Atom, as the one it is for.
+pub(crate) fn encode_id_token(
+    claims: &serde_json::Map<String, serde_json::Value>,
+    signer: &JwtSigner,
+) -> Result<String, AppError> {
+    sign(claims, "JWT", signer)
+}
+
+pub(crate) fn encode_oauth_jwt(
+    token: OAuthToken<'_>,
+    signer: &JwtSigner,
+    config: &Config,
+) -> Result<String, AppError> {
+    let now = Utc::now().timestamp();
+    let claims = OAuthClaims {
+        iss: config.jwt_issuer.clone(),
+        aud: oauth_audience(&config.jwt_audience),
+        sub: token.entity_id,
+        client_id: token.client_id.to_string(),
+        scope: token.scope.to_string(),
+        cid: token.credential_id,
+        family: token.family,
+        jti: Uuid::new_v4(),
+        iat: now,
+        exp: now.saturating_add_unsigned(config.oauth_provider.access_token_secs),
+    };
+    sign(&claims, OAUTH_TYPE, signer)
+}
+
+/// What `token`, an OAuth access token, says, once its signature, time and
+/// audience hold. Whether the grant still does is for [`authenticate_token`].
+pub(crate) async fn oauth_claims(state: &AppState, token: &str) -> Result<OAuthClaims, AppError> {
+    if !state.config.oauth_provider.enabled || !says(token, OAUTH_TYPE) {
+        return Err(AppError::unauthorized("invalid token"));
+    }
+    let keys = state.keys.read().await;
+    let config = &state.config;
+    let audience = oauth_audience(&config.jwt_audience);
+    decode_jwt(token, &keys, &config.jwt_issuer, &audience)
+}
+
+async fn auth_from_oauth(state: &AppState, token: &str) -> Result<AuthContext, AppError> {
+    let claims = oauth_claims(state, token).await?;
+    let snapshot = credential_snapshot(state, claims.cid).await?;
+    // The token names both; that they belong together is the database's word.
+    if snapshot.entity_id != claims.sub || !snapshot.scoped {
+        return Err(AppError::unauthorized("invalid token"));
+    }
+    check_credential_state(&snapshot)?;
+    // Of several connections of one app, one may have ended alone.
+    if crate::oauth::tokens::ended(state.pool(), claims.family).await? {
+        return Err(AppError::unauthorized("invalid token"));
+    }
+    stamp_usage(state, claims.cid).await;
+    Ok(credential_auth_context(state, claims.cid, &snapshot))
+}
+
+fn sign<T: Serialize>(claims: &T, typ: &str, signer: &JwtSigner) -> Result<String, AppError> {
     let header = Header {
         typ: Some(typ.into()),
         alg: Algorithm::ES256,
@@ -259,12 +355,12 @@ fn claims(
     })
 }
 
-fn decode_jwt(
+fn decode_jwt<T: serde::de::DeserializeOwned>(
     token: &str,
     keys: &ActiveKeys,
     issuer: &str,
     audience: &str,
-) -> Result<Claims, AppError> {
+) -> Result<T, AppError> {
     let header =
         decode_header(token).map_err(|e| AppError::unauthorized(format!("invalid token: {e}")))?;
 
@@ -285,7 +381,7 @@ fn decode_jwt(
     validation.set_issuer(&[issuer]);
     validation.set_audience(&[audience]);
 
-    decode::<Claims>(token, &decoding_key, &validation)
+    decode::<T>(token, &decoding_key, &validation)
         .map(|d| d.claims)
         .map_err(|e| AppError::unauthorized(format!("invalid token: {e}")))
 }
@@ -296,13 +392,13 @@ fn decode_jwt(
 /// in this module — only the prefix differs. Two older, unparameterized
 /// copies of this layout also exist in `identity::service`/`tenants::repo`
 /// (a different return type each), left untouched here.
-fn make_prefixed_token(prefix: &str, id: Uuid, secret_bytes: &[u8; 32]) -> String {
+pub(crate) fn make_prefixed_token(prefix: &str, id: Uuid, secret_bytes: &[u8; 32]) -> String {
     let id_hex = hex::encode(id.as_bytes());
     let secret_hex = hex::encode(secret_bytes);
     format!("{prefix}{id_hex}_{secret_hex}")
 }
 
-fn parse_prefixed_token(prefix: &str, token: &str) -> Option<(Uuid, [u8; 32])> {
+pub(crate) fn parse_prefixed_token(prefix: &str, token: &str) -> Option<(Uuid, [u8; 32])> {
     let rest = token.strip_prefix(prefix)?;
     if rest.len() != 32 + 1 + 64 {
         return None;
@@ -348,11 +444,19 @@ async fn auth_from_token(state: &AppState, token: &str) -> Result<AuthContext, A
     // A refresh token must never authenticate as a Bearer/API-key credential.
     // It shares the `atom_` prefix family, so reject it here explicitly
     // rather than relying on `parse_api_key`'s incidental length mismatch.
-    if token.starts_with(REFRESH_TOKEN_PREFIX) {
+    let exchanged = [
+        REFRESH_TOKEN_PREFIX,
+        crate::oauth::tokens::CODE_PREFIX,
+        crate::oauth::tokens::REFRESH_PREFIX,
+    ];
+    if exchanged.iter().any(|prefix| token.starts_with(prefix)) {
         return Err(AppError::unauthorized("invalid credential"));
     }
     if token.starts_with("atom_") {
         return auth_from_api_key(state, token).await;
+    }
+    if says(token, OAUTH_TYPE) {
+        return auth_from_oauth(state, token).await;
     }
     auth_from_jwt(state, token).await
 }
@@ -457,13 +561,18 @@ pub(crate) async fn viewing_claims(state: &AppState, token: &str) -> Result<Clai
 /// Whether `token` says it is a viewing's. Nothing is verified: it only
 /// chooses how the request is served, and a token that lies is refused there.
 pub fn says_viewing(token: &str) -> bool {
+    says(token, VIEWING_TYPE)
+}
+
+/// Whether the header of `token` names the type `typ`, unverified.
+fn says(token: &str, typ: &str) -> bool {
     !token.starts_with("atom_")
-        && decode_header(token).is_ok_and(|header| header.typ.as_deref() == Some(VIEWING_TYPE))
+        && decode_header(token).is_ok_and(|header| header.typ.as_deref() == Some(typ))
 }
 
 async fn auth_from_jwt(state: &AppState, token: &str) -> Result<AuthContext, AppError> {
     let keys = state.keys.read().await;
-    let claims = decode_jwt(
+    let claims: Result<Claims, _> = decode_jwt(
         token,
         &keys,
         &state.config.jwt_issuer,
@@ -715,6 +824,11 @@ fn verify_api_key_snapshot(
     if !verified {
         return Err(AppError::unauthorized("invalid api key"));
     }
+    check_credential_state(snapshot)
+}
+
+/// Whether the credential, its owner and the owner's tenant all hold now.
+fn check_credential_state(snapshot: &CredentialSnapshot) -> Result<(), AppError> {
     if snapshot.status != CredentialStatus::Active {
         return Err(AppError::unauthorized("api key revoked"));
     }
@@ -776,10 +890,15 @@ async fn finish_api_key_auth(
         }
     }
 
-    // Usage stamp for the token listing ("revoke unused tokens"), throttled to
-    // one write per credential per five minutes so the auth hot path stays
-    // read-mostly. Best-effort: a failed stamp never fails authentication.
-    // Not cached data, so no invalidation is needed.
+    stamp_usage(state, cred_id).await;
+    Ok(credential_auth_context(state, cred_id, snapshot))
+}
+
+/// Usage stamp for the token listing ("revoke unused tokens"), throttled to
+/// one write per credential per five minutes so the auth hot path stays
+/// read-mostly. Best-effort: a failed stamp never fails authentication.
+/// Not cached data, so no invalidation is needed.
+async fn stamp_usage(state: &AppState, cred_id: Uuid) {
     if let Err(err) = repository::touch_usage(state.pool(), cred_id).await {
         tracing::warn!(
             credential_id = %cred_id,
@@ -787,8 +906,14 @@ async fn finish_api_key_auth(
             "access-token usage stamp failed"
         );
     }
+}
 
-    Ok(AuthContext {
+fn credential_auth_context(
+    state: &AppState,
+    cred_id: Uuid,
+    snapshot: &CredentialSnapshot,
+) -> AuthContext {
+    AuthContext {
         entity_id: snapshot.entity_id,
         tenant_id: snapshot.tenant_id,
         session_id: None,
@@ -796,16 +921,25 @@ async fn finish_api_key_auth(
         scoped: snapshot.scoped,
         viewer: None,
         cache: state.cache.clone(),
-    })
+    }
 }
 
 async fn auth_from_api_key(state: &AppState, key: &str) -> Result<AuthContext, AppError> {
     let (cred_id, secret_bytes) =
         parse_api_key(key).ok_or_else(|| AppError::unauthorized("malformed api key"))?;
 
+    let snapshot = credential_snapshot(state, cred_id).await?;
+    finish_api_key_auth(state, cred_id, &secret_bytes, &snapshot).await
+}
+
+/// The credential `cred_id` with its owner's state, from the cache where it is
+/// there. Nothing about it is verified yet.
+async fn credential_snapshot(
+    state: &AppState,
+    cred_id: Uuid,
+) -> Result<CredentialSnapshot, AppError> {
     let Some(cache) = &state.cache else {
-        let row = load_credential_row(state.pool(), cred_id).await?;
-        return finish_api_key_auth(state, cred_id, &secret_bytes, &row).await;
+        return load_credential_row(state.pool(), cred_id).await;
     };
 
     let credential_key = cache_keys::credential(cred_id);
@@ -841,9 +975,11 @@ async fn auth_from_api_key(state: &AppState, key: &str) -> Result<AuthContext, A
                 _ => None,
             };
             if let Some(tenant_opt) = tenant_hit {
-                let snapshot =
-                    CredentialSnapshot::from_cache_entries(cred_entry, entity_entry, tenant_opt);
-                return finish_api_key_auth(state, cred_id, &secret_bytes, &snapshot).await;
+                return Ok(CredentialSnapshot::from_cache_entries(
+                    cred_entry,
+                    entity_entry,
+                    tenant_opt,
+                ));
             }
         }
 
@@ -896,7 +1032,7 @@ async fn auth_from_api_key(state: &AppState, key: &str) -> Result<AuthContext, A
                     .await;
             }
         }
-        return finish_api_key_auth(state, cred_id, &secret_bytes, &row).await;
+        return Ok(row);
     }
 
     // Credential missed (or dirty/unavailable): one combined query loads
@@ -968,7 +1104,7 @@ async fn auth_from_api_key(state: &AppState, key: &str) -> Result<AuthContext, A
         }
     }
 
-    finish_api_key_auth(state, cred_id, &secret_bytes, &row).await
+    Ok(row)
 }
 
 impl AuthContext {

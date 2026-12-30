@@ -215,6 +215,10 @@ async fn serve_inner(
             purge::spawn_refresh_token_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
         ),
         (
+            "oauth",
+            purge::spawn_oauth_cleanup_with_shutdown(state.clone(), jobs_stop.clone()),
+        ),
+        (
             "login_attempts",
             Some(purge::spawn_login_attempt_cleanup_with_shutdown(
                 state.clone(),

@@ -129,6 +129,53 @@ pub fn spawn_refresh_token_cleanup_with_shutdown(
     }))
 }
 
+/// Starts a tracked worker that deletes the codes, refresh tokens and
+/// connections of apps that no longer work, while Atom is an OAuth provider.
+pub fn spawn_oauth_cleanup_with_shutdown(
+    state: AppState,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if !state.config.oauth_provider.enabled {
+        return None;
+    }
+    let every = std::time::Duration::from_secs(state.config.purge.interval_secs);
+    let batch_size = state.config.purge.batch_size;
+
+    let tasks = state.background_tasks.clone();
+    Some(tasks.spawn(async move {
+        let mut interval = tokio::time::interval(every);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => break,
+                _ = interval.tick() => {}
+            }
+            match crate::oauth::tokens::purge(&state, batch_size).await {
+                Ok(0) => {}
+                Ok(deleted_rows) => {
+                    audit::write(
+                        state.pool(),
+                        state.config.events.enabled(),
+                        audit::AuditEvent {
+                            actor_entity_id: None,
+                            tenant_id: None,
+                            target_kind: None,
+                            target_id: None,
+                            event: "oauth.cleanup",
+                            outcome: AuditOutcome::Allow,
+                            details: serde_json::json!({ "deleted_rows": deleted_rows }),
+                        },
+                    )
+                    .await;
+                }
+                Err(err) => tracing::warn!("oauth cleanup failed: {err}"),
+            }
+        }
+    }))
+}
+
 /// Starts a tracked worker that deletes sign-in attempts once they are too old
 /// to lock anyone out. Every sign-in and broker connection adds one, so it goes
 /// on until none is left, a batch at a time.

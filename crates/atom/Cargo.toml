@@ -91,6 +91,7 @@ storage-gcs = ["atom-storage/storage-gcs"]
 storage-azure = ["atom-storage/storage-azure"]
 
 [dev-dependencies]
+jsonwebtoken = { workspace = true }
 
 # The schema exporters live in the repository's `examples/`, where the docs
 # and the API-docs workflow run them from.

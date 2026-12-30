@@ -74,6 +74,43 @@ pub struct FieldInfo {
 }
 
 impl App {
+    /// What an app that somebody lets into their account may be given: each
+    /// model and action a scoped token may have, `read` alone or all of them.
+    /// Changing people and tenants is left out: that is asked for by name.
+    pub fn grantable_actions(&self, change: bool) -> Vec<(String, String)> {
+        use proton_core::policy::Action;
+        let schema = self.schema();
+        let mut all = Vec::new();
+        for m in (schema.models.values())
+            .filter(|m| !m.join && !m.membership && m.origin != Origin::Generated)
+            .filter(|m| m.name != PLATFORM_MODEL)
+        {
+            let mut add = |action: &str| all.push((m.name.clone(), action.to_string()));
+            let ruled = |a| m.access.action(a).is_some_and(|r| r.allow.is_some());
+            if ruled(Action::Read) {
+                add("read");
+            }
+            let guarded = m.principal.as_ref().is_some_and(|k| k.as_str() == "human")
+                || schema.tenant.as_deref() == Some(m.name.as_str());
+            if !change || guarded {
+                continue;
+            }
+            for (action, name) in [
+                (Action::Create, "create"),
+                (Action::Update, "update"),
+                (Action::Delete, "delete"),
+            ] {
+                if ruled(action) {
+                    add(name);
+                }
+            }
+            (m.actions.iter())
+                .filter(|a| !a.contains('.') && !crate::atom::reserves(schema, &m.name, a))
+                .for_each(|a| add(a));
+        }
+        all
+    }
+
     /// The app's models, without the tables Proton generates, the
     /// memberships, and the platform, whose one record holds no data.
     pub fn models(&self) -> Vec<ModelInfo> {

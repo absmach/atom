@@ -7,6 +7,7 @@ pub mod deprecation_ext;
 pub mod entities;
 pub mod mutation;
 pub(crate) mod null_variables_ext;
+pub mod oauth;
 pub mod operations;
 pub mod pki_authorities;
 pub mod platform;

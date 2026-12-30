@@ -13,7 +13,7 @@ pub use atom_core::{
     broker_topic, build_info, config, crypto, db, error, metrics, models, request_id, shutdown,
 };
 pub use atom_domain::{
-    admin, auth, authz, identity, managed_by, operation, platform_roles, purge, tenants,
+    admin, auth, authz, identity, managed_by, oauth, operation, platform_roles, purge, tenants,
 };
 pub use atom_files as files;
 pub use atom_pki as certs;

@@ -46,6 +46,8 @@ tags:
     description: Process liveness, dependency readiness, and metrics
   - name: Authentication
     description: Identity bootstrap, login, OAuth, sessions, and signing keys
+  - name: OAuth provider
+    description: Other apps and agents ask people for access, and people sign in to them, when ATOM_OAUTH_PROVIDER_ENABLED is on
   - name: Tenants
     description: Tenants, their members and invitations; GraphQL's operations, by the same names
   - name: Entities
@@ -166,6 +168,667 @@ paths:
           $ref: "#/components/responses/RequestTimeout"
         "429":
           $ref: "#/components/responses/RateLimited"
+
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [OAuth provider]
+      operationId: oauthServerMetadata
+      summary: Where and how apps ask people for access (RFC 8414)
+      description: >-
+        404 unless `ATOM_OAUTH_PROVIDER_ENABLED` is on.
+      responses:
+        "200":
+          description: The metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthServerMetadata"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /.well-known/openid-configuration:
+    get:
+      tags: [OAuth provider]
+      operationId: openidConfiguration
+      summary: The same, for OpenID Connect
+      description: >-
+        404 unless `ATOM_OAUTH_PROVIDER_ENABLED` is on.
+      responses:
+        "200":
+          description: The metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthServerMetadata"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /.well-known/oauth-protected-resource:
+    get:
+      tags: [OAuth provider]
+      operationId: oauthResourceMetadata
+      summary: Which server gives access to Atom's API (RFC 9728)
+      description: >-
+        404 unless `ATOM_OAUTH_PROVIDER_ENABLED` is on.
+      responses:
+        "200":
+          description: The metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthResourceMetadata"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /.well-known/oauth-protected-resource/mcp:
+    get:
+      tags: [OAuth provider]
+      operationId: oauthMcpResourceMetadata
+      summary: Which server gives access to Atom's MCP endpoint
+      description: >-
+        `WWW-Authenticate` of a 401 from `/mcp` points here. 404 unless `ATOM_OAUTH_PROVIDER_ENABLED` is on.
+      responses:
+        "200":
+          description: The metadata
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthResourceMetadata"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /oauth/authorize:
+    get:
+      tags: [OAuth provider]
+      operationId: oauthAuthorize
+      summary: An app sends a person here to ask for access
+      description: >-
+        The person goes straight back with a code when they let the app have as
+        much before, and to the consent page otherwise. 404 unless `ATOM_OAUTH_PROVIDER_ENABLED` is on.
+      parameters:
+        - name: client_id
+          in: query
+          required: true
+          description: "The app's id, or the address of the document that describes it"
+          schema:
+            type: string
+        - name: redirect_uri
+          in: query
+          required: true
+          description: "Where the person goes back to; one of the app's own addresses"
+          schema:
+            type: string
+        - name: response_type
+          in: query
+          required: true
+          description: "`code`"
+          schema:
+            type: string
+        - name: code_challenge
+          in: query
+          required: false
+          description: "PKCE; required but for an app with a secret that sends `openid` and a `nonce`"
+          schema:
+            type: string
+        - name: code_challenge_method
+          in: query
+          required: false
+          description: "`S256`"
+          schema:
+            type: string
+        - name: scope
+          in: query
+          required: false
+          description: "`read`, `write`, `Model:action`, `openid`, `profile`, `email`, `offline_access`; `read` when left out"
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: "Comes back as it is"
+          schema:
+            type: string
+        - name: nonce
+          in: query
+          required: false
+          description: "Comes back in the ID token"
+          schema:
+            type: string
+        - name: prompt
+          in: query
+          required: false
+          description: "`none`, `login`, `consent` or `select_account`"
+          schema:
+            type: string
+        - name: max_age
+          in: query
+          required: false
+          description: "How many seconds ago the person may have signed in"
+          schema:
+            type: string
+        - name: resource
+          in: query
+          required: false
+          description: "What the token is for, at Atom's own address"
+          schema:
+            type: string
+      responses:
+        "303":
+          description: To the app, with a code or an error, or to the consent page
+          headers:
+            Location:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [OAuth provider]
+      operationId: oauthAuthorizeForm
+      summary: The same, with the parameters in a form
+      description: >-
+        Sends the browser to the same by `GET`.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/OAuthAuthorizeForm"
+      responses:
+        "303":
+          description: To the same address by GET
+          headers:
+            Location:
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /oauth/authorization:
+    get:
+      tags: [OAuth provider]
+      operationId: oauthQuestion
+      summary: What the consent page asks
+      description: >-
+        For a signed-in person in the browser; an access token gets a 403. The
+        query is the app's own.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: client_id
+          in: query
+          required: true
+          description: "The app's id, or the address of the document that describes it"
+          schema:
+            type: string
+        - name: redirect_uri
+          in: query
+          required: true
+          description: "Where the person goes back to; one of the app's own addresses"
+          schema:
+            type: string
+        - name: response_type
+          in: query
+          required: true
+          description: "`code`"
+          schema:
+            type: string
+        - name: code_challenge
+          in: query
+          required: false
+          description: "PKCE; required but for an app with a secret that sends `openid` and a `nonce`"
+          schema:
+            type: string
+        - name: code_challenge_method
+          in: query
+          required: false
+          description: "`S256`"
+          schema:
+            type: string
+        - name: scope
+          in: query
+          required: false
+          description: "`read`, `write`, `Model:action`, `openid`, `profile`, `email`, `offline_access`; `read` when left out"
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          description: "Comes back as it is"
+          schema:
+            type: string
+        - name: nonce
+          in: query
+          required: false
+          description: "Comes back in the ID token"
+          schema:
+            type: string
+        - name: prompt
+          in: query
+          required: false
+          description: "`none`, `login`, `consent` or `select_account`"
+          schema:
+            type: string
+        - name: max_age
+          in: query
+          required: false
+          description: "How many seconds ago the person may have signed in"
+          schema:
+            type: string
+        - name: resource
+          in: query
+          required: false
+          description: "What the token is for, at Atom's own address"
+          schema:
+            type: string
+      responses:
+        "200":
+          description: What to ask, or where to go on to without asking
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthQuestion"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [OAuth provider]
+      operationId: oauthDecide
+      summary: The person's answer
+      description: >-
+        409 when the app asked that the person signs in again first.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OAuthDecision"
+      responses:
+        "200":
+          description: Where the person goes on to
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthOnward"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /oauth/token:
+    post:
+      tags: [OAuth provider]
+      operationId: oauthToken
+      summary: Exchange a code or refresh token for access
+      description: >-
+        An app with a secret shows it in `Authorization: Basic` or in the form. A
+        refresh token works once, and a new one comes with each answer; one that is
+        used again later ends the connection.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/OAuthTokenRequest"
+      responses:
+        "200":
+          description: The tokens
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthTokens"
+        "400":
+          description: The code or refresh token does not work, or the request is wrong
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "401":
+          description: No such app, or not its secret
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /oauth/revoke:
+    post:
+      tags: [OAuth provider]
+      operationId: oauthRevoke
+      summary: The app is done with a token (RFC 7009)
+      description: >-
+        Ends everything that came of the same code.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/OAuthRevokeRequest"
+      responses:
+        "200":
+          description: Done, or it did not work anyway
+        "400":
+          description: The request is wrong
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "401":
+          description: No such app, or not its secret
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /oauth/userinfo:
+    get:
+      tags: [OAuth provider]
+      operationId: oauthUserinfo
+      summary: Who the person is that a token was given for
+      description: >-
+        Needs the scope `openid`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: What the scopes of the token tell
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthUserinfo"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [OAuth provider]
+      operationId: oauthUserinfoPost
+      summary: Who the person is that a token was given for
+      description: >-
+        Needs the scope `openid`.
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: What the scopes of the token tell
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthUserinfo"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /oauth-clients:
+    get:
+      tags: [Platform]
+      operationId: oauthClients
+      summary: The apps that may ask people for access
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The apps that are registered, or that somebody let in
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/OAuthClient"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+    post:
+      tags: [Platform]
+      operationId: createOauthClient
+      summary: Register an app
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/NewOAuthClient"
+      responses:
+        "201":
+          description: The app, with its secret, shown this once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisteredOAuthClient"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+
+  /oauth-clients/{id}:
+    patch:
+      tags: [Platform]
+      operationId: updateOauthClient
+      summary: Change an app's name or addresses
+      description: >-
+        409 for an app that describes itself in a document.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/OAuthClientChange"
+      responses:
+        "200":
+          description: The app
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthClient"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      tags: [Platform]
+      operationId: deleteOauthClient
+      summary: Remove an app and disconnect everybody from it
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "204":
+          description: Removed
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /oauth-clients/{id}/secret:
+    post:
+      tags: [Platform]
+      operationId: rotateOauthClientSecret
+      summary: Give an app a new secret
+      description: >-
+        The old secret stops working at once. People stay connected.
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The app, with its new secret, shown this once
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisteredOAuthClient"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "409":
+          $ref: "#/components/responses/Conflict"
 
   /app/models:
     get:
@@ -5904,6 +6567,168 @@ components:
             format: byte
 
   schemas:
+    OAuthError:
+      type: object
+      additionalProperties: false
+      required: [error, error_description]
+      properties:
+        error: { type: string, description: A code of RFC 6749 }
+        error_description: { type: string }
+    OAuthServerMetadata:
+      type: object
+      additionalProperties: false
+      required: [issuer, authorization_endpoint, token_endpoint]
+      properties:
+        issuer: { type: string }
+        authorization_endpoint: { type: string }
+        token_endpoint: { type: string }
+        revocation_endpoint: { type: string }
+        userinfo_endpoint: { type: string }
+        jwks_uri: { type: string }
+        scopes_supported: { type: array, items: { type: string } }
+        claims_supported: { type: array, items: { type: string } }
+        subject_types_supported: { type: array, items: { type: string } }
+        id_token_signing_alg_values_supported: { type: array, items: { type: string } }
+        response_types_supported: { type: array, items: { type: string } }
+        response_modes_supported: { type: array, items: { type: string } }
+        grant_types_supported: { type: array, items: { type: string } }
+        code_challenge_methods_supported: { type: array, items: { type: string } }
+        token_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+        revocation_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+        authorization_response_iss_parameter_supported: { type: boolean }
+        client_id_metadata_document_supported: { type: boolean }
+    OAuthResourceMetadata:
+      type: object
+      additionalProperties: false
+      required: [resource, authorization_servers]
+      properties:
+        resource: { type: string }
+        authorization_servers: { type: array, items: { type: string } }
+        scopes_supported: { type: array, items: { type: string } }
+        bearer_methods_supported: { type: array, items: { type: string } }
+        resource_name: { type: string }
+    OAuthAuthorizeForm:
+      type: object
+      required: [client_id, redirect_uri, response_type]
+      properties:
+        client_id: { type: string }
+        redirect_uri: { type: string }
+        response_type: { type: string }
+        code_challenge: { type: string }
+        code_challenge_method: { type: string }
+        scope: { type: string }
+        state: { type: string }
+        nonce: { type: string }
+        prompt: { type: string }
+        max_age: { type: string }
+        resource: { type: string }
+    OAuthQuestion:
+      type: object
+      additionalProperties: false
+      properties:
+        redirect_to: { type: string, description: "There is nothing to ask: go here. Nothing else is there then" }
+        app: { type: string }
+        host: { type: string, nullable: true, description: The host that answers for an app nobody registered }
+        returns_to: { type: string }
+        scopes: { type: array, items: { type: string } }
+        fixed: { type: array, items: { type: string }, description: The scopes that cannot be taken out }
+        name: { type: string }
+        email: { type: string, nullable: true }
+        tenants: { type: array, items: { type: object, additionalProperties: false, required: [id, name], properties: { id: { type: string, format: uuid }, name: { type: string } } } }
+        sign_in_again: { type: boolean }
+    OAuthDecision:
+      type: object
+      additionalProperties: false
+      required: [query, allow]
+      properties:
+        query: { type: string, description: "The app's request, as it is in the page's address" }
+        allow: { type: boolean }
+        scopes: { type: array, nullable: true, items: { type: string }, description: What the person left; all when not said }
+        tenant_id: { type: string, format: uuid, nullable: true, description: The one tenant the app is held to }
+    OAuthOnward:
+      type: object
+      additionalProperties: false
+      required: [redirect_to]
+      properties:
+        redirect_to: { type: string }
+    OAuthTokenRequest:
+      type: object
+      required: [grant_type]
+      properties:
+        grant_type: { type: string, enum: [authorization_code, refresh_token] }
+        code: { type: string }
+        redirect_uri: { type: string }
+        code_verifier: { type: string }
+        refresh_token: { type: string }
+        scope: { type: string }
+        resource: { type: string }
+        client_id: { type: string }
+        client_secret: { type: string }
+    OAuthRevokeRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
+        token_type_hint: { type: string }
+        client_id: { type: string }
+        client_secret: { type: string }
+    OAuthTokens:
+      type: object
+      additionalProperties: false
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token: { type: string }
+        token_type: { type: string, enum: [Bearer] }
+        expires_in: { type: integer, format: int64 }
+        scope: { type: string }
+        refresh_token: { type: string }
+        id_token: { type: string }
+    OAuthUserinfo:
+      type: object
+      additionalProperties: false
+      required: [sub]
+      properties:
+        sub: { type: string, format: uuid }
+        name: { type: string }
+        given_name: { type: string }
+        family_name: { type: string }
+        picture: { type: string }
+        email: { type: string }
+        email_verified: { type: boolean }
+    OAuthClient:
+      type: object
+      additionalProperties: false
+      required: [id, client_id, name, redirect_uris, confidential, from_document, people, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        client_id: { type: string }
+        name: { type: string }
+        redirect_uris: { type: array, items: { type: string } }
+        confidential: { type: boolean }
+        from_document: { type: boolean, description: Nobody registered it; it described itself }
+        people: { type: integer, format: int64 }
+        created_at: { type: string, format: date-time }
+    RegisteredOAuthClient:
+      type: object
+      additionalProperties: false
+      required: [client, client_secret]
+      properties:
+        client: { $ref: "#/components/schemas/OAuthClient" }
+        client_secret: { type: string, nullable: true }
+    NewOAuthClient:
+      type: object
+      additionalProperties: false
+      required: [name, redirect_uris]
+      properties:
+        name: { type: string }
+        redirect_uris: { type: array, items: { type: string } }
+        confidential: { type: boolean, default: false, description: Whether the app has a server that can keep a secret }
+    OAuthClientChange:
+      type: object
+      additionalProperties: false
+      properties:
+        name: { type: string, nullable: true }
+        redirect_uris: { type: array, nullable: true, items: { type: string } }
     AppRelated:
       type: object
       description: >

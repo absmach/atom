@@ -482,6 +482,7 @@ dependencies = [
  "futures-util",
  "hex",
  "jsonschema",
+ "jsonwebtoken",
  "lapin",
  "p256",
  "proton-core",
@@ -549,6 +550,7 @@ dependencies = [
  "tower 0.4.13",
  "tower-http 0.5.2",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -633,6 +635,7 @@ dependencies = [
  "tower 0.4.13",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
  "zeroize",
 ]
@@ -648,6 +651,7 @@ dependencies = [
  "atom-core",
  "atom-platform",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "hex",
  "jsonwebtoken",

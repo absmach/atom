@@ -76,7 +76,7 @@ pub async fn mcp_handler(
     }
     let auth = match authenticate(&state, &headers).await {
         Ok(auth) => auth,
-        Err(err) => return unauthorized(err),
+        Err(err) => return unauthorized(&state, err),
     };
 
     let Ok(message) = serde_json::from_slice::<Value>(&body) else {
@@ -128,12 +128,15 @@ async fn authenticate(state: &AppState, headers: &HeaderMap) -> Result<AuthConte
 }
 
 /// MCP clients start their auth flow from `WWW-Authenticate` on a 401.
-fn unauthorized(err: AppError) -> Response {
+fn unauthorized(state: &AppState, err: AppError) -> Response {
     let mut response = err.into_response();
     if response.status() == StatusCode::UNAUTHORIZED {
+        let challenge = atom_domain::oauth::challenge(&state.config, "/mcp");
+        let challenge = HeaderValue::from_str(&challenge)
+            .unwrap_or_else(|_| HeaderValue::from_static("Bearer"));
         response
             .headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+            .insert(header::WWW_AUTHENTICATE, challenge);
     }
     response
 }

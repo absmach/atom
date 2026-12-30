@@ -544,7 +544,7 @@ mod tests {
             events.len(),
             "event names must be unique"
         );
-        assert_eq!(catalog_names.len(), 76, "review any v1 event-name change");
+        assert_eq!(catalog_names.len(), 86, "review any v1 event-name change");
 
         let outcomes = catalog["outcomeProfiles"]
             .as_object()
@@ -612,6 +612,14 @@ mod tests {
             "entity.suspend",
             "entity_ownership.add",
             "entity_ownership.remove",
+            "oauth.exchange",
+            "oauth.refresh",
+            "oauth.reuse_detected",
+            "oauth.revoke",
+            "oauth_client.create",
+            "oauth_client.delete",
+            "oauth_client.rotate_secret",
+            "oauth_client.update",
             "pki.authority.automated_provisioning_replayed",
             "pki.authority.provisioned_automatically",
             "pki.authority.provisioning_replayed",
@@ -642,6 +650,14 @@ mod tests {
             ("entity.suspend", "entity"),
             ("entity_ownership.add", "entity"),
             ("entity_ownership.remove", "entity"),
+            ("oauth.exchange", "credential"),
+            ("oauth.refresh", "credential"),
+            ("oauth.reuse_detected", "credential"),
+            ("oauth.revoke", "credential"),
+            ("oauth_client.create", "oauth_client"),
+            ("oauth_client.delete", "oauth_client"),
+            ("oauth_client.rotate_secret", "oauth_client"),
+            ("oauth_client.update", "oauth_client"),
             (
                 "pki.authority.automated_provisioning_replayed",
                 "pki_authority",

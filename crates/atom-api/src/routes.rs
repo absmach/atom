@@ -3,12 +3,12 @@ use axum::{
     http::{header, HeaderValue, Method},
     middleware,
     response::IntoResponse,
-    routing::{delete, get, post, put},
+    routing::{delete, get, patch, post, put},
     Extension, Router,
 };
 use std::time::Duration;
 use tower_http::{
-    cors::{AllowOrigin, CorsLayer},
+    cors::{AllowOrigin, Any, CorsLayer},
     timeout::TimeoutLayer,
     trace::TraceLayer,
 };
@@ -66,8 +66,6 @@ pub fn create_router(state: AppState) -> Router {
     let rate_limit_state = state.clone();
 
     let app = Router::new()
-        // JWKS — unauthenticated, consumed by external verifiers
-        .route("/.well-known/jwks.json", get(identity::jwks))
         // Health
         .route("/health", get(health::legacy_health))
         .route("/health/live", get(health::live))
@@ -371,8 +369,77 @@ pub fn create_router(state: AppState) -> Router {
             put(rest::entities::add_ownership).delete(rest::entities::remove_ownership),
         )
         .route("/invitations/accept", post(rest::invitations::accept_token))
+        .route(
+            "/oauth-clients",
+            get(rest::oauth::list).post(rest::oauth::create),
+        )
+        .route(
+            "/oauth-clients/:id",
+            patch(rest::oauth::update).delete(rest::oauth::delete),
+        )
+        .route(
+            "/oauth-clients/:id/secret",
+            post(rest::oauth::rotate_secret),
+        )
         .layer(DefaultBodyLimit::max(graphql_body_limit));
-    let app = app.merge(rest);
+    // An app sends people here; the consent page asks the last one.
+    let consent = Router::new()
+        .route(
+            "/oauth/authorize",
+            get(crate::oauth::authorize).post(crate::oauth::authorize_form),
+        )
+        .route(
+            "/oauth/authorization",
+            get(crate::oauth::question).post(crate::oauth::decide),
+        )
+        .layer(DefaultBodyLimit::max(auth_body_limit));
+    // What other programs ask, from any site: none of it reads a cookie.
+    let open = Router::new()
+        // JWKS — unauthenticated, consumed by external verifiers
+        .route("/.well-known/jwks.json", get(identity::jwks))
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(crate::oauth::metadata),
+        )
+        .route(
+            "/.well-known/openid-configuration",
+            get(crate::oauth::metadata),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(crate::oauth::resource),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(crate::oauth::mcp_resource),
+        )
+        .route("/oauth/token", post(crate::oauth::token))
+        .route("/oauth/revoke", post(crate::oauth::revoke))
+        .route(
+            "/oauth/userinfo",
+            get(crate::oauth::userinfo).post(crate::oauth::userinfo),
+        )
+        .layer(DefaultBodyLimit::max(auth_body_limit))
+        .with_state(state.clone())
+        .layer(middleware::from_fn_with_state(
+            rate_limit_state.clone(),
+            rate_limit::middleware,
+        ))
+        .layer(TraceLayer::new_for_http())
+        .layer(TimeoutLayer::new(request_timeout))
+        .layer(
+            CorsLayer::new()
+                .allow_origin(Any)
+                .allow_methods([Method::GET, Method::POST])
+                .allow_headers([
+                    header::AUTHORIZATION,
+                    header::CONTENT_TYPE,
+                    header::ACCEPT,
+                    axum::http::HeaderName::from_static(crate::mcp::PROTOCOL_VERSION_HEADER),
+                ])
+                .expose_headers([header::WWW_AUTHENTICATE]),
+        );
+    let app = app.merge(rest).merge(consent);
 
     // Prometheus scrape endpoint. Mounted only when the operator enabled metrics
     // (`config.metrics.enabled`) AND the recorder is actually installed
@@ -413,9 +480,13 @@ pub fn create_router(state: AppState) -> Router {
         Some(console) => app.merge(console),
         None => app,
     };
-    app.layer(TraceLayer::new_for_http())
+    let app = app
+        .layer(TraceLayer::new_for_http())
         .layer(TimeoutLayer::new(request_timeout))
-        .layer(cors)
+        .layer(cors);
+    // The one merged last answers for the paths that nobody has: with every
+    // layer above, a rate limit among them.
+    open.merge(app)
         // Outermost: every response — including ones CORS, rate limiting, or
         // the timeout reject — carries X-Request-ID. See `request_id.rs`.
         .layer(middleware::from_fn(request_id::middleware))

@@ -919,7 +919,7 @@ fn deployment_environment_surface_matches_v1_contract() {
     );
     assert_eq!(
         artifact_names.len(),
-        193,
+        198,
         "review any deployment API addition"
     );
 
@@ -1004,6 +1004,8 @@ fn deployment_environment_surface_matches_v1_contract() {
             "ATOM_OAUTH_STATE_EXPIRY_SECS",
             "ATOM_AUTH_EXCHANGE_CODE_EXPIRY_SECS",
             "ATOM_REFRESH_TOKEN_EXPIRY_SECS",
+            "ATOM_OAUTH_PROVIDER_ACCESS_TOKEN_SECS",
+            "ATOM_OAUTH_PROVIDER_REFRESH_TOKEN_SECS",
             "ATOM_ACCESS_TOKEN_EXPIRY_SECS",
         ]
         .map(str::to_string)

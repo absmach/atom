@@ -65,6 +65,8 @@ pub struct Config {
     pub refresh_tokens: RefreshTokenConfig,
     /// `ATOM_VIEW_AS_ENABLED`: superadmins may read as a user. Off by default.
     pub view_as_enabled: bool,
+    /// Atom as an OAuth provider: other apps and agents ask people for access.
+    pub oauth_provider: OAuthProviderConfig,
     /// UUID of the seeded admin entity. Defaults to the well-known seed UUID.
     pub admin_entity_id: Uuid,
     /// If set, the admin entity's password credential is created on first boot.
@@ -603,6 +605,61 @@ impl RefreshTokenConfig {
             enabled: false,
             refresh_token_expiry_secs: 2_592_000,
             access_token_expiry_secs,
+        }
+    }
+}
+
+/// Atom as an OAuth authorization server (`ATOM_OAUTH_PROVIDER_*`). Off by
+/// default. Not to be confused with the providers people sign in to Atom
+/// with, which are [`Config::oidc_providers`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OAuthProviderConfig {
+    pub enabled: bool,
+    /// The page that asks a person whether an app may have access. The
+    /// console's own by default.
+    pub consent_url: String,
+    /// Which apps may introduce themselves with a document at their own
+    /// address (a client ID metadata document) instead of being registered.
+    pub client_hosts: ClientHosts,
+    pub access_token_secs: u64,
+    /// How long a connection lasts that is not used; each use starts it again.
+    pub refresh_token_secs: u64,
+    /// Fetch client documents over plain HTTP and from private addresses.
+    /// Only tests set it; it is not read from the environment.
+    pub insecure_documents: bool,
+}
+
+/// The hosts whose client documents Atom fetches.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ClientHosts {
+    Any,
+    /// These alone; none at all when empty.
+    Only(Vec<String>),
+}
+
+impl ClientHosts {
+    pub fn accepts(&self, host: &str) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Only(hosts) => hosts.iter().any(|h| h.eq_ignore_ascii_case(host)),
+        }
+    }
+
+    /// Whether any document is accepted.
+    pub fn any(&self) -> bool {
+        !matches!(self, Self::Only(hosts) if hosts.is_empty())
+    }
+}
+
+impl OAuthProviderConfig {
+    pub fn default_with(public_base_url: &str) -> Self {
+        Self {
+            enabled: false,
+            consent_url: public_url(public_base_url, "/console/oauth/authorize"),
+            client_hosts: ClientHosts::Any,
+            access_token_secs: 3_600,
+            refresh_token_secs: 2_592_000,
+            insecure_documents: false,
         }
     }
 }
@@ -1153,6 +1210,8 @@ impl Config {
         let jwt_expiry_secs = env_positive_lifetime_secs("JWT_EXPIRY_SECS", 3_600)?;
         let refresh_tokens =
             refresh_tokens_from_env(jwt_expiry_secs, signing_keys.key_encryption_key.is_some())?;
+        let oauth_provider =
+            oauth_provider_from_env(&public_base_url, signing_keys.key_encryption_key.is_some())?;
         let jwt_issuer = std::env::var("ATOM_JWT_ISSUER")
             .unwrap_or_else(|_| public_base_url.trim_end_matches('/').to_string());
         let http_server = http_server_from_env()?;
@@ -1194,6 +1253,7 @@ impl Config {
             app_without: comma_list("ATOM_APP_WITHOUT"),
             refresh_tokens,
             view_as_enabled: env_bool("ATOM_VIEW_AS_ENABLED")?,
+            oauth_provider,
             admin_entity_id: env_parse("ADMIN_ENTITY_ID", ADMIN_ENTITY_ID)?,
             admin_secret: std::env::var("ADMIN_SECRET").ok(),
             service_secret: std::env::var("ATOM_SERVICE_SECRET").ok(),
@@ -1313,6 +1373,7 @@ impl Config {
             app_without: Vec::new(),
             refresh_tokens: RefreshTokenConfig::default_with(3600),
             view_as_enabled: false,
+            oauth_provider: OAuthProviderConfig::default_with("http://localhost:8080"),
             admin_entity_id: ADMIN_ENTITY_ID,
             admin_secret: None,
             service_secret: None,
@@ -1820,6 +1881,69 @@ fn refresh_tokens_from_env(jwt_expiry_secs: u64, kek_present: bool) -> Result<Re
         }
     }
     Ok(cfg)
+}
+
+fn oauth_provider_from_env(
+    public_base_url: &str,
+    kek_present: bool,
+) -> Result<OAuthProviderConfig> {
+    let default = OAuthProviderConfig::default_with(public_base_url);
+    let cfg = OAuthProviderConfig {
+        enabled: env_bool_default("ATOM_OAUTH_PROVIDER_ENABLED", default.enabled)?,
+        consent_url: nonempty_env("ATOM_OAUTH_PROVIDER_CONSENT_URL").unwrap_or(default.consent_url),
+        client_hosts: client_hosts(nonempty_env("ATOM_OAUTH_PROVIDER_CLIENT_HOSTS").as_deref()),
+        access_token_secs: env_positive_lifetime_secs(
+            "ATOM_OAUTH_PROVIDER_ACCESS_TOKEN_SECS",
+            default.access_token_secs,
+        )?,
+        refresh_token_secs: env_positive_lifetime_secs(
+            "ATOM_OAUTH_PROVIDER_REFRESH_TOKEN_SECS",
+            default.refresh_token_secs,
+        )?,
+        insecure_documents: false,
+    };
+    if !cfg.enabled {
+        return Ok(cfg);
+    }
+    if !kek_present {
+        anyhow::bail!("ATOM_OAUTH_PROVIDER_ENABLED=true requires ATOM_KEY_ENCRYPTION_KEY");
+    }
+    if cfg.refresh_token_secs <= cfg.access_token_secs {
+        anyhow::bail!(
+            "ATOM_OAUTH_PROVIDER_REFRESH_TOKEN_SECS must be greater than \
+             ATOM_OAUTH_PROVIDER_ACCESS_TOKEN_SECS"
+        );
+    }
+    // Clients find Atom by this address and send people's codes to it.
+    let base = url::Url::parse(public_base_url)
+        .context("ATOM_OAUTH_PROVIDER_ENABLED=true requires a valid ATOM_PUBLIC_BASE_URL")?;
+    let local = matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if !(base.scheme() == "https" || (base.scheme() == "http" && local))
+        || base.query().is_some()
+        || base.fragment().is_some()
+    {
+        anyhow::bail!(
+            "ATOM_OAUTH_PROVIDER_ENABLED=true requires ATOM_PUBLIC_BASE_URL to be an https \
+             address, or http on localhost, without a query"
+        );
+    }
+    url::Url::parse(&cfg.consent_url)
+        .context("ATOM_OAUTH_PROVIDER_CONSENT_URL must be a full address")?;
+    Ok(cfg)
+}
+
+/// `*` (also when unset), `none`, or hosts separated by commas.
+fn client_hosts(value: Option<&str>) -> ClientHosts {
+    match value.map(str::trim) {
+        None | Some("*") => ClientHosts::Any,
+        Some(value) if value.eq_ignore_ascii_case("none") => ClientHosts::Only(Vec::new()),
+        Some(value) => ClientHosts::Only(
+            (value.split(',').map(str::trim))
+                .filter(|host| !host.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+    }
 }
 
 fn purge_from_env() -> Result<PurgeConfig> {
@@ -2374,6 +2498,58 @@ mod tests {
             r#"[{"name":"google","issuer":"https://accounts.google.com","client_id":"client","client_secret":"secret"}]"#,
         );
         assert!(super::parse_oidc_providers().is_err());
+    }
+
+    #[test]
+    fn the_oauth_provider_needs_an_address_that_apps_can_trust() {
+        let _lock = ENV_LOCK.lock().expect("env lock");
+        let _guards: Vec<_> = [
+            "ATOM_OAUTH_PROVIDER_ENABLED",
+            "ATOM_OAUTH_PROVIDER_CONSENT_URL",
+            "ATOM_OAUTH_PROVIDER_CLIENT_HOSTS",
+            "ATOM_OAUTH_PROVIDER_ACCESS_TOKEN_SECS",
+            "ATOM_OAUTH_PROVIDER_REFRESH_TOKEN_SECS",
+        ]
+        .into_iter()
+        .map(EnvVarGuard::unset)
+        .collect();
+        let read = super::oauth_provider_from_env;
+        // Off, nothing is asked of the rest.
+        assert!(!read("http://atom.example", false).expect("off").enabled);
+
+        let _on = EnvVarGuard::set("ATOM_OAUTH_PROVIDER_ENABLED", "true");
+        for good in [
+            "https://atom.example",
+            "https://atom.example/",
+            "http://localhost:8080",
+            "http://127.0.0.1:8080",
+        ] {
+            let cfg = read(good, true).expect(good);
+            assert!(cfg.enabled && !cfg.insecure_documents);
+            assert!(cfg.consent_url.ends_with("/console/oauth/authorize"));
+        }
+        for bad in [
+            "http://atom.example",
+            "http://localhost.evil.example",
+            "https://atom.example/?a=b",
+            "ftp://atom.example",
+            "atom.example",
+        ] {
+            assert!(read(bad, true).is_err(), "{bad}");
+        }
+        assert!(read("https://atom.example", false).is_err(), "no key");
+        let _short = EnvVarGuard::set("ATOM_OAUTH_PROVIDER_REFRESH_TOKEN_SECS", "60");
+        assert!(read("https://atom.example", true).is_err(), "too short");
+    }
+
+    #[test]
+    fn hosts_of_client_documents_are_any_none_or_those_listed() {
+        let hosts = super::client_hosts;
+        assert!(hosts(None).accepts("a.example") && hosts(Some(" * ")).any());
+        assert!(!hosts(Some("None")).any() && !hosts(Some("none")).accepts("none"));
+        let some = hosts(Some("a.example, B.example,"));
+        assert!(some.any() && some.accepts("A.example") && some.accepts("b.example"));
+        assert!(!some.accepts("x.a.example") && !some.accepts(""));
     }
 
     #[test]

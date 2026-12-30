@@ -135,6 +135,67 @@ pub async fn create_access_token_in_tx(
     })
 }
 
+/// The credential of an app that `entity_id` lets in ([`crate::oauth`]): a
+/// scoped token without a secret, so nobody signs in with it. The caller has
+/// locked the entity.
+pub(crate) async fn open_grant_in_tx(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+    app: &str,
+    description: &str,
+) -> Result<Uuid, AppError> {
+    let id = Uuid::new_v4();
+    let token = repository::NewToken {
+        id,
+        entity_id,
+        key_prefix: "oauth".to_string(),
+        secret_hash: None,
+        secret_lookup_hash: None,
+        scoped: true,
+        expires_at: None,
+        metadata: serde_json::json!({ "name": app, "description": description }),
+    };
+    repository::insert_token(tx, token).await?;
+    Ok(id)
+}
+
+/// Whether the credential `cred_id` still holds, locked until the end of `tx`.
+pub(crate) async fn hold_grant_in_tx(
+    tx: &mut DbTransaction<'_>,
+    entity_id: Uuid,
+    cred_id: Uuid,
+) -> Result<bool, AppError> {
+    let active = super::repo::lock_active_entity(tx, entity_id).await?;
+    Ok(active.is_some()
+        && repository::lock_active_token(tx, entity_id, cred_id)
+            .await?
+            .is_some())
+}
+
+/// Has the grant `cred_id` allow `scopes` alone. There may be none, and more
+/// than a token that is asked for by hand can have: `read` is one scope of
+/// OAuth's for every model of the app.
+pub(crate) async fn set_grant_scopes_in_tx(
+    tx: &mut DbTransaction<'_>,
+    cred_id: Uuid,
+    scopes: &[AccessTokenScope],
+) -> Result<(), AppError> {
+    let mut now = repository::scopes(tx, cred_id).await?;
+    now.sort();
+    let mut wanted: Vec<_> = (scopes.iter())
+        .map(|s| (s.model.clone(), s.action.clone(), s.tenant_id))
+        .collect();
+    wanted.sort();
+    if now == wanted {
+        return Ok(());
+    }
+    repository::clear_scopes(tx, cred_id).await?;
+    for scope in scopes {
+        repository::insert_scope(tx, cred_id, scope).await?;
+    }
+    Ok(())
+}
+
 /// Replace a scoped access token's scopes. `entity_id` must be the token's
 /// owner (the row filter enforces it); the GraphQL layer authorizes the
 /// caller — owner self-service or a delegated admin via the
@@ -176,6 +237,11 @@ pub async fn replace_access_token_scopes_in_tx(
             ))
         }
         Some((true, _)) => {}
+    }
+    if crate::oauth::tokens::is_grant(tx, cred_id).await? {
+        return Err(AppError::conflict(
+            "this is an app's connection: connect the app again to change what it may do",
+        ));
     }
     repository::clear_scopes(tx, cred_id).await?;
     for scope in &scopes {

@@ -332,6 +332,12 @@ pub fn scopable(model: &str, action: &str) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Every model and action that `read` alone, or `write` too, gives an app that
+/// somebody lets in. See [`atom_app::App::grantable_actions`].
+pub fn grantable_actions(change: bool) -> Result<Vec<(String, String)>, AppError> {
+    Ok(project()?.grantable_actions(change))
+}
+
 /// Who the app is asked about: the caller with its token's scopes, another
 /// subject as itself. `None` for a scoped caller whose credential is unknown,
 /// which is allowed nothing.

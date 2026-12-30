@@ -21,6 +21,7 @@ pub mod graphql;
 pub mod grpc;
 pub mod health;
 pub mod mcp;
+pub mod oauth;
 pub mod platform;
 pub mod rest;
 pub mod routes;

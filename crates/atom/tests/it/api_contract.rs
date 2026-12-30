@@ -258,7 +258,10 @@ fn contract_primary_http_middleware_statuses_are_documented() {
                 || path.starts_with("/system")
                 || path.starts_with("/signing-keys")
                 || path.starts_with("/authz")
+                || path.starts_with("/oauth")
                 || path == "/.well-known/jwks.json"
+                || path == "/.well-known/openid-configuration"
+                || path.starts_with("/.well-known/oauth-")
                 || path.starts_with("/auth/")
                 || path.starts_with("/certs/")
                 || path.starts_with("/files");

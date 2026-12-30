@@ -9,6 +9,7 @@ pub mod database;
 pub mod entities;
 pub mod invitations;
 pub mod members;
+pub mod oauth;
 pub mod platform;
 pub mod tenants;
 

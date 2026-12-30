@@ -85,5 +85,6 @@ mod m83_graphql;
 mod m83_related;
 #[cfg(feature = "scripts")]
 mod m84_same_call;
+mod m85_oauth_provider;
 mod sqlite_operations;
 mod stateless_runtime;

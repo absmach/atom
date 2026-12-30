@@ -617,6 +617,17 @@ fn rest(name: &str, id: uuid::Uuid) -> (Method, String, Option<serde_json::Value
         "addOwnership" => (Method::PUT, format!("{entity}/owned/{id}"), Some(json!({}))),
         "removeOwnership" => (Method::DELETE, format!("{entity}/owned/{id}"), None),
         "credentials" => (Method::GET, entity + "/credentials", None),
+        "oauthClients" => (Method::GET, "/oauth-clients".into(), None),
+        "createOauthClient" => {
+            let body = json!({ "name": "App", "redirect_uris": ["https://a.example"] });
+            (Method::POST, "/oauth-clients".into(), Some(body))
+        }
+        "updateOauthClient" => {
+            let body = json!({ "name": "App" });
+            (Method::PATCH, format!("/oauth-clients/{id}"), Some(body))
+        }
+        "rotateOauthClientSecret" => (Method::POST, format!("/oauth-clients/{id}/secret"), None),
+        "deleteOauthClient" => (Method::DELETE, format!("/oauth-clients/{id}"), None),
         "accessTokens" => (
             Method::GET,
             "/access-tokens?status=active&limit=5".into(),
@@ -1196,6 +1207,33 @@ async fn shared_operations_ask_their_callout_once() {
             "rotateSigningKeys",
             "mutation { rotateSigningKeys }".to_string(),
             serde_json::json!({}),
+        ),
+        (
+            "oauthClients",
+            "{ oauthClients { id } }".to_string(),
+            serde_json::json!({}),
+        ),
+        (
+            "createOauthClient",
+            r#"mutation { createOauthClient(input: { name: "App", redirectUris: ["https://a.example"] }) { clientSecret } }"#.to_string(),
+            serde_json::json!({ "input": { "name": "App", "redirectUris": ["https://a.example"], "confidential": false } }),
+        ),
+        (
+            "updateOauthClient",
+            format!(
+                r#"mutation {{ updateOauthClient(id: "{id}", input: {{ name: "App" }}) {{ id }} }}"#
+            ),
+            serde_json::json!({ "id": id, "input": { "name": "App" } }),
+        ),
+        (
+            "rotateOauthClientSecret",
+            format!(r#"mutation {{ rotateOauthClientSecret(id: "{id}") {{ clientSecret }} }}"#),
+            on_id("id"),
+        ),
+        (
+            "deleteOauthClient",
+            format!(r#"mutation {{ deleteOauthClient(id: "{id}") }}"#),
+            on_id("id"),
         ),
     ];
     let on_sign_in = [

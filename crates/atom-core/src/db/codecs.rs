@@ -148,6 +148,38 @@ impl<T> From<TextListOf<T>> for Vec<T> {
     }
 }
 
+/// A moment as a query's parameter, for a query written once for both
+/// databases: a timestamp in PostgreSQL, [`sqlite_timestamp`] in SQLite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct At(pub chrono::DateTime<chrono::Utc>);
+
+impl sqlx::Type<sqlx::Postgres> for At {
+    fn type_info() -> sqlx::postgres::PgTypeInfo {
+        <chrono::DateTime<chrono::Utc> as sqlx::Type<sqlx::Postgres>>::type_info()
+    }
+}
+impl sqlx::Encode<'_, sqlx::Postgres> for At {
+    fn encode_by_ref(
+        &self,
+        buf: &mut sqlx::postgres::PgArgumentBuffer,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+        <chrono::DateTime<chrono::Utc> as sqlx::Encode<sqlx::Postgres>>::encode_by_ref(&self.0, buf)
+    }
+}
+impl sqlx::Type<sqlx::Sqlite> for At {
+    fn type_info() -> sqlx::sqlite::SqliteTypeInfo {
+        <String as sqlx::Type<sqlx::Sqlite>>::type_info()
+    }
+}
+impl<'q> sqlx::Encode<'q, sqlx::Sqlite> for At {
+    fn encode_by_ref(
+        &self,
+        buf: &mut Vec<sqlx::sqlite::SqliteArgumentValue<'q>>,
+    ) -> Result<sqlx::encode::IsNull, sqlx::error::BoxDynError> {
+        <String as sqlx::Encode<sqlx::Sqlite>>::encode(sqlite_timestamp(&self.0), buf)
+    }
+}
+
 /// Fixed-width UTC RFC 3339 timestamp for SQLite text comparisons.
 pub fn sqlite_timestamp(value: &chrono::DateTime<chrono::Utc>) -> String {
     value.to_rfc3339_opts(chrono::SecondsFormat::Micros, true)

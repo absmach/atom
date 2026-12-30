@@ -20,7 +20,7 @@ mod sqlite_functions;
 #[doc(hidden)]
 pub mod testing;
 
-pub use codecs::{sqlite_timestamp, TextList, TextListOf, UuidList};
+pub use codecs::{sqlite_timestamp, At, TextList, TextListOf, UuidList};
 pub use connection::{ConnectionRef, DbExecutor, IntoTarget, Target};
 pub use dispatch::{on_db, on_pool, on_tx};
 pub use sqlite::SqliteDb;

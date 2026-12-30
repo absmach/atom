@@ -258,6 +258,7 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
         "/system",
         "/signing-keys",
         "/authz",
+        "/oauth-clients",
     ]
     .iter()
     .any(|root| {
@@ -273,7 +274,11 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
     if path.starts_with("/pki/") || path.starts_with("/.well-known/est/") {
         return Some(RateLimitCategory::Enrollment);
     }
-    if path.starts_with("/certs/") || path == "/.well-known/jwks.json" {
+    if path.starts_with("/certs/")
+        || path == "/.well-known/jwks.json"
+        || path == "/.well-known/openid-configuration"
+        || path.starts_with("/.well-known/oauth-")
+    {
         return Some(RateLimitCategory::PublicRoutes);
     }
     if path == "/auth/public-config"
@@ -283,6 +288,7 @@ fn category_for_path(path: &str) -> Option<RateLimitCategory> {
         || path.starts_with("/auth/email/")
         || path.starts_with("/auth/password/")
         || path.starts_with("/auth/oauth/")
+        || path.starts_with("/oauth/")
     {
         return Some(RateLimitCategory::AuthRoutes);
     }

@@ -309,6 +309,16 @@ input CreateEntityInput {
 	attributes: JSON
 }
 
+input CreateOauthClientInput {
+	name: String!
+	redirectUris: [String!]!
+	"""
+	Whether the app has a server that can keep a secret. An app that runs
+	in the browser or on the person's own device cannot.
+	"""
+	confidential: Boolean! = false
+}
+
 input CreateSharedKeyInput {
 	expiresAt: String
 	description: String
@@ -637,6 +647,49 @@ type MutationRoot {
 	"""
 	revokePlatformRole(principalId: ID!, role: String!): Boolean!
 	rotateSigningKeys: Boolean!
+	"""
+	Register an app that may ask people for access.
+	"""
+	createOauthClient(input: CreateOauthClientInput!): RegisteredOauthClient!
+	updateOauthClient(id: ID!, input: UpdateOauthClientInput!): OauthClient!
+	"""
+	Give an app a new secret. The old one stops working at once.
+	"""
+	rotateOauthClientSecret(id: ID!): RegisteredOauthClient!
+	"""
+	Remove an app, which disconnects everybody from it.
+	"""
+	deleteOauthClient(id: ID!): Boolean!
+}
+
+"""
+An app that may ask people for access to their account.
+"""
+type OauthClient {
+	id: ID!
+	"""
+	What the app calls itself in its requests, as `client_id`.
+	"""
+	clientId: String!
+	name: String!
+	"""
+	Where people are sent back to.
+	"""
+	redirectUris: [String!]!
+	"""
+	Whether the app has a secret.
+	"""
+	confidential: Boolean!
+	"""
+	Whether the app described itself in a document at `clientId`, and nobody
+	registered it.
+	"""
+	fromDocument: Boolean!
+	"""
+	How many people are connected to the app.
+	"""
+	people: Int!
+	createdAt: String!
 }
 
 type Ownership {
@@ -701,6 +754,10 @@ type QueryRoot {
 	platformRoles(principalId: ID): [PlatformRole!]!
 	systemStatus: SystemStatus!
 	signingKeys: [SigningKey!]!
+	"""
+	The apps that are registered, or that somebody let in.
+	"""
+	oauthClients: [OauthClient!]!
 }
 
 type RateLimitPolicyStatus {
@@ -720,6 +777,14 @@ Input for the `refreshToken` mutation (issue #100).
 """
 input RefreshTokenInput {
 	refreshToken: String!
+}
+
+type RegisteredOauthClient {
+	client: OauthClient!
+	"""
+	The app's secret, shown this once. None for an app that cannot keep one.
+	"""
+	clientSecret: String
 }
 
 input RenewCertificateFromCsrV2Input {
@@ -903,6 +968,11 @@ input UpdateEntityInput {
 	tenantId: ID
 	status: EntityStatus
 	attributes: JSON
+}
+
+input UpdateOauthClientInput {
+	name: String
+	redirectUris: [String!]
 }
 
 input UpdateTenantInput {

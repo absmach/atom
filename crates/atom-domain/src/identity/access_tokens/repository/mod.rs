@@ -59,6 +59,20 @@ pub(super) async fn clear_scopes(
     })
 }
 
+/// The model, action and tenant of each of the credential's scopes.
+pub(super) async fn scopes(
+    tx: &mut DbTransaction<'_>,
+    cred_id: Uuid,
+) -> Result<Vec<(String, String, Option<Uuid>)>, AppError> {
+    on_tx!(tx, |conn| sqlx::query_as(
+        "SELECT model, action, tenant_id FROM access_token_scopes WHERE credential_id = $1"
+    )
+    .bind(cred_id)
+    .fetch_all(conn)
+    .await
+    .map_err(db_err))
+}
+
 pub(super) async fn insert_scope(
     tx: &mut DbTransaction<'_>,
     cred_id: Uuid,

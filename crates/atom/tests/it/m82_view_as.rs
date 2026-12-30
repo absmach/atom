@@ -28,7 +28,11 @@ struct Scene {
 
 async fn scene() -> Scene {
     let db = pool().await;
-    let mut w = World::start_with(db.clone(), |c| c.view_as_enabled = true).await;
+    let mut w = World::start_with(db.clone(), |c| {
+        c.view_as_enabled = true;
+        c.oauth_provider.enabled = true;
+    })
+    .await;
     w.state = w.state.with_reader().await.expect("a reader");
     let (ada, bob) = (w.person("ada").await, w.person("bob").await);
     make_platform_admin(&db, ada.0).await;
@@ -180,6 +184,18 @@ fn operations() -> Vec<(Method, String)> {
     all
 }
 
+/// What other programs ask from any site: the same for everyone, or for what is
+/// in the request. None of it takes a session, so a viewing has no part in it.
+const OPEN: [&str; 7] = [
+    "/.well-known/jwks.json",
+    "/.well-known/oauth-authorization-server",
+    "/.well-known/openid-configuration",
+    "/.well-known/oauth-protected-resource",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/oauth/token",
+    "/oauth/revoke",
+];
+
 /// `/a/{b}` and `/a/:b`, both as `/a/*`.
 fn shape(path: &str) -> String {
     let part = |p: &str| match p.starts_with([':', '{', '*']) {
@@ -200,7 +216,12 @@ async fn every_route_that_is_not_listed_is_refused() {
     let mut refused = 0;
     for (method, path) in &all {
         let at = (method.clone(), shape(path));
-        if listed.contains(&at) || path == "/auth/logout" {
+        if listed.contains(&at) || path == "/auth/logout" || OPEN.contains(&path.as_str()) {
+            continue;
+        }
+        if path == "/oauth/userinfo" {
+            // It knows the tokens of apps alone.
+            assert_eq!(s.status(method.clone(), path, &token, None).await, 401);
             continue;
         }
         let path = at.1.replace('*', &s.device.to_string());

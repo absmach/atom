@@ -11,6 +11,7 @@ pub struct MutationRoot(
     super::authz::AuthzMutation,
     super::platform::PlatformMutation,
     super::operations::OperationsMutation,
+    super::oauth::OauthMutation,
 );
 
 pub fn mutation_root() -> MutationRoot {

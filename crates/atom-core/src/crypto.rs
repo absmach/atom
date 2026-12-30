@@ -73,6 +73,14 @@ pub fn decrypt(
     Ok(plaintext.to_vec())
 }
 
+/// The SHA-256 digest of `data`. Not for secrets that are kept: those are
+/// keyed, by [`hmac_sha256`].
+pub fn sha256(data: &[u8]) -> Vec<u8> {
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .to_vec()
+}
+
 /// Compute a keyed lookup digest for recoverable credentials.
 pub fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
     let key = hmac::Key::new(hmac::HMAC_SHA256, key);

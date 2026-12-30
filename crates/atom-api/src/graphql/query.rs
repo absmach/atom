@@ -12,4 +12,5 @@ pub struct QueryRoot(
     super::admin::AdminQuery,
     super::platform::PlatformQuery,
     super::operations::OperationsQuery,
+    super::oauth::OauthQuery,
 );
