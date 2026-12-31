@@ -230,8 +230,9 @@ Measured on 31 December 2026 with release builds of the command line, on SQLite:
 | A new project's app and UI, npm's downloads kept from another | 51 s | 5 s |
 | A list of 50 records with buttons in each row, to its last answer | 51 requests, 330 ms | 1 request, 20 to 45 ms |
 
-`ui test` opens three screens at once, each in a browser of its own, and signs each person in once. It found the
-same planted faults, in the same order, as one after another.
+`ui test` opens three screens at once, each in a browser of its own. What it asks the API itself takes one sign-in
+of each person; each visit in the browser is a sign-in of its own. It found the same planted faults, in the same
+order, as one after another.
 
 ## What the figures say
 
