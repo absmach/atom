@@ -16,6 +16,7 @@ macro_rules! files {
 const FILES: &[(&str, &str)] = files![
     "index.html",
     "package.json",
+    "package-lock.json",
     "tsconfig.json",
     "vite.config.ts",
     "src/address.tsx",
@@ -73,4 +74,34 @@ pub fn write(dir: &Path, settings: &mut Settings) -> Result<()> {
     settings.check = "npm run check".into();
     settings.build = "npm run build".into();
     settings.save(dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    /// `npm install` takes what the lockfile says only where the two agree.
+    /// To write it again: `npm install --package-lock-only` beside them.
+    #[test]
+    fn the_lockfile_is_of_the_packages_it_is_beside() {
+        let read = |name: &str| -> Value {
+            let (_, text) = FILES.iter().find(|(n, _)| *n == name).unwrap();
+            serde_json::from_str(text).unwrap()
+        };
+        let (package, lock) = (read("package.json"), read("package-lock.json"));
+        let packages = lock["packages"].as_object().unwrap();
+        for of in ["dependencies", "devDependencies"] {
+            assert_eq!(packages[""][of], package[of], "{of}");
+        }
+        for (name, one) in packages {
+            // The project itself, and what comes inside another package.
+            if name.is_empty() || one["inBundle"] == true {
+                continue;
+            }
+            let from = one["resolved"].as_str().unwrap_or_default();
+            assert!(from.starts_with("https://registry.npmjs.org/"), "{name}");
+            assert!(one["integrity"].is_string(), "{name}");
+        }
+    }
 }

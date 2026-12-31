@@ -199,6 +199,19 @@ fn describe(dir: &Path, service: &Service, dev: &str, port: u16) -> Result<()> {
     )
 }
 
+/// Where npm keeps what it fetched, for every project of this person: a new
+/// one then installs without fetching it all again. What a lockfile names is
+/// checked against it. `None` where the container's user could not write there.
+fn fetched(dir: &Path) -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))?;
+    let all = base.join("proton/npm");
+    fs::create_dir_all(&all).ok()?;
+    let same = stack::owner(&all).ok()? == stack::owner(dir).ok()?;
+    same.then_some(all)
+}
+
 /// Build the UI with the files of a deployment, and serve it on `port`.
 fn build(
     dir: &Path,
@@ -247,9 +260,11 @@ fn serve(
         let there = package.is_empty() || dir.join("ui/node_modules").exists();
         if !there || fs::read_to_string(&done).unwrap_or_default() != wants {
             log(format!("Installing the UI: {install}"));
-            let run = ["run", "--rm", "-T", "-e", "OUTSIDE=", service.service];
-            let mut c = service.attached(&run);
-            c.arg(install);
+            let mut c = service.attached(&["run", "--rm", "-T", "-e", "OUTSIDE="]);
+            if let Some(all) = fetched(dir) {
+                c.arg("-v").arg(format!("{}:/tmp/.npm", all.display()));
+            }
+            c.args([service.service, install.as_str()]);
             Process::start(c, log)?
                 .finish(stopping)
                 .with_context(|| format!("`{install}`"))?;
