@@ -71,6 +71,8 @@ pub enum Out {
         field: String,
         target: String,
     },
+    /// Which of the actions named the caller may do with it.
+    Allowed,
 }
 
 /// What a filter may ask.
@@ -101,6 +103,9 @@ pub struct Of<'a> {
     pub out: IndexMap<String, Out>,
     pub filters: IndexMap<String, By>,
     pub sorts: IndexMap<String, String>,
+    /// What one may do with a record, by its name in the enum `action`.
+    pub actions: IndexMap<String, String>,
+    pub action: String,
     /// Its records are of a tenant, which a request may name.
     pub tenant: bool,
 }
@@ -119,7 +124,7 @@ impl Of<'_> {
     }
 
     pub fn deletes(&self) -> bool {
-        self.shape.create.is_some() && self.shape.allows(Action::Delete)
+        deletes(&self.shape)
     }
 }
 
@@ -214,6 +219,13 @@ impl<'a> Catalog<'a> {
                 let (field, target) = of();
                 filters.insert(name, By::Has { field, target });
             }
+            let mut called = Names::default();
+            let actions: IndexMap<String, String> = (actions(&shape).into_iter())
+                .map(|action| (called.take(&loud(&action)), action))
+                .collect();
+            if !actions.is_empty() {
+                out.insert(fields.take("allowed"), Out::Allowed);
+            }
             let mut of = |suffix: &str| types.take(&format!("{ty}{suffix}"));
             let plural = proton_core::screens::plural(&one);
             let of = Of {
@@ -225,6 +237,8 @@ impl<'a> Catalog<'a> {
                 input: of("Input"),
                 set: of("Set"),
                 add: of("Add"),
+                action: of("Action"),
+                actions,
                 many: match plural == one {
                     true => roots.take(&format!("{one}List")),
                     false => roots.take(&plural),
@@ -254,6 +268,46 @@ impl<'a> Catalog<'a> {
     pub fn enum_of(&self, name: Option<&str>, model: &str, field: &str) -> Option<&OneOf<'a>> {
         self.enums.get(&enum_key(name, model, field))
     }
+}
+
+fn deletes(shape: &Shape) -> bool {
+    shape.create.is_some() && shape.allows(Action::Delete)
+}
+
+/// What one may ask to do with a record of `shape`: what a rule lets someone
+/// do, the app's own actions, and a change of one field.
+fn actions(shape: &Shape) -> Vec<String> {
+    let mut out = Vec::new();
+    if shape.allows(Action::Update) {
+        out.push("update".to_string());
+    }
+    if deletes(shape) {
+        out.push("delete".to_string());
+    }
+    out.extend(shape.model.actions.iter().cloned());
+    let values = shape.update.iter().filter(|v| v.of.is_none());
+    let sets = shape.sets.iter().map(|(field, _)| *field);
+    let fields = values.map(|v| v.name.as_str()).chain(sets);
+    out.extend(
+        fields
+            .filter(|f| shape.changes(f))
+            .map(|f| format!("update.{f}")),
+    );
+    out
+}
+
+/// `markPaid` as `MARK_PAID`.
+fn loud(name: &str) -> String {
+    let mut out = String::new();
+    let mut small = false;
+    for c in name.chars() {
+        if small && c.is_ascii_uppercase() {
+            out.push('_');
+        }
+        small = c.is_ascii_lowercase() || c.is_ascii_digit();
+        out.push(c.to_ascii_uppercase());
+    }
+    out
 }
 
 fn enum_key(name: Option<&str>, model: &str, field: &str) -> String {
@@ -318,6 +372,13 @@ mod tests {
         }
         for (name, small) in [("Item", "item"), ("HTTPServer", "httpServer"), ("ID", "id")] {
             assert_eq!(lower(name), small);
+        }
+        for (name, big) in [
+            ("reserve", "RESERVE"),
+            ("markPaid", "MARK_PAID"),
+            ("update.dueAt", "UPDATE.DUE_AT"),
+        ] {
+            assert_eq!(loud(name), big);
         }
     }
 }

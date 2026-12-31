@@ -3,6 +3,7 @@
 //! SQLite.
 
 use crate::common::app::World;
+use crate::m78_statement_counts::statements;
 use atom_app::operations::Operations;
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -24,10 +25,11 @@ entity Item in [Tenant] {
   @type("json") about?: String, tags: Set<Tag>,
 };
 entity News in [Tenant] { tenant: Tenant, text: String };
-action "take" appliesTo { principal: [Human], resource: [Item] };
+action "take", "handOver" appliesTo { principal: [Human], resource: [Item] };
 "#;
 
-// The price is for the owner of an item. News is only read.
+// The price is for the owner of an item, who may hand it over too. News is only
+// read.
 const RULES: &str = r#"
 permit (principal, action in [Action::"read", Action::"create", Action::"delete"], resource is Shelf)
 when { principal in resource.tenant.member };
@@ -37,7 +39,7 @@ permit (principal, action == Action::"read", resource is News)
 when { principal in resource.tenant.member };
 permit (principal, action in [Action::"read", Action::"create", Action::"update", Action::"take"], resource is Item)
 when { principal in resource.tenant.member };
-permit (principal, action == Action::"read.price", resource is Item)
+permit (principal, action in [Action::"read.price", Action::"handOver"], resource is Item)
 when { resource.owner == principal };
 "#;
 
@@ -425,6 +427,10 @@ async fn what_rest_refuses_is_refused() {
         ("query($t: ID) { items(tenantId: $t, filter: { name: { eq: null } }) { total } }", "is null"),
         ("query($t: ID) { items(tenantId: $t, filter: { name: null }) { total } }", "is null"),
         ("query($t: ID) { items(tenantId: $t) { nodes { nothing } } }", "nothing"),
+        ("query($t: ID) { items(tenantId: $t) { nodes { allowed(actions: [FLY]) } } }", "FLY"),
+        ("query($t: ID) { items(tenantId: $t) { nodes { ...A ...B } } } fragment A on Item { allowed(actions: [UPDATE]) } fragment B on Item { allowed(actions: [TAKE]) }", "differing arguments"),
+        // Nobody may do anything with one but read it.
+        ("query($t: ID) { newsList(tenantId: $t) { nodes { allowed(actions: [UPDATE]) } } }", "allowed"),
         ("mutation($t: ID) { createNews(tenantId: $t, input: { text: \"x\" }) { id } }", "createNews"),
         ("{ __schema { types { name } } }", "introspection is off"),
     ] {
@@ -566,4 +572,143 @@ async fn what_is_under_two_aliases_is_asked_for_twice() {
             "y": [{ "a": named(&["low 3"]) }],
         })
     );
+}
+
+/// What GraphQL calls the actions of an item, and what `/app/check` does.
+const ACTIONS: [(&str, &str); 4] = [
+    ("HAND_OVER", "handOver"),
+    ("UPDATE_PRICE", "update.price"),
+    ("UPDATE", "update"),
+    ("TAKE", "take"),
+];
+
+/// The records of an answer that say what is allowed, wherever they are in it.
+fn said(of: &Value, out: &mut Vec<(String, String, Value)>) {
+    match of {
+        Value::Array(of) => of.iter().for_each(|v| said(v, out)),
+        Value::Object(record) => {
+            if let Some(may) = record.get("may") {
+                let text = |name: &str| record[name].as_str().unwrap().to_string();
+                out.push((text("__typename"), text("id"), may.clone()));
+            }
+            record.values().for_each(|v| said(v, out));
+        }
+        _ => {}
+    }
+}
+
+#[tokio::test]
+#[ignore]
+async fn every_record_of_an_answer_says_what_may_be_done_with_it() {
+    let (mut shop, items) = Shop::filled().await;
+    // One who may only read, by its token.
+    let scopes = json!(["Item", "Shelf"]
+        .map(|model| json!({ "tenant_id": shop.id, "model": model, "action": "read" })));
+    let token = shop.w.token(&shop.tokens[0], scopes).await;
+    shop.tokens.push(token);
+
+    let list = r#"query($t: ID, $id: ID!, $a: [ItemAction!]!) {
+        items(tenantId: $t, sort: { field: name }) { nodes { ...I
+            shelf { ...S items(sort: { field: name }, first: 2) { ...I shelf { ...S } } }
+        } }
+        shelves(tenantId: $t) { nodes { ...S mine: items(sort: { field: name, desc: true }, first: 1) { ...I } } }
+        item(tenantId: $t, id: $id) { ...I shelf { ...S items { ...I } } }
+    }
+    fragment I on Item { __typename id may: allowed(actions: $a) }
+    fragment S on Shelf { __typename id may: allowed(actions: DELETE) }"#;
+    let asked = json!({ "id": items[0], "a": ACTIONS.map(|(name, _)| name) });
+    let mut kinds = std::collections::BTreeSet::new();
+    for by in 0..3 {
+        let data = shop.ask(by, list, asked.clone()).await;
+        let mut found = Vec::new();
+        said(&data, &mut found);
+        // 6 items, each with its shelf, 2 items of that and their shelf again;
+        // 2 shelves with an item; an item, its shelf and the 3 items there.
+        assert_eq!(found.len(), 6 * 6 + 2 * 2 + 5, "{data}");
+        let mut checked = std::collections::HashMap::new();
+        for (model, id, may) in found {
+            let right = match checked.get(&id) {
+                Some(right) => right,
+                None => {
+                    let actions = match model.as_str() {
+                        "Item" => &ACTIONS[..],
+                        _ => &[("DELETE", "delete")],
+                    };
+                    let mut right = Vec::new();
+                    for (name, action) in actions {
+                        let check = json!({ "model": model, "id": id, "action": action });
+                        if shop.rest(by, "check", check).await["allowed"] == true {
+                            right.push(*name);
+                        }
+                    }
+                    checked.entry(id.clone()).or_insert(json!(right))
+                }
+            };
+            assert_eq!(may, *right, "{by} {model} {id}");
+            kinds.insert((by, model, may.as_array().unwrap().len()));
+        }
+    }
+    // The owner of an item may do all of it, another but not hand it over, and
+    // who only reads nothing.
+    let kinds: Vec<_> = kinds
+        .iter()
+        .map(|(by, m, n)| (*by, m.as_str(), *n))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (0, "Item", 3),
+            (0, "Item", 4),
+            (0, "Shelf", 1),
+            (1, "Item", 3),
+            (1, "Item", 4),
+            (1, "Shelf", 1),
+            (2, "Item", 0),
+            (2, "Shelf", 0),
+        ]
+    );
+
+    // Two questions about one record are two answers, and a write answers too.
+    let write = "mutation($t: ID, $id: ID!) { itemTake(tenantId: $t, id: $id, id_: 1) { record {
+        a: allowed(actions: [HAND_OVER]) b: allowed(actions: [TAKE, HAND_OVER]) c: allowed(actions: [])
+    } } }";
+    for (by, a, b) in [
+        (0, json!(["HAND_OVER"]), json!(["TAKE", "HAND_OVER"])),
+        (1, json!([]), json!(["TAKE"])),
+    ] {
+        let data = shop.ask(by, write, json!({ "id": items[0] })).await;
+        let right = json!({ "a": a, "b": b, "c": [] });
+        assert_eq!(data["itemTake"]["record"], right, "{by}");
+    }
+}
+
+/// One more for each model asked about, wherever its records are and however
+/// many.
+#[tokio::test]
+#[ignore = "counts the statements of the whole process: run it alone"]
+async fn what_is_allowed_is_one_statement_for_a_model() {
+    statements::watch();
+    let (shop, _) = Shop::filled().await;
+    for first in [1, 6] {
+        let mut took = Vec::new();
+        for (item, shelf) in [
+            ("name", "name"),
+            ("allowed(actions: [UPDATE])", "name"),
+            ("allowed(actions: [UPDATE])", "allowed(actions: [DELETE])"),
+        ] {
+            let query = format!(
+                "query($t: ID) {{ items(tenantId: $t, first: {first}) {{ nodes {{ {item}
+                    shelf {{ {shelf} items {{ {item} shelf {{ {shelf} }} }} }}
+                }} }} }}"
+            );
+            let mut fewest = usize::MAX;
+            for _ in 0..12 {
+                let count = statements::Count::start();
+                shop.ask(0, &query, json!({})).await;
+                fewest = fewest.min(count.end());
+            }
+            took.push(fewest);
+        }
+        assert_eq!(took, [4, 5, 6], "{first}");
+    }
 }

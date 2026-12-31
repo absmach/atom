@@ -28,7 +28,8 @@ release on GitHub.
 - The list of access tokens takes `connected`: only the apps their owner let in, or only the other tokens.
 - **A list says what may be done with each record.** `actions: ["update", "delete"]` in `/app/list` answers with
   `allowed`, by the id of each record, so that the buttons of a list no longer take a request for each row. A write
-  is still checked when it comes. In MCP and the typed clients too, not in GraphQL.
+  is still checked when it comes. In MCP and the typed clients too. In an app's GraphQL, each record has
+  `allowed(actions: [UPDATE, DELETE])`, also a related one.
 - **A list brings who is in a set.** `sets: ["tags"]` in `/app/list`, `/app/get` and `related` gives each record the ids
   of the members, 100 of each set at most.
 

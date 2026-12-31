@@ -168,6 +168,9 @@ mod tests {
             "\n\titemReserve(",
             "note: String,\t\tquantity: Long!,",
             "): ReservationWritten!\n",
+            "\n\tallowed(actions: [ItemAction!]!): [ItemAction!]!\n",
+            "\n\tRESERVE\n",
+            "\n\tUPDATE_PRICE\n",
         ] {
             assert!(shop.contains(part), "{part}\n{shop}");
         }

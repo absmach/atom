@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use async_graphql::dynamic::{FieldValue, ResolverContext};
 use async_graphql::{Error, SelectionField, Value as Gql};
-use atom_app::{Filter, ListQuery, Op, Related, Sort, MAX_RECORDS};
+use atom_app::{Allowed, Asked, Filter, ListQuery, Op, Related, Sort, MAX_RECORDS};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -31,18 +31,16 @@ pub struct Row {
 }
 
 impl Row {
-    fn new(record: Value) -> Arc<Self> {
-        let Value::Object(record) = record else {
-            return Arc::new(Self {
-                values: Map::new(),
-                lists: HashMap::new(),
-            });
-        };
+    fn new(record: Map<String, Value>) -> Arc<Self> {
         let (mut values, mut lists) = (Map::new(), HashMap::new());
         for (name, value) in record {
             match value {
                 Value::Array(of) if name.starts_with(LIST) => {
-                    lists.insert(name, of.into_iter().map(Row::new).collect());
+                    let its = of.into_iter().filter_map(|r| match r {
+                        Value::Object(r) => Some(Row::new(r)),
+                        _ => None,
+                    });
+                    lists.insert(name, its.collect());
                 }
                 value => {
                     values.insert(name, value);
@@ -58,14 +56,17 @@ impl Row {
 /// what the answer calls that, `called`: two aliases each have their own.
 pub struct Node {
     row: Arc<Row>,
+    /// What the caller may do with the records of the whole answer.
+    allowed: Arc<Allowed>,
     at: String,
     called: String,
 }
 
 impl Node {
-    fn first(row: &Arc<Row>, called: String) -> FieldValue<'static> {
+    fn first(row: &Arc<Row>, allowed: &Arc<Allowed>, called: String) -> FieldValue<'static> {
         FieldValue::owned_any(Self {
             row: row.clone(),
+            allowed: allowed.clone(),
             at: String::new(),
             called,
         })
@@ -88,6 +89,7 @@ impl Node {
         (!id.is_null()).then(|| {
             FieldValue::owned_any(Self {
                 row: self.row.clone(),
+                allowed: self.allowed.clone(),
                 at,
                 called: format!("{}{key}.", self.called),
             })
@@ -101,14 +103,31 @@ impl Node {
         FieldValue::list(
             its.into_iter()
                 .flatten()
-                .map(|r| Self::first(r, String::new())),
+                .map(|r| Self::first(r, &self.allowed, String::new())),
         )
+    }
+
+    /// Those of the actions in `args` that the caller may do with it, a record
+    /// of `of`.
+    pub fn allowed(&self, of: &Of, args: &Args) -> Result<Gql, Error> {
+        let id = self.value("id").and_then(|id| match id {
+            Gql::String(id) => Some(id),
+            _ => None,
+        });
+        let its = id.and_then(|id| self.allowed.get(of.model())?.get(&id)?.as_array());
+        let may = |action: &str| its.is_some_and(|its| its.iter().any(|a| a == action));
+        let named = args.actions(of)?;
+        let named = named.into_iter().filter(|(_, action)| may(action));
+        Ok(Gql::List(
+            named.map(|(name, _)| Gql::from(name.as_str())).collect(),
+        ))
     }
 }
 
 /// A page of a list.
 pub struct Page {
     rows: Vec<Arc<Row>>,
+    allowed: Arc<Allowed>,
     pub next: Option<String>,
     pub total: Option<i64>,
 }
@@ -116,7 +135,8 @@ pub struct Page {
 impl Page {
     /// Its records, as the field `key` of the answer.
     pub fn nodes(&self, key: &str) -> FieldValue<'static> {
-        FieldValue::list(self.rows.iter().map(|r| Node::first(r, format!("{key}."))))
+        let node = |r| Node::first(r, &self.allowed, format!("{key}."));
+        FieldValue::list(self.rows.iter().map(node))
     }
 }
 
@@ -125,12 +145,13 @@ pub fn key<'a>(field: &SelectionField<'a>) -> &'a str {
     field.alias().unwrap_or_else(|| field.name())
 }
 
-/// What is asked of one record: fields of it and of those it leads to, and
-/// the records that belong to them.
+/// What is asked of one record: fields of it and of those it leads to, the
+/// records that belong to them, and what may be done with each.
 #[derive(Default)]
 struct Want {
     fields: Vec<String>,
     related: Vec<Related>,
+    asked: Vec<Asked>,
 }
 
 /// Fields that are one in the answer, such as from two fragments, by what
@@ -149,6 +170,19 @@ fn grouped<'a>(fields: impl IntoIterator<Item = SelectionField<'a>>) -> Grouped<
 
 fn under<'a>(fields: &[SelectionField<'a>]) -> Vec<SelectionField<'a>> {
     fields.iter().flat_map(|f| f.selection_set()).collect()
+}
+
+/// The arguments of `same`, fields that are one in the answer, as `key`.
+fn args_of(key: &str, same: &[SelectionField]) -> Result<Args, Error> {
+    let args = Args::of(&same[0])?;
+    for other in &same[1..] {
+        if Args::of(other)? != args {
+            return Err(Error::new(format!(
+                "`{key}` is asked for in two ways: give one of them another alias"
+            )));
+        }
+    }
+    Ok(args)
 }
 
 impl Want {
@@ -183,17 +217,15 @@ impl Want {
                 Some(Out::Many { field, target }) => {
                     let target = &catalog.models[target];
                     let want = Self::new(catalog, target, under(&same))?;
-                    let args = Args::of(&same[0])?;
-                    for other in &same[1..] {
-                        if Args::of(other)? != args {
-                            return Err(Error::new(format!(
-                                "`{key}` is asked for in two ways: give one of them another alias"
-                            )));
-                        }
-                    }
+                    let args = args_of(key, &same)?;
+                    let list = format!("{LIST}{called}{key}");
+                    self.asked.extend(want.asked.into_iter().map(|mut its| {
+                        its.under.insert(0, list.clone());
+                        its
+                    }));
                     self.related.push(Related {
                         field: format!("{at}{field}"),
-                        name: Some(format!("{LIST}{called}{key}")),
+                        name: Some(list),
                         filters: args.filters(catalog, target)?,
                         search: args.text("search")?,
                         sort: args.sort(target)?,
@@ -203,6 +235,17 @@ impl Want {
                         sets: Vec::new(),
                         limit: args.first()?,
                     });
+                }
+                Some(Out::Allowed) => {
+                    let named = args_of(key, &same)?.actions(of)?;
+                    if !named.is_empty() {
+                        self.asked.push(Asked {
+                            model: of.model().into(),
+                            actions: named.into_iter().map(|(_, a)| a.clone()).collect(),
+                            under: Vec::new(),
+                            id: format!("{at}id"),
+                        });
+                    }
                 }
             }
         }
@@ -273,6 +316,16 @@ impl Args {
             Some(Value::Object(of)) => of.clone(),
             _ => Map::new(),
         }
+    }
+
+    /// The actions named, by what GraphQL calls each.
+    fn actions<'a>(&self, of: &'a Of) -> Result<Vec<(&'a String, &'a String)>, Error> {
+        let named = listed(self.get("actions").cloned().unwrap_or_default());
+        let known = |name: &Value| {
+            (name.as_str().and_then(|n| of.actions.get_key_value(n)))
+                .ok_or_else(|| Error::new(format!("{} has no action {name}", of.ty)))
+        };
+        named.as_array().into_iter().flatten().map(known).collect()
     }
 
     fn first(&self) -> Result<Option<u32>, Error> {
@@ -444,7 +497,7 @@ pub async fn many(
             tenant_id: args.id("tenantId")?,
             total: asked("total"),
             actions: Vec::new(),
-            asked: Vec::new(),
+            asked: want.asked,
             query: ListQuery {
                 model: of.model().into(),
                 filters: args.filters(catalog, of)?,
@@ -460,16 +513,13 @@ pub async fn many(
         }
     };
     Left::take(&ctx, &req.query)?;
-    let mut page = app::list(state, auth, req).await.map_err(gql_error)?;
-    let rows = match page["items"].take() {
-        Value::Array(items) => items.into_iter().map(Row::new).collect(),
-        _ => Vec::new(),
-    };
-    let next = page.get("next").filter(|n| !n.is_null());
+    let page = app::list_page(state, auth, &req).await.map_err(gql_error)?;
+    let next = req.query.next(&page.items);
     Ok(Some(FieldValue::owned_any(Page {
-        rows,
+        rows: page.items.into_iter().map(Row::new).collect(),
+        allowed: Arc::new(page.allowed),
         next: next.map(|n| URL_SAFE_NO_PAD.encode(n.to_string())),
-        total: page["total"].as_i64(),
+        total: page.total,
     })))
 }
 
@@ -506,7 +556,7 @@ pub fn record(
         fields: want.fields,
         related: want.related,
         sets: Vec::new(),
-        asked: Vec::new(),
+        asked: want.asked,
     })
 }
 
@@ -526,9 +576,8 @@ pub async fn read(
         related: of.related,
         ..req
     };
-    match app::get(state, auth, req).await {
-        Ok(record) => Ok(Some(Node::first(&Row::new(record), String::new()))),
-        Err(AppError::NotFound(_)) => Ok(None),
-        Err(e) => Err(gql_error(e)),
-    }
+    let mut page = app::get_page(state, auth, req).await.map_err(gql_error)?;
+    let allowed = Arc::new(page.allowed);
+    let record = page.items.pop().map(Row::new);
+    Ok(record.map(|row| Node::first(&row, &allowed, String::new())))
 }

@@ -175,7 +175,9 @@ and the answer has those that the caller may do, by the id of the record:
 An action is named as in `POST /app/check`, such as `update.price` or one of the
 app's own, and the answer is the same as the check's. It takes one more
 statement for the page, however many rows and actions there are, up to 20 actions.
-A write is still checked when it comes.
+A write is still checked when it comes. In GraphQL,
+[each record says so itself](/guide/graphql#ask-what-may-be-done-with-each-record),
+also a related one.
 
 ## Totals and reports
 

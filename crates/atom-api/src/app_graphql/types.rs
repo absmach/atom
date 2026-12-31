@@ -10,7 +10,7 @@ use proton_core::api::{Kind, Value as Described};
 use proton_core::operations::{InputType, Operation};
 
 use super::names::{upper, By, Catalog, Names, Of, Out};
-use super::read::{self, Node, Page};
+use super::read::{self, Args, Node, Page};
 use super::write::{self, Do, Written};
 
 /// The schema of the app in `catalog`, before limits are set.
@@ -287,9 +287,28 @@ impl Types {
                     self.listed(its, target)
                         .argument(arg("first", may(TypeRef::INT), says))
                 }
+                Out::Allowed => {
+                    let ty = || TypeRef::named_nn_list_nn(&of.action);
+                    let its = Field::new(name, ty(), move |ctx| {
+                        FieldFuture::new(async move {
+                            let args = Args::of(&ctx.field())?;
+                            let node = ctx.parent_value.try_downcast_ref::<Node>()?;
+                            Ok(Some(node.allowed(of, &args)?))
+                        })
+                    });
+                    its.argument(arg("actions", ty(), ""))
+                        .description("Those of `actions` that you may do with the record now")
+                }
             });
         }
         self.all.push(Made::Object(record));
+        if !of.actions.is_empty() {
+            let named = |(name, action): (&String, &String)| {
+                EnumItem::new(name).description(format!("`{action}`"))
+            };
+            let actions = Enum::new(&of.action).items(of.actions.iter().map(named));
+            self.all.push(Made::Enum(actions));
+        }
 
         let mut filter = InputObject::new(&of.filter);
         for (name, by) in &of.filters {

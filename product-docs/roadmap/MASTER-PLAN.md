@@ -377,7 +377,7 @@ and revoked access separately. Compare ordinary writes with the M78 baseline.
    page has, 100 ids of each set at most. `related` brings the members as records.
 8. **What may be done with each record** (done, `actions` in `/app/list`). One statement answers for the whole
    page what a check of each record would. A screen with buttons in its rows asked once for each row before.
-   Over an app's GraphQL it is still missing.
+   In an app's GraphQL every record has `allowed(actions: …)`, a related one too: one statement for each model.
 
 **Exit tests.** Compare rows, masks, order, cursors, totals and denials across REST, GraphQL and MCP
 for the relevant shapes on both databases and against the evaluator. For a fixed query, the statement
