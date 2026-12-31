@@ -144,6 +144,26 @@ async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
                 .await?;
             Ok(made)
         }
+        "take_back" | "take_back_two" => {
+            let quantity = if input.how == "take_back" { 1 } else { 2 };
+            let values =
+                json!({ "item": item, "owner": ctx.caller(), "quantity": quantity, "total": 1 });
+            let other = ctx.create("Reservation", values).await?;
+            ctx.delete("Reservation", other, None).await?;
+            let gone = ctx.get("Reservation", other).await;
+            assert!(matches!(gone, Err(Fault::NotFound)));
+            Ok(made)
+        }
+        "a_hundred" | "a_hundred_and_one" => {
+            // One is made already.
+            let more = if input.how == "a_hundred" { 99 } else { 100 };
+            for _ in 0..more {
+                let values =
+                    json!({ "item": item, "owner": ctx.caller(), "quantity": 1, "total": 1 });
+                ctx.create("Reservation", values).await?;
+            }
+            Ok(made)
+        }
         "bar" => {
             let me = ctx.caller();
             ctx.add_member("Item", item, "barred", me, version).await?;
@@ -207,6 +227,7 @@ holds!(
     nothing_lasts_of_what_failed,
     a_caught_mistake_undoes_all,
     a_set_changes_at_the_revision_read,
+    code_deletes_and_makes_a_hundred_writes,
     a_limit_over_records_holds,
     a_caller_reads_their_own_record,
     a_draft_is_approved_as_it_was_read,

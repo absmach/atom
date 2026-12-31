@@ -133,6 +133,20 @@ export const misbehave: Operation<"Item.misbehave"> = async (context: Context, {
     case "watch_late":
       await db.Item.addMember(target, "watchers", caller.id, item.version - 1n)
       return made
+    case "take_back":
+    case "take_back_two": {
+      const quantity = how === "take_back" ? 1n : 2n
+      const other = await db.Reservation.create({ item: target, owner: caller.id, quantity, total: 1n })
+      await db.Reservation.delete(other)
+      const e = await caught(() => db.Reservation.get(other))
+      return (e as { code: string }).code === "not_found" ? made : fail("still there")
+    }
+    case "a_hundred":
+    case "a_hundred_and_one":
+      // One is made already.
+      for (let n = how === "a_hundred" ? 99 : 100; n > 0; n--)
+        await db.Reservation.create({ item: target, owner: caller.id, quantity: 1n, total: 1n })
+      return made
     case "bar":
       await db.Item.addMember(target, "barred", caller.id, item.version)
       return made
@@ -229,6 +243,7 @@ holds!(
     nothing_lasts_of_what_failed,
     a_caught_mistake_undoes_all,
     a_set_changes_at_the_revision_read,
+    code_deletes_and_makes_a_hundred_writes,
     a_limit_over_records_holds,
     a_caller_reads_their_own_record,
     a_draft_is_approved_as_it_was_read,

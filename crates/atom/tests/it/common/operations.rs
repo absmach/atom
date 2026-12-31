@@ -50,6 +50,8 @@ when { resource.owner == principal };
 permit (principal, action == Action::"create", resource is Reservation)
 when { (context.operation == "Item.reserve" || context.operation == "Item.misbehave")
   && principal in resource.tenant.member && resource.owner == principal };
+permit (principal, action == Action::"delete", resource is Reservation)
+when { context.operation == "Item.misbehave" && resource.owner == principal && resource.quantity == 1 };
 
 permit (principal, action == Action::"read", resource is Draft)
 when { principal in resource.tenant.member };
@@ -406,6 +408,24 @@ pub async fn a_set_changes_at_the_revision_read(shop: Shop) {
     assert_eq!(status, StatusCode::OK, "{made}");
 }
 
+/// Code deletes what the rules let it, and nobody does outside of it. It makes
+/// a hundred writes, and `nothing_lasts_of_what_failed` one more.
+pub async fn code_deletes_and_makes_a_hundred_writes(shop: Shop) {
+    let input = json!({ "how": "take_back" });
+    let (status, made) = shop.call("Item.misbehave", shop.item, input).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(shop.now().await.1, 1, "the first one is gone");
+    let left = json!({ "model": "Reservation", "id": made["id"] });
+    let (status, _) = shop.post(&shop.ben, "delete", left).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(shop.now().await.1, 1);
+
+    let input = json!({ "how": "a_hundred" });
+    let (status, made) = shop.call("Item.misbehave", shop.item, input).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    assert_eq!(shop.now().await.1, 101);
+}
+
 /// One for each customer, however many calls count at once: they hold a record,
 /// whichever it is that they all know. It stays as it was, revision and all.
 pub async fn a_limit_over_records_holds(shop: Shop) {
@@ -476,6 +496,9 @@ pub async fn nothing_lasts_of_what_failed(shop: Shop) {
         ("swallow", StatusCode::FORBIDDEN),
         // They refuse the record that a change to its set leaves.
         ("bar", StatusCode::FORBIDDEN),
+        // They refuse to delete this one.
+        ("take_back_two", StatusCode::FORBIDDEN),
+        ("a_hundred_and_one", StatusCode::INTERNAL_SERVER_ERROR),
         // The database refuses the second write.
         ("second_fails", StatusCode::BAD_REQUEST),
         // It answers with a record it never saw.
@@ -504,7 +527,7 @@ pub async fn nothing_lasts_of_what_failed(shop: Shop) {
         }
         let now = shop.now().await;
         // A refusal is told, as every other.
-        let told = i64::from(["swallow", "bar"].contains(&how));
+        let told = i64::from(["swallow", "bar", "take_back_two"].contains(&how));
         assert_eq!((now.0, now.1), (before.0, before.1), "{how}");
         assert!(
             now.2 - before.2 <= 1 && now.2 >= before.2 + told,
