@@ -26,6 +26,19 @@ release on GitHub.
   under **App → Before a release**. A coding agent has the tools `code`, `commit` and `push`, and a guide that says when to use them.
 - The file that `ATOM_BOOTSTRAP_FILE` names can register apps that people sign in to, under `oauth_clients`.
 - The list of access tokens takes `connected`: only the apps their owner let in, or only the other tokens.
+- **A list says what may be done with each record.** `actions: ["update", "delete"]` in `/app/list` answers with
+  `allowed`, by the id of each record, so that the buttons of a list no longer take a request for each row. A write
+  is still checked when it comes. In MCP and the typed clients too, not in GraphQL.
+- **A list brings who is in a set.** `sets: ["tags"]` in `/app/list`, `/app/get` and `related` gives each record the ids
+  of the members, 100 of each set at most.
+
+### Faster
+
+- `atom ui test` opens three screens at once, and signs each person in once. Two of them can run at the same time.
+- A new UI installs faster: it comes with a lockfile, and npm's downloads are kept for the next project.
+- After a change to a rule, `atom run` and Studio start Atom's container again instead of making a new one.
+- Atom keeps twelve indexes less, which others covered, and deletes sessions, sign-ins and codes sent by email
+  a day after they ran out.
 
 ### Fixed
 

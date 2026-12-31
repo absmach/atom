@@ -1,6 +1,6 @@
 # How fast Atom answers
 
-Measured on 27 December 2026 with the load tool of this repository. Use the figures to see what a
+Measured on 27 December 2026 with the load tool of this repository, and `a page and actions` on 31 December. Use the figures to see what a
 change costs, on one machine. They are not a promise for another one.
 
 ```sh
@@ -28,6 +28,7 @@ another, 16 do so at once.
 | Case | Statements | Plan ms | p50 ms, 1 | p95 ms, 1 | a second, 1 | p50 ms, 16 | p95 ms, 16 | a second, 16 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | owned: a page | 3 | 0.03 | 0.5 | 0.5 | 2118 | 2.0 | 2.4 | 7707 |
+| owned: a page and actions | 4 | 0.02 | 0.7 | 0.8 | 1468 | 2.9 | 3.3 | 5469 |
 | owned: a search | 3 | 0.05 | 2.9 | 3.2 | 343 | 11.8 | 15.6 | 1285 |
 | shared: a page | 3 | 0.10 | 1.1 | 1.2 | 923 | 4.4 | 5.0 | 3585 |
 | shared: a page and total | 4 | 0.10 | 1.6 | 1.9 | 627 | 6.5 | 7.3 | 2441 |
@@ -56,6 +57,7 @@ another, 16 do so at once.
 | Case | Statements | Plan ms | p50 ms, 1 | p95 ms, 1 | a second, 1 | p50 ms, 16 | p95 ms, 16 | a second, 16 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | owned: a page | 3 | 0.03 | 1.1 | 1.4 | 913 | 4.0 | 5.1 | 3670 |
+| owned: a page and actions | 4 | 0.03 | 1.6 | 1.8 | 619 | 5.2 | 6.3 | 3015 |
 | owned: a search | 3 | 0.05 | 3.3 | 3.6 | 299 | 8.9 | 11.7 | 1735 |
 | shared: a page | 3 | 0.10 | 2.5 | 4.1 | 369 | 7.1 | 9.6 | 2158 |
 | shared: a page and total | 4 | 0.10 | 5.4 | 5.8 | 184 | 15.1 | 18.7 | 1033 |
@@ -214,6 +216,22 @@ same (2,464 questions, 87 of them different), and Cedar and the tables that try 
 | Open any page | 120 to 380 ms |
 | Pick one tenant of 2,000, to its first records of 500,000 | 50 ms |
 | The total of those, which the page does not wait for | 2.0 s |
+
+## Making an app's UI
+
+Measured on 31 December 2026 with release builds of the command line, on SQLite: `examples/shop` with 62 items, and
+`examples/lending`. Other work ran on the machine, so old and new took turns.
+
+| What an agent or a developer waits for | Before | After |
+| --- | ---: | ---: |
+| `atom ui test`, shop: 13 pages | 21 to 30 s | 6 to 8 s |
+| `atom ui test`, lending: 14 pages | 27 s | 6 s |
+| A changed rule, to the app running with it | 2.9 to 3.4 s | 1.2 to 1.4 s |
+| A new project's app and UI, npm's downloads kept from another | 51 s | 5 s |
+| A list of 50 records with buttons in each row, to its last answer | 51 requests, 330 ms | 1 request, 20 to 45 ms |
+
+`ui test` opens three screens at once, each in a browser of its own, and signs each person in once. It found the
+same planted faults, in the same order, as one after another.
 
 ## What the figures say
 

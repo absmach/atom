@@ -38,13 +38,13 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | --- | --- | --- | --- |
 | Done | [M83](#m83--graphql-for-each-app) · GraphQL for each app | A nested screen is one typed request, made from the app's own models, and the generic `appList` kind of GraphQL is gone | Done, 29 December 2026: `POST /app/graphql`, made from the models, and `related` in `/app/list` and `/app/get`. [How it works](../../docs/content/docs/guide/graphql.mdx) |
 | Next | [M84](#m84--ready-for-a-stable-release) · Ready for a stable release | The same call means the same over every API, a redeployed rule is the one that runs, nothing untested is published, and an upgrade and a restore of the exact candidate were rehearsed | Its nine steps are written. What is left needs a candidate: a tag whose tests fail, and the list before the release |
-| After M84 | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Its first three steps, which a stable release waited for, are done |
+| After M84 | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Its first three steps, which a stable release waited for, and the sixth, a changed rule within 1.5 s, are done |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
 | Done | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Done, 29 December 2026: `POST /auth/view-as`, off by default, and **View as** in the console. [How it works](../../docs/content/docs/operations/view-as.mdx) |
 | Done | M85 · Sign in with Atom | Claude connects to `/mcp` with a sign-in instead of a token, and people sign in to other apps with their account here | Done, 30 December 2026: OAuth 2.1 and OpenID Connect, off by default. No single sign-out, no registration by the app itself, and `ES256` ID tokens alone, so no OpenID certification yet. [How it works](../../docs/content/docs/authentication/sign-in-with-atom.mdx) |
 | 1 | [M78](#m78--a-fast-and-measured-runtime) · Runtime | Broker waits hold no database transaction and the runtime has a reproducible baseline | Done, 27 December 2026. [Baseline](../development/runtime-baseline.md) |
 | 2 | [M73](#m73--transactional-operations) · Operations | A business step is one authorized transaction that is safe to retry | Groups of writes are atomic (`/app/write`). Retry keys and relative changes are done. An app's own code runs in Atom, in TypeScript or Rust (`/app/execute`) |
-| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records came with M83, the ids in a set are next. Several sort fields wait for a need |
+| 3 | [M74](#m74--one-query-model) · Queries | A screen or a report takes one authorized request | One record by id, chosen fields, and summaries (`/app/summary`). Related records came with M83. A list brings the ids in a set, and says what may be done with each record. Several sort fields wait for a need |
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | Done, 28 December 2026: `atom client` writes typed clients in TypeScript and Go, `atom openapi` describes the API for the rest |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `atom migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
@@ -55,8 +55,8 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
 
-What comes next, in this order: M84, the rest of M82, sets in a list ([M74](#m74--one-query-model), step 7), calls to
-operations in tests ([M79](#m79--release-gate)), then the first app with someone new and the playground.
+What comes next, in this order: M84, the rest of M82, calls to operations in tests
+([M79](#m79--release-gate)), then the first app with someone new and the playground.
 M77 builds on M73, and takes how history names both people from M81. Larger scale runs and further
 optimization continue throughout.
 
@@ -181,12 +181,11 @@ steps were defects that a stable release waited for, and are done.
 5. **The same person everywhere.** Run and the canvas share whom the app is viewed as. The form of an
    operation starts with the first caller, and Data has a choice of its own. Both start with the shared one.
    The form remembers a caller by their place in the list: have it hold the person and the tenant.
-6. **A changed rule runs in about a second.** With `examples/shop` on SQLite it takes 2.9 s until the app
-   runs with it. Atom itself starts in 0.14 s. `docker compose up` takes 1.3 s of the rest, where
-   `docker restart` takes 0.5 s, stopping included. Restart the container when only the project's files
-   changed. Compose stays for PostgreSQL, the app's own services, and changed ports or settings. The first
-   start runs Atom twice, so that it makes its tables before the passwords go in: once is enough if they go
-   in while it runs.
+6. **A changed rule runs in about a second.** Done. With `examples/shop` on SQLite it took 2.9 s until the app
+   ran with it, and takes 1.2 to 1.4 s: the container is started again as long as the image, its settings and its
+   ports stay as they were, and Compose makes a new one otherwise. The first start still runs Atom twice, so that
+   it makes its tables before the passwords go in. Once would need the passwords to go in while it runs, and
+   SQLite's file is then written from the host and from the container at once, which Docker Desktop does not make safe.
 7. **The window gives its memory back.** One that was open for two hours held 390 MB of its own at rest,
    where the server alone goes back to 120 MB. The cause is not known, and that build has been replaced, so
    measure the current one first. CI adds up shared pages several times and would not notice: count what each
@@ -373,9 +372,12 @@ and revoked access separately. Compare ordinary writes with the M78 baseline.
    filtering, grouping, sorting or counting.
 6. **Bulk changes.** Start with bounded, atomic changes on top of M73. Report input errors per item
    only where doing so reveals nothing about inaccessible records.
-7. **Sets in a list.** `related` brings the members that the caller may read as records. The ids alone, as
-   `/app/members` gives them under the set's own read rule, still take one request for each record: with 200
-   records that took 197 ms, where the list itself took 6 ms. Return them with the list too.
+7. **Sets in a list** (done, `sets` in `/app/list`, `/app/get` and `related`). The ids of the members come under
+   the set's own read rule, as `/app/members` gives them: one statement for each set, however many records the
+   page has, 100 ids of each set at most. `related` brings the members as records.
+8. **What may be done with each record** (done, `actions` in `/app/list`). One statement answers for the whole
+   page what a check of each record would. A screen with buttons in its rows asked once for each row before.
+   Over an app's GraphQL it is still missing.
 
 **Exit tests.** Compare rows, masks, order, cursors, totals and denials across REST, GraphQL and MCP
 for the relevant shapes on both databases and against the evaluator. For a fixed query, the statement
