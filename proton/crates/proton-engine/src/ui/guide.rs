@@ -224,7 +224,8 @@ fn on_pages(plan: &Screens, rules: &Rules, s: &mut String) {
         s.push_str(&lines.join("\n"));
         s.push_str(
             "\n\nAdding, changing and taking away carry `data-action` too, inside the\n\
-             `data-part` they are for. Ask `access` per record before offering them.\n",
+             `data-part` they are for. Ask for `actions` with their list, and offer on each\n\
+             what `allowed` has for its id.\n",
         );
     }
 }
@@ -374,9 +375,10 @@ person sees. The starter's screens have them; yours need them too:
 | `data-part=\"<Model>\"` | a list of a model's records on another record's page |
 
 Show a field or an action only to the roles the screen names for it (`only`,
-`actions`); on a record, also ask `me.atom.access` before showing `update`,
+`actions`); on a record's page, also ask `me.atom.access` before showing `update`,
 `delete`, `share` (as `manage_access`), a set (as `update.members`) or the
-app's own.
+app's own. For the buttons in the rows of a list, ask with the list:
+`list(\"Model\", { actions: [\"update\"] })` answers with `allowed[id]`, in one request.
 
 ## The API
 
@@ -396,6 +398,8 @@ a person does something; `said` puts what Atom refused in plain words.
   whoever may not read the other record: show something sensible.
 - References are ids: ask for `customer.name` among the `fields`, and offer a
   choice of records, never a box for an id.
+- Who is in a set of each record comes with the list, by id: `sets: [\"members\"]`.
+  Never ask `access`, `members` or anything else once for each row.
 - `preset` fields are set without asking, on a form to change a record too:
   `caller` is the signed-in person's id, `now` the current time in seconds.
   Where \"Who reaches which records\" lets a record be created in another way,

@@ -28,11 +28,11 @@ export function List({ screen }: { screen: Screen }) {
     const later = setTimeout(() => setSearch(typed.trim()), PAUSE)
     return () => clearTimeout(later)
   }, [typed])
-  const query = { search: search || undefined, sort, limit }
+  const acts = ["update", "delete"].filter((a) => mine(me, screen.actions[a]))
+  const query = { search: search || undefined, sort, limit, actions: acts }
   const { value, error, again } = useAsk(() => list(me, screen.model, fields, query), [me, search, sort, limit])
   const open = (kind: string) => plan.screens.find((s) => s.kind === kind && s.model === screen.model && mine(me, s.roles))
   const [page, add] = [open("detail"), open("create")]
-  const acts = ["update", "delete"].filter((a) => mine(me, screen.actions[a]))
   if (error) return <Failed>{error}</Failed>
   if (!value) return <Waiting />
   return (
@@ -67,7 +67,11 @@ export function List({ screen }: { screen: Screen }) {
           fields={fields}
           to={page ? (r) => `/${page.id}/${r.id}` : undefined}
           sort={{ by: sort, set: setSort, no: (f) => of.fields[f]?.type === "json" }}
-          more={acts.length ? (r) => <RowActions of={screen.model} row={r} acts={acts} done={again} /> : undefined}
+          more={
+            acts.length
+              ? (r) => <RowActions of={screen.model} row={r} allowed={value.allowed?.[r.id]} done={again} />
+              : undefined
+          }
         />
       )}
       {value.next ? (

@@ -1,7 +1,7 @@
 // What a person may do with one record.
 import { useState } from "react"
 import { go, Link } from "../address"
-import { allows, at, byName, nameOf, type Row, useAsk, useMe } from "../api"
+import { at, byName, nameOf, type Row, useMe } from "../api"
 import { Button, button, Dialog, Sure, useDoing, Wrong } from "../kit"
 import { model, plan, words } from "../plan"
 import { parsed } from "../values"
@@ -20,12 +20,10 @@ export function Delete({ of, row, done }: { of: string; row: Row; done: () => vo
   )
 }
 
-/** Change and delete, right in a row, where Atom allows them on that record. */
-export function RowActions({ of, row, acts, done }: { of: string; row: Row; acts: string[]; done: () => void }) {
-  const me = useMe()
+/** Change and delete, right in a row: those of them that Atom allows on that record, as its list says. */
+export function RowActions({ of, row, allowed, done }: { of: string; row: Row; allowed?: string[]; done: () => void }) {
   const [editing, setEditing] = useState(false)
-  const { value: access } = useAsk(() => byName(me).access(of, row.id), [me, of, row])
-  const may = (action: string) => acts.includes(action) && allows(access, action)
+  const may = (action: string) => allowed?.includes(action) ?? false
   const form = formOf(of, "edit")
   const saved = () => {
     setEditing(false)

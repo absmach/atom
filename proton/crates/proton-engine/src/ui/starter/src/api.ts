@@ -66,9 +66,11 @@ interface Query {
   search?: string
   sort?: { field: string; desc: boolean }
   limit?: number
+  /** Ask which of these I may do with each record: `allowed` of the answer has them by id. */
+  actions?: string[]
 }
 interface ByName {
-  list(model: string, query: object): Promise<{ items: Row[]; next: unknown }>
+  list(model: string, query: object): Promise<{ items: Row[]; next: unknown; allowed?: Record<Id, string[]> }>
   get(model: string, id: Id, query: object): Promise<Row | null>
   create(model: string, values: object): Promise<{ id: Id }>
   update(model: string, id: Id, values: object, options: object): Promise<unknown>

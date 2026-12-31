@@ -24,8 +24,10 @@ export function Part({ model: name, parent }: { model: string; parent: { model: 
     (f) =>
       f !== via && f !== of.revision && of.fields[f]?.type !== "json" && of.fields[f]?.model !== (plan.tenant ?? ""),
   )
+  // Where a record has a page of its own, that offers them.
+  const acts = page ? [] : edit ? ["update", "delete"] : ["delete"]
   const { value, error, again } = useAsk(
-    () => list(me, name, fields.slice(0, 6), { where: via ? { [via]: parent.id } : {}, limit: 200 }),
+    () => list(me, name, fields.slice(0, 6), { where: via ? { [via]: parent.id } : {}, limit: 200, actions: acts }),
     [me, name, parent.id],
   )
   if (error) return <Wrong>{error}</Wrong>
@@ -59,9 +61,9 @@ export function Part({ model: name, parent }: { model: string; parent: { model: 
           fields={fields.slice(0, 6)}
           to={page ? (r) => `/${page.id}/${r.id}` : undefined}
           more={
-            page ? undefined : (r) => (
-              <RowActions of={name} row={r} acts={edit ? ["update", "delete"] : ["delete"]} done={again} />
-            )
+            acts.length
+              ? (r) => <RowActions of={name} row={r} allowed={value.allowed?.[r.id]} done={again} />
+              : undefined
           }
         />
       ) : (
