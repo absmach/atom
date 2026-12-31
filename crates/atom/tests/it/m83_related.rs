@@ -473,6 +473,7 @@ async fn a_level_is_one_statement() {
             ),
             (json!({ "sets": ["tags"] }), 1),
             (json!({ "actions": ["update", "delete"] }), 1),
+            (json!({ "actions": [] }), 0),
         ] {
             let mut ask = json!({ "model": "Item", "sort": { "field": "name" }, "limit": limit });
             ask.as_object_mut()

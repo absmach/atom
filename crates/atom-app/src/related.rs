@@ -82,6 +82,12 @@ pub(crate) async fn allowed(
                 find(row, &asked.under, &asked.id, &mut ids);
             }
         }
+        if of.actions.is_empty() {
+            // A screen without buttons asks so: there is nothing to look up.
+            let none = ids.into_iter().map(|id| (id.into(), Value::Array(vec![])));
+            out.insert(of.model.to_string(), none.collect());
+            continue;
+        }
         let ids: Vec<Value> = ids.into_iter().map(Value::from).collect();
         let rows = match ids.is_empty() {
             true => Rows::new(),
