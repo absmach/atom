@@ -516,7 +516,9 @@ impl Run {
         self.atom.add(self.compose.atom.as_ref())?;
         let values = env.as_deref().map(|_| self::env(&self.dir));
         let made = [id, self.atom.text(), values.unwrap_or_default()].join("\n");
-        let same = std::mem::take(&mut self.made) == made;
+        // What Atom waits for in `compose.yaml` starts with it each time, which
+        // is for Compose to do.
+        let same = std::mem::take(&mut self.made) == made && self.compose.before.is_empty();
         let again = same.then(|| self.atom.again()).flatten();
         // An Atom that does not take the project runs an app of its own.
         let took = Arc::new(AtomicBool::new(false));

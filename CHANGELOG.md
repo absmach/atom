@@ -37,7 +37,8 @@ release on GitHub.
 
 - `atom ui test` opens three screens at once, and signs each person in once. Two of them can run at the same time.
 - A new UI installs faster: it comes with a lockfile, and npm's downloads are kept for the next project.
-- After a change to a rule, `atom run` and Studio start Atom's container again instead of making a new one.
+- After a change to a rule, `atom run` and Studio start Atom's container again instead of making a new one, unless
+  `atom` in `compose.yaml` waits for other services.
 - Atom keeps twelve indexes less, which others covered, and deletes sessions, sign-ins and codes sent by email
   a day after they ran out.
 
