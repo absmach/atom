@@ -130,6 +130,7 @@ impl Runner {
             server: None,
             ran: None,
             runs: None,
+            made: String::new(),
             tell: Arc::new(tell),
             _lock: lock,
         };
@@ -312,6 +313,10 @@ struct Run {
     ran: Option<(Dialect, Vec<(String, String)>)>,
     /// What the running Atom runs, as [`check`] says it.
     runs: Option<String>,
+    /// What the container was made of that Atom last ran in. It reads the
+    /// project's files as it starts, so it is started again until this is
+    /// something else.
+    made: String,
     tell: Tell,
     _lock: std::fs::File,
 }
@@ -452,17 +457,18 @@ impl Run {
     }
 
     /// Start Atom and wait until it answers.
-    fn serve(&self, d: Dialect) -> Result<Process> {
-        process::on_free(&self.ports, &self.log(), || self.serve_once(d))
+    fn serve(&mut self, d: Dialect) -> Result<Process> {
+        let ports = self.ports.clone();
+        process::on_free(&ports, &self.log(), || self.serve_once(d))
     }
 
-    fn serve_once(&self, d: Dialect) -> Result<Process> {
+    fn serve_once(&mut self, d: Dialect) -> Result<Process> {
         let [http, grpc] = self.ports.each_ref().map(Port::get);
         let local = self.dir.join(".proton");
         std::fs::create_dir_all(local.join("files"))?;
         keep_out_of_git(&local)?;
         let image = process::image();
-        stack::pull(&image, |say| self.tell(Event::Log(say)))?;
+        let id = stack::pull(&image, |say| self.tell(Event::Log(say)))?;
         let service = json!({
             "image": image,
             // What it writes in the project is the project's owner's.
@@ -508,6 +514,10 @@ impl Run {
         self.atom.write_with(service, json!({}), &settings)?;
         let env = (!settings.is_empty()).then(|| self.dir.join(ENV));
         self.atom.add(self.compose.atom.as_ref())?;
+        let values = env.as_deref().map(|_| self::env(&self.dir));
+        let made = [id, self.atom.text(), values.unwrap_or_default()].join("\n");
+        let same = std::mem::take(&mut self.made) == made;
+        let again = same.then(|| self.atom.again()).flatten();
         // An Atom that does not take the project runs an app of its own.
         let took = Arc::new(AtomicBool::new(false));
         let log = {
@@ -525,7 +535,8 @@ impl Run {
                  {image}, or name another in ATOM_IMAGE)"
             )
         };
-        let mut p = Process::start(self.atom.up(env.as_deref()), &log)?;
+        let start = again.unwrap_or_else(|| self.atom.up(env.as_deref()));
+        let mut p = Process::start(start, &log)?;
         let ready = p.ready(
             http,
             "/health/ready",
@@ -535,7 +546,10 @@ impl Run {
         // `check` found nothing wrong with the project.
         let refused = |e: &anyhow::Error| REFUSES.iter().any(|r| e.to_string().contains(r));
         match ready {
-            Ok(()) if took.load(Ordering::Relaxed) => Ok(p),
+            Ok(()) if took.load(Ordering::Relaxed) => {
+                self.made = made;
+                Ok(p)
+            }
             Ok(()) => bail!("{}", older()),
             Err(e) if refused(&e) => {
                 let from = stack::revision(&image).map(|r| format!(", built from {r:.12},"));

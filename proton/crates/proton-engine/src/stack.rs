@@ -61,14 +61,16 @@ pub fn docker(args: &[&str]) -> Result<String> {
 }
 
 /// Get `image` when it is not here yet; `say` hears that it takes a while.
-pub fn pull(image: &str, say: impl Fn(String)) -> Result<()> {
-    if docker(&["image", "inspect", "--format", "{{.Id}}", image]).is_err() {
+/// Its id, another once it is built or pulled again.
+pub fn pull(image: &str, say: impl Fn(String)) -> Result<String> {
+    let id = || docker(&["image", "inspect", "--format", "{{.Id}}", image]);
+    id().or_else(|_| {
         // Docker that does not run says so here, not as a missing image.
         docker(&["version", "--format", "{{.Server.Version}}"])?;
         say(format!("Downloading {image}"));
         docker(&["pull", "-q", image])?;
-    }
-    Ok(())
+        id()
+    })
 }
 
 /// The commit `image` was built from, as its label says.
@@ -192,6 +194,21 @@ impl Service {
             self.service,
         ]);
         self.attached(&args)
+    }
+
+    /// The text of its files: the same, and it is made in the same way.
+    pub fn text(&self) -> String {
+        let read = |file| std::fs::read_to_string(file).unwrap_or_default();
+        read(self.file()) + &read(self.added())
+    }
+
+    /// Start the container that [`Self::up`] made, as it was, and stay with
+    /// it: in a third of the time. `None` when there is none that is stopped.
+    pub fn again(&self) -> Option<Command> {
+        let (id, state) = self.container().ok().flatten()?;
+        let mut c = process::command(Path::new("docker"));
+        c.args(["start", "--attach", &id]);
+        (state == "exited").then_some(c)
     }
 
     /// Take its container away, if there is one.
