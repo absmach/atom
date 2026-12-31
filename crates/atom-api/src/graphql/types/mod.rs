@@ -381,6 +381,14 @@ impl TenantInvitation {
         id(self.0.tenant_id)
     }
 
+    async fn tenant_name(&self) -> &str {
+        &self.0.tenant_name
+    }
+
+    async fn tenant_alias(&self) -> Option<&str> {
+        self.0.tenant_alias.as_deref()
+    }
+
     async fn invitee_user_id(&self) -> Option<ID> {
         self.0.invitee_user_id.map(id)
     }
@@ -420,6 +428,12 @@ impl TenantInvitation {
 
     async fn updated_at(&self) -> Option<String> {
         self.0.updated_at.map(timestamp)
+    }
+
+    /// Whether the email went out, in the answer to `createTenantInvitation`.
+    /// Null when there is no address, and wherever else an invitation is read.
+    async fn mailed(&self) -> Option<bool> {
+        self.0.mailed
     }
 }
 

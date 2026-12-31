@@ -915,6 +915,8 @@ type Tenant {
 type TenantInvitation {
 	id: ID!
 	tenantId: ID!
+	tenantName: String!
+	tenantAlias: String
 	inviteeUserId: ID
 	inviteeName: String
 	inviteeEmail: String
@@ -928,6 +930,11 @@ type TenantInvitation {
 	revokedAt: String
 	createdAt: String!
 	updatedAt: String
+	"""
+	Whether the email went out, in the answer to `createTenantInvitation`.
+	Null when there is no address, and wherever else an invitation is read.
+	"""
+	mailed: Boolean
 }
 
 type TenantInvitationList {

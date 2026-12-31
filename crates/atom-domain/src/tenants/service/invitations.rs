@@ -56,7 +56,8 @@ pub async fn mine(
 }
 
 /// Invite a person, or invite them again: the new invitation replaces the old
-/// one. The email links to the address Atom is configured with.
+/// one. The email links to the address Atom is configured with. It is sent once
+/// the invitation is made, which stands when that fails: the answer says so.
 pub async fn create(
     state: &AppState,
     auth: &AuthContext,
@@ -85,10 +86,15 @@ pub async fn create(
     .await;
     let meta = on_tenant(auth, tenant, "tenant_invitation.create");
     let created = audited(state, meta, details, result).await?;
+    let mut invitation = created.invitation;
     if let (Some(to), Some(token)) = (&created.email, &created.token) {
-        email::send_invitation_email(&state.config, to, token).await?;
+        let sent = email::send_invitation_email(&state.config, to, token).await;
+        invitation.mailed = Some(sent.unwrap_or_else(|err| {
+            tracing::warn!(invitation = %invitation.id, "invitation email failed: {err}");
+            false
+        }));
     }
-    Ok(created.invitation)
+    Ok(invitation)
 }
 
 pub async fn revoke(

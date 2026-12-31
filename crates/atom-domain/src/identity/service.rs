@@ -1155,6 +1155,7 @@ async fn send_email_change_email(cfg: &Config, email: &str, token: &str) -> Resu
         &[("confirm_url", confirm_url.as_str())],
     )
     .await
+    .map(drop)
 }
 
 /// Sent to the address being *replaced*, after the change has committed.
@@ -1175,6 +1176,7 @@ async fn send_email_change_notice_email(
         &[("new_email", new_email)],
     )
     .await
+    .map(drop)
 }
 
 pub async fn oauth_start(
@@ -2369,6 +2371,7 @@ async fn send_verification_email(cfg: &Config, email: &str, token: &str) -> Resu
         &[("verification_url", verification_url.as_str())],
     )
     .await
+    .map(drop)
 }
 
 async fn send_password_reset_email(
@@ -2386,6 +2389,7 @@ async fn send_password_reset_email(
         &[("reset_url", reset_url.as_str())],
     )
     .await
+    .map(drop)
 }
 
 struct OAuthStateRow {

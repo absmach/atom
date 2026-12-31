@@ -91,6 +91,9 @@ pub struct TenantList {
 pub struct TenantInvitation {
     pub id: Uuid,
     pub tenant_id: Uuid,
+    /// What the tenant is called, for an invitee who may not read it yet.
+    pub tenant_name: String,
+    pub tenant_alias: Option<String>,
     pub invitee_user_id: Option<Uuid>,
     pub invitee_name: Option<String>,
     pub invitee_email: Option<String>,
@@ -102,6 +105,10 @@ pub struct TenantInvitation {
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
     pub updated_at: Option<DateTime<Utc>>,
+    /// Whether the email went out, in the answer to who made it. `None` when
+    /// there is no address, and wherever else the invitation is read.
+    #[sqlx(default)]
+    pub mailed: Option<bool>,
 }
 
 #[derive(Debug, Deserialize)]

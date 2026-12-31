@@ -8,8 +8,8 @@ const TENANT_COLS: &str =
      NULL::uuid AS created_by, NULL::uuid AS updated_by, deleted_at, NULL::uuid AS deleted_by, \
      created_at, updated_at, managed_by";
 const INVITATION_COLS: &str =
-    "ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
-     ti.roles, ti.accepted_at, ti.rejected_at,
+    "ti.id, ti.tenant_id, t.name AS tenant_name, t.alias AS tenant_alias,
+     ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by, ti.roles, ti.accepted_at, ti.rejected_at,
      ti.revoked_at, ti.created_at, ti.updated_at";
 
 pub(super) async fn email_by_entity(
@@ -194,10 +194,9 @@ pub(super) async fn user_invitations(
     offset: i64,
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
-    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
-                  ti.roles, ti.accepted_at, ti.rejected_at,
-                  ti.revoked_at, ti.created_at, ti.updated_at
+    sqlx::query_as::<_, TenantInvitation>(&format!(r#"SELECT {INVITATION_COLS}
            FROM tenant_invitations ti
+           JOIN tenants t ON t.id = ti.tenant_id
            LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
            WHERE (
                ti.invitee_user_id = $1
@@ -216,7 +215,7 @@ pub(super) async fn user_invitations(
                OR ($4 = 'revoked' AND ti.revoked_at IS NOT NULL)
              )
            ORDER BY ti.created_at DESC, ti.id
-           LIMIT $2 OFFSET $3"#).bind(invitee_user_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
+           LIMIT $2 OFFSET $3"#)).bind(invitee_user_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
 }
 
 pub(super) async fn count_tenant_invitations(
@@ -243,10 +242,9 @@ pub(super) async fn tenant_invitations(
     offset: i64,
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
-    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, e.name AS invitee_name, ti.invitee_email, ti.invited_by,
-                  ti.roles, ti.accepted_at, ti.rejected_at,
-                  ti.revoked_at, ti.created_at, ti.updated_at
+    sqlx::query_as::<_, TenantInvitation>(&format!(r#"SELECT {INVITATION_COLS}
            FROM tenant_invitations ti
+           JOIN tenants t ON t.id = ti.tenant_id
            LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
            WHERE ti.tenant_id = $1
              AND (
@@ -258,7 +256,7 @@ pub(super) async fn tenant_invitations(
                OR ($4 = 'revoked' AND ti.revoked_at IS NOT NULL)
              )
            ORDER BY ti.created_at DESC, ti.id
-           LIMIT $2 OFFSET $3"#).bind(tenant_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
+           LIMIT $2 OFFSET $3"#)).bind(tenant_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -305,6 +303,7 @@ pub(super) async fn upsert_invitation(
                UNION ALL
                SELECT * FROM inserted
            ) ti
+           JOIN tenants t ON t.id = ti.tenant_id
            LEFT JOIN entities e ON e.id = ti.invitee_user_id AND e.deleted_at IS NULL
            LIMIT 1"#
     ))

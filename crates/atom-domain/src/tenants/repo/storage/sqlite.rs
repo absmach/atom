@@ -9,7 +9,10 @@ const TENANT_COLS: &str = "id, name, alias, status, '[]' AS tags, '{}' AS attrib
 // The name is a subquery, not a left join: SQLite would read every caller into
 // a temporary table to left join the `entities` view.
 const INVITATION_COLS: &str =
-    "ti.id, ti.tenant_id, ti.invitee_user_id, (SELECT e.name FROM entities e WHERE e.id = ti.invitee_user_id AND e.deleted_at IS NULL) AS invitee_name, ti.invitee_email, ti.invited_by,
+    "ti.id, ti.tenant_id,
+     (SELECT t.name FROM tenants t WHERE t.id = ti.tenant_id) AS tenant_name,
+     (SELECT t.alias FROM tenants t WHERE t.id = ti.tenant_id) AS tenant_alias,
+     ti.invitee_user_id, (SELECT e.name FROM entities e WHERE e.id = ti.invitee_user_id AND e.deleted_at IS NULL) AS invitee_name, ti.invitee_email, ti.invited_by,
      ti.roles, ti.accepted_at, ti.rejected_at,
      ti.revoked_at, ti.created_at, ti.updated_at";
 
@@ -188,9 +191,7 @@ pub(super) async fn user_invitations(
     offset: i64,
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
-    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, (SELECT e.name FROM entities e WHERE e.id = ti.invitee_user_id AND e.deleted_at IS NULL) AS invitee_name, ti.invitee_email, ti.invited_by,
-                  ti.roles, ti.accepted_at, ti.rejected_at,
-                  ti.revoked_at, ti.created_at, ti.updated_at
+    sqlx::query_as::<_, TenantInvitation>(&format!(r#"SELECT {INVITATION_COLS}
            FROM tenant_invitations ti
            WHERE (
                ti.invitee_user_id = $1
@@ -209,7 +210,7 @@ pub(super) async fn user_invitations(
                OR ($4 = 'revoked' AND ti.revoked_at IS NOT NULL)
              )
            ORDER BY ti.created_at DESC, ti.id
-           LIMIT $2 OFFSET $3"#).bind(invitee_user_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
+           LIMIT $2 OFFSET $3"#)).bind(invitee_user_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
 }
 
 pub(super) async fn count_tenant_invitations(
@@ -236,9 +237,7 @@ pub(super) async fn tenant_invitations(
     offset: i64,
     state: Option<&str>,
 ) -> Result<Vec<TenantInvitation>, sqlx::Error> {
-    sqlx::query_as::<_, TenantInvitation>(r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, (SELECT e.name FROM entities e WHERE e.id = ti.invitee_user_id AND e.deleted_at IS NULL) AS invitee_name, ti.invitee_email, ti.invited_by,
-                  ti.roles, ti.accepted_at, ti.rejected_at,
-                  ti.revoked_at, ti.created_at, ti.updated_at
+    sqlx::query_as::<_, TenantInvitation>(&format!(r#"SELECT {INVITATION_COLS}
            FROM tenant_invitations ti
            WHERE ti.tenant_id = $1
              AND (
@@ -250,7 +249,7 @@ pub(super) async fn tenant_invitations(
                OR ($4 = 'revoked' AND ti.revoked_at IS NOT NULL)
              )
            ORDER BY ti.created_at DESC, ti.id
-           LIMIT $2 OFFSET $3"#).bind(tenant_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
+           LIMIT $2 OFFSET $3"#)).bind(tenant_id).bind(limit).bind(offset).bind(state).fetch_all(pool).await
 }
 
 /// Runs the update-or-insert and final projection inside one SQLite write

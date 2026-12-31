@@ -640,3 +640,114 @@ async fn invitations_are_recorded() {
         .filter(|(event, ..)| *event != "tenant_member.add");
     assert_eq!(audited, invitations.copied().collect::<Vec<_>>());
 }
+
+/// A mail server that takes every message; its port.
+async fn mail_server() -> u16 {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("listen");
+    let port = listener.local_addr().expect("address").port();
+    tokio::spawn(async move {
+        while let Ok((mut client, _)) = listener.accept().await {
+            let (read, mut write) = client.split();
+            let mut lines = BufReader::new(read).lines();
+            let mut body = false;
+            let _ = write.write_all(b"220 ready\r\n").await;
+            while let Ok(Some(line)) = lines.next_line().await {
+                let answer: &[u8] = match line.as_str() {
+                    "." => b"250 taken\r\n",
+                    _ if body => continue,
+                    "DATA" => b"354 go on\r\n",
+                    "QUIT" => b"221 bye\r\n",
+                    _ => b"250 fine\r\n",
+                };
+                body = line == "DATA";
+                let _ = write.write_all(answer).await;
+            }
+        }
+    });
+    port
+}
+
+/// An invitation stands whatever becomes of its email, and says so to who made
+/// it. Whoever reads it sees which tenant it is to.
+#[tokio::test]
+#[ignore]
+async fn an_invitation_says_whether_its_email_went_out() {
+    use atom::tenants::service::invitations;
+    let pool = common::pool().await;
+    let ada = make_entity(&pool, &format!("mail-ada-{}", Uuid::new_v4())).await;
+    let name = format!("mail-{}", Uuid::new_v4());
+    let tenant = make_tenant(&pool, &name).await;
+    common::make_tenant_admin(&pool, ada, tenant).await;
+    common::db::query("UPDATE tenants SET alias = $2 WHERE id = $1")
+        .bind(tenant)
+        .bind(&name)
+        .execute(&pool)
+        .await
+        .expect("alias");
+    let ada = common::signed_in(ada);
+    let to =
+        |invitee_user_id: Option<Uuid>, invitee_email: Option<String>| CreateTenantInvitation {
+            invitee_user_id,
+            invitee_email,
+            roles: vec!["member".into()],
+        };
+
+    let taken = mail_server().await;
+    // Port 1 is reserved and refuses at once.
+    for (port, bypass, mailed) in [
+        (Some(taken), false, true),
+        (Some(1), false, false),
+        (Some(1), true, false),
+        (None, false, false),
+        (None, true, false),
+    ] {
+        let world = World::start_with(pool.clone(), |config| {
+            config.dev_allow_unverified_email_login = bypass;
+            config.email_templates_dir =
+                Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../email-templates").into());
+            config.smtp = port.map(|port| atom::config::SmtpConfig {
+                host: "127.0.0.1".into(),
+                port,
+                username: None,
+                password: None,
+                from: "atom@example.test".into(),
+                tls: atom::config::SmtpTls::None,
+            });
+        })
+        .await;
+        let email = format!("mail-{}@example.test", Uuid::new_v4());
+        let made = invitations::create(&world.state, &ada, tenant, to(None, Some(email.clone())))
+            .await
+            .expect("made");
+        assert_eq!(made.mailed, Some(mailed), "{port:?} {bypass}");
+        let page = ListTenantInvitations {
+            limit: 1,
+            offset: 0,
+            state: None,
+        };
+        let listed = invitations::list(&world.state, &ada, tenant, page).await;
+        let listed = listed.expect("listed").items.remove(0);
+        assert_eq!(listed.invitee_email, Some(email));
+        assert_eq!(listed.mailed, None);
+    }
+
+    // To somebody without an address nothing is sent.
+    let world = World::start(pool.clone()).await;
+    let bob = make_entity(&pool, &format!("mail-bob-{}", Uuid::new_v4())).await;
+    let made = invitations::create(&world.state, &ada, tenant, to(Some(bob), None)).await;
+    assert_eq!(made.expect("made").mailed, None);
+    let page = ListTenantInvitations {
+        limit: 20,
+        offset: 0,
+        state: None,
+    };
+    let mine = invitations::mine(&world.state, &common::signed_in(bob), page).await;
+    let mine = mine.expect("bob's").items.remove(0);
+    assert_eq!(
+        (&mine.tenant_name, &mine.tenant_alias),
+        (&name, &Some(name.clone()))
+    );
+}

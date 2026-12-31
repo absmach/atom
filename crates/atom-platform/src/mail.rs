@@ -61,14 +61,15 @@ impl EmailTemplate {
 
 /// Renders `template` with `vars` and sends it to `to` over SMTP. `log_url`
 /// is the single templated link, logged alongside the template kind so the
-/// existing dev-bypass warnings stay identifiable per email kind.
+/// existing dev-bypass warnings stay identifiable per email kind. Whether it
+/// went out: `false` where the dev bypass let it go unsent.
 pub async fn send_templated_email(
     cfg: &Config,
     template: EmailTemplate,
     to: &str,
     log_url: &str,
     vars: &[(&str, &str)],
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     let Some(smtp) = cfg.smtp.as_ref() else {
         if cfg.dev_allow_unverified_email_login {
             tracing::warn!(
@@ -77,7 +78,7 @@ pub async fn send_templated_email(
                 url = log_url,
                 "SMTP is not configured; skipping email in development bypass mode"
             );
-            return Ok(());
+            return Ok(false);
         }
         return Err(AppError::Internal(anyhow::anyhow!(
             "SMTP is not configured"
@@ -97,14 +98,14 @@ pub async fn send_templated_email(
                 error = %err,
                 "SMTP send failed; skipping email in development bypass mode"
             );
-            return Ok(());
+            return Ok(false);
         }
         return Err(AppError::Internal(anyhow::anyhow!(
             "send {} email: {err}",
             template.kind()
         )));
     }
-    Ok(())
+    Ok(true)
 }
 
 fn build_message(

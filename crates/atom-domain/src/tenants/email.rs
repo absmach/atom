@@ -1,6 +1,11 @@
 use crate::{config::Config, error::AppError, mail};
 
-pub async fn send_invitation_email(cfg: &Config, email: &str, token: &str) -> Result<(), AppError> {
+/// Whether the email went out; see [`mail::send_templated_email`].
+pub async fn send_invitation_email(
+    cfg: &Config,
+    email: &str,
+    token: &str,
+) -> Result<bool, AppError> {
     let invitation_url = url_with_params(&cfg.invitation_redirect, &[("token", token)]);
     mail::send_templated_email(
         cfg,

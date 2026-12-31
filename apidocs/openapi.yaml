@@ -2441,6 +2441,8 @@ paths:
       tags: [Tenants]
       operationId: createTenantInvitation
       summary: Invite a person by id or email; inviting again sends a new email
+      description: >-
+        The invitation stands when its email cannot be sent: `mailed` is then false.
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -7021,10 +7023,12 @@ components:
     TenantInvitation:
       type: object
       additionalProperties: false
-      required: [id, tenant_id, invitee_user_id, invitee_name, invitee_email, invited_by, roles, accepted_at, rejected_at, revoked_at, created_at, updated_at]
+      required: [id, tenant_id, tenant_name, tenant_alias, invitee_user_id, invitee_name, invitee_email, invited_by, roles, accepted_at, rejected_at, revoked_at, created_at, updated_at, mailed]
       properties:
         id: { type: string, format: uuid }
         tenant_id: { type: string, format: uuid }
+        tenant_name: { type: string }
+        tenant_alias: { type: string, nullable: true }
         invitee_user_id: { type: string, format: uuid, nullable: true }
         invitee_name: { type: string, nullable: true }
         invitee_email: { type: string, nullable: true }
@@ -7035,6 +7039,12 @@ components:
         revoked_at: { type: string, format: date-time, nullable: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time, nullable: true }
+        mailed:
+          type: boolean
+          nullable: true
+          description: >-
+            Whether the email went out, in the answer to making the invitation.
+            Null when there is no address, and wherever else it is read.
 
     TenantInvitationList:
       type: object
