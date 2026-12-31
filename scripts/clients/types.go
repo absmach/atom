@@ -32,6 +32,9 @@ func main() {
 		Of:   []atom.Measure[atom.Loan]{atom.Min(loan.Until), atom.Sum(atom.Through(loan.Item, item.TimesLent))},
 		Sort: atom.Min(loan.Until).Desc(),
 	})
+	items, _ := client.Item.List(ctx, atom.Query[atom.Item]{Sets: []atom.OwnSetOf[atom.Item]{item.Tags}, Actions: []string{"update"}})
+	var _ []atom.ID = items.Items[0].Tags
+	var _ []string = items.Allowed[items.Items[0].ID]
 	client.Item.Update(ctx, "id", 1, atom.ItemUpdate{TimesLent: atom.Add(1), Notes: atom.Null[string](), Name: atom.Set("a")})
 	client.Loan.Update(ctx, "id", 1, atom.LoanUpdate{ReturnedAt: atom.Set(now)})
 
@@ -49,6 +52,7 @@ func main() {
 	_ = atom.Query[atom.Loan]{Sort: item.Name.Asc()}                                       // refused
 	_ = atom.SummaryOf[atom.Loan]{Of: []atom.Measure[atom.Loan]{atom.Sum(item.TimesLent)}} // refused
 	client.Loan.List(ctx, atom.Query[atom.Item]{})                                         // refused
+	_ = atom.Query[atom.Loan]{Sets: []atom.OwnSetOf[atom.Loan]{item.Tags}}                 // refused
 	_ = atom.Through(loan.Item, request.Reason)                                            // refused
 	// A list is sorted by the record's own fields.
 	_ = atom.Through(loan.Item, item.Name).Asc()                           // refused

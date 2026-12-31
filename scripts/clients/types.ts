@@ -27,6 +27,17 @@ export const rounded: number | null = group!.sum["item.timesLent"]
 // @ts-expect-error not asked for
 export const last = group!.max
 
+const page = await atom.list("Item", { fields: ["name"], sets: ["tags"], actions: ["update"] })
+export const tags: string[] | null = page.items[0]!.tags
+export const may: boolean = page.allowed[page.items[0]!.id]!.includes("update")
+const { items: all } = await atom.list("Item")
+// @ts-expect-error not asked for
+export const none = all[0]!.tags
+// @ts-expect-error no set of the model
+await atom.list("Item", { sets: ["name"] })
+// @ts-expect-error no action of the model
+await atom.list("Item", { actions: ["approve"] })
+
 const at = { revision: 1 }
 await atom.update("Item", "id", { timesLent: { add: 1 }, notes: null }, at)
 await atom.update("Loan", "id", { returnedAt: 5 }, at)

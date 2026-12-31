@@ -194,8 +194,8 @@ impl Go {
         ty
     }
 
-    /// A struct of `values`, with `first` before them. Answers with the name of
-    /// each field.
+    /// A struct of `values`, with `first` before them and the members of `sets`
+    /// after them. Answers with the name of each field.
     fn values(
         &mut self,
         out: &mut String,
@@ -203,6 +203,7 @@ impl Go {
         owner: &str,
         first: &[&str],
         values: &[Value],
+        sets: &[(&str, &str)],
     ) -> Vec<String> {
         let mut names = Names::of(["ID"]);
         let mut fields = Vec::new();
@@ -222,6 +223,12 @@ impl Go {
                 ty,
                 format!("`json:\"{}{tag}\"`", v.name),
             ]);
+            fields.push(field);
+        }
+        for (set, _) in sets {
+            let field = names.take(exported(set), "Set");
+            let tag = format!("`json:\"{set}\"`");
+            lines.push(vec![field.clone(), "[]ID".into(), tag]);
             fields.push(field);
         }
         let _ = writeln!(out, "\n// {name} {says}\ntype {name} struct {{");
@@ -317,8 +324,13 @@ fn model(
     if !refs.is_empty() {
         first.push("rows");
     }
-    let says = format!("is a record of {name}. What the caller may not read is nil.");
-    let fields = go.values(out, (ty, &says), ty, &first, &s.record);
+    let says = match s.sets.is_empty() {
+        true => format!("is a record of {name}. What the caller may not read is nil."),
+        false => format!(
+            "is a record of {name}. What the caller may not read is nil, and so is a\n// set that the query does not ask for."
+        ),
+    };
+    let fields = go.values(out, (ty, &says), ty, &first, &s.record, &s.sets);
     let mut taken = Names::of(fields.iter().map(String::as_str));
     for (v, target) in &refs {
         let method = taken.take(exported(&v.name) + "Record", "Joined");
@@ -360,10 +372,13 @@ fn model(
         };
         field(name, is, with);
     }
-    let sets = s.sets.iter().map(|(f, _)| *f);
-    for name in sets.chain(s.model.reverses.keys().map(String::as_str)) {
-        let made = format!("MembersOf[{ty}]{{part[{ty}]{{{name:?}}}}}");
-        field(name, format!("MembersOf[{ty}]"), made);
+    let members = |name: &str| format!("MembersOf[{ty}]{{part[{ty}]{{{name:?}}}}}");
+    for (name, _) in &s.sets {
+        let made = format!("OwnSetOf[{ty}]{{{}}}", members(name));
+        field(name, format!("OwnSetOf[{ty}]"), made);
+    }
+    for name in s.model.reverses.keys() {
+        field(name, format!("MembersOf[{ty}]"), members(name));
     }
     let var = go.names.take(format!("{ty}Fields"), "Named");
     let _ = writeln!(
@@ -381,14 +396,21 @@ fn model(
     let mut parts = vec![format!("reads[{ty}]")];
     if let Some(create) = s.create.as_ref().filter(|_| s.allows(Action::Create)) {
         let new = go.names.take(format!("{ty}Create"), "Values");
-        go.values(out, (&new, "is what a new one takes."), ty, &[], create);
+        go.values(
+            out,
+            (&new, "is what a new one takes."),
+            ty,
+            &[],
+            create,
+            &[],
+        );
         parts.push(format!("creates[{new}]"));
     }
     let counted = s.model.revision().is_some();
     if s.allows(Action::Update) {
         let new = go.names.take(format!("{ty}Update"), "Values");
         let says = "is what a change of one takes: what is left out stays as it is.";
-        go.values(out, (&new, says), ty, &[], &s.update);
+        go.values(out, (&new, says), ty, &[], &s.update, &[]);
         let kind = if counted { "countedUpdates" } else { "updates" };
         parts.push(format!("{kind}[{new}]"));
     }
@@ -447,6 +469,7 @@ fn model(
                     ty,
                     &[],
                     &input,
+                    &[],
                 );
                 (format!(", input {takes}"), "input")
             }

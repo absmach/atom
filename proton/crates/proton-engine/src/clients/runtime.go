@@ -169,6 +169,11 @@ func (s MembersOf[M]) HasAny(members ...ID) Filter[M] { return holding[M, ID]{s.
 func (s MembersOf[M]) IsEmpty() Filter[M]  { return s.is.IsNull() }
 func (s MembersOf[M]) NotEmpty() Filter[M] { return s.is.NotNull() }
 
+// OwnSetOf is a set of M, whose members a Query can bring.
+type OwnSetOf[M any] struct{ MembersOf[M] }
+
+func (s OwnSetOf[M]) named() string { return s.is.path }
+
 type holding[M, T any] struct{ part[M] }
 
 func (holding[M, T]) groups() {}
@@ -248,12 +253,18 @@ type Query[M any] struct {
 	Fields []Named[M]
 	// References whose records come along.
 	Joins []Joining[M]
+	// Sets whose members come with each record, by id: 100 of each at most, and
+	// Members pages through more. Nil in one the caller may not read.
+	Sets []OwnSetOf[M]
 	// 50 without it, 1000 at most.
 	Limit int
 	// The Next of the page before.
 	After *Next
 	// Also count every record the caller may read.
 	Total bool
+	// Also say which of these the caller may do with each record, as Check does:
+	// "update", "delete", or an action of the app's own.
+	Actions []string
 }
 
 // Next says where a page ended.
@@ -268,6 +279,8 @@ type PageOf[R any] struct {
 	// Send it as After for the page that follows. Nil: this is the last.
 	Next  *Next
 	Total *int64
+	// Those of the Actions asked about that the caller may do with each record.
+	Allowed map[ID][]string
 }
 
 func (q Query[M]) body(model string) map[string]any {
@@ -279,6 +292,12 @@ func (q Query[M]) body(model string) map[string]any {
 		}
 	}
 	body := map[string]any{"model": model, "filters": list(q.Where), "joins": names(q.Joins), "fields": fields, "total": q.Total}
+	if len(q.Sets) > 0 {
+		body["sets"] = names(q.Sets)
+	}
+	if len(q.Actions) > 0 {
+		body["actions"] = q.Actions
+	}
 	if q.After != nil {
 		body["after"] = q.After
 	}
@@ -409,15 +428,17 @@ type reads[R any] struct{ of records }
 // List is the records the caller may read, a page at a time.
 func (r reads[R]) List(ctx context.Context, q Query[R]) (PageOf[R], error) {
 	var raw struct {
-		Items []json.RawMessage
-		Next  *Next
-		Total *int64
+		Items   []json.RawMessage
+		Next    *Next
+		Total   *int64
+		Allowed map[ID][]string
 	}
 	page := PageOf[R]{}
 	if err := r.of.conn.post(ctx, "/app/list", q.body(r.of.model), &raw); err != nil {
 		return page, err
 	}
-	page.Items, page.Next, page.Total = make([]R, len(raw.Items)), raw.Next, raw.Total
+	page.Items, page.Next = make([]R, len(raw.Items)), raw.Next
+	page.Total, page.Allowed = raw.Total, raw.Allowed
 	for i, item := range raw.Items {
 		if err := read(item, &page.Items[i]); err != nil {
 			return page, err

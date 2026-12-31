@@ -431,6 +431,7 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
         true => "No model has any".to_string(),
         false => format!("There are: {}", has.join("; ")),
     };
+    let members = some("Sets whose members come along, by id: 100 at most of each, and `/app/members` pages through more. Null for one the person may not read");
     let related = json!({ "type": "array", "description": format!("Records that belong to each record, a few of each, under their name. {has}"),
         "items": {
             "type": "object", "required": ["field"], "additionalProperties": false,
@@ -444,6 +445,7 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
                 "joins": some("Reference fields whose records come along"),
                 "fields": some("The fields to return. The id always comes"),
                 "related": { "type": "array", "items": { "type": "object" }, "description": "Records that belong to these, asked for in the same way" },
+                "sets": members,
                 "limit": { "type": "integer", "minimum": 1, "default": 10, "description": "How many for each record" } } } });
     let list = json!({
         "type": "object", "additionalProperties": false, "required": ["model"],
@@ -458,6 +460,8 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
             "joins": some("Reference fields whose records come along, as `customer.name`"),
             "fields": some(returned),
             "related": related,
+            "sets": members,
+            "actions": some("Also say which of these the person may do with each record, as a check of each would: `update`, `delete`, `update.<field>` or an action of the app's own. For the buttons of a list"),
             "limit": { "type": "integer", "minimum": 1 },
             "after": described(&after, "The `next` of the page before") }
     });
@@ -468,7 +472,9 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
     let page = json!({ "type": "object", "required": ["items", "next"], "properties": {
         "items": { "type": "array", "items": { "anyOf": any }, "description": "Records of the model asked for" },
         "next": described(&after, "Send it as `after` for the page that follows; null on the last page"),
-        "total": { "type": "integer" } } });
+        "total": { "type": "integer" },
+        "allowed": { "type": "object", "additionalProperties": { "type": "array", "items": { "type": "string" } },
+            "description": "With `actions`: those of them that the person may do with each record, by its id" } } });
     let mut made = Map::from_iter([("id".to_string(), uuid.clone())]);
     let mut gone = json!({});
     if !counted.is_empty() {
@@ -484,7 +490,8 @@ fn document(schema: &Schema, rules: &Rules, operations: &[Operation]) -> Value {
     let mut one = record(json!({
         "joins": some("Reference fields whose records come along, as `customer.name`"),
         "fields": some(returned),
-        "related": related }));
+        "related": related,
+        "sets": members }));
     let summary = json!({
         "type": "object", "additionalProperties": false, "required": ["model"],
         "properties": {

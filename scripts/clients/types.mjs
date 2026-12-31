@@ -39,6 +39,13 @@ try {
     join(project, "proton.toml"),
     '\n[clients]\ntypescript = "ts/atom.ts"\ngo = "go/atom/atom.go"\n',
   );
+  // No example has a set.
+  const models = join(project, "schema/app.cedarschema");
+  const item = "entity Item in [Company] {\n";
+  const own = readFileSync(models, "utf8");
+  assert(own.includes(item));
+  const tag = "entity Tag in [Company] { company: Company, name: String };\n";
+  writeFileSync(models, own.replace(item, `${item}  tags: Set<Tag>,\n`) + tag);
   mkdirSync(join(project, "go/types"), { recursive: true });
   execFileSync(cli, ["client", project], { stdio: ["ignore", "ignore", "inherit"] });
 

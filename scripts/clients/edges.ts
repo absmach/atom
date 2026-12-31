@@ -22,6 +22,14 @@ assert.deepEqual(seen.map((i) => BigInt(i.price)), prices)
 const { items: same } = await atom.list("Item", { where: { price: prices[0]! } })
 assert.deepEqual(same.map((i) => i.id), [seen[0]!.id])
 
+// What a row's buttons need comes with the list, as a check of each says it.
+const buttons = ["update", "delete"] as const
+const rows = await atom.list("Item", { fields: ["name"], actions: [...buttons] })
+for (const { id } of rows.items) {
+  const may = await Promise.all(buttons.map((a) => atom.check("Item", id, a)))
+  assert.deepEqual(rows.allowed[id], buttons.filter((_, i) => may[i]))
+}
+
 const { items } = await atom.list("Reservation", { fields: ["item.name"], limit: 1 })
 assert.equal(items[0]!["item.name"], "Lamp")
 // Two people on one browser, which has one cookie for all of its pages.

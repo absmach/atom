@@ -27,8 +27,11 @@ type At<M extends Model, P> = P extends `${infer R}.${infer F}`
 /** A field of the model, or `customer.name` of the record a reference names. */
 export type Field<M extends Model> = Own<M> | Beyond<M>
 type Whole<M extends Model, J extends Ref<M>> = Read<M> & { [P in Beyond<M, J>]: At<M, P> }
-type Got<M extends Model, J extends Ref<M>, F extends Field<M>> =
-  [F] extends [never] ? Whole<M, J> : { [P in F | "id"]: At<M, P> }
+type Got<M extends Model, J extends Ref<M>, F extends Field<M>, S extends SetOf<M> = never> =
+  & ([F] extends [never] ? Whole<M, J> : { [P in F | "id"]: At<M, P> })
+  & { [P in S]: Id[] | null }
+/** A set of the model: `watchers`. */
+export type SetOf<M extends Model> = keyof Models[M]["sets"] & string
 
 type Holds<M extends Model> = Models[M]["holds"]
 /** The model's fields that a query may use, by its keys. */
@@ -55,7 +58,9 @@ export type Where<M extends Model> =
   & { [P in May<M, "where">]?: Tested<At<M, P>> }
   & { [P in keyof Models[M]["sets"] | keyof Models[M]["lists"]]?: Test<Id> }
 
-export interface Query<M extends Model, J extends Ref<M> = never, F extends Field<M> = never> {
+export interface Query<
+  M extends Model, J extends Ref<M> = never, F extends Field<M> = never, S extends SetOf<M> = never,
+> {
   where?: Where<M>
   /** Words to find in the fields marked `@search`. */
   search?: string
@@ -64,6 +69,11 @@ export interface Query<M extends Model, J extends Ref<M> = never, F extends Fiel
   fields?: F[]
   /** References whose records come along whole, as `customer.name`. */
   joins?: J[]
+  /**
+   * Sets whose members come with each record, by id: `null` for one the caller
+   * may not read. 100 of each at most, and `members` pages through more.
+   */
+  sets?: S[]
   /** 50 without it, 1000 at most. */
   limit?: number
   /** The `next` of the page before. */
@@ -76,6 +86,8 @@ export interface Page<T> {
   next: Next | null
   total?: number
 }
+/** Which of the actions `A` the caller may do with each record of a page, by its id. */
+export type Allowed<A extends string> = [A] extends [never] ? unknown : { allowed: Record<Id, A[]> }
 
 type By<M extends Model> = May<M, "by">
 type Sum<M extends Model> = May<M, "sum">
@@ -227,29 +239,41 @@ export class Atom {
     return new Atom({ ...this.#to, tenant })
   }
 
-  /** The records the caller may read, a page at a time. */
-  list<M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never>(
-    model: M, query: Query<M, J, F> & { total?: boolean } = {},
-  ): Promise<Page<Got<M, J, F>>> {
+  /**
+   * The records the caller may read, a page at a time. With `actions`, the page
+   * says for the buttons of each row what they may do with it: `allowed[id]`.
+   */
+  list<
+    M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never,
+    const S extends SetOf<M> = never, const A extends Action<M> = never,
+  >(
+    model: M, query: Query<M, J, F, S> & { total?: boolean; actions?: A[] } = {},
+  ): Promise<Page<Got<M, J, F, S>> & Allowed<A>> {
     return this.#post("/app/list", { model, ...asked(query) })
   }
 
   /** All of them, one after another: `for await (const item of atom.all("Item"))`. */
-  async *all<M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never>(
-    model: M, query: Query<M, J, F> = {},
-  ): AsyncGenerator<Got<M, J, F>, void, undefined> {
+  async *all<
+    M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never,
+    const S extends SetOf<M> = never,
+  >(
+    model: M, query: Query<M, J, F, S> = {},
+  ): AsyncGenerator<Got<M, J, F, S>, void, undefined> {
     let after = query.after ?? null
     do {
-      const page: Page<Got<M, J, F>> = await this.list(model, { ...query, after })
+      const page: Page<Got<M, J, F, S>> = await this.list(model, { ...query, after })
       yield* page.items
       after = page.next
     } while (after)
   }
 
   /** One record. `null`: it is not there, or not the caller's to read. */
-  async get<M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never>(
-    model: M, id: Id, query: { fields?: F[]; joins?: J[] } = {},
-  ): Promise<Got<M, J, F> | null> {
+  async get<
+    M extends Model, const F extends Field<M> = never, const J extends Ref<M> = never,
+    const S extends SetOf<M> = never,
+  >(
+    model: M, id: Id, query: { fields?: F[]; joins?: J[]; sets?: S[] } = {},
+  ): Promise<Got<M, J, F, S> | null> {
     try {
       return await this.#post("/app/get", { model, id, ...query })
     } catch (e) {
@@ -293,18 +317,18 @@ export class Atom {
   }
 
   /** Add to a set of a record. */
-  add<M extends Model>(model: M, id: Id, field: keyof Models[M]["sets"], member: Id, ...[options]: Changing<M>): Promise<Made> {
+  add<M extends Model>(model: M, id: Id, field: SetOf<M>, member: Id, ...[options]: Changing<M>): Promise<Made> {
     return this.#write("/app/members", { model, id, field, member }, options)
   }
 
   /** Take out of a set of a record. */
-  remove<M extends Model>(model: M, id: Id, field: keyof Models[M]["sets"], member: Id, ...[options]: Changing<M>): Promise<Made> {
+  remove<M extends Model>(model: M, id: Id, field: SetOf<M>, member: Id, ...[options]: Changing<M>): Promise<Made> {
     return this.#write("/app/members", { model, id, field, member, remove: true }, options)
   }
 
   /** Who is in a set of a record, by id. */
   members<M extends Model>(
-    model: M, id: Id, field: keyof Models[M]["sets"] & string, page: { after?: Id | null; limit?: number } = {},
+    model: M, id: Id, field: SetOf<M>, page: { after?: Id | null; limit?: number } = {},
   ): Promise<{ items: { id: Id }[]; next: Id | null }> {
     return this.#get("/app/members", { model, id, field, ...page })
   }
