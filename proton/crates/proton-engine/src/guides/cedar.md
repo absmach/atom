@@ -89,6 +89,8 @@ names its model, otherwise one is generated). Not supported: records,
 | `@on_delete("cascade")` | on a reference: the record is deleted with the one it references (a note's tags with the note), and on Atom the grants on it go too; not to a soft-deleted model, and not on a principal, the tenant or a built-in model, which outlive the app's records |
 | `@reverse("note")` | on `tags: Set<NoteTag>`: the records whose `note` is this one (no column; `note` gets an index); list filters follow it (`tags.name`); policies cannot read it yet |
 | `@includes("editor")` | on a tenant `Role`: this role includes that one |
+| `@creator` | on a tenant `Role`: who starts a tenant gets it. Needed only when more than one role is included by no other |
+| `@keep_one` | on a tenant `Role`, such as `owner`: the last active member with it cannot leave, be removed or get a lower role (409) |
 
 **Annotations on entities:** `@tenant`, `@table("name")`,
 `@indexes("a; b, c")` (`;` between indexes, `,` between field names),

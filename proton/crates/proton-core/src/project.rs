@@ -330,7 +330,7 @@ mod runtime_tests {
     fn proton_toml_picks_the_runtime() {
         let schema = (
             "schema/app.cedarschema",
-            "@tenant entity Shop { name: String, admin: Role, member: Role };",
+            "@tenant entity Shop { name: String, @creator admin: Role, member: Role };",
         );
         let atom = project(&[schema, ("proton.toml", "runtime = \"atom\"\n")]);
         assert_eq!(atom.runtime, Runtime::Atom);

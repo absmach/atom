@@ -392,7 +392,7 @@ mod tests {
             text: text.into(),
         };
         let model = r#"
-            @tenant entity Shop { name: String, admin: Role, customer: Role };
+            @tenant entity Shop { name: String, @creator admin: Role, customer: Role };
             entity Item in [Shop] { shop: Shop, stock: Long, size: Size };
             entity Size enum ["small", "large"];
             action "reserve" appliesTo { principal: [Human], resource: [Item] };

@@ -264,7 +264,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("schema")).unwrap();
         std::fs::write(dir.join("proton.toml"), "runtime = \"atom\"\n").unwrap();
         let schema = format!(
-            "@tenant entity Shop {{ name: String, admin: Role, member: Role }};
+            "@tenant entity Shop {{ name: String, @creator admin: Role, member: Role }};
              @soft_delete(\"gone\") @unique(\"title, size\") {indexes}
              entity Item in [Shop] {{ shop: Shop, owner: Human, @unique title: String, size: Long }};
              entity Part in [Item] {{ item: Item, @unique code: String }};"

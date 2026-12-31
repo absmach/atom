@@ -661,7 +661,7 @@ mod tests {
             &[
                 source(
                     "schema/app.cedarschema",
-                    format!("@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{model}"),
+                    format!("@tenant entity Shop {{ name: String, @creator admin: Role, member: Role }};\n{model}"),
                 ),
                 source("schema/app.cedar", rules.into()),
             ],
@@ -710,7 +710,7 @@ mod tests {
             };
             let c = crate::schema::compile_for(
                 &[
-                    source("schema/app.cedarschema", format!("@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{model}")),
+                    source("schema/app.cedarschema", format!("@tenant entity Shop {{ name: String, @creator admin: Role, member: Role }};\n{model}")),
                     source("schema/app.cedar", rules.into()),
                 ],
                 crate::Runtime::Atom,

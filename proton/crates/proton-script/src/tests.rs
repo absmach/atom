@@ -2,7 +2,7 @@ use super::*;
 use proton_core::schema::{compile_for, Runtime, Schema, Source};
 
 const MODEL: &str = r#"
-@tenant entity Shop { name: String, admin: Role, customer: Role };
+@tenant entity Shop { name: String, @creator admin: Role, customer: Role };
 entity Item in [Shop] {
   shop: Shop, @revision version: Long, price: Long, stock: Long, cost?: Long, size: Size, fans: Set<Human>,
 };

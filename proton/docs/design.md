@@ -202,6 +202,8 @@ entity Project in [Workspace] {        // `in [Workspace]`: lives inside the ten
 |---|---|---|
 | `@tenant` | entity | the tenant model; its `Role` attributes are the roles |
 | `@includes("a, b")` | role attribute | this role includes roles `a` and `b` |
+| `@creator` | role attribute | on Atom, who starts a tenant gets this role; else the one that no other includes |
+| `@keep_one` | role attribute | on Atom, a tenant never loses its last active member with this role |
 | `@table("...")`, `@indexes("a; b, c")` | entity | table name, indexes (`;` between indexes) |
 | `@unique("a, b; c, d")` | entity | records unique by these fields together, within the tenant (`;` between sets) |
 | `@check("a < b && c > 0")` | entity | a table constraint: number fields against each other or a number, joined by `&&` |

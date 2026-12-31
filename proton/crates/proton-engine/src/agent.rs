@@ -622,7 +622,7 @@ mod tests {
         write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
         let schema = |editor: &str| {
             format!(
-                "@tenant\nentity Shop {{ admin: Role, {editor}editor: Role, viewer: Role }};\n\
+                "@tenant\nentity Shop {{ @creator admin: Role, {editor}editor: Role, viewer: Role }};\n\
                  entity Item in [Shop] {{ shop: Shop }};\n"
             )
         };
@@ -672,7 +672,7 @@ mod tests {
         write("proton.toml", "runtime = \"atom\"\ndatabase = \"sqlite\"\n");
         write(
             "schema/app.cedarschema",
-            "@tenant\nentity Shop { admin: Role, editor: Role, viewer: Role };\n\
+            "@tenant\nentity Shop { @creator admin: Role, editor: Role, viewer: Role };\n\
              entity Item in [Shop] { shop: Shop };\n",
         );
         let rule = |role: &str| {

@@ -33,7 +33,7 @@ own tenant.
 ```cedar
 @tenant
 entity Marketplace {
-  @includes("member") admin: Role,
+  @creator @includes("member") admin: Role,
   @includes("member") provider: Role,
   member: Role,
 };
@@ -43,8 +43,12 @@ entity Marketplace {
 membership without a role lets the guard pass, and nothing else unless a rule
 says so.
 
-Atom's tenant administrators are the members who hold `admin`. Every Atom app
-has that role.
+Who starts a tenant gets the role marked `@creator`. Without the mark it is the
+one role that no other includes; here there are two, so one is marked.
+
+`@keep_one` on a role keeps a tenant from losing the last active member who has
+it. Removing that member, or giving them a lower role, answers 409, and so does
+leaving. Deleting the person's account is not stopped.
 
 ## Share one record
 

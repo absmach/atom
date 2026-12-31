@@ -508,21 +508,26 @@ pub(super) async fn get_tenant(pool: &sqlx::PgPool, id: Uuid) -> Result<Tenant, 
     .await
 }
 
-pub(super) async fn add_creator_membership(
+pub(super) async fn others_hold(
     conn: &mut sqlx::PgConnection,
-    plan_tenant_id: Uuid,
-    plan_creator_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    sqlx::query(
-        r#"INSERT INTO tenant_memberships (tenant_id, principal_kind, principal_id, roles, status)
-               SELECT $1, kind, $2, ARRAY['admin'], 'active' FROM principals WHERE id = $2
-               ON CONFLICT (tenant_id, principal_id) DO UPDATE SET roles = ARRAY['admin'], status = 'active'"#,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+    roles: &[String],
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (
+             SELECT 1 FROM tenant_memberships m
+             JOIN entities e ON e.id = m.principal_id
+             WHERE m.tenant_id = $1 AND m.principal_id <> $2 AND m.status = 'active'
+               AND e.status = 'active' AND e.deleted_at IS NULL
+               AND m.roles && $3
+         )",
     )
-    .bind(plan_tenant_id)
-    .bind(plan_creator_id)
-    .execute(&mut *conn)
+    .bind(tenant_id)
+    .bind(entity_id)
+    .bind(roles)
+    .fetch_one(conn)
     .await
-    .map(|result| result.rows_affected())
 }
 
 pub(super) async fn insert_tenant(

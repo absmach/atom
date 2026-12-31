@@ -542,12 +542,15 @@ pub(super) async fn get_tenant(pool: &Database, id: Uuid) -> Result<Tenant, sqlx
     on_pool!(pool, get_tenant(id))
 }
 
-pub(super) async fn add_creator_membership(
+/// Whether anybody but `entity_id` is a member of `tenant_id` with one of
+/// `roles`, and can act.
+pub(super) async fn others_hold(
     tx: &mut DbTransaction<'_>,
-    plan_tenant_id: Uuid,
-    plan_creator_id: Uuid,
-) -> Result<u64, sqlx::Error> {
-    on_tx!(tx, add_creator_membership(plan_tenant_id, plan_creator_id))
+    tenant_id: Uuid,
+    entity_id: Uuid,
+    roles: &[String],
+) -> Result<bool, sqlx::Error> {
+    on_tx!(tx, others_hold(tenant_id, entity_id, roles))
 }
 
 pub(super) async fn insert_tenant(

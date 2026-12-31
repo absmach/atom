@@ -2068,7 +2068,7 @@ mod tests {
         let sources = [
             source(
                 "a.cedarschema",
-                r#"@tenant entity Shop { name: String, admin: Role, member: Role };
+                r#"@tenant entity Shop { name: String, @creator admin: Role, member: Role };
                 entity Room in [Shop] { shop: Shop, name: String };
                 entity Stay in [Shop] { shop: Shop, guest: Human, room: Room, cleaner?: Room, @type("json") extra?: String };"#,
             ),

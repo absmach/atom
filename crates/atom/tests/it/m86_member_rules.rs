@@ -1,7 +1,8 @@
 //! What an app's rules say of its tenants and of who is in them. A field's own
 //! rule holds in Atom's tenant API too, and `manage_members` is told what
-//! happens and about which role, so that rules can tell them apart. On an app
-//! of its own, PostgreSQL and SQLite.
+//! happens and about which role, so that rules can tell them apart. Who starts
+//! a tenant gets the role that the app marks, and the last to have it stays.
+//! On an app of its own, PostgreSQL and SQLite.
 
 use std::time::Duration;
 
@@ -13,8 +14,11 @@ use uuid::Uuid;
 use crate::common::{app::World, db::query};
 
 /// A tenant keeps its name. Owners do everything to members; admins only to
-/// members below them. A member sees the others, and anybody may leave.
+/// members below them. A member sees the others, and anybody may leave. Any
+/// person starts a tenant, and is its owner.
 const RULES: &str = r#"
+permit (principal is Human, action == Action::"create_tenant", resource is Platform);
+
 forbid (principal, action == Action::"update.name", resource is Tenant);
 
 permit (principal, action == Action::"manage_members", resource is Tenant)
@@ -34,7 +38,7 @@ when { context.change == "leave" };
 
 const MODELS: &str = "entity Note in [Tenant] { tenant: Tenant, @length(\"1,80\") title: String };";
 
-/// Atom's own project, but with an `owner` over `admin`, and an action that
+/// Atom's own project, but with an `owner` over `admin`, never none, and an action that
 /// says what happens to a member.
 async fn world() -> (World, Database) {
     let one = |text: &str, from: &str, to: &str| {
@@ -46,7 +50,7 @@ async fn world() -> (World, Database) {
     let models = one(
         models,
         admin,
-        &format!(r#"@includes("admin") owner: Role, {admin}"#),
+        &format!(r#"@creator @keep_one @includes("admin") owner: Role, {admin}"#),
     );
     let action = "  resource: [Tenant],\n};\naction \"manage_credentials\"";
     let told = action.replace("],\n", "],\n  context: { change: String, role: String },\n");
@@ -348,4 +352,109 @@ async fn an_admin_who_is_demoted_meanwhile_changes_nobody() {
     };
     let ((status, said), ()) = tokio::join!(removal, commit);
     assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
+}
+
+#[tokio::test]
+#[ignore]
+async fn a_tenant_never_loses_its_last_owner() {
+    let (w, db) = world().await;
+    let (ada, ada_t) = w.person("ada").await;
+    let name = format!("acme-{}", Uuid::new_v4());
+    let body = Some(json!({ "name": name }));
+    let (made, tenant) = w.send(Method::POST, "/tenants", &ada_t, body).await;
+    assert_eq!(made, StatusCode::CREATED, "{tenant}");
+    let acme: Uuid = tenant["id"].as_str().unwrap().parse().unwrap();
+    let at = format!("/tenants/{acme}");
+    let none = Value::Null;
+    let roles = async |token: &str| {
+        let mine = format!("{at}/my-roles");
+        w.send(Method::GET, &mine, token, None).await.1["roles"].clone()
+    };
+    assert_eq!(roles(&ada_t).await, json!(["owner"]));
+
+    // An invitation to a lower role would take it too.
+    let invitation = Some(json!({ "invitee_user_id": ada, "roles": ["member"] }));
+    let invitations = format!("{at}/invitations");
+    let (invited, said) = w.send(Method::POST, &invitations, &ada_t, invitation).await;
+    assert_eq!(invited, StatusCode::CREATED, "{said}");
+    let own = format!("{at}/members/{ada}");
+    let accept = format!("{invitations}/accept");
+    let lower = json!({ "roles": ["admin"] });
+    let ways = [
+        (Method::DELETE, own.as_str(), &none),
+        (Method::PATCH, own.as_str(), &lower),
+        (Method::PUT, own.as_str(), &lower),
+        (Method::POST, accept.as_str(), &none),
+    ];
+    let refused = async || {
+        for (method, path, body) in &ways {
+            let got = status(&w, &ada_t, method.clone(), path, (*body).clone()).await;
+            assert_eq!(got, 409, "{method} {path}");
+        }
+        assert_eq!(roles(&ada_t).await, json!(["owner"]));
+    };
+    refused().await;
+    let leave =
+        format!(r#"mutation {{ removeTenantMember(tenantId: "{acme}", entityId: "{ada}") }}"#);
+    assert_eq!(graphql(&w, &ada_t, leave).await, Err(json!("CONFLICT")));
+
+    // An owner who cannot act does not count, nor does an admin.
+    let (bob, bob_t) = w.person("bob").await;
+    w.join(acme, bob, "owner").await;
+    somebody(&w, &db, acme, "admin").await;
+    let make = |state: &str| {
+        query(&format!(
+            "UPDATE entities SET status = '{state}' WHERE id = $1"
+        ))
+        .bind(bob)
+    };
+    make("suspended").execute(&db).await.expect("suspend bob");
+    refused().await;
+    make("active").execute(&db).await.expect("wake bob");
+
+    // What the role is not about goes on, and with another owner so does this.
+    let (cyd, cyd_t) = w.person("cyd").await;
+    w.join(acme, cyd, "member").await;
+    let leave = |who: Uuid| format!("{at}/members/{who}");
+    assert_eq!(
+        status(&w, &cyd_t, Method::DELETE, &leave(cyd), none.clone()).await,
+        204
+    );
+    assert_eq!(
+        status(&w, &ada_t, Method::DELETE, &own, none.clone()).await,
+        204
+    );
+    assert_eq!(
+        status(&w, &bob_t, Method::DELETE, &leave(bob), none.clone()).await,
+        409
+    );
+
+    // A tenant that has none is not held up.
+    let (dan, dan_t) = w.person("dan").await;
+    let old = w.tenant("old").await;
+    w.join(old, dan, "admin").await;
+    let path = format!("/tenants/{old}/members/{dan}");
+    assert_eq!(status(&w, &dan_t, Method::DELETE, &path, none).await, 204);
+}
+
+#[tokio::test]
+#[ignore]
+async fn of_two_owners_who_leave_at_once_one_stays() {
+    let (w, _) = world().await;
+    let (ada, ada_t) = w.person("ada").await;
+    let (bob, bob_t) = w.person("bob").await;
+    for _ in 0..10 {
+        let acme = w.tenant("acme").await;
+        w.join(acme, ada, "owner").await;
+        w.join(acme, bob, "owner").await;
+        let (a, b) = (
+            format!("/tenants/{acme}/members/{ada}"),
+            format!("/tenants/{acme}/members/{bob}"),
+        );
+        let (a, b) = tokio::join!(
+            status(&w, &ada_t, Method::DELETE, &a, Value::Null),
+            status(&w, &bob_t, Method::DELETE, &b, Value::Null),
+        );
+        assert_eq!([a.min(b), a.max(b)], [204, 409]);
+    }
 }

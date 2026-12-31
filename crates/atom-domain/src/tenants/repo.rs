@@ -55,12 +55,14 @@ pub struct PurgedTenant {
     pub name: String,
 }
 
+fn app() -> Result<&'static atom_app::App, AppError> {
+    atom_app::atom_project().map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's app: {e}")))
+}
+
 /// The roles a member may hold in a tenant: the app's tenant roles, each
 /// once, in order. Refused, as a bad request, when one is not the app's.
 pub fn valid_member_roles(roles: Vec<String>) -> Result<Vec<String>, AppError> {
-    let app = atom_app::atom_project()
-        .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's app: {e}")))?;
-    let known = &app.schema().roles;
+    let known = &app()?.schema().roles;
     if let Some(unknown) = roles.iter().find(|r| !known.contains(r)) {
         return Err(AppError::bad_request(format!(
             "`{unknown}` is not a tenant role; the roles are {}",
@@ -133,7 +135,12 @@ pub async fn create_tenant_with_audit(
     let mut tx = pool.begin().await.map_err(db_err)?;
     let tenant = create_tenant_in_tx(&mut tx, req, created_by).await?;
     if let Some(creator_id) = created_by {
-        storage::add_creator_membership(&mut tx, tenant.id, creator_id)
+        // `atom check` refuses an app that does not say which role it is.
+        let role: Vec<String> = app()?.schema().creator.iter().cloned().collect();
+        storage::add_member(&mut tx, tenant.id, creator_id)
+            .await
+            .map_err(db_err)?;
+        storage::set_member_roles(&mut tx, tenant.id, creator_id, &role)
             .await
             .map_err(db_err)?;
     }
@@ -768,6 +775,34 @@ async fn require_members(
     }
 }
 
+/// Refused when `entity_id` is the last of the tenant's members with a role
+/// that the app marks `@keep_one`, and has it among `held` but not in `roles`,
+/// which it is about to get. The tenant is locked: nobody else goes meanwhile.
+async fn keep_one(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Uuid,
+    entity_id: Uuid,
+    held: &[String],
+    roles: &[String],
+) -> Result<(), AppError> {
+    let schema = app()?.schema();
+    for role in &schema.keep_one {
+        let holders = schema.role_holders(role);
+        let has = |roles: &[String]| roles.iter().any(|r| holders.contains(r));
+        if has(held)
+            && !has(roles)
+            && !storage::others_hold(tx, tenant_id, entity_id, &holders)
+                .await
+                .map_err(db_err)?
+        {
+            return Err(AppError::conflict(format!(
+                "this is the last member with the role {role}: give it to somebody else first"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Invite a person as `by`, whom the app's rules must let give the roles, and
 /// take back those of a pending invitation that this one replaces.
 pub async fn create_invitation(
@@ -1012,8 +1047,9 @@ pub async fn remove_tenant_member_with_audit(
         true => MemberChange::Leave,
         false => MemberChange::Remove,
     };
-    let about = roles.into_iter().flatten();
-    require_members(&mut tx, by, tenant_id, change, about).await?;
+    let held = roles.unwrap_or_default();
+    require_members(&mut tx, by, tenant_id, change, held.clone()).await?;
+    keep_one(&mut tx, tenant_id, entity_id, &held, &[]).await?;
     let affected_group_ids: Vec<Uuid> = storage::member_groups(&mut tx, tenant_id, entity_id)
         .await
         .map_err(db_err)?;
@@ -1069,8 +1105,11 @@ pub async fn add_tenant_member_with_audit(
     let held = storage::member_roles_in_tx(&mut tx, tenant_id, entity_id)
         .await
         .map_err(db_err)?;
-    let about = held.into_iter().chain(roles.clone()).flatten();
+    let about: Vec<String> = held.iter().chain(&roles).flatten().cloned().collect();
     require_members(&mut tx, by, tenant_id, MemberChange::Add, about).await?;
+    if let (Some(held), Some(roles)) = (&held, &roles) {
+        keep_one(&mut tx, tenant_id, entity_id, held, roles).await?;
+    }
     lock_member_entity(&mut tx, entity_id).await?;
 
     // The `WHERE` on the conflict branch keeps `rows_affected` honest: without
@@ -1125,13 +1164,14 @@ pub async fn set_tenant_member_roles_with_audit(
     let held = storage::member_roles_in_tx(&mut tx, tenant_id, entity_id)
         .await
         .map_err(db_err)?;
-    let about = held.iter().flatten().chain(&roles).cloned();
+    let about: Vec<String> = held.iter().flatten().chain(&roles).cloned().collect();
     require_members(&mut tx, by, tenant_id, MemberChange::SetRoles, about).await?;
-    if held.is_none() {
-        return Err(AppError::not_found(format!(
+    let held = held.ok_or_else(|| {
+        AppError::not_found(format!(
             "{entity_id} is not an active member of tenant {tenant_id}"
-        )));
-    }
+        ))
+    })?;
+    keep_one(&mut tx, tenant_id, entity_id, &held, &roles).await?;
     let changed = storage::set_member_roles(&mut tx, tenant_id, entity_id, &roles)
         .await
         .map_err(db_err)?
@@ -1259,6 +1299,11 @@ async fn join_as_invited(
         .await
         .map_err(db_err)?;
     lock_member_entity(&mut tx, invitee).await?;
+    let held = storage::member_roles_in_tx(&mut tx, tenant_id, invitee)
+        .await
+        .map_err(db_err)?;
+    let held = held.unwrap_or_default();
+    keep_one(&mut tx, tenant_id, invitee, &held, &roles).await?;
     let joined = storage::add_member(&mut tx, tenant_id, invitee)
         .await
         .map_err(db_err)?;

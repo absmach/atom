@@ -971,7 +971,7 @@ fn with_operations(rules: &str) -> proton_core::Schema {
         text: text.into(),
     };
     let models = r#"
-        @tenant entity Hall { name: String, admin: Role, clerk: Role };
+        @tenant entity Hall { name: String, @creator admin: Role, clerk: Role };
         entity Seat { hall: Hall, holder: Human };
         action "take", "clear" appliesTo { principal: [Human], resource: [Seat] };"#;
     let files = [of("app.cedarschema", models), of("app.cedar", rules)];

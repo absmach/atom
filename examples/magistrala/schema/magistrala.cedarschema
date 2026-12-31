@@ -8,7 +8,7 @@
 @tenant
 entity Workspace {
   @unique name: String,
-  @includes("operator") admin: Role,
+  @creator @includes("operator") admin: Role,
   @includes("group_operator") operator: Role,
   @includes("member") group_operator: Role,
   member: Role,

@@ -15,6 +15,8 @@ release on GitHub.
 - The scopes of an access token never include `manage_access`, on any model. It was allowed on models that nobody
   could be given a grant on, where it did nothing.
 
+- A tenant with more than one role that no other role includes needs `@creator` on the one that whoever starts a tenant
+  gets, usually `@creator admin: Role`. `atom check` says so (`P0175`). In return, no role has to be called `admin`.
 - A tenant's name and alias follow the rules of their own, `update.name` and `update.alias`, in Atom's tenant API too. A
   `forbid` on one of them did nothing there. Whoever may `manage_platform` still changes both.
 
@@ -33,6 +35,8 @@ release on GitHub.
   `manage_members`, and your rules see whether somebody is invited, added, removed, given a role or leaves, and which
   role it is about. So admins can manage only those below them, and members can see each other and leave. An app that
   does not declare it works as before.
+- **`@keep_one` on a role** keeps a tenant from losing its last member with it: `@keep_one owner: Role`. Leaving, being
+  removed or getting a lower role then answers 409.
 - `memberships` also gives the `name` and `kind` of each member.
 - **A list says what may be done with each record.** `actions: ["update", "delete"]` in `/app/list` answers with
   `allowed`, by the id of each record, so that the buttons of a list no longer take a request for each row. A write

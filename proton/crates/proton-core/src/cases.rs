@@ -1009,7 +1009,7 @@ mod tests {
             text: text.into(),
         };
         let model = r#"
-            @tenant entity Shop { name: String, admin: Role, customer: Role };
+            @tenant entity Shop { name: String, @creator admin: Role, customer: Role };
             entity Item in [Shop] { shop: Shop, stock: Long };
         "#;
         let policies = r#"

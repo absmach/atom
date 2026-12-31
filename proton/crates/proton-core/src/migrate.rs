@@ -728,7 +728,7 @@ mod tests {
     fn migrations_are_behind_until_they_give_the_model() {
         let compile = |extra: &str| {
             let schema = format!(
-                "@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{extra}"
+                "@tenant entity Shop {{ name: String, @creator admin: Role, member: Role }};\n{extra}"
             );
             let sources = [crate::Source {
                 name: "schema/app.cedarschema".into(),

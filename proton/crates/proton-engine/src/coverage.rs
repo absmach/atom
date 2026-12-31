@@ -237,7 +237,7 @@ mod tests {
         write("proton.toml", "runtime = \"atom\"\n");
         write(
             "schema/app.cedarschema",
-            r#"@tenant entity Shop { admin: Role, clerk: Role };
+            r#"@tenant entity Shop { @creator admin: Role, clerk: Role };
                entity Note in [Shop] { shop: Shop, owner: Human, title: String };"#,
         );
         write(

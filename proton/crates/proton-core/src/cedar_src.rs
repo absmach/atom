@@ -298,6 +298,7 @@ pub(crate) fn schema_table(
         let mut uses = Vec::new();
         let mut roles = Vec::new();
         let mut includes = Table::new();
+        let (mut creators, mut kept) = (Vec::new(), Vec::new());
         for (name, e) in types {
             if e.get("enum").is_some() || name == ROLE {
                 continue;
@@ -404,6 +405,8 @@ pub(crate) fn schema_table(
                                     ),
                                 );
                             }
+                            "creator" => creators.push(Value::String(aname.clone())),
+                            "keep_one" => kept.push(Value::String(aname.clone())),
                             "doc" => {}
                             other => diags.push(
                                 fail(
@@ -412,7 +415,7 @@ pub(crate) fn schema_table(
                                     "P0109",
                                     format!("unknown annotation `@{other}` on a role"),
                                 )
-                                .help("roles take @includes(\"other, roles\")"),
+                                .help("roles take @includes(\"other, roles\"), @creator, @keep_one and @doc"),
                             ),
                         }
                     }
@@ -502,6 +505,11 @@ pub(crate) fn schema_table(
         }
         if !includes.is_empty() {
             out.insert("role_includes".into(), Value::Table(includes));
+        }
+        for (key, roles) in [("creator", creators), ("keep_one", kept)] {
+            if !roles.is_empty() {
+                out.insert(key.into(), Value::Array(roles));
+            }
         }
         if !uses.is_empty() {
             out.insert("use".into(), Value::Array(uses));

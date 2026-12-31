@@ -14,7 +14,7 @@
 @tenant
 entity Marketplace {
   @length("1,120") name: String,
-  @includes("member") admin: Role,
+  @creator @includes("member") admin: Role,
   @includes("member") provider: Role,
   member: Role,
 };

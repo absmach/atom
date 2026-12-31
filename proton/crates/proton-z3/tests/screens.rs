@@ -13,7 +13,7 @@ const MODELS: &str = r#"
 @tenant
 entity Shop {
   name: String,
-  @includes("support") admin: Role,
+  @creator @includes("support") admin: Role,
   support: Role,
   customer: Role,
 };

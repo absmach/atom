@@ -27,6 +27,15 @@ pub struct Schema {
     pub roles: Vec<String>,
     /// Role inheritance: `admin = ["editor"]` means admin also holds editor.
     pub role_includes: BTreeMap<String, Vec<String>>,
+    /// The role of who starts a tenant: the one marked `@creator`, else the one
+    /// that no other includes. `None` when that is not one. It names no column,
+    /// so it is no part of a migration, as [`Schema::keep_one`].
+    #[serde(skip)]
+    pub creator: Option<String>,
+    /// The roles marked `@keep_one`: a tenant that has a member with one never
+    /// loses the last.
+    #[serde(skip)]
+    pub keep_one: Vec<String>,
     pub models: IndexMap<String, Model>,
     /// The request attributes each of the app's own actions declares
     /// (`publish`: `subtopic`), strings the runtime supplies per request.
@@ -540,6 +549,12 @@ impl Schema {
         out
     }
 
+    /// The roles that hold `role`: itself, and those that include it.
+    pub fn role_holders(&self, role: &str) -> Vec<String> {
+        let holds = |r: &&String| self.role_closure(std::slice::from_ref(*r)).contains(role);
+        self.roles.iter().filter(holds).cloned().collect()
+    }
+
     /// The platform roles the rules name. Holding one of them lets a caller
     /// past a tenant's guard without being a member: the rules then decide.
     pub fn platform_roles(&self) -> BTreeSet<String> {
@@ -729,17 +744,12 @@ pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
             )
             .at(m.name.clone())
         }));
-        // Atom's tenant administrators are the members holding `admin`: Atom
-        // keeps its own tenant-admin role in step with that role.
-        if let Some(t) = schema
-            .tenant
-            .clone()
-            .filter(|_| !schema.roles.iter().any(|r| r == "admin"))
-        {
+        // Atom makes who starts a tenant its first member.
+        if let Some(t) = schema.tenant.clone().filter(|_| schema.creator.is_none()) {
             diagnostics.push(
-                Diagnostic::new("P0175", format!("on Atom, the tenant {t} declares an `admin` role"))
+                Diagnostic::new("P0175", format!("nothing says which role of {t} its creator gets"))
                     .at(t)
-                    .help("Atom's tenant administrators are the members holding `admin`: add `admin: Role` to the tenant"),
+                    .help("mark one with @creator, such as `@creator admin: Role`; only the one role that no other includes needs no mark"),
             );
         }
         diagnostics.extend(crate::atom::wrong_member_rules(&schema));
@@ -763,6 +773,8 @@ struct Resolver {
     tenant: Option<String>,
     roles: Vec<String>,
     role_includes: BTreeMap<String, Vec<String>>,
+    creators: Vec<String>,
+    keep_one: Vec<String>,
     context: BTreeMap<String, BTreeSet<String>>,
     uses: Vec<String>,
     project: IndexMap<String, RawModel>,
@@ -886,6 +898,17 @@ impl Resolver {
                         .at("roles"),
                 ),
             }
+        }
+        for (key, roles) in [
+            ("creator", &mut self.creators),
+            ("keep_one", &mut self.keep_one),
+        ] {
+            roles.extend(
+                t.remove(key)
+                    .as_ref()
+                    .and_then(string_list)
+                    .unwrap_or_default(),
+            );
         }
         if let Some(v) = t.remove("use") {
             match string_list(&v) {
@@ -2571,6 +2594,11 @@ impl Resolver {
                 .at("role_includes"),
             );
         }
+        if self.creators.len() > 1 {
+            let message = format!("@creator is on {}", self.creators.join(" and "));
+            self.diags
+                .push(err("P0175", message).help("a tenant's creator gets one role"));
+        }
         if self.tenant.is_none() && !self.roles.is_empty() {
             self.diags.push(
                 err(
@@ -2583,13 +2611,20 @@ impl Resolver {
         }
     }
 
-    fn finish(self) -> Schema {
+    fn finish(mut self) -> Schema {
+        let creator = self.creators.pop().or_else(|| {
+            let included: BTreeSet<&String> = self.role_includes.values().flatten().collect();
+            let mut top = self.roles.iter().filter(|r| !included.contains(r));
+            top.next().filter(|_| top.next().is_none()).cloned()
+        });
         Schema {
             version: 1,
             runtime: Runtime::Proton,
             tenant: self.tenant,
             roles: self.roles,
             role_includes: self.role_includes,
+            creator,
+            keep_one: self.keep_one,
             models: self.models,
             context: self.context,
             limits: BTreeMap::new(),
@@ -3006,6 +3041,44 @@ mod tests {
             };
         "#));
         assert!(c.diagnostics.iter().any(|d| d.code == "P0161"));
+    }
+
+    /// The one that no other includes, or the one that is marked: nobody has to
+    /// call it `admin`.
+    #[test]
+    fn a_tenant_says_which_role_its_creator_gets() {
+        let of = |roles: &str| {
+            let source = Source {
+                name: "schema/app.cedarschema".into(),
+                text: format!("@tenant entity Shop {{ name: String, {roles} }};"),
+            };
+            compile_for(&[source], Runtime::Atom)
+        };
+        let shop = |roles: &str| {
+            let c = of(roles);
+            c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics))
+        };
+        let plain = shop(r#"@includes("clerk") owner: Role, clerk: Role"#);
+        assert_eq!(plain.creator.as_deref(), Some("owner"));
+        assert_eq!(plain.keep_one, [""; 0]);
+        let marked = shop(
+            r#"@includes("admin") @keep_one owner: Role, robot: Role,
+               @includes("clerk") @creator admin: Role, clerk: Role"#,
+        );
+        assert_eq!(marked.creator.as_deref(), Some("admin"));
+        assert_eq!(marked.keep_one, ["owner"]);
+        let mut holders = marked.role_holders("clerk");
+        holders.sort();
+        assert_eq!(holders, ["admin", "clerk", "owner"]);
+        assert_eq!(marked.role_holders("owner"), ["owner"]);
+        for wrong in [
+            "",
+            "owner: Role, clerk: Role",
+            "@creator owner: Role, @creator clerk: Role",
+        ] {
+            let codes: Vec<_> = of(wrong).diagnostics.iter().map(|d| d.code).collect();
+            assert_eq!(codes, ["P0175"], "{wrong}");
+        }
     }
 
     /// Records may nest in their own model. Two models in each other have no

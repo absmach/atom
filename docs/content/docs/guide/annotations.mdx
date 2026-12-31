@@ -43,6 +43,11 @@ entity Booking in [Marketplace, Business] {
 `@includes("member") admin: Role` makes every admin a member too, so a rule for
 members covers admins. The included role gives nothing back.
 
+| Annotation | What it does |
+|---|---|
+| `@creator` | Who starts a tenant gets this role. Needed when more than one role is included by no other |
+| `@keep_one` | The last active member with this role can't leave, be removed or get a lower role: 409 |
+
 ## On a field
 
 | Annotation | On | What it does |

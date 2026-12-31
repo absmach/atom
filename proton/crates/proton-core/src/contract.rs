@@ -1672,7 +1672,7 @@ mod tests {
         let sources = [
             src(
                 "schema/app.cedarschema",
-                "@tenant entity Shop { name: String, admin: Role, member: Role };\n\
+                "@tenant entity Shop { name: String, @creator admin: Role, member: Role };\n\
                  entity Line in [Shop] { shop: Shop };\n\
                  action \"publish\" appliesTo { principal: [Human], resource: [Line], context: { subtopic: String } };",
             ),
@@ -1776,7 +1776,7 @@ mod tests {
         let sources = [
             src(
                 "schema/app.cedarschema",
-                "@tenant entity Shop { name: String, admin: Role, member: Role };\n\
+                "@tenant entity Shop { name: String, @creator admin: Role, member: Role };\n\
                  entity Note in [Shop] { shop: Shop, body: String };",
             ),
             src(
@@ -1892,7 +1892,7 @@ mod tests {
         let sources = [
             src(
                 "schema/app.cedarschema",
-                "@tenant entity Shop { name: String, admin: Role, member: Role };\n\
+                "@tenant entity Shop { name: String, @creator admin: Role, member: Role };\n\
                  entity Note in [Shop] { shop?: Shop, author: Human, body: String };",
             ),
             src(
@@ -2333,10 +2333,10 @@ SELECT"#,
         );
         assert_eq!(
             codes(compile(
-                "@tenant entity Shop { name: String, owner: Role };"
+                "@tenant entity Shop { name: String, owner: Role, clerk: Role };"
             )),
             ["P0175"],
-            "Atom's tenant administrators need an admin role"
+            "which of them who starts a shop gets"
         );
         // A tenant may hold what the app needs; Atom adds its alias and status.
         assert!(

@@ -152,7 +152,7 @@ mod tests {
         std::fs::write(dir.join("proton.toml"), "runtime = \"atom\"\n").unwrap();
         std::fs::write(
             dir.join("schema/app.cedarschema"),
-            r#"@tenant entity Shop { admin: Role, clerk: Role };
+            r#"@tenant entity Shop { @creator admin: Role, clerk: Role };
                entity Status enum ["open", "paid"];
                entity Order in [Shop] {
                  shop: Shop, customer: Human, helper?: Human, @default("open") status: Status,

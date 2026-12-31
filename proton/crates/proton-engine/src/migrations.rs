@@ -336,7 +336,7 @@ mod tests {
         std::fs::write(dir.join("proton.toml"), "runtime = \"atom\"\n").unwrap();
         std::fs::write(
             dir.join("schema/app.cedarschema"),
-            format!("@tenant entity Shop {{ name: String, admin: Role, member: Role }};\n{extra}"),
+            format!("@tenant entity Shop {{ name: String, @creator admin: Role, member: Role }};\n{extra}"),
         )
         .unwrap();
         proton_core::project::load(dir).unwrap().schema.unwrap()
