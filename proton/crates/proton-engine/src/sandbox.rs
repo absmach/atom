@@ -2246,7 +2246,9 @@ mod tests {
     /// allows the action, for every caller, model and action, page by page.
     #[test]
     fn allowed_records_are_those_whose_checks_pass() {
-        use proton_core::contract::{allowed_plan, check_target_plan, AccessContext, Caller, Plan};
+        use proton_core::contract::{
+            allowed_each_plan, allowed_plan, check_target_plan, AccessContext, Caller, Plan,
+        };
         use proton_core::list::Value;
         use proton_core::policy::{Action, Target};
         let d = Dialect::Sqlite;
@@ -2260,14 +2262,24 @@ mod tests {
             let (schema, suite) = (p.schema.unwrap(), p.suite.unwrap());
             let sb = Sandbox::with_tables(&sql::ddl(&schema, Dialect::Sqlite)).unwrap();
             sb.load(&schema, &suite).unwrap();
-            let ints = |plan: &Plan| -> Vec<i64> {
-                let params = plan.binds.iter().map(|b| match &b.value {
+            let params = |plan: &Plan| {
+                let values = plan.binds.iter().map(|b| match &b.value {
                     Some(Value::Int(i)) => Sq::Integer(*i),
                     Some(Value::Text(t)) => Sq::Text(t.clone()),
                     _ => Sq::Null,
                 });
+                rusqlite::params_from_iter(values.collect::<Vec<_>>())
+            };
+            let ints = |plan: &Plan| -> Vec<i64> {
                 let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
-                stmt.query_map(rusqlite::params_from_iter(params), |r| r.get(0))
+                stmt.query_map(params(plan), |r| r.get(0))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect()
+            };
+            let pairs = |plan: &Plan| -> Vec<(i64, bool)> {
+                let mut stmt = sb.conn.prepare(&plan.sql).unwrap();
+                stmt.query_map(params(plan), |r| Ok((r.get(0)?, r.get(1)?)))
                     .unwrap()
                     .map(Result::unwrap)
                     .collect()
@@ -2332,6 +2344,19 @@ mod tests {
                             )
                         };
                         assert_eq!(page(None, 1000), want, "{who} {target:?} {}", m.name);
+                        // What a list says of each record it has.
+                        let each = std::slice::from_ref(&target);
+                        let each = allowed_each_plan(&schema, &m.name, each, &ctx, d).unwrap();
+                        let named: Vec<_> = ids.iter().map(|id| id.to_string().into()).collect();
+                        let mut each = each.of(&named);
+                        // Ids are numbers here.
+                        let uuid = "unhex(replace(value, '-', ''))";
+                        each.sql = each.sql.replace(uuid, "CAST(value AS integer)");
+                        let mut each = pairs(&each);
+                        each.sort();
+                        let checked: Vec<_> =
+                            ids.iter().map(|id| (*id, may(*id, &target))).collect();
+                        assert_eq!(each, checked, "{who} {target:?} {}", m.name);
                         let (mut paged, mut after) = (Vec::new(), None);
                         while let [id] = page(after, 1)[..] {
                             paged.push(id);

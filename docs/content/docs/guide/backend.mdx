@@ -52,6 +52,7 @@ when { context.platform_roles.contains("shop-backend") };
 | To know | Call |
 |---|---|
 | Which buttons to show on a record | `POST /app/access` with `subject_id` |
+| Which buttons to show in each row of a list | `POST /app/list` with their token and [`actions`](/guide/queries#ask-what-may-be-done-with-each-record) |
 | One action, for one person | `POST /authz/check` |
 | Which records they may see | `POST /app/list` with their token, or `POST /authz/authorized-ids` |
 | How many of them, or a total | `POST /app/summary` with their token |

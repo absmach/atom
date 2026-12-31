@@ -59,6 +59,10 @@ is one statement in the database. One request brings 10,000 records at most, all
 of its fields together, counted from the limits it asks for and not from what is
 there: 100 records with 10 of a set each are 1,100.
 
+What the caller may do with a record is not in the schema. Ask a REST list for
+[`actions`](/guide/queries#ask-what-may-be-done-with-each-record), or
+`POST /app/access` about one record.
+
 ## Write
 
 ```graphql

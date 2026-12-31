@@ -430,6 +430,7 @@ const TOOLS: &[Tool] = &[
                 "fields": names("The fields to return, `customer.name` for another record's. All without it."),
                 "related": related(),
                 "sets": names("Sets whose members come with each record, by id: 100 at most of each. Null for one you may not read."),
+                "actions": names("Say which of these you may do with each record: `update`, `delete`, `update.title` or an action of the app's own. The answer has them in `allowed`, by record id."),
                 "limit": {"type":"integer","minimum":1},
                 "after": object_schema(json!({"id":uuid("From the `next` of the page before."),"sort":{}}), &["id"]),
                 "total": {"type":"boolean"}

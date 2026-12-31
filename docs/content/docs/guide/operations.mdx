@@ -51,6 +51,7 @@ show the bodies and the answers.
 |---|---|---|
 | May I do this? | `POST /app/check` | Yes or no |
 | What may I do with this record? | `POST /app/access` | Every action and field |
+| What may I do with each record of a list? | `POST /app/list` with [`actions`](/guide/queries#ask-what-may-be-done-with-each-record) | Those of the actions I may do, by record |
 | Why? | `POST /app/explain` | Each rule, and whether it held |
 | Who may do this? | `GET /app/holders` | The callers, page by page |
 | What may someone else do with it? | `POST /app/access` with `subject_id` | Every action and field, without the rules |
@@ -91,9 +92,10 @@ for the record and one for the field.
 </details>
 
 To ask about someone else takes `check_access`, in the tenant or on the
-platform. A server that draws pages for people asks `POST /app/access` once for
-each record it shows: one answer has every button, and is not audited. A
-refused `/authz/check` is, as an attempt that was stopped.
+platform. A server that draws the page of a record for a person asks
+`POST /app/access`: one answer has every button, and is not audited. For the rows
+of a list it lists them with the person's token and `actions`. A refused
+`/authz/check` is audited, as an attempt that was stopped.
 
 > **Note** Use a check to decide what a page shows. It reserves nothing: the
 > write checks again.

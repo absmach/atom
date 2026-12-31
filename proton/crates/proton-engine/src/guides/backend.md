@@ -86,6 +86,7 @@ A service needs an identity and rules of its own:
 | To know | Call |
 |---|---|
 | everything one person may do with one record: the buttons of a page | `POST /app/access` with `subject_id` |
+| what they may do with each row of a list | `POST /app/list` with their token and `actions: ["update"]`: `allowed` has it by id |
 | one action, for one person | `POST /authz/check` |
 | a few, about different records or people | `POST /authz/check/bulk`, at most 20 |
 | which records they may see: a list | `POST /authz/authorized-ids`, or `POST /app/list` with their token |

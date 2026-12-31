@@ -61,6 +61,10 @@ pub struct ListRequest {
     /// Also count every record the caller may read, filters applied.
     #[serde(default)]
     pub(crate) total: bool,
+    /// Also say which of these the caller may do with each record: the names
+    /// that [`CheckRequest`] takes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) actions: Vec<String>,
     #[serde(flatten)]
     pub(crate) query: ListQuery,
 }
@@ -166,15 +170,22 @@ pub async fn list(
     callout(state, auth, "appList", || json!({"input": &req})).await?;
     let app = app()?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.query.model))?;
-    let (items, total) = app
-        .page(state.pool(), who(auth)?, tenant, &req.query, req.total)
+    let beside = atom_app::Beside {
+        total: req.total,
+        actions: &req.actions,
+    };
+    let page = app
+        .page(state.pool(), who(auth)?, tenant, &req.query, beside)
         .await
         .map_err(list_error)?;
-    let mut page = json!({ "next": req.query.next(&items), "items": items });
-    if let Some(total) = total {
-        page["total"] = total.into();
+    let mut out = json!({ "next": req.query.next(&page.items), "items": page.items });
+    if let Some(total) = page.total {
+        out["total"] = total.into();
     }
-    Ok(page)
+    if let Some(allowed) = page.allowed {
+        out["allowed"] = allowed.into();
+    }
+    Ok(out)
 }
 
 #[derive(Deserialize, Serialize)]

@@ -437,6 +437,51 @@ pub fn set_plan(
     })
 }
 
+/// Which of `targets` the caller may do with each of the records of `model`
+/// that [`Plan::of`] names, as a plan: a row for each, its id and then yes or
+/// no for each target, in their order and named by their place. The filters
+/// are those of [`check_target_plan`], so that the two never disagree.
+pub fn allowed_each_plan(
+    schema: &Schema,
+    model: &str,
+    targets: &[Target],
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let m = (schema.models.get(model)).ok_or_else(|| format!("unknown model `{model}`"))?;
+    let column = |name: String, ty| PlanColumn {
+        name,
+        model: model.into(),
+        field: "id".into(),
+        ty,
+        masked: false,
+    };
+    let mut select = vec!["t.id AS id".to_string()];
+    let mut columns = vec![column("id".into(), ColumnType::Id)];
+    let yes_or_no = ColumnType::Scalar {
+        scalar: Scalar::Bool,
+    };
+    for (i, target) in targets.iter().enumerate() {
+        known(schema, model, target)?;
+        let rule = allowed(schema, m, target, ctx, d);
+        select.push(format!("CASE WHEN {rule} THEN TRUE ELSE FALSE END AS a{i}"));
+        columns.push(column(format!("a{i}"), yes_or_no));
+    }
+    let text = format!(
+        "SELECT {}\nFROM {} own_p\nJOIN {} t ON t.id = own_p.id",
+        select.join(",\n  "),
+        list::owners_sql(schema, d),
+        sql::ident(&m.table),
+    );
+    let (sql, binds) = bind(&text, d, |name| owners_bind(ctx, name))?;
+    Ok(Plan {
+        dialect: d,
+        sql,
+        binds,
+        columns,
+    })
+}
+
 /// What to bind to `:name` for a request in `ctx` about the records that
 /// [`Plan::of`] names.
 fn owners_bind(ctx: &AccessContext, name: &str) -> Result<Bind, String> {

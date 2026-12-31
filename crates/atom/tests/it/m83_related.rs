@@ -319,30 +319,151 @@ async fn what_may_not_be_asked_is_refused_before_anything_is_read() {
     assert_ne!(status, StatusCode::OK);
 }
 
-/// Three for a list and one for each time related records are asked for,
-/// however many records there are.
+/// The members of a set, and what may be done with each record: a list says
+/// what `/app/members` and `/app/check` say of each.
+#[tokio::test]
+#[ignore]
+async fn a_list_says_who_is_in_a_set_and_what_may_be_done() {
+    let h = House::new().await;
+    let actions = ["update", "delete", "read.tags"];
+    let ask = json!({ "model": "Item", "fields": ["name"], "sets": ["tags"], "actions": actions });
+    let mut seen = std::collections::BTreeSet::new();
+    for by in [0, 1] {
+        let (status, page) = h.ask(by, "list", ask.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 3);
+        assert_eq!(page["allowed"].as_object().unwrap().len(), 3);
+        for item in items {
+            let id = item["id"].as_str().unwrap();
+            let path = format!(
+                "/app/members?tenant_id={}&model=Item&id={id}&field=tags",
+                h.id
+            );
+            let (status, its) = h.w.send(Method::GET, &path, &h.tokens[by], None).await;
+            let its = match status {
+                StatusCode::OK => (its["items"].as_array().unwrap().iter())
+                    .map(|m| m["id"].clone())
+                    .collect(),
+                _ => Value::Null,
+            };
+            assert_eq!(item["tags"], its, "{by} {item}");
+            seen.insert(its.as_array().map(Vec::len));
+            let mut may = Vec::new();
+            for action in actions {
+                let check = json!({ "model": "Item", "id": id, "action": action });
+                if h.ask(by, "check", check).await.1["allowed"] == true {
+                    may.push(action);
+                }
+            }
+            assert_eq!(page["allowed"][id], json!(may), "{by} {item}");
+            // One record has them too, and so have related ones.
+            let one = json!({ "model": "Item", "id": id, "sets": ["tags"] });
+            assert_eq!(h.ask(by, "get", one).await.1["tags"], its);
+        }
+        let near = json!({ "model": "Shelf", "related": [{ "field": "items", "fields": ["name"], "sets": ["tags"] }] });
+        for shelf in h.items(by, near).await {
+            for item in shelf["items"].as_array().unwrap() {
+                assert!(items.contains(item), "{by} {item}");
+            }
+        }
+    }
+    // Sets of no member, of some, and of those the caller may not see.
+    assert_eq!(seen, [None, Some(0), Some(1), Some(3)].into());
+
+    // Nothing is asked for: nothing is said.
+    let (_, page) = h.ask(0, "list", json!({ "model": "Item" })).await;
+    assert!(page.get("allowed").is_none(), "{page}");
+    assert!(page["items"][0].get("tags").is_none(), "{page}");
+
+    // A set with more than come along: the first of them.
+    for i in 0..99 {
+        let tag = h.make(0, "Tag", json!({ "name": format!("t{i}") })).await;
+        let add = json!({ "model": "Item", "id": h.items[0], "field": "tags", "member": tag });
+        assert_eq!(h.ask(0, "members", add).await.0, StatusCode::OK);
+    }
+    let path = format!(
+        "/app/members?tenant_id={}&model=Item&id={}&field=tags&limit=100",
+        h.id,
+        h.items[0].as_str().unwrap()
+    );
+    let (_, first) = h.w.send(Method::GET, &path, &h.tokens[0], None).await;
+    let first: Vec<Value> = (first["items"].as_array().unwrap().iter())
+        .map(|m| m["id"].clone())
+        .collect();
+    let one = json!({ "model": "Item", "id": h.items[0], "sets": ["tags"] });
+    let (_, item) = h.ask(0, "get", one).await;
+    assert_eq!(first.len(), 100);
+    assert_eq!(item["tags"], json!(first));
+
+    // What may not be asked is refused, whether or not there are records.
+    let none = json!([{ "field": "name", "op": "eq", "value": "no such item" }]);
+    for (more, says) in [
+        (json!({ "sets": ["name"] }), "is not a set"),
+        (json!({ "sets": ["loans"] }), "has no field"),
+        (json!({ "actions": ["fly"] }), "no action"),
+        (json!({ "actions": vec!["update"; 21] }), "20 actions"),
+        (
+            json!({ "sets": ["tags"], "related": [{ "field": "tags" }] }),
+            "another name",
+        ),
+        (
+            json!({ "sets": ["tags", "tags"], "limit": 1000 }),
+            "ids of sets",
+        ),
+    ] {
+        let mut ask = json!({ "model": "Item", "filters": none });
+        ask.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        let said = h.refused(ask).await;
+        assert!(said.contains(says), "{said}");
+    }
+
+    // A token that only reads is allowed to change nothing.
+    let read = json!([{ "tenant_id": h.id, "model": "Item", "action": "read" }]);
+    let token = h.w.token(&h.tokens[0], read).await;
+    let ask = json!({ "model": "Item", "actions": ["read", "update"] });
+    let (status, page) = h.ask_as(&token, "list", ask).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for (id, may) in page["allowed"].as_object().unwrap() {
+        assert_eq!(*may, json!(["read"]), "{id}");
+    }
+}
+
+/// Three for a list, one for each time related records or a set are asked
+/// for, and one for the actions, however many records there are.
 #[tokio::test]
 #[ignore = "counts the statements of the whole process: run it alone"]
 async fn a_level_is_one_statement() {
     statements::watch();
     let h = House::new().await;
     for limit in [1, 3] {
-        for (related, more) in [
-            (json!([]), 0),
-            (json!([{ "field": "loans" }]), 1),
-            (json!([{ "field": "loans" }, { "field": "tags" }]), 2),
+        for (asked, more) in [
+            (json!({}), 0),
+            (json!({ "related": [{ "field": "loans" }] }), 1),
             (
-                json!([{ "field": "shelf.items", "related": [{ "field": "loans" }] }]),
+                json!({ "related": [{ "field": "loans" }, { "field": "tags" }] }),
                 2,
             ),
+            (
+                json!({ "related": [{ "field": "shelf.items", "related": [{ "field": "loans" }] }] }),
+                2,
+            ),
+            (json!({ "sets": ["tags"] }), 1),
+            (json!({ "actions": ["update", "delete"] }), 1),
         ] {
+            let mut ask = json!({ "model": "Item", "sort": { "field": "name" }, "limit": limit });
+            ask.as_object_mut()
+                .unwrap()
+                .extend(asked.as_object().unwrap().clone());
             let mut fewest = usize::MAX;
             for _ in 0..12 {
                 let count = statements::Count::start();
-                h.items(0, json!({ "model": "Item", "sort": { "field": "name" }, "limit": limit, "related": related })).await;
+                h.items(0, ask.clone()).await;
                 fewest = fewest.min(count.end());
             }
-            assert_eq!(fewest, 3 + more, "{limit} {related}");
+            assert_eq!(fewest, 3 + more, "{limit} {asked}");
         }
     }
 }

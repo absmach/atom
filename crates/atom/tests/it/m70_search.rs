@@ -134,11 +134,14 @@ async fn a_search_finds_records_by_related_ones() {
                 "model": "Story", "search": words, "limit": 100, "after": after,
             }))
             .expect("a list");
-            let (rows, total) = (app.page(&db, ada.into(), Some(acme), &q, true).await)
+            let beside = atom_app::Beside {
+                total: true,
+                ..Default::default()
+            };
+            let page = (app.page(&db, ada.into(), Some(acme), &q, beside).await)
                 .unwrap_or_else(|e| panic!("{words}: {e}"));
-            assert_eq!(total, Some(expected as i64), "{words}");
-            let ids: Vec<String> = rows
-                .iter()
+            assert_eq!(page.total, Some(expected as i64), "{words}");
+            let ids: Vec<String> = (page.items.iter())
                 .map(|r| r["id"].as_str().expect("an id").to_string())
                 .collect();
             assert!(ids.is_sorted(), "{words}");

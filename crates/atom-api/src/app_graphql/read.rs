@@ -443,6 +443,7 @@ pub async fn many(
         ListRequest {
             tenant_id: args.id("tenantId")?,
             total: asked("total"),
+            actions: Vec::new(),
             query: ListQuery {
                 model: of.model().into(),
                 filters: args.filters(catalog, of)?,

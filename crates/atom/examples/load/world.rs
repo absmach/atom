@@ -356,6 +356,11 @@ pub fn asks() -> Vec<Ask> {
             "/app/list",
             |w, _| json!({ "tenant_id": w.tenant, "model": "Note", "limit": 20, "search": "number 1" }),
         ),
+        // With what the buttons of each row need.
+        ask("owned: a page and actions", "/app/list", |w, _| {
+            json!({ "tenant_id": w.tenant, "model": "Note", "limit": 20,
+                    "sort": { "field": "made", "desc": true }, "actions": ["update", "delete"] })
+        }),
         ask("shared: a page", "/app/list", list("Document", false)),
         ask(
             "shared: a page and total",

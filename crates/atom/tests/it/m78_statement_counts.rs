@@ -19,9 +19,10 @@ mod world;
 /// Each case of `world::asks` and its statements: the session, what the caller
 /// may do, and the operation, its check and its audit row. A change here is a change of
 /// what every request costs: say why.
-const STATEMENTS: [(&str, usize); 25] = [
+const STATEMENTS: [(&str, usize); 26] = [
     ("owned: a page", 3),
     ("owned: a search", 3),
+    ("owned: a page and actions", 4),
     ("shared: a page", 3),
     ("shared: a page and total", 4),
     ("nested: a page", 3),
@@ -103,7 +104,7 @@ async fn every_operation_takes_a_known_number_of_statements() {
     for case in world::asks().iter().filter(|c| c.path == "/app/list") {
         let mut body = (case.body)(&world, 1);
         let tenant: Uuid = body["tenant_id"].as_str().unwrap().parse().unwrap();
-        for field in ["tenant_id", "total"] {
+        for field in ["tenant_id", "total", "actions"] {
             body.as_object_mut().unwrap().remove(field);
         }
         let list: atom_app::ListQuery = serde_json::from_value(body).expect("a list");

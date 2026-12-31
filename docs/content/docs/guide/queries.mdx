@@ -32,6 +32,8 @@ for it. A field that the caller may not read is `null`.
 | `sort` | One field, but not a JSON one: it has no order. `desc` turns it around |
 | `joins` | References to follow |
 | `related` | [Records that belong to each record](#bring-related-records), a few of each |
+| `sets` | Sets whose [members come with each record](#bring-the-members-of-a-set), by id |
+| `actions` | Also say [what the caller may do with each record](#ask-what-may-be-done-with-each-record) |
 | `fields` | The fields to return, such as `"title"` and `"service.name"`. All without it. The id always comes, and so does the field of the sort |
 | `limit` | How many |
 | `after` | The `next` of the page before |
@@ -128,6 +130,52 @@ without it, and `related` of its own. `as` gives the list another name.
 
 Each level is one statement for the whole page. A request can bring 10,000
 records at most, counted from its limits, and nest them four deep.
+
+## Bring the members of a set
+
+`sets` gives each record the ids of who is in a set of its own, under the set's name:
+
+```json
+{"model": "Service", "fields": ["name"], "sets": ["tags"]}
+```
+
+```json
+{"items": [{
+  "id": "00000000-0000-4000-8000-0000000000a1",
+  "name": "Haircut",
+  "tags": ["00000000-0000-4000-8000-000000000301"]
+}], "next": null}
+```
+
+They are the ids that `GET /app/members` gives, under the rule of the set
+(`read.tags`), and `null` where the caller may not read it. Use `related` for
+the records behind them, each under its own read rule.
+
+100 ids of each set come at most: page through a larger one with
+`GET /app/members`. A request can bring 100,000 ids, counted from its limits.
+`/app/get` and `related` take `sets` too.
+
+## Ask what may be done with each record
+
+A list with a button in each row needs to know which rows show it. Name the actions,
+and the answer has those that the caller may do, by the id of the record:
+
+```json
+{"model": "Service", "fields": ["name"], "actions": ["update", "delete"]}
+```
+
+```json
+{
+  "items": [{"id": "00000000-0000-4000-8000-0000000000a1", "name": "Haircut"}],
+  "next": null,
+  "allowed": {"00000000-0000-4000-8000-0000000000a1": ["update"]}
+}
+```
+
+An action is named as in `POST /app/check`, such as `update.price` or one of the
+app's own, and the answer is the same as the check's. It takes one more
+statement for the page, however many rows and actions there are, up to 20 actions.
+A write is still checked when it comes.
 
 ## Totals and reports
 

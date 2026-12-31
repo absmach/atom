@@ -303,13 +303,17 @@ async fn app_snapshots_need_only_one_connection() {
         let written = app.write(&db, owner, group).await.unwrap().unwrap();
         let id = written.ids[0];
         written.tx.unwrap().commit().await.unwrap();
-        let (rows, total) = app
-            .page(&db, owner.into(), Some(tenant), &query, true)
+        let beside = atom_app::Beside {
+            total: true,
+            ..Default::default()
+        };
+        let page = app
+            .page(&db, owner.into(), Some(tenant), &query, beside)
             .await
             .unwrap();
-        assert_eq!(total, Some(1));
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["id"], json!(id));
+        assert_eq!(page.total, Some(1));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0]["id"], json!(id));
         assert!(app
             .check(&db, owner, Some(tenant), "Business", id, "read")
             .await

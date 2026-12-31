@@ -4,7 +4,7 @@
 
 use crate::ListError;
 use atom_core::db::DbTransaction;
-use proton_core::contract::RelatedPlan;
+use proton_core::contract::{Plan, RelatedPlan};
 use proton_core::list::PARENT;
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -56,4 +56,26 @@ pub(crate) fn bring<'a>(
         }
         Ok(())
     })
+}
+
+/// Which of `actions` the caller may do with each of `items`, by its id: `plan`
+/// says yes or no to each, in that order.
+pub(crate) async fn allowed(
+    tx: &mut DbTransaction<'_>,
+    plan: Plan,
+    actions: &[String],
+    items: &[Map<String, Value>],
+) -> Result<Map<String, Value>, ListError> {
+    let ids: Vec<Value> = items.iter().filter_map(|r| r.get("id").cloned()).collect();
+    if ids.is_empty() {
+        return Ok(Map::new());
+    }
+    let rows = crate::run(tx, &plan.of(&ids), "allowed_sql").await?;
+    let each = rows.into_iter().filter_map(|row| {
+        let id = row.get("id")?.as_str()?.to_string();
+        let yes = |i: &usize| row.get(&format!("a{i}")) == Some(&Value::Bool(true));
+        let may = (0..actions.len()).filter(yes).map(|i| actions[i].clone());
+        Some((id, may.collect()))
+    });
+    Ok(each.collect())
 }

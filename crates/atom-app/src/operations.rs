@@ -348,7 +348,9 @@ impl Context {
                     (access.tenant, access.member) = (None, false);
                     access.roles.clear();
                 }
-                let (items, _) = app.page_in(&mut run.tx, &access, &q, false).await?;
+                let beside = crate::Beside::default();
+                let page = app.page_in(&mut run.tx, &access, &q, beside).await?;
+                let items = page.items;
                 let ids = items
                     .iter()
                     .filter_map(|r| r.get("id")?.as_str()?.parse().ok());

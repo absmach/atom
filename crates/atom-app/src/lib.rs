@@ -137,6 +137,28 @@ const ATOM_MIGRATIONS_SQLITE: [(&str, &str); 9] = [
 const ATOM_SNAPSHOT_POSTGRES: &str = include_str!("../project/migrations/postgres/schema.json");
 const ATOM_SNAPSHOT_SQLITE: &str = include_str!("../project/migrations/sqlite/schema.json");
 
+/// How many actions a list may be asked about.
+const MAX_ACTIONS: usize = 20;
+
+/// What a page comes with, when asked for.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Beside<'a> {
+    /// How many records there are in all.
+    pub total: bool,
+    /// Which of these the caller may do with each record.
+    pub actions: &'a [String],
+}
+
+/// Records of a list, and what was asked for beside them.
+#[derive(Debug, Default)]
+pub struct Page {
+    pub items: Vec<serde_json::Map<String, serde_json::Value>>,
+    pub total: Option<i64>,
+    /// For each record, by its id, those of the actions asked about that the
+    /// caller may do: what a check of each would say.
+    pub allowed: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
 /// A compiled Proton project.
 #[derive(Clone, Debug)]
 pub struct App {
@@ -545,22 +567,24 @@ impl App {
         tenant: Option<uuid::Uuid>,
         q: &ListQuery,
     ) -> Result<Vec<serde_json::Map<String, serde_json::Value>>, ListError> {
-        Ok(self.page(db, caller.into(), tenant, q, false).await?.0)
+        let beside = Beside::default();
+        Ok(self.page(db, caller.into(), tenant, q, beside).await?.items)
     }
 
-    /// Obtain the page and optional exact total with the same roles, token
-    /// scopes, evaluation time and visible records, even during a revocation.
+    /// Obtain the page and what is asked for `beside` it with the same roles,
+    /// token scopes, evaluation time and visible records, even during a
+    /// revocation.
     pub async fn page(
         &self,
         db: &Database,
         caller: Who,
         tenant: Option<uuid::Uuid>,
         q: &ListQuery,
-        total: bool,
-    ) -> Result<(Vec<serde_json::Map<String, serde_json::Value>>, Option<i64>), ListError> {
+        beside: Beside<'_>,
+    ) -> Result<Page, ListError> {
         let mut tx = db.read_snapshot().await?;
         let ctx = context(&mut tx, self.schema(), caller, tenant).await?;
-        self.page_in(&mut tx, &ctx, q, total).await
+        self.page_in(&mut tx, &ctx, q, beside).await
     }
 
     /// [`App::page`] in a transaction, for the caller in `ctx`.
@@ -569,8 +593,8 @@ impl App {
         tx: &mut DbTransaction<'_>,
         ctx: &AccessContext,
         q: &ListQuery,
-        total: bool,
-    ) -> Result<(Vec<serde_json::Map<String, serde_json::Value>>, Option<i64>), ListError> {
+        beside: Beside<'_>,
+    ) -> Result<Page, ListError> {
         self.admit(ctx, &q.model)?;
         let plan = AppTimer::start(tx.kind(), "list_plan")
             .finish(self.list_plan(q, ctx, tx.kind()))
@@ -579,14 +603,44 @@ impl App {
         // whether or not there are records.
         let (s, d) = (&self.schema, dialect(tx.kind()));
         let related = contract::related_plans(s, q, ctx, d, self.lists).map_err(ListError::Plan)?;
+        let allowed = match beside.actions {
+            [] => None,
+            actions => Some(self.allowed_plan(&q.model, actions, ctx, d)?),
+        };
         let mut items = run(tx, &plan, "list_sql").await?;
         related::bring(tx, related, &mut items).await?;
-        let count = if total {
-            Some(self.count_in(tx, q, ctx).await?)
-        } else {
-            None
+        let total = match beside.total {
+            true => Some(self.count_in(tx, q, ctx).await?),
+            false => None,
         };
-        Ok((items, count))
+        let allowed = match allowed {
+            Some(plan) => Some(related::allowed(tx, plan, beside.actions, &items).await?),
+            None => None,
+        };
+        Ok(Page {
+            items,
+            total,
+            allowed,
+        })
+    }
+
+    /// The plan that says which of `actions` the caller in `ctx` may do with
+    /// each record of a page.
+    fn allowed_plan(
+        &self,
+        model: &str,
+        actions: &[String],
+        ctx: &AccessContext,
+        d: Dialect,
+    ) -> Result<Plan, ListError> {
+        if actions.len() > MAX_ACTIONS {
+            return Err(ListError::Plan(format!(
+                "a list says of {MAX_ACTIONS} actions at most whether they are allowed"
+            )));
+        }
+        let targets =
+            (actions.iter().map(|a| self.target(model, a))).collect::<Result<Vec<_>, _>>()?;
+        contract::allowed_each_plan(&self.schema, model, &targets, ctx, d).map_err(ListError::Plan)
     }
 
     /// Record `id` of `q.model` as the caller may read it in `tenant`, with
