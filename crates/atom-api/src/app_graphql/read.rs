@@ -108,7 +108,7 @@ impl Node {
     }
 
     /// Those of the actions in `args` that the caller may do with it, a record
-    /// of `of`.
+    /// of `of`: each once.
     pub fn allowed(&self, of: &Of, args: &Args) -> Result<Gql, Error> {
         let id = self.value("id").and_then(|id| match id {
             Gql::String(id) => Some(id),
@@ -116,11 +116,14 @@ impl Node {
         });
         let its = id.and_then(|id| self.allowed.get(of.model())?.get(&id)?.as_array());
         let may = |action: &str| its.is_some_and(|its| its.iter().any(|a| a == action));
-        let named = args.actions(of)?;
-        let named = named.into_iter().filter(|(_, action)| may(action));
-        Ok(Gql::List(
-            named.map(|(name, _)| Gql::from(name.as_str())).collect(),
-        ))
+        let mut out = Vec::new();
+        for (name, action) in args.actions(of)? {
+            let name = Gql::from(name.as_str());
+            if may(action) && !out.contains(&name) {
+                out.push(name);
+            }
+        }
+        Ok(Gql::List(out))
     }
 }
 
@@ -496,7 +499,7 @@ pub async fn many(
         ListRequest {
             tenant_id: args.id("tenantId")?,
             total: asked("total"),
-            actions: Vec::new(),
+            actions: None,
             asked: want.asked,
             query: ListQuery {
                 model: of.model().into(),

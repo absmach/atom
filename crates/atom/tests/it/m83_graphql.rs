@@ -429,6 +429,7 @@ async fn what_rest_refuses_is_refused() {
         ("query($t: ID) { items(tenantId: $t) { nodes { nothing } } }", "nothing"),
         ("query($t: ID) { items(tenantId: $t) { nodes { allowed(actions: [FLY]) } } }", "FLY"),
         ("query($t: ID) { items(tenantId: $t) { nodes { ...A ...B } } } fragment A on Item { allowed(actions: [UPDATE]) } fragment B on Item { allowed(actions: [TAKE]) }", "differing arguments"),
+        (&format!("query($t: ID) {{ items(tenantId: $t) {{ nodes {{ allowed(actions: [{}]) }} }} }}", ["UPDATE"; 21].join(" ")), "20 actions"),
         // Nobody may do anything with one but read it.
         ("query($t: ID) { newsList(tenantId: $t) { nodes { allowed(actions: [UPDATE]) } } }", "allowed"),
         ("mutation($t: ID) { createNews(tenantId: $t, input: { text: \"x\" }) { id } }", "createNews"),
@@ -670,7 +671,7 @@ async fn every_record_of_an_answer_says_what_may_be_done_with_it() {
 
     // Two questions about one record are two answers, and a write answers too.
     let write = "mutation($t: ID, $id: ID!) { itemTake(tenantId: $t, id: $id, id_: 1) { record {
-        a: allowed(actions: [HAND_OVER]) b: allowed(actions: [TAKE, HAND_OVER]) c: allowed(actions: [])
+        a: allowed(actions: [HAND_OVER]) b: allowed(actions: [TAKE, HAND_OVER, TAKE]) c: allowed(actions: [])
     } } }";
     for (by, a, b) in [
         (0, json!(["HAND_OVER"]), json!(["TAKE", "HAND_OVER"])),

@@ -371,6 +371,18 @@ async fn a_list_says_who_is_in_a_set_and_what_may_be_done() {
     // Sets of no member, of some, and of those the caller may not see.
     assert_eq!(seen, [None, Some(0), Some(1), Some(3)].into());
 
+    // An empty question has an empty answer, and one asked twice has one.
+    for (actions, may) in [
+        (json!([]), json!([])),
+        (json!(["read", "read"]), json!(["read"])),
+    ] {
+        let (_, page) = h
+            .ask(0, "list", json!({ "model": "Item", "actions": actions }))
+            .await;
+        let said = page["allowed"].as_object().unwrap();
+        assert_eq!(said.len(), 3, "{page}");
+        assert!(said.values().all(|v| *v == may), "{page}");
+    }
     // A long one is refused before it is read.
     let many: Vec<String> = (0..60_000).map(|i| format!("a{i}")).collect();
     let started = std::time::Instant::now();

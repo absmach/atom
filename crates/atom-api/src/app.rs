@@ -64,8 +64,8 @@ pub struct ListRequest {
     pub(crate) total: bool,
     /// Also say which of these the caller may do with each record: the names
     /// that [`CheckRequest`] takes.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) actions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) actions: Option<Vec<String>>,
     /// The same of any record of the answer. The app's GraphQL asks so.
     #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
     pub(crate) asked: Vec<Asked>,
@@ -177,7 +177,7 @@ pub async fn list(
     if let Some(total) = page.total {
         out["total"] = total.into();
     }
-    if !req.actions.is_empty() {
+    if req.actions.is_some() {
         let allowed = page.allowed.remove(&req.query.model);
         out["allowed"] = allowed.unwrap_or_default().into();
     }
@@ -193,10 +193,10 @@ pub(crate) async fn list_page(
     callout(state, auth, "appList", || json!({"input": req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.query.model))?;
     let mut asked = req.asked.clone();
-    if !req.actions.is_empty() {
+    if let Some(actions) = &req.actions {
         asked.push(Asked {
             model: req.query.model.clone(),
-            actions: req.actions.clone(),
+            actions: actions.clone(),
             under: Vec::new(),
             id: "id".into(),
         });

@@ -37,6 +37,9 @@ export const none = all[0]!.tags
 await atom.list("Item", { sets: ["name"] })
 // @ts-expect-error no action of the model
 await atom.list("Item", { actions: ["approve"] })
+await atom.list("Item", { actions: ["read.name", "read.tags", "update.tags"] })
+// @ts-expect-error no field of the model
+await atom.list("Item", { actions: ["read.nothing"] })
 
 const at = { revision: 1 }
 await atom.update("Item", "id", { timesLent: { add: 1 }, notes: null }, at)

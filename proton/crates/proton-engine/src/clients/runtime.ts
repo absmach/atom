@@ -152,9 +152,10 @@ export type Write = {
       } & Counted<M>)
 }[Model]
 
-/** Something one may do with a record: `update.price` is changing that field. */
+/** Something one may do with a record: `update.price` is changing that field, or what is in that set. */
 export type Action<M extends Model> =
-  "read" | "update" | "delete" | "manage_access" | `update.${keyof Update<M> & string}` | Models[M]["actions"]
+  | "read" | "update" | "delete" | "manage_access" | Models[M]["actions"]
+  | `read.${Exclude<Own<M>, "id" | Holds<M>["kinds"]> | SetOf<M>}` | `update.${(keyof Update<M> & string) | SetOf<M>}`
 export interface Asking {
   /** Another than the caller. The caller needs `check_access`. */
   subject?: Id
