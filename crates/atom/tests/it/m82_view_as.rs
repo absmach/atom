@@ -369,6 +369,24 @@ async fn it_ends_with_what_it_rests_on() {
     assert!(s.reads(&token).await);
     assert_eq!(out(s.ada.1.clone()).await, 200);
     assert!(!s.reads(&token).await);
+
+    // Sessions that ran out are deleted, and Bob still sees who looked.
+    query("UPDATE sessions SET expires_at = $1 WHERE entity_id = $2")
+        .bind(chrono::Utc::now() - chrono::Duration::days(2))
+        .bind(s.ada.0)
+        .execute(db)
+        .await
+        .unwrap();
+    let past = async || {
+        let (_, past) = (s.w.send(Method::GET, "/auth/view-as", &s.bob.1, None)).await;
+        past["items"].as_array().unwrap().len()
+    };
+    let before = past().await;
+    assert!(before > 1);
+    atom::identity::service::delete_old_sign_ins(db, 1000)
+        .await
+        .unwrap();
+    assert_eq!(past().await, before);
 }
 
 #[tokio::test]

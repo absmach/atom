@@ -16,6 +16,7 @@ use crate::{
     config::PurgeConfig,
     db::{Database, DbTransaction},
     error::AppError,
+    identity::service,
     models::enums::AuditOutcome,
     state::AppState,
 };
@@ -177,8 +178,9 @@ pub fn spawn_oauth_cleanup_with_shutdown(
 }
 
 /// Starts a tracked worker that deletes sign-in attempts once they are too old
-/// to lock anyone out. Every sign-in and broker connection adds one, so it goes
-/// on until none is left, a batch at a time.
+/// to lock anyone out, and what signing in leaves behind once it ran out. Every
+/// sign-in and broker connection adds some, so it goes on until none is left, a
+/// batch at a time.
 pub fn spawn_login_attempt_cleanup_with_shutdown(
     state: AppState,
     shutdown: tokio_util::sync::CancellationToken,
@@ -198,23 +200,36 @@ pub fn spawn_login_attempt_cleanup_with_shutdown(
                 _ = shutdown.cancelled() => break,
                 _ = interval.tick() => {}
             }
-            while !shutdown.is_cancelled() {
-                let deleted = crate::identity::service::delete_old_login_attempts(
-                    state.pool(),
-                    window,
-                    batch_size,
-                );
-                match deleted.await {
-                    Ok(deleted) if deleted < batch_size.unsigned_abs() => break,
-                    Ok(_) => {}
-                    Err(err) => {
-                        tracing::warn!("sign-in attempt cleanup failed: {err}");
-                        break;
-                    }
-                }
-            }
+            let pool = state.pool();
+            until_none_left(&shutdown, batch_size, || {
+                service::delete_old_login_attempts(pool, window, batch_size)
+            })
+            .await;
+            until_none_left(&shutdown, batch_size, || {
+                service::delete_old_sign_ins(pool, batch_size)
+            })
+            .await;
         }
     })
+}
+
+async fn until_none_left<F>(
+    shutdown: &tokio_util::sync::CancellationToken,
+    batch_size: i64,
+    delete: impl Fn() -> F,
+) where
+    F: std::future::Future<Output = Result<u64, AppError>>,
+{
+    while !shutdown.is_cancelled() {
+        match delete().await {
+            Ok(deleted) if deleted < batch_size.unsigned_abs() => break,
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!("sign-in cleanup failed: {err}");
+                break;
+            }
+        }
+    }
 }
 
 /// Physically delete one bounded batch of tombstoned rows per table.

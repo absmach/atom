@@ -166,6 +166,35 @@ pub(super) async fn delete_old_login_attempts(
     on_pool!(pool, delete_old_login_attempts(window_seconds, limit))
 }
 
+/// Deletes what signing in leaves behind that ran out before `$1`: `$2` of each
+/// table, and what a viewing names never. `$lock` ends the choice of rows.
+macro_rules! ran_out {
+    ($lock:literal) => {
+        ran_out!($lock:
+            "sessions" and "NOT EXISTS (SELECT 1 FROM viewings v
+                WHERE v.session_id = t.id OR v.viewer_session_id = t.id)",
+            "auth_exchange_codes",
+            "oauth_login_states",
+            "email_verification_tokens",
+            "email_change_tokens",
+            "password_reset_tokens",
+        )
+    };
+    ($lock:literal: $($table:literal $(and $more:literal)?),* $(,)?) => { [$(concat!(
+        "DELETE FROM ", $table, " WHERE id IN (SELECT t.id FROM ", $table,
+        " t WHERE t.expires_at < $1", $(" AND ", $more,)? " LIMIT $2 ", $lock, ")"
+    )),*] };
+}
+use ran_out;
+
+pub(super) async fn delete_old_sign_ins(
+    pool: &Database,
+    before: DateTime<Utc>,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    on_pool!(pool, delete_old_sign_ins(before, limit))
+}
+
 pub(super) async fn record_login_attempt(
     pool: &Database,
     identifier: &str,

@@ -710,3 +710,110 @@ async fn purge_expired_only_removes_rows_past_the_family_deadline() {
         "live family's row must survive"
     );
 }
+
+/// Only what ran out a day ago goes: a session that was ended stays until
+/// then, so that using its refresh token again is still found out.
+#[tokio::test]
+#[ignore]
+async fn sign_ins_that_ran_out_go_and_ended_ones_stay_until_then() {
+    let pool = common::pool().await;
+    let keys = active_keys(&pool).await;
+    let cfg = refresh_enabled_config(3600, 7200);
+    let signer = JwtSigner::from_key(&keys.primary).expect("signer");
+    let (entity, name) = make_device(&pool, make_tenant(&pool).await).await;
+    let mut sessions = Vec::new();
+    for _ in 0..5 {
+        sessions.push(login(&pool, &keys, &cfg, &name).await);
+    }
+    let use_again = async |of: &str| {
+        identity_service::exchange_refresh_token(&pool, &cfg, &signer, None, of)
+            .await
+            .map(drop)
+    };
+    let ended = sessions[0].refresh_token.clone().expect("refresh token");
+    use_again(&ended).await.expect("the first time");
+    use_again(&ended).await.expect_err("the second time");
+
+    let ago = |hours| chrono::Utc::now() - chrono::Duration::hours(hours);
+    let there = async |table: &str, id: Uuid| {
+        common::db::query_scalar::<i64>(&format!("SELECT COUNT(*) FROM {table} WHERE id = $1"))
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .expect("count")
+            == 1
+    };
+    // One ran out an hour ago, three two days ago.
+    for (i, hours) in [(1, 1), (2, 48), (3, 48), (4, 48)] {
+        common::db::query("UPDATE sessions SET expires_at = $2 WHERE id = $1")
+            .bind(sessions[i].session_id)
+            .bind(ago(hours))
+            .execute(&pool)
+            .await
+            .expect("run out");
+    }
+    let email = Uuid::new_v4();
+    common::db::query("INSERT INTO entity_emails (id, entity_id, email) VALUES ($1, $2, $3)")
+        .bind(email)
+        .bind(entity)
+        .bind(format!("{name}@example.test"))
+        .execute(&pool)
+        .await
+        .expect("email");
+    let mut others = Vec::new();
+    for (table, columns, values) in [
+        ("auth_exchange_codes", "entity_id", "$4"),
+        (
+            "oauth_login_states",
+            "provider, state_hash, pkce_verifier, nonce",
+            "'p', 's', 'v', 'n'",
+        ),
+        ("email_verification_tokens", "entity_id, email_id", "$4, $5"),
+        ("password_reset_tokens", "entity_id, email_id", "$4, $5"),
+        (
+            "email_change_tokens",
+            "entity_id, current_email, new_email",
+            "$4, 'a@example.test', 'b@example.test'",
+        ),
+    ] {
+        let secret = !columns.contains("state_hash");
+        let (more, its) = if secret {
+            (", secret_hash", ", $3")
+        } else {
+            ("", "")
+        };
+        for hours in [48, 1] {
+            let id = Uuid::new_v4();
+            let insert = format!(
+                "INSERT INTO {table} (id, expires_at{more}, {columns}) VALUES ($1, $2{its}, {values})"
+            );
+            let mut insert = common::db::query(&insert).bind(id).bind(ago(hours));
+            if secret {
+                insert = insert.bind("x").bind(entity);
+            }
+            if columns.contains("email_id") {
+                insert = insert.bind(email);
+            }
+            insert.execute(&pool).await.expect(table);
+            others.push((table, id, hours == 1));
+        }
+    }
+
+    // Two at a time, until none is left.
+    let delete = || identity_service::delete_old_sign_ins(&pool, 2);
+    assert_eq!(delete().await.expect("delete"), 2);
+    assert!(delete().await.expect("delete") < 2);
+    assert_eq!(delete().await.expect("delete"), 0);
+
+    let mut left = Vec::new();
+    for session in &sessions {
+        left.push(there("sessions", session.session_id).await);
+    }
+    assert_eq!(left, [true, true, false, false, false]);
+    for (table, id, stays) in others {
+        assert_eq!(there(table, id).await, stays, "{table}");
+    }
+    use_again(&ended).await.expect_err("still ended");
+    let live = sessions[1].refresh_token.as_ref().expect("refresh token");
+    use_again(live).await.expect_err("it ran out");
+}

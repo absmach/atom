@@ -364,6 +364,18 @@ pub async fn delete_old_login_attempts(
         .map_err(db_err)
 }
 
+/// Deletes up to `limit` of each of these that ran out a day ago or more:
+/// sessions, sign-ins that nobody finished, and the codes sent by email. Until
+/// then a session that was ended stays, so that a refresh token of it that is
+/// used again is found out. One of a viewing stays: it says who looked. How
+/// many it deleted, of the kind with the most.
+pub async fn delete_old_sign_ins(pool: &Database, limit: i64) -> Result<u64, AppError> {
+    let before = Utc::now() - Duration::days(1);
+    storage::delete_old_sign_ins(pool, before, limit)
+        .await
+        .map_err(db_err)
+}
+
 pub async fn signup_human(
     pool: &Database,
     cfg: &Config,

@@ -40,6 +40,20 @@ pub(super) async fn delete_old_login_attempts(
     .map(|r| r.rows_affected())
 }
 
+pub(super) async fn delete_old_sign_ins(
+    pool: &sqlx::SqlitePool,
+    before: DateTime<Utc>,
+    limit: i64,
+) -> Result<u64, sqlx::Error> {
+    let before = before.to_rfc3339_opts(chrono::SecondsFormat::Micros, true);
+    let mut most = 0;
+    for delete in super::ran_out!("") {
+        let done = sqlx::query(delete).bind(&before).bind(limit).execute(pool);
+        most = most.max(done.await?.rows_affected());
+    }
+    Ok(most)
+}
+
 pub(super) async fn insert_signup_entity(
     conn: &mut sqlx::SqliteConnection,
     entity_id: Uuid,

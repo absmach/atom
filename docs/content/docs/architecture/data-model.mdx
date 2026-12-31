@@ -109,6 +109,12 @@ tombstones are kept indefinitely, so a delete is recoverable.
 A tenant can also be purged on demand via the `purgeTenant` mutation, which
 bypasses the retention window and is deliberately irreversible and admin-only.
 
+What signing in leaves behind is removed by itself, a day after it ran out:
+sessions with their refresh tokens, unfinished sign-ins with other providers,
+and the codes sent by email. A session that was ended stays until then, so that
+using its refresh token again is still noticed. The sessions of a
+[viewing](/operations/view-as) stay: they are the history of who viewed whom.
+
 ## Authorization State
 
 Who may do what is code, not rows: the app's Cedar rules, compiled and proved
