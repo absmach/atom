@@ -170,6 +170,20 @@ jobs:
           cargo test --locked
           cargo check --locked -p atom --tests --no-default-features --features metrics,storage-s3
 
+      # Atom's exact-token mutation barriers require an ephemeral, standalone
+      # noeviction primary. The stock image defaults can drift, so make the test
+      # topology explicit before the first cache probe.
+      - name: Prepare Redis, and the clients of both servers
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null && command -v redis-cli >/dev/null || {
+            sudo apt-get update && sudo apt-get install -y postgresql-client redis-tools
+          }
+          redis-cli -h localhost -p 6379 CONFIG SET save "" >/dev/null
+          redis-cli -h localhost -p 6379 CONFIG SET appendonly no >/dev/null
+          redis-cli -h localhost -p 6379 CONFIG SET maxmemory-policy noeviction >/dev/null
+          redis-cli -h localhost -p 6379 PING >/dev/null
+
       # The DB-gated tests (#[ignore]) need Postgres. They share global rows
       # (the seeded admin, tenants, roles) and some assert on listings, so they
       # are not isolated enough to share one database across binaries running in
@@ -184,17 +198,7 @@ jobs:
           TEST_AMQP_URL: amqp://guest:guest@localhost:5672/%2f
         run: |
           set -euo pipefail
-          command -v psql >/dev/null && command -v redis-cli >/dev/null || {
-            sudo apt-get update && sudo apt-get install -y postgresql-client redis-tools
-          }
           psql "$MAINT_URL" -c "SELECT 1" >/dev/null
-          # Atom's exact-token mutation barriers require an ephemeral,
-          # standalone noeviction primary. The stock image defaults can drift,
-          # so make the test topology explicit before the first cache probe.
-          redis-cli -h localhost -p 6379 CONFIG SET save "" >/dev/null
-          redis-cli -h localhost -p 6379 CONFIG SET appendonly no >/dev/null
-          redis-cli -h localhost -p 6379 CONFIG SET maxmemory-policy noeviction >/dev/null
-          redis-cli -h localhost -p 6379 PING >/dev/null
           run_one() {
             psql "$MAINT_URL" -c "DROP DATABASE IF EXISTS atom_test;" >/dev/null
             psql "$MAINT_URL" -c "CREATE DATABASE atom_test;" >/dev/null
