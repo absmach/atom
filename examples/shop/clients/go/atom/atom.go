@@ -1434,8 +1434,9 @@ func (a *Atom) Write(ctx context.Context, writes []Write, options ...WriteOption
 
 // OwnTenant is a tenant that the caller may see.
 type OwnTenant struct {
-	ID   ID     `json:"id"`
-	Name string `json:"name"`
+	ID    ID      `json:"id"`
+	Name  string  `json:"name"`
+	Alias *string `json:"alias"`
 }
 
 // Tenants is those the caller may see.

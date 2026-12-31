@@ -370,8 +370,8 @@ export class Atom {
   }
 
   /** The tenants the caller may see. */
-  async tenants(): Promise<{ id: Id; name: string }[]> {
-    const all: { id: Id; name: string }[] = []
+  async tenants(): Promise<{ id: Id; name: string; alias: string | null }[]> {
+    const all: { id: Id; name: string; alias: string | null }[] = []
     for (;;) {
       // The oldest first: one made meanwhile comes last.
       const path = `/tenants?order=created_at&dir=asc&limit=100&offset=${all.length}`

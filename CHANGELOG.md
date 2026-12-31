@@ -14,7 +14,6 @@ release on GitHub.
   you run a project that is not yours. `atom run` still asks for `--accept-services`.
 - The scopes of an access token never include `manage_access`, on any model. It was allowed on models that nobody
   could be given a grant on, where it did nothing.
-
 - A tenant with more than one role that no other role includes needs `@creator` on the one that whoever starts a tenant
   gets, usually `@creator admin: Role`. `atom check` says so (`P0175`). In return, no role has to be called `admin`.
 - Making an invitation whose email cannot be sent answers 201 with `mailed: false`, no longer an error: the invitation
@@ -40,6 +39,7 @@ release on GitHub.
 - **`@keep_one` on a role** keeps a tenant from losing its last member with it: `@keep_one owner: Role`. Leaving, being
   removed or getting a lower role then answers 409.
 - `memberships` also gives the `name` and `kind` of each member, and an invitation the name and alias of its tenant.
+  `tenants()` of the typed clients gives the `alias` too.
 - **A list says what may be done with each record.** `actions: ["update", "delete"]` in `/app/list` answers with
   `allowed`, by the id of each record, so that the buttons of a list no longer take a request for each row. A write
   is still checked when it comes. In MCP and the typed clients too. In an app's GraphQL, each record has
