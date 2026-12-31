@@ -30,6 +30,9 @@ for (const { id } of rows.items) {
   assert.deepEqual(rows.allowed[id], buttons.filter((_, i) => may[i]))
 }
 
+const silent = await atom.list("Item", { fields: ["name"], actions: [] })
+assert.deepEqual(silent.allowed, Object.fromEntries(silent.items.map(({ id }) => [id, []])))
+
 const { items } = await atom.list("Reservation", { fields: ["item.name"], limit: 1 })
 assert.equal(items[0]!["item.name"], "Lamp")
 // Two people on one browser, which has one cookie for all of its pages.

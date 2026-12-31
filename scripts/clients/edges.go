@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"slices"
 
 	"example.com/shop/atom"
 )
@@ -52,6 +53,26 @@ func main() {
 	for _, group := range groups {
 		if price, ok := group.By["price"].(int64); !ok || price < large || price >= next || group.Count != 1 {
 			log.Fatalf("%v: %d", group.By["price"], group.Count)
+		}
+	}
+
+	// What a row's buttons need comes with the list, as a check of each says it.
+	// An empty question has an empty answer for each, and none has none.
+	for _, buttons := range [][]string{{"update", "delete"}, {}, nil} {
+		page := must(client.Item.List(ctx, atom.Query[atom.Item]{Actions: buttons}))
+		if (page.Allowed == nil) != (buttons == nil) {
+			log.Fatalf("asked %v: %v", buttons, page.Allowed)
+		}
+		for _, one := range page.Items {
+			may := []string{}
+			for _, button := range buttons {
+				if must(client.Item.Check(ctx, one.ID, button)) {
+					may = append(may, button)
+				}
+			}
+			if said, ok := page.Allowed[one.ID]; ok != (buttons != nil) || !slices.Equal(said, may) {
+				log.Fatalf("asked %v of %s: %v and not %v", buttons, one.ID, said, may)
+			}
 		}
 	}
 

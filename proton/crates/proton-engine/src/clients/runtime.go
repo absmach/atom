@@ -295,7 +295,7 @@ func (q Query[M]) body(model string) map[string]any {
 	if len(q.Sets) > 0 {
 		body["sets"] = names(q.Sets)
 	}
-	if len(q.Actions) > 0 {
+	if q.Actions != nil {
 		body["actions"] = q.Actions
 	}
 	if q.After != nil {
