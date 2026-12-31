@@ -17,9 +17,15 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The tests that need a database, on each of the two at once. What needs
+  # none runs beside PostgreSQL's.
   ci:
-    name: fmt / clippy / test
+    name: ${{ matrix.database == 'postgres' && 'fmt / clippy / test' || 'Tests on SQLite' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        database: [postgres, sqlite]
 
     services:
       postgres:
@@ -119,9 +125,11 @@ jobs:
       # Atom implements a proto it does not own, and nothing rebuilds the
       # vendored copy. Without this, an upstream change surfaces at runtime.
       - name: Vendored proto matches upstream
+        if: matrix.database == 'postgres'
         run: scripts/check-vendored-proto.sh
 
       - name: The image is built with the same Rust
+        if: matrix.database == 'postgres'
         run: |
           rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
           grep "^FROM rust:$rust-alpine " Dockerfile || {
@@ -133,18 +141,22 @@ jobs:
       # runtime SQL translation is forbidden. Paired migrations must declare
       # matching tables, views and indexes before behavioral tests run.
       - name: Database boundary and schema parity
+        if: matrix.database == 'postgres'
         run: scripts/check-db-boundary.sh
 
       - name: Check Proton compiler in its own workspace
+        if: matrix.database == 'postgres'
         working-directory: proton
         run: |
           cargo fmt -p proton-core -p proton-script --check
           cargo test --locked -p proton-core -p proton-script
 
       - name: cargo fmt
+        if: matrix.database == 'postgres'
         run: cargo fmt --check
 
       - name: cargo clippy
+        if: matrix.database == 'postgres'
         run: cargo clippy --locked -- -D warnings
 
       - name: Compile tests
@@ -153,6 +165,7 @@ jobs:
       # As someone runs them who has just cloned this: with no database. And
       # without the script engine, which is a feature.
       - name: Run tests without a database
+        if: matrix.database == 'postgres'
         run: |
           cargo test --locked
           cargo check --locked -p atom --tests --no-default-features --features metrics,storage-s3
@@ -163,6 +176,7 @@ jobs:
       # parallel. Run each test binary against its own freshly-created database,
       # single-threaded, so every binary starts from a clean migrated schema.
       - name: Run tests (each binary against a fresh database)
+        if: matrix.database == 'postgres'
         env:
           PGPASSWORD: atom
           MAINT_URL: postgres://atom:atom@localhost:5432/atom
@@ -213,8 +227,9 @@ jobs:
       # binary starts from the migrated baseline exactly as the PostgreSQL loop
       # above does. Redis is still shared (and flushed) for the cache-gated
       # suites. The disposable SoftHSM token also exercises native SQLite PKI
-      # persistence; the PostgreSQL database remains available for recovery.
+      # persistence.
       - name: Run tests on SQLite (each binary against a fresh database file)
+        if: matrix.database == 'sqlite'
         env:
           ATOM_TEST_REDIS_URL: redis://localhost:6379/0
           TEST_AMQP_URL: amqp://guest:guest@localhost:5672/%2f
@@ -239,6 +254,7 @@ jobs:
           done
 
       - name: Exercise PKCS#11 backup recovery runbook
+        if: matrix.database == 'postgres'
         run: |
           set -euo pipefail
           PKCS11_ROOT=/tmp/atom-softhsm
@@ -254,6 +270,7 @@ jobs:
               --include-ignored --exact --test-threads=1
 
       - name: Run real PKI smoke test
+        if: matrix.database == 'postgres'
         env:
           PKI_TEST_MAINT_URL: postgres://atom:atom@localhost:5432/atom
           PKI_TEST_DATABASE_URL: postgres://atom:atom@localhost:5432/atom_pki_test
