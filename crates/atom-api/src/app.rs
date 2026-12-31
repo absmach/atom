@@ -5,7 +5,8 @@
 use crate::operation::callout;
 use atom_app::operations::{Call, Fault};
 use atom_app::{
-    GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Related, Summary, Unmade, Write,
+    Asked, GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Related, Summary, Unmade,
+    Write,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -65,6 +66,9 @@ pub struct ListRequest {
     /// that [`CheckRequest`] takes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) actions: Vec<String>,
+    /// The same of any record of the answer. The app's GraphQL asks so.
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) asked: Vec<Asked>,
     #[serde(flatten)]
     pub(crate) query: ListQuery,
 }
@@ -162,30 +166,49 @@ pub async fn models(state: &AppState, auth: &AuthContext) -> Result<Value, AppEr
     Ok(out)
 }
 
+/// `POST /app/list`: a page of the records the caller may read.
 pub async fn list(
     state: &AppState,
     auth: &AuthContext,
     req: ListRequest,
 ) -> Result<Value, AppError> {
-    callout(state, auth, "appList", || json!({"input": &req})).await?;
-    let app = app()?;
-    let tenant = tenant_of(auth, req.tenant_id, Some(&req.query.model))?;
-    let beside = atom_app::Beside {
-        total: req.total,
-        actions: &req.actions,
-    };
-    let page = app
-        .page(state.pool(), who(auth)?, tenant, &req.query, beside)
-        .await
-        .map_err(list_error)?;
+    let mut page = list_page(state, auth, &req).await?;
     let mut out = json!({ "next": req.query.next(&page.items), "items": page.items });
     if let Some(total) = page.total {
         out["total"] = total.into();
     }
-    if let Some(allowed) = page.allowed {
-        out["allowed"] = allowed.into();
+    if !req.actions.is_empty() {
+        let allowed = page.allowed.remove(&req.query.model);
+        out["allowed"] = allowed.unwrap_or_default().into();
     }
     Ok(out)
+}
+
+/// The page that `req` asks for.
+pub(crate) async fn list_page(
+    state: &AppState,
+    auth: &AuthContext,
+    req: &ListRequest,
+) -> Result<atom_app::Page, AppError> {
+    callout(state, auth, "appList", || json!({"input": req})).await?;
+    let tenant = tenant_of(auth, req.tenant_id, Some(&req.query.model))?;
+    let mut asked = req.asked.clone();
+    if !req.actions.is_empty() {
+        asked.push(Asked {
+            model: req.query.model.clone(),
+            actions: req.actions.clone(),
+            under: Vec::new(),
+            id: "id".into(),
+        });
+    }
+    let beside = atom_app::Beside {
+        total: req.total,
+        asked: &asked,
+    };
+    app()?
+        .page(state.pool(), who(auth)?, tenant, &req.query, beside)
+        .await
+        .map_err(list_error)
 }
 
 #[derive(Deserialize, Serialize)]
@@ -232,11 +255,25 @@ pub struct GetRequest {
     /// Sets whose members come along, by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sets: Vec<String>,
+    /// As in a [`ListRequest`].
+    #[serde(skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) asked: Vec<Asked>,
 }
 
 /// `POST /app/get`: one record, as a list has it. One the caller may not read
 /// is not found, as one that is not there.
 pub async fn get(state: &AppState, auth: &AuthContext, req: GetRequest) -> Result<Value, AppError> {
+    let found = get_page(state, auth, req).await?.items.pop();
+    let record = found.ok_or_else(|| AppError::not_found("no such record"))?;
+    Ok(Value::Object(record))
+}
+
+/// The page of the one record that `req` asks for: empty without it.
+pub(crate) async fn get_page(
+    state: &AppState,
+    auth: &AuthContext,
+    req: GetRequest,
+) -> Result<atom_app::Page, AppError> {
     callout(state, auth, "appGet", || json!({"input": &req})).await?;
     let tenant = tenant_of(auth, req.tenant_id, Some(&req.model))?;
     let (db, who) = (state.pool(), who(auth)?);
@@ -248,12 +285,10 @@ pub async fn get(state: &AppState, auth: &AuthContext, req: GetRequest) -> Resul
         sets: req.sets,
         ..ListQuery::default()
     };
-    let found = app()?
-        .get(db, who, tenant, req.id, of)
+    app()?
+        .get(db, who, tenant, req.id, of, &req.asked)
         .await
-        .map_err(list_error)?;
-    let record = found.ok_or_else(|| AppError::not_found("no such record"))?;
-    Ok(Value::Object(record))
+        .map_err(list_error)
 }
 
 #[derive(Deserialize, Serialize)]

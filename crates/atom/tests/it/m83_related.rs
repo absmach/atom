@@ -403,6 +403,8 @@ async fn a_list_says_who_is_in_a_set_and_what_may_be_done() {
         (json!({ "sets": ["loans"] }), "has no field"),
         (json!({ "actions": ["fly"] }), "no action"),
         (json!({ "actions": vec!["update"; 21] }), "20 actions"),
+        // What GraphQL asks for within an answer is not a field of REST.
+        (json!({ "asked": [] }), "asked"),
         (
             json!({ "sets": ["tags"], "related": [{ "field": "tags" }] }),
             "another name",

@@ -31,6 +31,7 @@ pub use models::{FieldInfo, ModelInfo};
 pub use readable::{Param, Readable};
 pub use scopes::Who;
 
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use atom_core::db::{Database, DatabaseKind, DbTransaction};
@@ -145,18 +146,34 @@ const MAX_ACTIONS: usize = 20;
 pub struct Beside<'a> {
     /// How many records there are in all.
     pub total: bool,
-    /// Which of these the caller may do with each record.
-    pub actions: &'a [String],
+    /// What the caller may do with records of the answer.
+    pub asked: &'a [Asked],
 }
+
+/// Records of an answer, and the actions asked about each of them.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Asked {
+    pub model: String,
+    pub actions: Vec<String>,
+    /// The related lists that lead to them, by name and from the outside in:
+    /// none for the records of the page itself.
+    pub under: Vec<String>,
+    /// Where a row has their id: `id`, or `shelf.id` for the record that a
+    /// reference leads to.
+    pub id: String,
+}
+
+/// For each model asked about, and each of its records by id, those of the
+/// actions that the caller may do: what a check of each would say.
+pub type Allowed = HashMap<String, serde_json::Map<String, serde_json::Value>>;
 
 /// Records of a list, and what was asked for beside them.
 #[derive(Debug, Default)]
 pub struct Page {
     pub items: Vec<serde_json::Map<String, serde_json::Value>>,
     pub total: Option<i64>,
-    /// For each record, by its id, those of the actions asked about that the
-    /// caller may do: what a check of each would say.
-    pub allowed: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Empty when nothing was asked.
+    pub allowed: Allowed,
 }
 
 /// A compiled Proton project.
@@ -603,20 +620,14 @@ impl App {
         // whether or not there are records.
         let (s, d) = (&self.schema, dialect(tx.kind()));
         let related = contract::related_plans(s, q, ctx, d, self.lists).map_err(ListError::Plan)?;
-        let allowed = match beside.actions {
-            [] => None,
-            actions => Some(self.allowed_plan(&q.model, actions, ctx, d)?),
-        };
+        let allowed = self.allowed_plans(beside.asked, ctx, d)?;
         let mut items = run(tx, &plan, "list_sql").await?;
         related::bring(tx, related, &mut items).await?;
         let total = match beside.total {
             true => Some(self.count_in(tx, q, ctx).await?),
             false => None,
         };
-        let allowed = match allowed {
-            Some(plan) => Some(related::allowed(tx, plan, beside.actions, &items).await?),
-            None => None,
-        };
+        let allowed = related::allowed(tx, allowed, beside.asked, &items).await?;
         Ok(Page {
             items,
             total,
@@ -624,37 +635,58 @@ impl App {
         })
     }
 
-    /// The plan that says which of `actions` the caller in `ctx` may do with
-    /// each record of a page.
-    fn allowed_plan(
+    /// The plans that say what the caller in `ctx` may do with the records of
+    /// an answer: one for each model, wherever the answer has its records.
+    fn allowed_plans<'a>(
         &self,
-        model: &str,
-        actions: &[String],
+        asked: &'a [Asked],
         ctx: &AccessContext,
         d: Dialect,
-    ) -> Result<Plan, ListError> {
-        if actions.len() > MAX_ACTIONS {
-            return Err(ListError::Plan(format!(
-                "a list says of {MAX_ACTIONS} actions at most whether they are allowed"
-            )));
+    ) -> Result<Vec<related::AllowedPlan<'a>>, ListError> {
+        let mut models: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for of in asked {
+            let its = models.entry(&of.model).or_default();
+            for action in &of.actions {
+                if !its.contains(&action.as_str()) {
+                    its.push(action);
+                }
+            }
+            if of.actions.len().max(its.len()) > MAX_ACTIONS {
+                return Err(ListError::Plan(format!(
+                    "a list says of {MAX_ACTIONS} actions at most whether they are allowed"
+                )));
+            }
         }
-        let targets =
-            (actions.iter().map(|a| self.target(model, a))).collect::<Result<Vec<_>, _>>()?;
-        contract::allowed_each_plan(&self.schema, model, &targets, ctx, d).map_err(ListError::Plan)
+        let plan = |(model, actions): (&'a str, Vec<&'a str>)| {
+            let targets =
+                (actions.iter().map(|a| self.target(model, a))).collect::<Result<Vec<_>, _>>()?;
+            let plan = contract::allowed_each_plan(&self.schema, model, &targets, ctx, d);
+            Ok(related::AllowedPlan {
+                model,
+                actions,
+                plan: plan.map_err(ListError::Plan)?,
+            })
+        };
+        models.into_iter().map(plan).collect()
     }
 
     /// Record `id` of `q.model` as the caller may read it in `tenant`, with
-    /// the `joins` and `fields` of `q`: what a list of that one record holds.
-    /// `None` when it is not there or not theirs to read.
+    /// the `joins` and `fields` of `q`, and what is `asked` about it: a page of
+    /// that one record, without any when it is not there or not theirs to read.
     pub async fn get(
         &self,
         db: &Database,
-        caller: impl Into<crate::Who>,
+        caller: Who,
         tenant: Option<uuid::Uuid>,
         id: uuid::Uuid,
         q: ListQuery,
-    ) -> Result<Option<serde_json::Map<String, serde_json::Value>>, ListError> {
-        Ok(self.list(db, caller, tenant, &only(id, q)).await?.pop())
+        asked: &[Asked],
+    ) -> Result<Page, ListError> {
+        let beside = Beside {
+            total: false,
+            asked,
+        };
+        self.page(db, caller, tenant, &only(id, q), beside).await
     }
 
     /// The records the caller may read in `tenant`, in groups and added up:

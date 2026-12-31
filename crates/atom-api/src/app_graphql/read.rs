@@ -444,6 +444,7 @@ pub async fn many(
             tenant_id: args.id("tenantId")?,
             total: asked("total"),
             actions: Vec::new(),
+            asked: Vec::new(),
             query: ListQuery {
                 model: of.model().into(),
                 filters: args.filters(catalog, of)?,
@@ -505,6 +506,7 @@ pub fn record(
         fields: want.fields,
         related: want.related,
         sets: Vec::new(),
+        asked: Vec::new(),
     })
 }
 

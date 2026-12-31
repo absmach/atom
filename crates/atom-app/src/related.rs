@@ -2,12 +2,12 @@
 //! each time they are asked for, however many records there are, in the
 //! transaction of the list.
 
-use crate::ListError;
+use crate::{Allowed, Asked, ListError};
 use atom_core::db::DbTransaction;
 use proton_core::contract::{Plan, RelatedPlan};
 use proton_core::list::PARENT;
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 
@@ -58,24 +58,59 @@ pub(crate) fn bring<'a>(
     })
 }
 
-/// Which of `actions` the caller may do with each of `items`, by its id: `plan`
-/// says yes or no to each, in that order.
+/// Says which of `actions` the caller may do with records of `model`: yes or no
+/// to each, in that order.
+pub(crate) struct AllowedPlan<'a> {
+    pub model: &'a str,
+    pub actions: Vec<&'a str>,
+    pub plan: Plan,
+}
+
+/// What `plans` say of the records in `items` that were `asked` about.
 pub(crate) async fn allowed(
     tx: &mut DbTransaction<'_>,
-    plan: Plan,
-    actions: &[String],
-    items: &[Map<String, Value>],
-) -> Result<Map<String, Value>, ListError> {
-    let ids: Vec<Value> = items.iter().filter_map(|r| r.get("id").cloned()).collect();
-    if ids.is_empty() {
-        return Ok(Map::new());
+    plans: Vec<AllowedPlan<'_>>,
+    asked: &[Asked],
+    items: &Rows,
+) -> Result<Allowed, ListError> {
+    let mut out = Allowed::new();
+    for of in plans {
+        // Many records may lead to the same one.
+        let mut ids = BTreeSet::new();
+        for asked in asked.iter().filter(|a| a.model == of.model) {
+            for row in items {
+                find(row, &asked.under, &asked.id, &mut ids);
+            }
+        }
+        let ids: Vec<Value> = ids.into_iter().map(Value::from).collect();
+        let rows = match ids.is_empty() {
+            true => Rows::new(),
+            false => crate::run(tx, &of.plan.of(&ids), "allowed_sql").await?,
+        };
+        let each = rows.into_iter().filter_map(|row| {
+            let id = row.get("id")?.as_str()?.to_string();
+            let yes = |i: &usize| row.get(&format!("a{i}")) == Some(&Value::Bool(true));
+            let may = (0..of.actions.len()).filter(yes).map(|i| of.actions[i]);
+            Some((id, may.collect()))
+        });
+        out.insert(of.model.to_string(), each.collect());
     }
-    let rows = crate::run(tx, &plan.of(&ids), "allowed_sql").await?;
-    let each = rows.into_iter().filter_map(|row| {
-        let id = row.get("id")?.as_str()?.to_string();
-        let yes = |i: &usize| row.get(&format!("a{i}")) == Some(&Value::Bool(true));
-        let may = (0..actions.len()).filter(yes).map(|i| actions[i].clone());
-        Some((id, may.collect()))
-    });
-    Ok(each.collect())
+    Ok(out)
+}
+
+/// The ids that `row`, or each row in the lists `under` it, has as `id`.
+fn find<'a>(row: &'a Map<String, Value>, under: &[String], id: &str, ids: &mut BTreeSet<&'a str>) {
+    match under.split_first() {
+        None => ids.extend(row.get(id).and_then(Value::as_str)),
+        Some((list, under)) => {
+            let rows = row
+                .get(list)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten();
+            for row in rows.filter_map(Value::as_object) {
+                find(row, under, id, ids);
+            }
+        }
+    }
 }
