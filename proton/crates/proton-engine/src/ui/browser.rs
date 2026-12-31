@@ -8,6 +8,7 @@ use std::collections::{HashSet, VecDeque};
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -20,6 +21,8 @@ const NAMES: [&str; 7] = [
     "microsoft-edge",
     "brave",
 ];
+/// How old a profile is that no browser uses any more.
+const LEFT: Duration = Duration::from_secs(24 * 60 * 60);
 const MAC: &str = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 /// `PROTON_BROWSER`, else the first Chrome or a relative of it installed.
@@ -47,11 +50,21 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// Start it with a profile of its own in `profile`, which it removes.
-    pub fn start(profile: &Path) -> Result<Self> {
+    /// Start it with a profile of its own in `folder`, which it removes.
+    pub fn start(folder: &Path) -> Result<Self> {
+        static STARTED: AtomicUsize = AtomicUsize::new(0);
         let program = find()?;
-        let _ = std::fs::remove_dir_all(profile);
-        std::fs::create_dir_all(profile)?;
+        // Others may run now; one of long ago was stopped before it could
+        // take its own away.
+        for old in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let since = old.metadata().and_then(|m| m.modified());
+            if since.is_ok_and(|t| t.elapsed().is_ok_and(|e| e > LEFT)) {
+                let _ = std::fs::remove_dir_all(old.path());
+            }
+        }
+        let nth = STARTED.fetch_add(1, Ordering::Relaxed);
+        let profile = folder.join(format!("{}-{nth}", std::process::id()));
+        std::fs::create_dir_all(&profile)?;
         // It reads commands on 3 and answers on 4, and ends when 3 closes.
         let mut child = Command::new("/bin/sh")
             .args(["-c", "exec \"$@\" 3<&0 4>&1 </dev/null >/dev/null", "sh"])
@@ -91,7 +104,7 @@ impl Browser {
             from,
             next: 0,
             events: VecDeque::new(),
-            profile: profile.into(),
+            profile,
         })
     }
 

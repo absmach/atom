@@ -3,7 +3,7 @@
 use crate::run::database::PASSWORD;
 use crate::run::http;
 use anyhow::{ensure, Context as _, Result};
-use proton_core::screens::Screen;
+use proton_core::screens::{Kind, Screen};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -62,9 +62,26 @@ impl Api {
         Ok(a.json())
     }
 
-    pub fn records(&self, model: &str) -> Result<Vec<Value>> {
-        let a = self.ask("list", json!({ "model": model, "limit": 20 }))?;
-        Ok(a["items"].as_array().cloned().unwrap_or_default())
+    /// The first records of `s`'s model that they see, and one of them that it
+    /// opens with, where it takes one: a form, one that they may change.
+    pub fn opens(&self, s: &Screen) -> Result<(Vec<Value>, Option<Value>)> {
+        let mut ask = json!({ "model": s.model, "limit": 20 });
+        if s.kind == Kind::Edit {
+            ask["actions"] = json!(["update"]);
+        }
+        let a = self.ask("list", ask)?;
+        let records = a["items"].as_array().cloned().unwrap_or_default();
+        let changes = |r: &&Value| {
+            let its = id(r).and_then(|id| a["allowed"][id].as_array());
+            its.is_some_and(|its| !its.is_empty())
+        };
+        let one = match s.kind {
+            Kind::List | Kind::Create => None,
+            Kind::Detail => records.first(),
+            Kind::Edit => records.iter().find(changes),
+        };
+        let one = one.cloned();
+        Ok((records, one))
     }
 
     pub fn may(&self, model: &str, record: &Value, action: &str) -> Result<bool> {

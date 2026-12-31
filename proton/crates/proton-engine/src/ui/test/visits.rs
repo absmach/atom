@@ -11,7 +11,9 @@ use anyhow::Result;
 use proton_core::schema::Schema;
 use proton_core::screens::{Kind, Rules, Screen, Screens, MEMBER};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub const WAIT: Duration = Duration::from_secs(20);
@@ -44,28 +46,49 @@ pub fn visitors(people: &[Person], schema: &Schema, rules: &Rules) -> Vec<Visito
     all
 }
 
-pub struct Check<'a> {
-    pub schema: &'a Schema,
+/// What every screen is checked with.
+pub struct With<'a> {
     pub rules: Rules<'a>,
     pub plan: &'a Screens,
-    pub people: Vec<Person>,
+    pub visitors: Vec<Visitor>,
     pub phone: bool,
-    pub browser: Browser,
     pub folder: PathBuf,
     pub url: String,
-    pub say: &'a dyn Fn(String),
+    pub signed: Signed,
+    pub say: &'a (dyn Fn(String) + Sync),
+}
+
+/// Who signed in to Atom so far: once each, for all of the screens.
+#[derive(Default)]
+pub struct Signed(Mutex<BTreeMap<Who, Arc<Api>>>);
+/// As whom, and in which tenant.
+type Who = (String, Option<String>);
+
+impl Signed {
+    fn api(&self, url: &str, v: &Visitor) -> Result<Arc<Api>> {
+        let mut all = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let who = (v.identifier.clone(), v.tenant.clone());
+        if let Some(api) = all.get(&who) {
+            return Ok(api.clone());
+        }
+        let api = Arc::new(Api::sign_in(url, v)?);
+        all.insert(who, api.clone());
+        Ok(api)
+    }
+}
+
+/// One screen after another, in a browser of its own.
+pub struct Check<'a> {
+    pub with: &'a With<'a>,
+    pub browser: Browser,
 }
 
 pub const DESKTOP: [u32; 2] = [1280, 800];
 pub const PHONE: [u32; 2] = [390, 844];
 
 impl Check<'_> {
-    pub fn visitors(&self) -> Vec<Visitor> {
-        visitors(&self.people, self.schema, &self.rules)
-    }
-
     pub fn screen(&mut self, s: &Screen) -> Result<Vec<Visit>> {
-        let visitors = self.visitors();
+        let visitors = &self.with.visitors;
         let mut out: Vec<Visit> = Vec::new();
         let mut known = None;
         for role in &s.roles {
@@ -85,22 +108,8 @@ impl Check<'_> {
             // Someone who has a record to open, where one is needed.
             let mut found = None;
             for v in with {
-                let api = Api::sign_in(&self.url, v)?;
-                let records = api.records(&s.model)?;
-                let record = match s.kind {
-                    Kind::Detail => records.first().cloned(),
-                    Kind::Edit => {
-                        let mut may = None;
-                        for r in &records {
-                            if api.may(&s.model, r, "update")? {
-                                may = Some(r.clone());
-                                break;
-                            }
-                        }
-                        may
-                    }
-                    Kind::List | Kind::Create => None,
-                };
+                let api = self.with.signed.api(&self.with.url, v)?;
+                let (records, record) = api.opens(s)?;
                 // A list shows best with records; the others need one.
                 let some = match s.kind {
                     Kind::List => !records.is_empty(),
@@ -143,10 +152,10 @@ impl Check<'_> {
                 path: path(s, known.as_deref(), v),
                 ..Visit::default()
             };
-            (self.say)(format!("{} as {} ({})", s.id, v.name, visit.role));
+            (self.with.say)(format!("{} as {} ({})", s.id, v.name, visit.role));
             let mut tab = self.browser.tab()?;
             self.browser.size(&tab, DESKTOP, false)?;
-            let go = gateway::sign_in_url(&self.url, &v.identifier, &visit.path);
+            let go = gateway::sign_in_url(&self.with.url, &v.identifier, &visit.path);
             self.browser.open(&mut tab, &go)?;
             match self.look(&mut tab)? {
                 None => visit.problems.push(format!(
@@ -181,15 +190,16 @@ impl Check<'_> {
         visit: &mut Visit,
     ) -> Result<()> {
         visit.path = path(s, record.and_then(id).as_deref(), v);
-        (self.say)(format!("{} as {} ({})", s.id, v.name, visit.role));
+        (self.with.say)(format!("{} as {} ({})", s.id, v.name, visit.role));
         let mut tab = self.browser.tab()?;
-        let (first, second) = if self.phone {
+        let phone = self.with.phone;
+        let (first, second) = if phone {
             (PHONE, DESKTOP)
         } else {
             (DESKTOP, PHONE)
         };
-        self.browser.size(&tab, first, self.phone)?;
-        let go = gateway::sign_in_url(&self.url, &v.identifier, &visit.path);
+        self.browser.size(&tab, first, phone)?;
+        let go = gateway::sign_in_url(&self.with.url, &v.identifier, &visit.path);
         self.browser.open(&mut tab, &go)?;
         let page = self.look(&mut tab)?;
         self.keep(&tab, visit)?;
@@ -204,9 +214,9 @@ impl Check<'_> {
             self.browser.close(tab);
             return Ok(());
         };
-        self.browser.size(&tab, second, !self.phone)?;
+        self.browser.size(&tab, second, !phone)?;
         let other = self.look(&mut tab)?.unwrap_or_default();
-        let how = if self.phone { "desktop" } else { "phone" };
+        let how = if phone { "desktop" } else { "phone" };
         for (wide, what) in [(page.wide, "window"), (other.wide, how)] {
             if wide {
                 visit
@@ -215,7 +225,7 @@ impl Check<'_> {
             }
         }
         let seen = Seen {
-            rules: &self.rules,
+            rules: &self.with.rules,
             screen: s,
             by: v,
             api,
@@ -236,7 +246,7 @@ impl Check<'_> {
     pub fn keep(&mut self, tab: &Tab, visit: &mut Visit) -> Result<()> {
         let safe = |s: &str| s.replace(|c: char| !c.is_alphanumeric() && c != '-', "_");
         let name = format!("{}.{}.png", safe(&visit.screen), safe(&visit.role));
-        let file = self.folder.join(name);
+        let file = self.with.folder.join(name);
         self.browser.picture(tab, &file)?;
         visit.picture = Some(file);
         Ok(())

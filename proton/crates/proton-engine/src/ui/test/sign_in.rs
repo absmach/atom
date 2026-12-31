@@ -16,9 +16,10 @@ const REFRESH: &str = "atom_refresh";
 impl Check<'_> {
     /// Nobody signed in gets the sign-in page, and it signs in.
     pub fn sign_in(&mut self) -> Result<Option<Visit>> {
-        let all = self.visitors();
+        let all = &self.with.visitors;
         let opens = |v: &Visitor, s: &Screen| s.roles.iter().any(|r| v.roles.contains(r));
         let Some((v, s)) = self
+            .with
             .plan
             .screens
             .iter()
@@ -34,10 +35,10 @@ impl Check<'_> {
             path: path(s, None, v),
             ..Visit::default()
         };
-        (self.say)("signing in with the form".into());
+        (self.with.say)("signing in with the form".into());
         let mut tab = self.browser.tab()?;
         self.browser.size(&tab, DESKTOP, false)?;
-        let url = format!("{}{}", self.url, visit.path);
+        let url = format!("{}{}", self.with.url, visit.path);
         self.browser.open(&mut tab, &url)?;
         let page = self.look(&mut tab)?;
         self.keep(&tab, &mut visit)?;

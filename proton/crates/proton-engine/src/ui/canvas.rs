@@ -109,15 +109,11 @@ fn find(s: &Screen, v: &Visitor, api: &Api) -> Found {
         return Err(format!("for {}, not {}", s.roles.join(" or "), v.name));
     }
     // One the person may not list has none to show.
-    let records = api.records(&s.model).map_err(|e| format!("{e:#}"))?;
-    let record = match s.kind {
-        Kind::List | Kind::Create => return Ok(api::path(s, None, v)),
-        Kind::Detail => records.first(),
-        Kind::Edit => records
-            .iter()
-            .find(|r| api.may(&s.model, r, "update").unwrap_or(false)),
-    };
-    match record.and_then(api::id) {
+    let (_, record) = api.opens(s).map_err(|e| format!("{e:#}"))?;
+    if matches!(s.kind, Kind::List | Kind::Create) {
+        return Ok(api::path(s, None, v));
+    }
+    match record.as_ref().and_then(api::id) {
         Some(id) => Ok(api::path(s, Some(&id), v)),
         None => Err(format!("{} has no {} to open here", v.name, s.model)),
     }

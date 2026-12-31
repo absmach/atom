@@ -13,9 +13,9 @@ use crate::run::compose::{self, Said};
 use crate::run::services::State;
 use crate::run::{self, database, Event, Runner};
 use crate::CLI;
-use anyhow::{bail, ensure, Context as _, Result};
+use anyhow::{anyhow, bail, ensure, Context as _, Result};
 use proton_core::project;
-use proton_core::screens::{Rules, Screens};
+use proton_core::screens::{Rules, Screen, Screens};
 use proton_harness::snapshot::{File, Hashes, Snapshot};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -24,10 +24,12 @@ use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Mutex};
 use std::time::Duration;
-use visits::Check;
+use visits::{Check, With};
 
 /// The last results, and the pictures beside them.
 pub const REPORT: &str = ".proton/ui/report.json";
+/// How many screens are open at once, each in a browser of its own.
+const AT_ONCE: usize = 3;
 /// What the sign-in page is called among the screens.
 pub const SIGN_IN: &str = "sign-in";
 
@@ -109,12 +111,14 @@ impl Report {
 
     /// Take what was seen of the screen `id`, opened on the source `now`, for
     /// what was known of it. What was found of the others stays, sign-in too,
-    /// which no plan lists.
+    /// which no plan lists. In the order of the plan, sign-in first.
     fn opened(&mut self, plan: &Screens, id: &str, seen: &[Visit], now: &str) {
         let there = |of: &str| of == SIGN_IN || plan.screens.iter().any(|s| s.id == of);
         self.visits.retain(|v| v.screen != id && there(&v.screen));
         self.sources.retain(|of, _| there(of));
         self.visits.extend_from_slice(seen);
+        let place = |v: &Visit| plan.screens.iter().position(|s| s.id == v.screen);
+        self.visits.sort_by_key(place);
         self.sources.insert(id.into(), now.into());
     }
 
@@ -142,7 +146,7 @@ pub fn test(
     dir: &Path,
     only: &[String],
     compose: compose::Runs,
-    say: &dyn Fn(String),
+    say: &(dyn Fn(String) + Sync),
 ) -> Result<Report> {
     let dir = &dir.canonicalize()?;
     let plan = super::screens(dir)?;
@@ -161,15 +165,16 @@ pub fn test(
     let folder = dir.join(".proton/ui");
     fs::create_dir_all(&folder)?;
     let matrix = super::plan::matrix(schema);
-    let mut check = Check {
-        rules: Rules::new(schema, &matrix),
-        schema,
-        people: database::people(&mut crate::reset::connect(dir, p.database)?)?,
+    let rules = Rules::new(schema, &matrix);
+    let people = database::people(&mut crate::reset::connect(dir, p.database)?)?;
+    let with = With {
+        visitors: visits::visitors(&people, schema, &rules),
+        rules,
         plan: &plan,
         phone: Settings::load(dir)?.device == "phone",
-        browser: Browser::start(&dir.join(".proton/browser"))?,
         folder,
         url,
+        signed: Default::default(),
         say,
     };
     let wanted = |id: &str| only.is_empty() || only.iter().any(|o| o == id);
@@ -178,24 +183,47 @@ pub fn test(
         // Nothing in it can be kept, and it would stop every check.
         Report::forget(dir)?;
     }
-    let mut visits = Vec::new();
     // Signing in is no screen of the plan.
-    for s in std::iter::once(None).chain(plan.screens.iter().map(Some)) {
-        let id = s.map_or(SIGN_IN, |s| &s.id);
-        if !wanted(id) {
-            continue;
-        }
-        let seen = match s {
-            Some(s) => check.screen(s)?,
-            None => Vec::from_iter(check.sign_in()?),
+    let all: Vec<Option<&Screen>> = std::iter::once(None)
+        .chain(plan.screens.iter().map(Some))
+        .filter(|s| wanted(s.map_or(SIGN_IN, |s| &s.id)))
+        .collect();
+    let browsers = all.len().min(AT_ONCE);
+    let left = Mutex::new(all.into_iter().enumerate());
+    let take = || left.lock().unwrap_or_else(|e| e.into_inner()).next();
+    let work = || -> Result<Vec<(usize, Vec<Visit>)>> {
+        let browser = Browser::start(&dir.join(".proton/browser"))?;
+        let mut check = Check {
+            with: &with,
+            browser,
         };
-        // An agent may check other screens at the same time.
-        kept::update(&file, |r: &mut Report| {
-            r.opened(&plan, id, &seen, &now);
-            Ok(())
-        })?;
-        visits.extend(seen);
-    }
+        let mut out = Vec::new();
+        while let Some((at, s)) = take() {
+            let seen = match s {
+                Some(s) => check.screen(s)?,
+                None => Vec::from_iter(check.sign_in()?),
+            };
+            // An agent may check other screens at the same time.
+            kept::update(&file, |r: &mut Report| {
+                r.opened(&plan, s.map_or(SIGN_IN, |s| &s.id), &seen, &now);
+                Ok(())
+            })?;
+            out.push((at, seen));
+        }
+        Ok(out)
+    };
+    // What stops one stops them all.
+    let work = || work().inspect_err(|_| while take().is_some() {});
+    let mut seen = std::thread::scope(|scope| -> Result<Vec<_>> {
+        let all: Vec<_> = (0..browsers).map(|_| scope.spawn(work)).collect();
+        let mut seen = Vec::new();
+        for one in all {
+            seen.extend(one.join().map_err(|_| anyhow!("the check stopped"))??);
+        }
+        Ok(seen)
+    })?;
+    seen.sort_by_key(|(at, _)| *at);
+    let visits: Vec<Visit> = seen.into_iter().flat_map(|(_, v)| v).collect();
     // Else a check of nothing would look like one that found nothing.
     if visits.iter().all(|v| v.path.is_empty()) {
         let mut why: Vec<&str> = Vec::new();
@@ -384,7 +412,7 @@ mod tests {
         // Sources by id: `a`, `b`, `sign-in`.
         assert_eq!(
             after("a", &[visit("a", "new")]),
-            ("sign-in old, b old, a new".into(), "new old old".into())
+            ("sign-in old, a new, b old".into(), "new old old".into())
         );
         // Nobody could sign in: what was found before says nothing any more.
         assert_eq!(
@@ -472,6 +500,7 @@ mod tests {
         );
         b.close(t);
         drop(b);
-        assert!(!profile.exists());
+        assert!(fs::read_dir(&profile).unwrap().next().is_none());
+        fs::remove_dir(&profile).unwrap();
     }
 }
