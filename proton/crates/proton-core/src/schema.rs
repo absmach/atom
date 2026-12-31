@@ -742,6 +742,7 @@ pub fn compile_for(sources: &[Source], runtime: Runtime) -> Compiled {
                     .help("Atom's tenant administrators are the members holding `admin`: add `admin: Role` to the tenant"),
             );
         }
+        diagnostics.extend(crate::atom::wrong_member_rules(&schema));
     }
     Compiled {
         schema: diagnostics.is_empty().then_some(schema),

@@ -7,11 +7,12 @@
 //! reads the same list to say so before a deploy. Leaving a feature out never
 //! grants access or disables routes.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::policy::Action;
 use crate::schema::{FieldType, Model, Runtime, Schema, GRANT};
 use crate::write::atoms_own;
+use crate::Diagnostic;
 
 /// The model of the platform Atom runs: one record, what is done above any
 /// tenant is done to it (`create_tenant`, `rotate_keys`, ...).
@@ -26,6 +27,132 @@ pub const DEFAULT_TENANT_MODEL: &str = "Tenant";
 
 /// The action that shares a record: updating a record is no right to share it.
 pub const MANAGE_ACCESS: &str = "manage_access";
+
+/// The action on a tenant that guards its members and invitations. An app that
+/// declares [`CHANGE`] and [`ROLE`] on it is told what happens, and to whom:
+/// `context: { change: String, role: String }`.
+pub const MANAGE_MEMBERS: &str = "manage_members";
+
+/// What happens, by the name of a [`MemberChange`].
+pub const CHANGE: &str = "change";
+
+/// A role that the member or the invitation has or would get. A change that is
+/// about several is asked for each, and one about none has it empty.
+pub const ROLE: &str = "role";
+
+/// What a caller asks of a tenant's members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberChange {
+    /// Seeing who is a member, by name and with which roles.
+    ListMembers,
+    ListInvitations,
+    /// Making an invitation, or taking one back.
+    Invite,
+    /// Making somebody a member without asking them, and finding whom.
+    Add,
+    SetRoles,
+    /// Taking out another member.
+    Remove,
+    /// Ending the caller's own membership.
+    Leave,
+}
+
+impl MemberChange {
+    pub const ALL: [Self; 7] = [
+        Self::ListMembers,
+        Self::ListInvitations,
+        Self::Invite,
+        Self::Add,
+        Self::SetRoles,
+        Self::Remove,
+        Self::Leave,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ListMembers => "list_members",
+            Self::ListInvitations => "list_invitations",
+            Self::Invite => "invite",
+            Self::Add => "add",
+            Self::SetRoles => "set_roles",
+            Self::Remove => "remove",
+            Self::Leave => "leave",
+        }
+    }
+}
+
+/// The request attributes to ask [`MANAGE_MEMBERS`] with for `change`, about
+/// `roles`: all of them must be allowed. An app that declares none is asked
+/// once, whatever happens.
+pub fn member_questions(
+    schema: &Schema,
+    change: MemberChange,
+    roles: &BTreeSet<String>,
+) -> Vec<BTreeMap<String, String>> {
+    let declared = |name: &str| {
+        let names = schema.context.get(MANAGE_MEMBERS);
+        names.is_some_and(|names| names.contains(name))
+    };
+    let mut about: Vec<&str> = match declared(ROLE) {
+        true => roles.iter().map(String::as_str).collect(),
+        false => Vec::new(),
+    };
+    if about.is_empty() {
+        about.push("");
+    }
+    let question = |role: &str| {
+        [(CHANGE, change.name()), (ROLE, role)]
+            .into_iter()
+            .filter(|(name, _)| declared(name))
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect()
+    };
+    about.into_iter().map(question).collect()
+}
+
+/// What the rules of [`MANAGE_MEMBERS`] read that Atom never says. Such a test
+/// is always false, and one with `!=` always true.
+pub(crate) fn wrong_member_rules(schema: &Schema) -> Vec<Diagnostic> {
+    let tenant = (schema.tenant.as_ref()).and_then(|t| schema.models.get(t));
+    let Some(tenant) = tenant.filter(|t| t.actions.iter().any(|a| a == MANAGE_MEMBERS)) else {
+        return Vec::new();
+    };
+    let wrong = |message: String, help: String| {
+        Diagnostic::new("P0189", message)
+            .at(format!("action {MANAGE_MEMBERS}"))
+            .help(help)
+    };
+    let mut out: Vec<Diagnostic> = (schema.context.get(MANAGE_MEMBERS).into_iter().flatten())
+        .filter(|name| ![CHANGE, ROLE].contains(&name.as_str()))
+        .map(|name| {
+            wrong(
+                format!("Atom does not say `context.{name}` of `{MANAGE_MEMBERS}`"),
+                format!("it says `{CHANGE}` and `{ROLE}`"),
+            )
+        })
+        .collect();
+    let mut tested = BTreeSet::new();
+    if let Some(rule) = tenant.access.custom(MANAGE_MEMBERS) {
+        for pred in rule.allow.iter().chain(&rule.deny) {
+            pred.contexts(&mut tested);
+        }
+    }
+    let changes = MemberChange::ALL.map(MemberChange::name);
+    for (name, like, value) in tested {
+        let known: Vec<&str> = match name.as_str() {
+            CHANGE => changes.to_vec(),
+            ROLE => schema.roles.iter().map(String::as_str).collect(),
+            _ => continue,
+        };
+        if !like && !value.is_empty() && !known.contains(&value.as_str()) {
+            out.push(wrong(
+                format!("`context.{name}` of `{MANAGE_MEMBERS}` is never \"{value}\""),
+                format!("it is one of {}", known.join(", ")),
+            ));
+        }
+    }
+    out
+}
 
 /// One model and action Atom's APIs check, and what they guard.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,7 +214,7 @@ pub const PLATFORM: [(&str, &str); 6] = [
 pub const TENANT: [(&str, &str); 5] = [
     ("read", "reading a tenant"),
     ("update", "changing a tenant"),
-    ("manage_members", "a tenant's members, invitations, roles"),
+    (MANAGE_MEMBERS, "a tenant's members, invitations, roles"),
     ("check_access", "the check API in a tenant"),
     ("provision_pki", "a tenant's certificate authority"),
 ];
@@ -288,6 +415,86 @@ mod tests {
         ];
         let c = crate::schema::compile_for(&sources, runtime);
         warnings(&c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics)))
+    }
+
+    /// A shop whose `manage_members` has `attributes`, under `rules`.
+    fn members(attributes: &str, rules: &str) -> crate::schema::Compiled {
+        let models = format!(
+            "@tenant entity Shop {{ name: String, @includes(\"clerk\") admin: Role, clerk: Role }};
+             action manage_members appliesTo {{
+               principal: [Human], resource: [Shop], context: {{ {attributes} }}
+             }};"
+        );
+        let source = |name: &str, text: &str| crate::Source {
+            name: name.into(),
+            text: text.into(),
+        };
+        let sources = [
+            source("schema/app.cedarschema", &models),
+            source("schema/app.cedar", rules),
+        ];
+        crate::schema::compile_for(&sources, Runtime::Atom)
+    }
+
+    #[test]
+    fn asks_of_members_what_the_app_declares() {
+        let asked = |attributes: &str, roles: &[&str]| -> Vec<String> {
+            let c = members(attributes, "");
+            let schema = c.schema.unwrap_or_else(|| panic!("{:?}", c.diagnostics));
+            let roles = roles.iter().map(|r| r.to_string()).collect();
+            (member_questions(&schema, MemberChange::SetRoles, &roles).iter())
+                .map(|q| format!("{q:?}"))
+                .collect()
+        };
+        let both = "change: String, role: String";
+        assert_eq!(
+            asked(both, &["clerk", "admin"]),
+            [
+                r#"{"change": "set_roles", "role": "admin"}"#,
+                r#"{"change": "set_roles", "role": "clerk"}"#
+            ]
+        );
+        assert_eq!(asked(both, &[]), [r#"{"change": "set_roles", "role": ""}"#]);
+        // Once, when no rule could tell the roles apart.
+        assert_eq!(
+            asked("change: String", &["clerk", "admin"]),
+            [r#"{"change": "set_roles"}"#]
+        );
+        assert_eq!(asked("", &["clerk", "admin"]), ["{}"]);
+    }
+
+    #[test]
+    fn refuses_rules_about_members_that_atom_never_meets() {
+        let said = |attributes: &str, test: &str| -> Vec<String> {
+            let rule = format!(
+                "permit (principal, action == Action::\"manage_members\", resource is Shop)
+                 when {{ principal in resource.admin && {test} }};"
+            );
+            let found = members(attributes, &rule).diagnostics;
+            assert!(found.iter().all(|d| d.code == "P0189"), "{found:?}");
+            found.into_iter().map(|d| d.message).collect()
+        };
+        let both = "change: String, role: String";
+        for right in [
+            r#"context.change == "leave""#,
+            r#"!(context.change == "remove" && context.role == "admin")"#,
+            r#"context.role == """#,
+            r#"context.role like "cl*""#,
+        ] {
+            assert_eq!(said(both, right), [""; 0], "{right}");
+        }
+        assert_eq!(
+            said(both, r#"context.change != "delete""#),
+            [r#"`context.change` of `manage_members` is never "delete""#]
+        );
+        assert_eq!(
+            said(both, r#"!(context.role == "owner")"#),
+            [r#"`context.role` of `manage_members` is never "owner""#]
+        );
+        assert_eq!(
+            said("kind: String", r#"context.kind != "remove""#),
+            ["Atom does not say `context.kind` of `manage_members`"]
+        );
     }
 
     const ADMIN: &str = "when { resource has tenant && principal in resource.tenant.admin };";

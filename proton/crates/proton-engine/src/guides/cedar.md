@@ -179,6 +179,14 @@ when { principal == resource.device };
   Tests give a tenant fixture a `time_zone` to check them at the suite's `now`.
 - `context.operation == "Item.reserve"`: only while that operation of the app runs
   (the `operations` guide). Never in place of who the caller is.
+- `manage_members` on the tenant is asked for all that happens to its members. For rules that tell it
+  apart, declare `context: { change: String, role: String }` on the action. `context.change` is
+  `list_members`, `list_invitations`, `invite` (also to revoke one), `add` (without asking them; also
+  whole records of members), `set_roles`, `remove` (another member) or `leave` (the caller's own
+  membership). `context.role` is each role that the member or invitation has or would get, asked one by
+  one, all to be allowed; "" with none. Admins who manage only plain members:
+  `principal in resource.admin && context.change == "invite" && context.role == "member"`, and so on
+  with `set_roles` and `remove`. Compare them with `==` or `like`.
 - `forbid` always wins over `permit`. With no matching `permit`, the answer is deny.
 
 ## What the proofs check
