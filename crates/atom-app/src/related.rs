@@ -1,5 +1,6 @@
-//! The related records of a list: a statement for each time they are asked
-//! for, however many records there are, in the transaction of the list.
+//! The related records of a list, and the members of its sets: a statement for
+//! each time they are asked for, however many records there are, in the
+//! transaction of the list.
 
 use crate::ListError;
 use atom_core::db::DbTransaction;
@@ -13,7 +14,8 @@ use std::pin::Pin;
 type Rows = Vec<Map<String, Value>>;
 
 /// Gives each of `rows` its records of each of `plans`, as a list under the
-/// plan's name: empty where there are none the caller may read.
+/// plan's name: empty where there are none the caller may read. The members of
+/// a set come by id, and as null where the caller may not read the set.
 pub(crate) fn bring<'a>(
     tx: &'a mut DbTransaction<'_>,
     plans: Vec<RelatedPlan>,
@@ -35,13 +37,21 @@ pub(crate) fn bring<'a>(
             let mut its: HashMap<String, Vec<Value>> = HashMap::new();
             for mut r in found {
                 let owner = r.remove(PARENT).unwrap_or_default().to_string();
-                its.entry(owner).or_default().push(Value::Object(r));
+                let its = its.entry(owner).or_default();
+                match of.ids {
+                    // An empty set is a row without a member.
+                    true => its.extend(r.remove("id").filter(|id| !id.is_null())),
+                    false => its.push(Value::Object(r)),
+                }
             }
             for r in rows.iter_mut() {
                 // Two records may have the same owner, through a reference.
                 let own = r.get(&of.owners).and_then(|id| its.get(&id.to_string()));
-                let own = own.cloned().unwrap_or_default();
-                r.insert(of.name.clone(), own.into());
+                let own = match (own, of.ids) {
+                    (None, true) => Value::Null,
+                    (own, _) => own.cloned().unwrap_or_default().into(),
+                };
+                r.insert(of.name.clone(), own);
             }
         }
         Ok(())

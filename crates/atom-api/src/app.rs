@@ -218,6 +218,9 @@ pub struct GetRequest {
     /// Records that belong to it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) related: Vec<Related>,
+    /// Sets whose members come along, by id.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sets: Vec<String>,
 }
 
 /// `POST /app/get`: one record, as a list has it. One the caller may not read
@@ -231,6 +234,7 @@ pub async fn get(state: &AppState, auth: &AuthContext, req: GetRequest) -> Resul
         joins: req.joins,
         fields: req.fields,
         related: req.related,
+        sets: req.sets,
         ..ListQuery::default()
     };
     let found = app()?

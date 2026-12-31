@@ -326,6 +326,8 @@ pub struct RelatedPlan {
     pub model: String,
     /// Its rows say whose they are, in the column [`list::PARENT`].
     pub plan: Plan,
+    /// They are the members of a set, by id alone (see [`set_plan`]).
+    pub ids: bool,
     pub related: Vec<RelatedPlan>,
 }
 
@@ -342,8 +344,8 @@ impl Plan {
     }
 }
 
-/// The plans for `q.related`, all levels of them: whatever a list may not ask
-/// is refused before it reads anything.
+/// The plans for `q.related` and `q.sets`, all levels of them: whatever a list
+/// may not ask is refused before it reads anything.
 pub fn related_plans(
     schema: &Schema,
     q: &ListQuery,
@@ -361,10 +363,118 @@ pub fn related_plans(
             owners: r.owners(),
             model: model.name.clone(),
             plan: list_or_count(schema, &q, ctx, d, shape, strategy)?,
+            ids: false,
             related: related_plans(schema, &q, ctx, d, strategy)?,
         })
     };
-    q.related.iter().map(one).collect()
+    let set = |field: &String| {
+        let plan = set_plan(schema, &q.model, field, ctx, d)?;
+        Ok(RelatedPlan {
+            name: field.clone(),
+            owners: "id".into(),
+            model: plan.columns[1].model.clone(),
+            plan,
+            ids: true,
+            related: Vec::new(),
+        })
+    };
+    (q.related.iter().map(one))
+        .chain(q.sets.iter().map(set))
+        .collect()
+}
+
+/// Who is in set `field` of each of the records of `model` that [`Plan::of`]
+/// names, which the caller may read, as a plan: rows of a record's id and a
+/// member's, [`list::SET_LIMIT`] members at most of each. A record without a
+/// row is one whose set the caller may not read; an empty set is one row with
+/// no member. By the rule of [`members_plan`], which gives one record's.
+pub fn set_plan(
+    schema: &Schema,
+    model: &str,
+    field: &str,
+    ctx: &AccessContext,
+    d: Dialect,
+) -> Result<Plan, String> {
+    let read = Target::Field(field.into(), FieldAction::Read);
+    known(schema, model, &read)?;
+    let m = &schema.models[model];
+    let set = Set::of(schema, m, field)?;
+    let some = format!(
+        "SELECT DISTINCT s.{its} FROM {table} s WHERE s.{own} = t.id ORDER BY s.{its} LIMIT {}",
+        list::SET_LIMIT,
+        its = set.member,
+        table = set.table,
+        own = set.own,
+    );
+    let members = match d {
+        Dialect::Postgres => format!("LEFT JOIN LATERAL ({some}) j ON true"),
+        Dialect::Sqlite => format!(
+            "LEFT JOIN {} j ON j.{} = t.id AND j.{} IN ({some})",
+            set.table, set.own, set.member
+        ),
+    };
+    let text = format!(
+        "SELECT DISTINCT own_p.id AS {}, j.{} AS id\nFROM {} own_p\nJOIN {} t ON t.id = own_p.id AND ({})\n{members}\nORDER BY 1, 2",
+        sql::ident(list::PARENT),
+        set.member,
+        list::owners_sql(schema, d),
+        sql::ident(&m.table),
+        allowed(schema, m, &read, ctx, d),
+    );
+    let (sql, binds) = bind(&text, d, |name| owners_bind(ctx, name))?;
+    let id = |name: &str, model: &str| PlanColumn {
+        name: name.into(),
+        model: model.into(),
+        field: "id".into(),
+        ty: ColumnType::Id,
+        masked: false,
+    };
+    Ok(Plan {
+        dialect: d,
+        sql,
+        binds,
+        columns: vec![id(list::PARENT, model), id("id", set.target)],
+    })
+}
+
+/// What to bind to `:name` for a request in `ctx` about the records that
+/// [`Plan::of`] names.
+fn owners_bind(ctx: &AccessContext, name: &str) -> Result<Bind, String> {
+    let mut b = request_bind(ctx, "parents", &Value::Text("[]".into()), name)?;
+    if name == "parents" {
+        b.ty = ColumnType::Scalar {
+            scalar: Scalar::Text,
+        };
+    }
+    Ok(b)
+}
+
+/// Where a set keeps its members, as SQL names it.
+struct Set<'a> {
+    target: &'a str,
+    table: String,
+    /// The column of the record that has it, and that of a member.
+    own: String,
+    member: String,
+}
+
+impl<'a> Set<'a> {
+    fn of(schema: &Schema, m: &'a Model, field: &str) -> Result<Self, String> {
+        match m.fields.get(field).map(|f| &f.ty) {
+            Some(FieldType::Many {
+                target,
+                through,
+                self_column,
+                target_column,
+            }) => Ok(Self {
+                target,
+                table: sql::ident(&schema.models[through].table),
+                own: sql::ident(self_column),
+                member: sql::ident(target_column),
+            }),
+            _ => Err(format!("{}.{field} is not a set", m.name)),
+        }
+    }
 }
 
 /// How many records of `q.model` the caller may read in all, filters
@@ -877,27 +987,19 @@ pub fn members_plan(
     let read = Target::Field(field.into(), FieldAction::Read);
     known(schema, model, &read)?;
     let m = &schema.models[model];
-    let FieldType::Many {
-        target,
-        through,
-        self_column,
-        target_column,
-    } = &m.fields[field].ty
-    else {
-        return Err(format!("{model}.{field} is not a set"));
-    };
+    let set = Set::of(schema, m, field)?;
     let next = after.map_or(String::new(), |_| {
-        format!(" AND j.{} > :after_id", sql::ident(target_column))
+        format!(" AND j.{} > :after_id", set.member)
     });
     let text = format!(
         "SELECT DISTINCT j.{member} AS id FROM {} t LEFT JOIN {} j ON j.{} = t.id{next} \
          WHERE t.id = :record AND ({}) AND ({}) ORDER BY j.{member} LIMIT {limit}",
         sql::ident(&m.table),
-        sql::ident(&schema.models[through].table),
-        sql::ident(self_column),
+        set.table,
+        set.own,
         allowed(schema, m, &Target::Action(Action::Read), ctx, d),
         allowed(schema, m, &read, ctx, d),
-        member = sql::ident(target_column),
+        member = set.member,
     );
     let (sql, binds) = bind(&text, d, |name| match (name, after) {
         ("after_id", Some(after)) => request_bind(ctx, name, after, name),
@@ -909,7 +1011,7 @@ pub fn members_plan(
         binds,
         columns: vec![PlanColumn {
             name: "id".into(),
-            model: target.clone(),
+            model: set.target.into(),
             field: "id".into(),
             ty: ColumnType::Id,
             masked: false,

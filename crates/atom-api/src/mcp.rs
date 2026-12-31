@@ -429,6 +429,7 @@ const TOOLS: &[Tool] = &[
                 "joins": names("Reference fields whose records come along."),
                 "fields": names("The fields to return, `customer.name` for another record's. All without it."),
                 "related": related(),
+                "sets": names("Sets whose members come with each record, by id: 100 at most of each. Null for one you may not read."),
                 "limit": {"type":"integer","minimum":1},
                 "after": object_schema(json!({"id":uuid("From the `next` of the page before."),"sort":{}}), &["id"]),
                 "total": {"type":"boolean"}
@@ -474,7 +475,8 @@ const TOOLS: &[Tool] = &[
                 "id": uuid("Record id."),
                 "joins": names("Reference fields whose records come along."),
                 "fields": names("The fields to return. All without it."),
-                "related": related()
+                "related": related(),
+                "sets": names("Sets whose members come along, by id: 100 at most of each. Null for one you may not read.")
                 }),
                 &["model", "id"],
             )
@@ -988,6 +990,7 @@ fn related() -> Value {
             "joins": names("Reference fields whose records come along."),
             "fields": names("The fields to return. All without it."),
             "related": {"type":"array","items":{"type":"object"},"description":"Records that belong to these, asked for in the same way."},
+            "sets": names("Sets whose members come with each of them, by id."),
             "limit": {"type":"integer","minimum":1,"description":"How many for each record. Defaults to 10."}
         }), &["field"])
     })

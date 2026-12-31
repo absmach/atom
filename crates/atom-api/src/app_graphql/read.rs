@@ -200,6 +200,7 @@ impl Want {
                         joins: Vec::new(),
                         fields: want.fields,
                         related: want.related,
+                        sets: Vec::new(),
                         limit: args.first()?,
                     });
                 }
@@ -450,6 +451,7 @@ pub async fn many(
                 joins: Vec::new(),
                 fields: want.fields,
                 related: want.related,
+                sets: Vec::new(),
                 limit: first,
                 after,
             },
@@ -501,6 +503,7 @@ pub fn record(
         joins: Vec::new(),
         fields: want.fields,
         related: want.related,
+        sets: Vec::new(),
     })
 }
 

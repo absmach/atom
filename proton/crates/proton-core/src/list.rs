@@ -45,6 +45,11 @@ pub const MAX_RECORDS: u64 = 10_000;
 pub const MAX_STEPS: usize = 4;
 /// How many times one query may ask for related records, at all its levels.
 pub const MAX_RELATED: usize = 20;
+/// How many ids of a set come with each record. A set with as many may hold
+/// more: `/app/members` pages through them.
+pub const SET_LIMIT: u64 = 100;
+/// The most ids of sets one query may ask for.
+pub const MAX_SET_IDS: u64 = 100_000;
 /// The column that says whose a related record is: no field has such a name.
 pub const PARENT: &str = "#parent";
 
@@ -69,6 +74,10 @@ pub struct ListQuery {
     /// Records that belong to each record, a few of each.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<Related>,
+    /// Sets whose members come with each record, by id: the first
+    /// [`SET_LIMIT`], or null where the caller may not read the set.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<String>,
     #[serde(default)]
     pub limit: Option<u32>,
     #[serde(default)]
@@ -99,6 +108,8 @@ pub struct Related {
     pub fields: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<Related>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<String>,
     /// How many for each record: [`RELATED_LIMIT`] without it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit: Option<u32>,
@@ -158,6 +169,7 @@ impl Related {
             joins: self.joins.clone(),
             fields: self.fields.clone(),
             related: self.related.clone(),
+            sets: self.sets.clone(),
             limit: Some(self.limit.unwrap_or(RELATED_LIMIT)),
             after: None,
         }
@@ -176,6 +188,19 @@ fn size(related: &[Related]) -> (u64, usize, usize) {
         times += more;
     }
     (most, deep, times)
+}
+
+/// How many ids of sets come with one record, those of the records that
+/// `related` brings included, and how many sets are asked for.
+fn members(sets: &[String], related: &[Related]) -> (u64, usize) {
+    let (mut ids, mut times) = (SET_LIMIT.saturating_mul(sets.len() as u64), sets.len());
+    for r in related {
+        let limit = r.limit.unwrap_or(RELATED_LIMIT).clamp(1, MAX_LIMIT);
+        let (each, more) = members(&r.sets, &r.related);
+        ids = ids.saturating_add(each.saturating_mul(limit.into()));
+        times += more;
+    }
+    (ids, times)
 }
 
 /// The records a caller may read, in groups and added up: how many, and of
@@ -439,18 +464,26 @@ impl ListQuery {
     /// read.
     fn bounded(&self) -> Result<(), String> {
         let (_, deep, times) = size(&self.related);
+        let (ids, sets) = members(&self.sets, &self.related);
+        let times = times + sets;
         if deep > MAX_STEPS {
             return Err(format!("related records nest {MAX_STEPS} deep at most"));
         }
         if times > MAX_RELATED {
             return Err(format!(
-                "a query asks for related records {MAX_RELATED} times at most, not {times}"
+                "a query asks for related records and sets {MAX_RELATED} times at most, not {times}"
             ));
         }
         let most = self.most();
         if times > 0 && most > MAX_RECORDS {
             return Err(format!(
                 "this may bring {most} records, and {MAX_RECORDS} is the most: ask for smaller limits"
+            ));
+        }
+        let ids = ids.saturating_mul(self.page().into());
+        if ids > MAX_SET_IDS {
+            return Err(format!(
+                "this may bring {ids} ids of sets, and {MAX_SET_IDS} is the most: ask for a smaller limit"
             ));
         }
         Ok(())
@@ -1160,7 +1193,8 @@ fn build(
     for (i, r) in q.related.iter().enumerate() {
         r.models(schema, &m.name)?;
         let name = r.called();
-        let taken = q.related[..i].iter().any(|o| o.called() == name);
+        let taken =
+            q.related[..i].iter().any(|o| o.called() == name) || q.sets.iter().any(|s| s == name);
         if name.is_empty() || taken || cols.iter().any(|(_, c)| c.name == name) {
             return Err(format!(
                 "`{name}` would name two things in a {}: give the related records another name with `as`",
@@ -1568,7 +1602,7 @@ fn build(
 
 /// The ids in the parameter `parents`, a JSON array of them as text, as a
 /// table of one column `id`.
-fn owners_sql(schema: &Schema, d: Dialect) -> String {
+pub(crate) fn owners_sql(schema: &Schema, d: Dialect) -> String {
     use crate::schema::Runtime;
     let (id, from) = match (schema.runtime, d) {
         (Runtime::Atom, Dialect::Postgres) => ("CAST(v AS uuid)", PG_IDS),

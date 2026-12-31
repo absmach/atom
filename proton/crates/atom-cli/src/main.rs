@@ -1615,6 +1615,7 @@ fn run(cli: Cli) -> Result<bool> {
                 joins,
                 fields,
                 related: Vec::new(),
+                sets: Vec::new(),
                 limit,
                 after: None,
             };
