@@ -10,7 +10,7 @@ use uuid::Uuid;
 use super::repo;
 use crate::{
     audit::{self, AuditEvent, AuditMeta},
-    auth::{has_capability_in_scope, require_any_capability, AuthContext, Scope},
+    auth::{has_capability_in_scope, AuthContext, Scope},
     authz::proton,
     cache::{
         invalidate::{begin_all, end_all, guarded_mutation},
@@ -146,8 +146,7 @@ pub async fn update(
     })
     .await?;
     let result = async {
-        let manage = [("manage", Scope::Platform), ("manage", Scope::Tenant(id))];
-        require_any_capability(state.pool(), auth, &manage).await?;
+        require_update(state, auth, id, &input).await?;
         repo::update_tenant_with_audit(
             state.pool(),
             state.config.events.enabled(),
@@ -161,6 +160,35 @@ pub async fn update(
     .await;
     let meta = on_tenant(auth, id, "tenant.update");
     audited(state, meta, json!({}), result).await
+}
+
+/// May the caller change what `input` names of `tenant`: who runs the platform,
+/// or whom the app's rules let update the tenant and each field that is sent.
+async fn require_update(
+    state: &AppState,
+    auth: &AuthContext,
+    tenant: Uuid,
+    input: &UpdateTenant,
+) -> Result<(), AppError> {
+    if has_capability_in_scope(state.pool(), auth, "manage", Scope::Platform).await? {
+        return Ok(());
+    }
+    let asked = [
+        ("update", true),
+        ("update.name", input.name.is_some()),
+        ("update.alias", input.alias.is_some()),
+    ];
+    let checks = (asked.into_iter().filter(|(_, sent)| *sent))
+        .map(|(action, _)| {
+            let check = proton::Check::tenant(auth, tenant, action);
+            (check, Default::default())
+        })
+        .collect();
+    let answers = proton::allowed_each(state.pool(), auth, checks).await?;
+    match answers.into_iter().all(|allowed| allowed) {
+        true => Ok(()),
+        false => Err(AppError::Forbidden),
+    }
 }
 
 /// Change a tenant's status, or delete it (`TenantStatus::Deleted`): a deleted

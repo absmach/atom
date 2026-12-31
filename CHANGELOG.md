@@ -15,6 +15,9 @@ release on GitHub.
 - The scopes of an access token never include `manage_access`, on any model. It was allowed on models that nobody
   could be given a grant on, where it did nothing.
 
+- A tenant's name and alias follow the rules of their own, `update.name` and `update.alias`, in Atom's tenant API too. A
+  `forbid` on one of them did nothing there. Whoever may `manage_platform` still changes both.
+
 ### New
 
 - **Sign in with Atom.** Atom can be the OAuth 2.1 and OpenID Connect provider of other apps: Claude and other agents

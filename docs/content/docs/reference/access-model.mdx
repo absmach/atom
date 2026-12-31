@@ -60,6 +60,7 @@ Atom's administrative operations are actions on its built-in models:
 | Action | On | What it allows |
 |---|---|---|
 | `read`, `update`, `delete` | `Tenant`, caller models | Reading, changing and removing tenants and callers |
+| `update.name`, `update.alias` | `Tenant` | Changing that field of a tenant, with `update` |
 | `manage_members` | `Tenant` | Members, roles on memberships, invitations |
 | `manage_access` | `Tenant`, caller models, `File`, and the app's models grants point at | Making and revoking grants on a record, listing them, and listing who may do what on it; on the tenant, custom roles too. Updating a record does not include it |
 | `manage_credentials` | caller models | Passwords, access tokens, shared keys of that caller |
