@@ -371,6 +371,13 @@ async fn a_list_says_who_is_in_a_set_and_what_may_be_done() {
     // Sets of no member, of some, and of those the caller may not see.
     assert_eq!(seen, [None, Some(0), Some(1), Some(3)].into());
 
+    // A long one is refused before it is read.
+    let many: Vec<String> = (0..60_000).map(|i| format!("a{i}")).collect();
+    let started = std::time::Instant::now();
+    let said = h.refused(json!({ "model": "Item", "actions": many })).await;
+    assert!(said.contains("20 actions"), "{said}");
+    assert!(started.elapsed().as_secs() < 5, "{:?}", started.elapsed());
+
     // Nothing is asked for: nothing is said.
     let (_, page) = h.ask(0, "list", json!({ "model": "Item" })).await;
     assert!(page.get("allowed").is_none(), "{page}");

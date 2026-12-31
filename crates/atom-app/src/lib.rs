@@ -643,19 +643,23 @@ impl App {
         ctx: &AccessContext,
         d: Dialect,
     ) -> Result<Vec<related::AllowedPlan<'a>>, ListError> {
+        let few = |n: usize| match n > MAX_ACTIONS {
+            true => Err(ListError::Plan(format!(
+                "a list says of {MAX_ACTIONS} actions at most whether they are allowed"
+            ))),
+            false => Ok(()),
+        };
         let mut models: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for of in asked {
+            // First of all: to compare the names of a long list takes long.
+            few(of.actions.len())?;
             let its = models.entry(&of.model).or_default();
             for action in &of.actions {
                 if !its.contains(&action.as_str()) {
                     its.push(action);
                 }
             }
-            if of.actions.len().max(its.len()) > MAX_ACTIONS {
-                return Err(ListError::Plan(format!(
-                    "a list says of {MAX_ACTIONS} actions at most whether they are allowed"
-                )));
-            }
+            few(its.len())?;
         }
         let plan = |(model, actions): (&'a str, Vec<&'a str>)| {
             let targets =
