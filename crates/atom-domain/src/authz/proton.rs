@@ -8,6 +8,7 @@
 //! the access context of every decision (`atom_app::ListError::Inactive`).
 //! What the app has no model of, or no rule for, is refused.
 
+use atom_app::atom::{member_questions, MemberChange};
 use uuid::Uuid;
 
 use crate::{
@@ -192,6 +193,37 @@ pub async fn allowed_each(
     auth: &AuthContext,
     checks: Vec<(Check<'_>, std::collections::BTreeMap<String, String>)>,
 ) -> Result<Vec<bool>, AppError> {
+    let mut tx = pool.read_snapshot().await.map_err(crate::error::db_err)?;
+    allowed_each_in(&mut tx, auth, checks).await
+}
+
+/// Refused unless the app lets the caller make `change` to the members of
+/// `tenant`, about each of `roles`. The answer is for `tx`: one that goes on to
+/// change them locks the tenant first, so that nobody's roles change between.
+pub async fn require_members(
+    tx: &mut DbTransaction<'_>,
+    auth: &AuthContext,
+    tenant: Uuid,
+    change: MemberChange,
+    roles: impl IntoIterator<Item = String>,
+) -> Result<(), AppError> {
+    let roles = roles.into_iter().collect();
+    let questions = member_questions(project()?.schema(), change, &roles);
+    let checks = (questions.into_iter())
+        .map(|context| (Check::members(auth, tenant), context))
+        .collect();
+    let answers = allowed_each_in(tx, auth, checks).await?;
+    match answers.into_iter().all(|allowed| allowed) {
+        true => Ok(()),
+        false => Err(AppError::Forbidden),
+    }
+}
+
+async fn allowed_each_in(
+    tx: &mut DbTransaction<'_>,
+    auth: &AuthContext,
+    checks: Vec<(Check<'_>, std::collections::BTreeMap<String, String>)>,
+) -> Result<Vec<bool>, AppError> {
     let start = std::time::Instant::now();
     let app = project()?;
     let mut answers = vec![false; checks.len()];
@@ -213,7 +245,7 @@ pub async fn allowed_each(
         });
     }
     let found = app
-        .check_each(pool, asked)
+        .check_each_in(tx, asked)
         .await
         .map_err(|e| AppError::Internal(anyhow::anyhow!("Proton on checks: {e}")))?;
     for (n, allowed) in at.into_iter().zip(found) {

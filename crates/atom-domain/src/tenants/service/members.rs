@@ -1,5 +1,6 @@
 //! A tenant's members: who they are, who may join them, and their roles.
 
+use atom_app::atom::MemberChange;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -7,7 +8,7 @@ use super::on_tenant;
 use crate::{
     auth::AuthContext,
     authz::proton,
-    error::AppError,
+    error::{db_err, AppError},
     models::{
         entity::EntityList,
         tenant::{ListMemberships, ListTenantMembers, MembershipList},
@@ -17,14 +18,18 @@ use crate::{
     tenants::repo,
 };
 
-/// Refused unless the caller manages the tenant's members and invitations.
+/// Refused unless the app's rules let the caller do `change` to the tenant's
+/// members and invitations, about `roles`. A change to them is asked again in
+/// its own transaction: this answers what only reads.
 pub(super) async fn require_members(
     state: &AppState,
     auth: &AuthContext,
     tenant: Uuid,
+    change: MemberChange,
+    roles: impl IntoIterator<Item = String>,
 ) -> Result<(), AppError> {
-    let check = proton::Check::members(auth, tenant);
-    proton::require(state.pool(), auth, check).await
+    let mut tx = state.pool().read_snapshot().await.map_err(db_err)?;
+    proton::require_members(&mut tx, auth, tenant, change, roles).await
 }
 
 pub async fn list(
@@ -51,12 +56,13 @@ pub async fn list(
         })
     })
     .await?;
-    require_members(state, auth, tenant).await?;
+    // These are whole records of people, not only who is a member.
+    require_members(state, auth, tenant, MemberChange::Add, []).await?;
     repo::list_tenant_members(state.pool(), tenant, q, id, status, limit, offset).await
 }
 
-/// Who holds which roles where: a tenant's memberships, for who manages its
-/// members, or one caller's, for itself. Any other question is about the whole
+/// Who holds which roles where: a tenant's memberships, for whom its rules let
+/// list its members, or one caller's, for itself. Any other question is about the whole
 /// platform.
 pub async fn memberships(
     state: &AppState,
@@ -81,7 +87,9 @@ pub async fn memberships(
     match tenant_id {
         // A scoped token reads no more than its scopes, its caller's own too.
         _ if entity_id == Some(auth.entity_id) && !auth.scoped => {}
-        Some(tenant) => require_members(state, auth, tenant).await?,
+        Some(tenant) => {
+            require_members(state, auth, tenant, MemberChange::ListMembers, []).await?;
+        }
         None => {
             let check = proton::Check::platform(auth, "read_platform");
             proton::require(state.pool(), auth, check).await?;
@@ -112,7 +120,7 @@ pub async fn assignable(
             "q must contain at least 3 characters",
         ));
     }
-    require_members(state, auth, tenant).await?;
+    require_members(state, auth, tenant, MemberChange::Add, []).await?;
     repo::list_tenant_assignable_entities(state.pool(), tenant, q.into(), limit, offset).await
 }
 
@@ -132,12 +140,9 @@ pub async fn add(
     )
     .await?;
     let details = json!({ "entity_id": entity, "roles": roles });
-    let result = async {
-        require_members(state, auth, tenant).await?;
-        let (events, by) = (state.config.events.enabled(), Some(auth.entity_id));
-        repo::add_tenant_member_with_audit(state.pool(), events, by, tenant, entity, roles).await
-    }
-    .await;
+    let (events, by) = (state.config.events.enabled(), Some(auth));
+    let pool = state.pool();
+    let result = repo::add_tenant_member_with_audit(pool, events, by, tenant, entity, roles).await;
     let meta = on_tenant(auth, tenant, "tenant_member.add");
     audited(state, meta, details, result).await
 }
@@ -158,17 +163,15 @@ pub async fn set_roles(
     )
     .await?;
     let details = json!({ "entity_id": entity, "roles": roles });
-    let result = async {
-        require_members(state, auth, tenant).await?;
-        let (events, by) = (state.config.events.enabled(), Some(auth.entity_id));
-        let pool = state.pool();
-        repo::set_tenant_member_roles_with_audit(pool, events, by, tenant, entity, roles).await
-    }
-    .await;
+    let (events, by) = (state.config.events.enabled(), Some(auth));
+    let pool = state.pool();
+    let result =
+        repo::set_tenant_member_roles_with_audit(pool, events, by, tenant, entity, roles).await;
     let meta = on_tenant(auth, tenant, "tenant_member.update");
     audited(state, meta, details, result).await
 }
 
+/// End the membership of `entity`: of another member, or the caller's own.
 pub async fn remove(
     state: &AppState,
     auth: &AuthContext,
@@ -182,12 +185,9 @@ pub async fn remove(
         || json!({ "tenantId": tenant, "entityId": entity }),
     )
     .await?;
-    let result = async {
-        require_members(state, auth, tenant).await?;
-        let (events, by) = (state.config.events.enabled(), Some(auth.entity_id));
-        repo::remove_tenant_member_with_audit(state.pool(), events, by, tenant, entity).await
-    }
-    .await;
+    let (events, by) = (state.config.events.enabled(), Some(auth));
+    let result =
+        repo::remove_tenant_member_with_audit(state.pool(), events, by, tenant, entity).await;
     let meta = on_tenant(auth, tenant, "tenant_member.remove");
     audited(state, meta, json!({ "entity_id": entity }), result).await
 }

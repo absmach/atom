@@ -29,6 +29,11 @@ release on GitHub.
   under **App → Before a release**. A coding agent has the tools `code`, `commit` and `push`, and a guide that says when to use them.
 - The file that `ATOM_BOOTSTRAP_FILE` names can register apps that people sign in to, under `oauth_clients`.
 - The list of access tokens takes `connected`: only the apps their owner let in, or only the other tokens.
+- **Rules can tell apart what happens to a member.** Declare `context: { change: String, role: String }` on
+  `manage_members`, and your rules see whether somebody is invited, added, removed, given a role or leaves, and which
+  role it is about. So admins can manage only those below them, and members can see each other and leave. An app that
+  does not declare it works as before.
+- `memberships` also gives the `name` and `kind` of each member.
 - **A list says what may be done with each record.** `actions: ["update", "delete"]` in `/app/list` answers with
   `allowed`, by the id of each record, so that the buttons of a list no longer take a request for each row. A write
   is still checked when it comes. In MCP and the typed clients too. In an app's GraphQL, each record has

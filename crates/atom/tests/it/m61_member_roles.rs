@@ -140,6 +140,17 @@ async fn members_hold_the_roles_the_tenant_declares() {
         .await
         .expect("make bob an admin");
     assert_eq!(roles_of(&schema, bob, tenant).await, ["admin", "member"]);
+    // This app does not tell what happens to a member apart: leaving is
+    // managing members too.
+    let leave = |who: Uuid| {
+        format!(r#"mutation {{ removeTenantMember(tenantId: "{tenant}", entityId: "{who}") }}"#)
+    };
+    run(&schema, ada, add(cyd, r#"["member"]"#))
+        .await
+        .expect("add cyd");
+    let refused = run(&schema, cyd, leave(cyd)).await;
+    assert_eq!(refused.unwrap_err(), "\"FORBIDDEN\"");
+    run(&schema, ada, leave(cyd)).await.expect("remove cyd");
     // Only a member's roles are set.
     let refused = run(&schema, ada, set(cyd, r#"["member"]"#)).await;
     assert!(

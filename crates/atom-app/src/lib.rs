@@ -335,13 +335,16 @@ pub mod testing {
     }
 
     /// Write Atom's own project to `dir` with `models` and `rules` added, and
-    /// the migrations for them, as `migrate` would.
+    /// the migrations for them, as `migrate` would. A file of the project that
+    /// `dir` already has stays.
     pub fn project_with(dir: &std::path::Path, models: &str, rules: &str) -> std::io::Result<()> {
         use std::fs;
         let at = |name: &str| dir.join(name);
         fs::create_dir_all(at("schema"))?;
         for (name, text) in crate::ATOM_PROJECT {
-            fs::write(at(name), text)?;
+            if !at(name).exists() {
+                fs::write(at(name), text)?;
+            }
         }
         fs::write(at("schema/own.cedarschema"), models)?;
         fs::write(at("schema/own.cedar"), rules)?;

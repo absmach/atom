@@ -102,11 +102,12 @@ async fn create_email_invitation(
     inviter_id: Uuid,
     email: &str,
 ) -> (Uuid, String) {
+    common::make_tenant_admin(pool, inviter_id, tenant_id).await;
     let created = tenant_repo::create_invitation(
         pool,
         false,
         tenant_id,
-        inviter_id,
+        &common::signed_in(inviter_id),
         CreateTenantInvitation {
             invitee_user_id: None,
             invitee_email: Some(email.to_string()),
@@ -416,24 +417,18 @@ async fn reject_and_revoke_invitation_report_state_specific_errors() {
         "invitation already accepted",
     );
 
+    let admin = common::signed_in(common::admin_id());
     let revoked_tenant = make_tenant(&pool, &format!("rr-revoked-{}", Uuid::new_v4())).await;
     let revoked = insert_user_invitation(&pool, revoked_tenant, inviter, invitee).await;
     set_invitation_state(&pool, revoked, "revoked").await;
     assert_err_contains(
-        tenant_repo::revoke_invitation_by_id(&pool, false, revoked_tenant, Uuid::new_v4(), revoked)
-            .await,
+        tenant_repo::revoke_invitation_by_id(&pool, false, revoked_tenant, &admin, revoked).await,
         "invitation already revoked",
     );
 
     assert_err_contains(
-        tenant_repo::revoke_invitation_by_id(
-            &pool,
-            false,
-            revoked_tenant,
-            Uuid::new_v4(),
-            Uuid::new_v4(),
-        )
-        .await,
+        tenant_repo::revoke_invitation_by_id(&pool, false, revoked_tenant, &admin, Uuid::new_v4())
+            .await,
         "tenant invitation not found",
     );
 }

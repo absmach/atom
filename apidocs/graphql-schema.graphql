@@ -512,6 +512,11 @@ type LoginResponse {
 type Membership {
 	tenantId: ID!
 	entityId: ID!
+	"""
+	The caller's name.
+	"""
+	name: String!
+	kind: EntityKind!
 	roles: [String!]!
 }
 

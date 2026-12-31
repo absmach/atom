@@ -4,7 +4,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::enums::{
-    DeletedFilter, EntityStatus, InvitationState, SortDir, TenantOrderField, TenantStatus,
+    DeletedFilter, EntityKind, EntityStatus, InvitationState, SortDir, TenantOrderField,
+    TenantStatus,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, sqlx::FromRow)]
@@ -121,6 +122,9 @@ pub struct ListTenantMembers {
 pub struct Membership {
     pub tenant_id: Uuid,
     pub entity_id: Uuid,
+    /// The caller's name, and what kind of caller it is.
+    pub name: String,
+    pub kind: EntityKind,
     pub roles: sqlx::types::Json<Vec<String>>,
 }
 

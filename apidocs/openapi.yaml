@@ -2138,7 +2138,7 @@ paths:
       operationId: memberships
       summary: Active memberships and their roles
       description: >-
-        A tenant's, for who manages its members, or the caller's own. Any other
+        A tenant's, for whom its rules let list its members, or the caller's own. Any other
         question needs the app's `read_platform`.
       security:
         - bearerAuth: []
@@ -7002,10 +7002,12 @@ components:
     Membership:
       type: object
       additionalProperties: false
-      required: [tenant_id, entity_id, roles]
+      required: [tenant_id, entity_id, name, kind, roles]
       properties:
         tenant_id: { type: string, format: uuid }
         entity_id: { type: string, format: uuid }
+        name: { type: string, description: The caller's name }
+        kind: { type: string }
         roles: { type: array, items: { type: string } }
 
     MembershipList:

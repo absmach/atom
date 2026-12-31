@@ -52,7 +52,7 @@ pub(super) async fn invitation_by_id(
 ) -> Result<Option<InvitationRecord>, sqlx::Error> {
     on_tx!(tx, |conn, locking| {
         sqlx::query_as::<_, InvitationRecord>(&format!(
-            r#"SELECT id, tenant_id, invitee_user_id, invitee_email,
+            r#"SELECT id, tenant_id, invitee_user_id, invitee_email, roles,
                   secret_hash, expires_at, accepted_at, rejected_at, revoked_at
            FROM tenant_invitations
            WHERE tenant_id = $1 AND id = $2
@@ -73,7 +73,7 @@ pub(super) async fn invitation_for_invitee(
 ) -> Result<Option<InvitationRecord>, sqlx::Error> {
     on_tx!(tx, |conn, locking| {
         sqlx::query_as::<_, InvitationRecord>(&format!(
-            r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, ti.invitee_email,
+            r#"SELECT ti.id, ti.tenant_id, ti.invitee_user_id, ti.invitee_email, ti.roles,
                   ti.secret_hash, ti.expires_at, ti.accepted_at,
                   ti.rejected_at, ti.revoked_at
            FROM tenant_invitations ti
@@ -154,21 +154,50 @@ pub(super) async fn accept_invitation(
     .map(|roles| roles.0))
 }
 
-pub(super) async fn lock_invitation(
+/// The invitation `token_id`, locked for this transaction with `lock`.
+pub(super) async fn invitation(
     tx: &mut DbTransaction<'_>,
     token_id: Uuid,
+    lock: bool,
 ) -> Result<InvitationRecord, sqlx::Error> {
     on_tx!(tx, |conn, locking| {
         sqlx::query_as::<_, InvitationRecord>(&format!(
-            r#"SELECT id, tenant_id, invitee_user_id, invitee_email,
+            r#"SELECT id, tenant_id, invitee_user_id, invitee_email, roles,
                   secret_hash, expires_at, accepted_at, rejected_at, revoked_at
            FROM tenant_invitations
            WHERE id = $1
            {}"#,
-            locking("FOR UPDATE")
+            if lock { locking("FOR UPDATE") } else { "" }
         ))
         .bind(token_id)
         .fetch_one(&mut *conn)
+        .await
+    })
+}
+
+/// The invitations to `tenant_id` that [`upsert_invitation`] replaces, locked:
+/// those to the person, and those to the email.
+pub(super) async fn invitations_to(
+    tx: &mut DbTransaction<'_>,
+    tenant_id: Uuid,
+    invitee_user_id: Option<Uuid>,
+    email: Option<&str>,
+) -> Result<Vec<InvitationRecord>, sqlx::Error> {
+    on_tx!(tx, |conn, locking| {
+        sqlx::query_as::<_, InvitationRecord>(&format!(
+            r#"SELECT id, tenant_id, invitee_user_id, invitee_email, roles,
+                  secret_hash, expires_at, accepted_at, rejected_at, revoked_at
+           FROM tenant_invitations
+           WHERE tenant_id = $1
+             AND (invitee_user_id = $2 OR lower(invitee_email) = lower($3))
+           ORDER BY id
+           {}"#,
+            locking("FOR UPDATE")
+        ))
+        .bind(tenant_id)
+        .bind(invitee_user_id)
+        .bind(email)
+        .fetch_all(&mut *conn)
         .await
     })
 }
@@ -611,7 +640,7 @@ pub(super) async fn memberships(
          WHERE tm.status = 'active' AND e.status = 'active' {filters}"
     );
     let page = format!(
-        "SELECT tm.tenant_id, tm.principal_id AS entity_id, {roles} AS roles {from}
+        "SELECT tm.tenant_id, tm.principal_id AS entity_id, e.name, e.kind, {roles} AS roles {from}
          ORDER BY tm.tenant_id, tm.principal_id LIMIT {limit} OFFSET {offset}"
     );
     let count = format!("SELECT COUNT(*) {from}");

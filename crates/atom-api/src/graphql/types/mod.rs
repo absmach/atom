@@ -891,6 +891,15 @@ impl Membership {
         self.0.entity_id.into()
     }
 
+    /// The caller's name.
+    async fn name(&self) -> &str {
+        &self.0.name
+    }
+
+    async fn kind(&self) -> GqlEntityKind {
+        GqlEntityKind::from(&self.0.kind)
+    }
+
     async fn roles(&self) -> &[String] {
         &self.0.roles
     }

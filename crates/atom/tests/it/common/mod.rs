@@ -107,6 +107,14 @@ pub async fn cache_client() -> CacheClient {
         .expect("connect to test redis")
 }
 
+/// `who`, signed in.
+pub fn signed_in(who: uuid::Uuid) -> atom::auth::AuthContext {
+    atom::auth::AuthContext {
+        entity_id: who,
+        ..Default::default()
+    }
+}
+
 /// Well-known seeded admin entity.
 pub fn admin_id() -> uuid::Uuid {
     "00000000-0000-0000-0000-000000000001".parse().unwrap()

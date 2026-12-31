@@ -206,6 +206,15 @@ impl App {
         asked: Vec<Question<'_>>,
     ) -> Result<Vec<bool>, ListError> {
         let mut tx = db.read_snapshot().await?;
+        self.check_each_in(&mut tx, asked).await
+    }
+
+    /// [`App::check_each`] inside the transaction that will consume the answers.
+    pub async fn check_each_in(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        asked: Vec<Question<'_>>,
+    ) -> Result<Vec<bool>, ListError> {
         let mut contexts = HashMap::new();
         let mut answers = Vec::with_capacity(asked.len());
         for of in asked {
@@ -214,7 +223,7 @@ impl App {
             let ctx = match contexts.entry((of.who, of.tenant)) {
                 Entry::Occupied(known) => known.into_mut(),
                 Entry::Vacant(new) => {
-                    match crate::context(&mut tx, self.schema(), of.who, of.tenant).await {
+                    match crate::context(tx, self.schema(), of.who, of.tenant).await {
                         Ok(ctx) => new.insert(Some(ctx)),
                         Err(ListError::UnknownCaller | ListError::Inactive) => new.insert(None),
                         Err(e) => return Err(e),
@@ -224,7 +233,7 @@ impl App {
             answers.push(match ctx {
                 Some(ctx) => {
                     ctx.context = of.context;
-                    self.holds(&mut tx, ctx, of.model, of.id, &target).await?
+                    self.holds(tx, ctx, of.model, of.id, &target).await?
                 }
                 None => false,
             });

@@ -1,11 +1,14 @@
 mod storage;
 use crate::db::Database;
+use atom_app::atom::MemberChange;
 use chrono::{DateTime, Duration, Utc};
 use rand::{rngs::OsRng, RngCore};
 use uuid::Uuid;
 
 use crate::{
     audit::AuditEvent,
+    auth::AuthContext,
+    authz::proton,
     db::DbTransaction,
     error::{db_err, restore_conflict, AppError},
     identity::service::{hash_secret, verify_secret},
@@ -737,11 +740,41 @@ fn search_pattern(q: Option<String>) -> Option<String> {
         .map(|value| format!("%{value}%"))
 }
 
+/// Lock `tenant_id` for a change to its members, before any of their rows. In a
+/// tenant that is not active the rules allow a caller nothing, which is then the
+/// answer; `by` is `None` for what Atom does itself.
+async fn lock_for_members(
+    tx: &mut DbTransaction<'_>,
+    by: Option<&AuthContext>,
+    tenant_id: Uuid,
+) -> Result<(), AppError> {
+    match lock_active_tenant(tx, tenant_id).await {
+        Err(AppError::NotFound(_)) if by.is_some() => Err(AppError::Forbidden),
+        locked => locked,
+    }
+}
+
+/// Refused unless the app's rules let `by` make `change` about `roles`.
+async fn require_members(
+    tx: &mut DbTransaction<'_>,
+    by: Option<&AuthContext>,
+    tenant_id: Uuid,
+    change: MemberChange,
+    roles: impl IntoIterator<Item = String>,
+) -> Result<(), AppError> {
+    match by {
+        Some(auth) => proton::require_members(tx, auth, tenant_id, change, roles).await,
+        None => Ok(()),
+    }
+}
+
+/// Invite a person as `by`, whom the app's rules must let give the roles, and
+/// take back those of a pending invitation that this one replaces.
 pub async fn create_invitation(
     pool: &Database,
     events_enabled: bool,
     tenant_id: Uuid,
-    invited_by: Uuid,
+    by: &AuthContext,
     req: CreateTenantInvitation,
     expiry_secs: u64,
 ) -> Result<CreatedInvitation, AppError> {
@@ -781,8 +814,18 @@ pub async fn create_invitation(
     let expires_at = checked_invitation_expiration(expiry_secs)?;
 
     let roles = valid_member_roles(req.roles)?;
+    let invited_by = by.entity_id;
 
     let mut tx = pool.begin().await.map_err(db_err)?;
+    lock_for_members(&mut tx, Some(by), tenant_id).await?;
+    let replaced = storage::invitations_to(&mut tx, tenant_id, invitee_user_id, email.as_deref())
+        .await
+        .map_err(db_err)?;
+    let replaced = (replaced.into_iter())
+        .filter(|invitation| ensure_invitation_pending(invitation).is_ok())
+        .flat_map(|invitation| invitation.roles.0);
+    let about = roles.iter().cloned().chain(replaced);
+    require_members(&mut tx, Some(by), tenant_id, MemberChange::Invite, about).await?;
     let invitation = storage::upsert_invitation(
         &mut tx,
         tenant_id,
@@ -950,7 +993,7 @@ pub async fn remove_tenant_member(
 pub async fn remove_tenant_member_with_audit(
     pool: &Database,
     events_enabled: bool,
-    actor_id: Option<Uuid>,
+    by: Option<&AuthContext>,
     tenant_id: Uuid,
     entity_id: Uuid,
 ) -> Result<(), AppError> {
@@ -961,7 +1004,16 @@ pub async fn remove_tenant_member_with_audit(
     // bootstrap and the individual link mutators before checking every
     // affected owner; otherwise a config stamp could land after a pooled
     // precheck and its link would then be deleted out of band.
-    lock_tenant_rows_in_order(&mut tx, &[Some(tenant_id)]).await?;
+    lock_for_members(&mut tx, by, tenant_id).await?;
+    let roles = storage::member_roles_in_tx(&mut tx, tenant_id, entity_id)
+        .await
+        .map_err(db_err)?;
+    let change = match by.is_some_and(|auth| auth.entity_id == entity_id) {
+        true => MemberChange::Leave,
+        false => MemberChange::Remove,
+    };
+    let about = roles.into_iter().flatten();
+    require_members(&mut tx, by, tenant_id, change, about).await?;
     let affected_group_ids: Vec<Uuid> = storage::member_groups(&mut tx, tenant_id, entity_id)
         .await
         .map_err(db_err)?;
@@ -983,7 +1035,7 @@ pub async fn remove_tenant_member_with_audit(
     }
 
     let meta = crate::audit::AuditMeta {
-        actor_entity_id: actor_id,
+        actor_entity_id: by.map(|auth| auth.entity_id),
         tenant_id: Some(tenant_id),
         target_kind: "tenant",
         target_id: Some(tenant_id),
@@ -1006,14 +1058,19 @@ pub async fn add_tenant_member(
 pub async fn add_tenant_member_with_audit(
     pool: &Database,
     events_enabled: bool,
-    actor_id: Option<Uuid>,
+    by: Option<&AuthContext>,
     tenant_id: Uuid,
     entity_id: Uuid,
     roles: Option<Vec<String>>,
 ) -> Result<(), AppError> {
     let roles = roles.map(valid_member_roles).transpose()?;
     let mut tx = pool.begin().await.map_err(db_err)?;
-    lock_active_tenant(&mut tx, tenant_id).await?;
+    lock_for_members(&mut tx, by, tenant_id).await?;
+    let held = storage::member_roles_in_tx(&mut tx, tenant_id, entity_id)
+        .await
+        .map_err(db_err)?;
+    let about = held.into_iter().chain(roles.clone()).flatten();
+    require_members(&mut tx, by, tenant_id, MemberChange::Add, about).await?;
     lock_member_entity(&mut tx, entity_id).await?;
 
     // The `WHERE` on the conflict branch keeps `rows_affected` honest: without
@@ -1042,7 +1099,7 @@ pub async fn add_tenant_member_with_audit(
     }
 
     let meta = crate::audit::AuditMeta {
-        actor_entity_id: actor_id,
+        actor_entity_id: by.map(|auth| auth.entity_id),
         tenant_id: Some(tenant_id),
         target_kind: "tenant",
         target_id: Some(tenant_id),
@@ -1057,19 +1114,20 @@ pub async fn add_tenant_member_with_audit(
 pub async fn set_tenant_member_roles_with_audit(
     pool: &Database,
     events_enabled: bool,
-    actor_id: Option<Uuid>,
+    by: Option<&AuthContext>,
     tenant_id: Uuid,
     entity_id: Uuid,
     roles: Vec<String>,
 ) -> Result<(), AppError> {
     let roles = valid_member_roles(roles)?;
     let mut tx = pool.begin().await.map_err(db_err)?;
-    lock_active_tenant(&mut tx, tenant_id).await?;
-    if storage::member_roles_in_tx(&mut tx, tenant_id, entity_id)
+    lock_for_members(&mut tx, by, tenant_id).await?;
+    let held = storage::member_roles_in_tx(&mut tx, tenant_id, entity_id)
         .await
-        .map_err(db_err)?
-        .is_none()
-    {
+        .map_err(db_err)?;
+    let about = held.iter().flatten().chain(&roles).cloned();
+    require_members(&mut tx, by, tenant_id, MemberChange::SetRoles, about).await?;
+    if held.is_none() {
         return Err(AppError::not_found(format!(
             "{entity_id} is not an active member of tenant {tenant_id}"
         )));
@@ -1083,7 +1141,7 @@ pub async fn set_tenant_member_roles_with_audit(
         return Ok(());
     }
     let meta = crate::audit::AuditMeta {
-        actor_entity_id: actor_id,
+        actor_entity_id: by.map(|auth| auth.entity_id),
         tenant_id: Some(tenant_id),
         target_kind: "tenant",
         target_id: Some(tenant_id),
@@ -1113,6 +1171,8 @@ pub async fn accept_invitation(
     invitee_user_id: Uuid,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
+    // The tenant before the invitation, in the order of who makes one.
+    lock_active_tenant(&mut tx, tenant_id).await?;
     let row = invitation_row_for_invitee(&mut tx, tenant_id, invitee_user_id)
         .await?
         .ok_or_else(|| AppError::not_found("tenant invitation not found"))?;
@@ -1130,19 +1190,26 @@ pub async fn accept_invitation_token(
         .ok_or_else(|| AppError::bad_request("invalid invitation token"))?;
 
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let row = storage::lock_invitation(&mut tx, token_id)
-        .await
-        .map_err(|e| match e {
-            sqlx::Error::RowNotFound => AppError::not_found("invitation not found"),
-            other => AppError::Database(other),
-        })?;
-
-    let secret_hash: Option<String> = row.secret_hash.clone();
-    let Some(secret_hash) = secret_hash else {
-        return Err(AppError::bad_request("invalid invitation token"));
+    let not_found = |e| match e {
+        sqlx::Error::RowNotFound => AppError::not_found("invitation not found"),
+        other => AppError::Database(other),
     };
+    let found = storage::invitation(&mut tx, token_id, false)
+        .await
+        .map_err(not_found)?;
+    let invalid = || AppError::bad_request("invalid invitation token");
+    let secret_hash = found.secret_hash.ok_or_else(invalid)?;
     if !verify_secret(token_secret.as_bytes(), &secret_hash) {
-        return Err(AppError::bad_request("invalid invitation token"));
+        return Err(invalid());
+    }
+    // Only who holds the token locks, and the tenant before the invitation, in
+    // the order of who makes one. It may have been made again meanwhile.
+    lock_active_tenant(&mut tx, found.tenant_id).await?;
+    let row = storage::invitation(&mut tx, token_id, true)
+        .await
+        .map_err(not_found)?;
+    if row.secret_hash != Some(secret_hash) {
+        return Err(invalid());
     }
     ensure_invitation_pending(&row)?;
 
@@ -1178,8 +1245,8 @@ async fn lock_member_entity(tx: &mut DbTransaction<'_>, entity_id: Uuid) -> Resu
     }
 }
 
-/// Accept `invitation`: make the invitee an active member holding its roles,
-/// and commit that with its events.
+/// Accept `invitation`, whose tenant is locked: make the invitee an active
+/// member holding its roles, and commit that with its events.
 async fn join_as_invited(
     pool: &Database,
     mut tx: DbTransaction<'static>,
@@ -1191,7 +1258,6 @@ async fn join_as_invited(
     let roles = storage::accept_invitation(&mut tx, invitation.id, invitee)
         .await
         .map_err(db_err)?;
-    lock_active_tenant(&mut tx, tenant_id).await?;
     lock_member_entity(&mut tx, invitee).await?;
     let joined = storage::add_member(&mut tx, tenant_id, invitee)
         .await
@@ -1254,20 +1320,22 @@ pub async fn revoke_invitation_by_id(
     pool: &Database,
     events_enabled: bool,
     tenant_id: Uuid,
-    revoked_by: Uuid,
+    by: &AuthContext,
     invitation_id: Uuid,
 ) -> Result<(), AppError> {
     let mut tx = pool.begin().await.map_err(db_err)?;
-    let row = invitation_row_by_id(&mut tx, tenant_id, invitation_id)
-        .await?
-        .ok_or_else(|| AppError::not_found("tenant invitation not found"))?;
+    lock_for_members(&mut tx, Some(by), tenant_id).await?;
+    let row = invitation_row_by_id(&mut tx, tenant_id, invitation_id).await?;
+    let about = row.iter().flat_map(|row| row.roles.0.clone());
+    require_members(&mut tx, Some(by), tenant_id, MemberChange::Invite, about).await?;
+    let row = row.ok_or_else(|| AppError::not_found("tenant invitation not found"))?;
     ensure_invitation_pending(&row)?;
 
     storage::revoke_invitation_by_id(&mut tx, tenant_id, invitation_id)
         .await
         .map_err(db_err)?;
     let event = AuditEvent {
-        actor_entity_id: Some(revoked_by),
+        actor_entity_id: Some(by.entity_id),
         tenant_id: Some(tenant_id),
         target_kind: Some("tenant"),
         target_id: Some(tenant_id),
@@ -1388,6 +1456,7 @@ struct InvitationRecord {
     tenant_id: Uuid,
     invitee_user_id: Option<Uuid>,
     invitee_email: Option<String>,
+    roles: sqlx::types::Json<Vec<String>>,
     secret_hash: Option<String>,
     expires_at: Option<DateTime<Utc>>,
     accepted_at: Option<DateTime<Utc>>,

@@ -1,6 +1,7 @@
 //! Invitations to a tenant: made and revoked by who manages its members,
 //! accepted or rejected by the invitee.
 
+use atom_app::atom::MemberChange;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -32,7 +33,7 @@ pub async fn list(
         })
     })
     .await?;
-    require_members(state, auth, tenant).await?;
+    require_members(state, auth, tenant, MemberChange::ListInvitations, []).await?;
     repo::list_tenant_invitations(state.pool(), tenant, params).await
 }
 
@@ -72,13 +73,14 @@ pub async fn create(
     .await?;
     let details = json!({ "entity_id": input.invitee_user_id, "roles": input.roles });
     let result = async {
-        require_members(state, auth, tenant).await?;
+        // Before the work an invitation takes; it is asked again when made.
+        let roles = input.roles.clone();
+        require_members(state, auth, tenant, MemberChange::Invite, roles).await?;
         let (events, expiry) = (
             state.config.events.enabled(),
             state.config.invitation_expiry_secs,
         );
-        let by = auth.entity_id;
-        repo::create_invitation(state.pool(), events, tenant, by, input, expiry).await
+        repo::create_invitation(state.pool(), events, tenant, auth, input, expiry).await
     }
     .await;
     let meta = on_tenant(auth, tenant, "tenant_invitation.create");
@@ -102,13 +104,9 @@ pub async fn revoke(
         || json!({ "tenantId": tenant, "invitationId": invitation }),
     )
     .await?;
-    let result = async {
-        require_members(state, auth, tenant).await?;
-        let events = state.config.events.enabled();
-        let by = auth.entity_id;
-        repo::revoke_invitation_by_id(state.pool(), events, tenant, by, invitation).await
-    }
-    .await;
+    let events = state.config.events.enabled();
+    let result =
+        repo::revoke_invitation_by_id(state.pool(), events, tenant, auth, invitation).await;
     let meta = on_tenant(auth, tenant, "tenant_invitation.revoke");
     audited(state, meta, json!({ "invitation_id": invitation }), result).await
 }

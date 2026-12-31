@@ -421,11 +421,12 @@ async fn invitation_by_email_does_not_resolve_to_soft_deleted_user() {
 
     // Inviting that address must create a pending email invitation, not bind the
     // invite to the tombstoned entity.
+    common::make_tenant_admin(&pool, inviter, tenant_id).await;
     let created = atom::tenants::repo::create_invitation(
         &pool,
         false,
         tenant_id,
-        inviter,
+        &common::signed_in(inviter),
         CreateTenantInvitation {
             invitee_user_id: None,
             invitee_email: Some(email),

@@ -27,6 +27,47 @@ runs. When Atom runs without an app of its own, its default app's rules apply.
 A request carries at most one tenant. With a tenant it reaches that tenant's
 records. With none it reaches only the records outside every tenant.
 
+## Who manages members
+
+The action `manage_members` on a tenant covers its members, their roles and its invitations. For rules that tell
+these apart, declare what the action is told:
+
+```cedar
+action "manage_members" appliesTo {
+  principal: [Human], resource: [Team],
+  context: { change: String, role: String },
+};
+```
+
+Atom then asks with `context.change`:
+
+| `change` | For |
+|---|---|
+| `list_members` | The tenant's `memberships`: names, kinds and roles |
+| `list_invitations` | The tenant's invitations |
+| `invite` | Making an invitation, and revoking one |
+| `add` | Making somebody a member without asking them, finding whom, and `tenantMembers`, which gives whole records |
+| `set_roles`, `remove` | Another member's roles, and taking them out |
+| `leave` | Ending the caller's own membership |
+
+`context.role` is a role that the member or the invitation has or would get. A change that is about several is
+asked for each, and all must be allowed: who may not make an admin may not unmake one either. It is empty when no
+role is involved. So admins manage only those below them, members see each other, and anybody may leave:
+
+```cedar
+permit (principal, action == Action::"manage_members", resource is Team)
+when { principal in resource.admin && context.role == "member" &&
+       (context.change == "invite" || context.change == "set_roles" || context.change == "remove") };
+
+permit (principal, action == Action::"manage_members", resource is Team)
+when { principal in resource.member && context.change == "list_members" };
+
+permit (principal, action == Action::"manage_members", resource is Team)
+when { context.change == "leave" };
+```
+
+An app that declares neither is asked once, whatever happens.
+
 ## Atom's default rules
 
 - Any person may create a tenant and becomes its admin.

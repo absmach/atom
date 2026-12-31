@@ -145,8 +145,11 @@ async fn members_and_invitations_are_managed_over_rest() {
         (&json!(2), Some(1))
     );
     let of_bob = format!("/memberships?entity_id={bob}");
-    let held = json!({ "items": [{ "tenant_id": acme, "entity_id": bob, "roles": ["admin"] }], "total": 1 });
-    assert_eq!(ask(&w, &bob_t, 200, Method::GET, &of_bob, None).await, held);
+    let held = ask(&w, &bob_t, 200, Method::GET, &of_bob, None).await;
+    let name = &held["items"][0]["name"];
+    assert!(name.as_str().is_some_and(|n| n.starts_with("bob-")));
+    let one_of = json!({ "tenant_id": acme, "entity_id": bob, "name": name, "kind": "human", "roles": ["admin"] });
+    assert_eq!(held, json!({ "items": [one_of], "total": 1 }));
     let both = format!("{of_bob}&tenant_id={acme}");
     assert_eq!(ask(&w, &ada_t, 200, Method::GET, &both, None).await, held);
     // Another person's across tenants, everyone's, and a stranger's look.
@@ -191,11 +194,12 @@ async fn members_and_invitations_are_managed_over_rest() {
     assert_eq!(roles, json!({ "roles": ["admin"] }));
 
     // By the token of the email, which only the invitee gets.
+    let by = crate::common::signed_in(ada);
     let invited = atom::tenants::repo::create_invitation(
         &db,
         false,
         acme,
-        ada,
+        &by,
         atom::models::tenant::CreateTenantInvitation {
             invitee_user_id: Some(cleo),
             invitee_email: None,
