@@ -53,7 +53,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | After First app | [Browser playground](#browser-playground-with-webassembly) | A visitor changes a rule and sees which records each person can read without installing Atom | Proton compiled the shop example and generated SQL in Wasm. Browser execution of SQL and the playground are planned |
 | Done | [Typed results and aggregates](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates) · Follow-up to M73–M75 | An operation can count or sum what its caller may see and return a typed answer in one request | Done, 1 January 2027: `result` takes named values, and operations have `exists`, `count` and `summary` |
 | Done | [M87](JOBS-AND-FUNCTIONS.md#m87--jobs-that-run-operations) · Jobs that run operations | An operation can schedule work now or at a chosen time. A recurring job can finish a large tenant in batches | 1 January 2027, on both databases, with the console, Studio, MCP and the examples |
-| Started | [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) · Functions | An app takes a payment, sends mail and hears a webhook without a server of its own | Designed, 1 January 2027. No code. Needs typed results. Only background execution needs M87 |
+| Done | [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) · Functions | An app takes a payment, sends mail and hears a webhook without a server of its own | 1 January 2027, on both databases, over every API, with Studio, MCP and the guides |
 | Started | [M89](JOBS-AND-FUNCTIONS.md#m89--jobs-for-your-own-server) · Jobs for your own server | A server beside Atom takes its work from Atom, and needs no queue of its own | Designed, 1 January 2027. No code. Needs M87, not M88 |
 
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
@@ -64,7 +64,7 @@ M77 builds on M73, and takes how history names both people from M81. Larger scal
 optimization continue throughout.
 
 [Jobs and functions](#jobs-and-functions) were started on 1 January 2027, beside M84 and in an order of
-their own. Calls to operations in tests ([M79](#m79--release-gate)), typed results and M87 are done. M88 is next.
+their own. Calls to operations in tests ([M79](#m79--release-gate)), typed results, M87 and M88 are done. M89 is next.
 
 ## M84 · Ready for a stable release
 
@@ -502,7 +502,7 @@ Run it through MCP with each agent's own credentials.
 
 ## Jobs and functions
 
-Started on 1 January 2027, with [a plan of its own](JOBS-AND-FUNCTIONS.md). An app's own code runs in Atom only as an operation:
+Started on 1 January 2027, with [a plan of its own](JOBS-AND-FUNCTIONS.md). An app's own code ran in Atom only as an operation:
 one transaction, no network, started by a caller. This adds work that starts later or on time, and work that calls other services.
 
 | The work | Runs as | Part |

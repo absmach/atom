@@ -47,7 +47,7 @@ async fn looks(app: &App, db: &Database) -> anyhow::Result<f64> {
     for _ in 0..200 {
         let began = Instant::now();
         app.tick(db).await?;
-        app.take(db, 4).await?;
+        app.take(db, false, 4).await?;
         took.push(began.elapsed());
     }
     took.sort_unstable();
@@ -56,7 +56,12 @@ async fn looks(app: &App, db: &Database) -> anyhow::Result<f64> {
 
 /// How long a person's own writes take until `stop`, one after another: the
 /// middle and the 95th of a hundred, in milliseconds.
-async fn beside(client: Client, token: String, body: Value, stop: CancellationToken) -> (f64, f64) {
+pub async fn beside(
+    client: Client,
+    token: String,
+    body: Value,
+    stop: CancellationToken,
+) -> (f64, f64) {
     let mut took = Vec::new();
     while !stop.is_cancelled() {
         let began = Instant::now();

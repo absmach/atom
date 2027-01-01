@@ -142,7 +142,10 @@ export function place(text: string, path: string): Range | null {
     const word = /^[\w$]+/.exec(text.slice(at, to))?.[0].length;
     return { from: at, to: word ? at + word : to };
   }
-  const name = /^(?:(export)|operations|settings)[ .]"?([\w.$]+)"?$/.exec(path);
+  const name =
+    /^(?:(export)|operations|functions|jobs|hooks|settings)[ .]"?([\w.$]+)"?$/.exec(
+      path,
+    );
   if (name) {
     const after = name[1] ? "\\bexport\\b[^=({]*?\\b" : "^[^#\\n]*?\\b";
     const it = new RegExp(

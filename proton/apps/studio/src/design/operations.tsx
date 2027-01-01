@@ -12,14 +12,21 @@ type One =
   | { type: "Record"; model: string };
 type Takes = One & { optional?: boolean };
 
-/** One of the app's own operations. */
+type Script = { file: string; export: string };
+
+/** What code may use that is not of Atom. */
+type Outside = { hosts: string[]; secrets: string[] };
+
+/** One of the app's own operations, or functions. */
 export type Operation = {
   /** `Item.reserve` */
   name: string;
   model: string;
   input: Record<string, Takes>;
   result: One | { type: "Fields"; fields: Record<string, Takes> };
-  handler: { script: { file: string; export: string } } | { native: string };
+  handler: { script: Script } | { native: string };
+  /** What a function has, which calls other services. */
+  outside?: Outside;
   who: [role: string, when: string | null][];
   /** The tables of the records in `result`, by their models. */
   tables: Record<string, string>;
@@ -39,10 +46,20 @@ type Opened = {
   except: string[];
 };
 
+/** Code that another service calls. */
+type Hook = Outside & {
+  name: string;
+  role: string;
+  handler: { script: Script };
+};
+
 type Setting = { name: string; type: string; default?: unknown };
 
+/** What of the app is code, as proton.toml declares it. */
+export type Code = { operations: Operation[]; hooks: Hook[] };
+
 export const useOperations = () =>
-  useRules<{ operations: Operation[]; settings: Setting[] }>("operations");
+  useRules<Code & { settings: Setting[] }>("operations");
 
 const called = (t: One) =>
   t.type === "Enum" ? t.name : t.type === "Record" ? t.model : t.type;
@@ -73,7 +90,8 @@ export function Operations({ onOpen }: { onOpen: (goal: Goal) => void }) {
       <header className="grid gap-1">
         <h1 className="text-xl font-semibold tracking-tight">Operations</h1>
         <p className="text-muted-foreground">
-          Steps of the app that run your own code, each whole or not at all.
+          Steps of the app that run your own code. An operation is done whole or
+          not at all, and a function calls other services.
         </p>
       </header>
       {data.operations.length === 0 ? (
@@ -85,6 +103,33 @@ export function Operations({ onOpen }: { onOpen: (goal: Goal) => void }) {
       ) : null}
       {data.operations.map((of) => (
         <One key={of.name} of={of} onOpen={onOpen} />
+      ))}
+      {data.hooks.map((of) => (
+        <section
+          key={of.name}
+          aria-label={`Hook ${of.name}`}
+          className="grid gap-3 rounded-xl border bg-card p-4 shadow-card"
+        >
+          <header className="flex flex-wrap items-center gap-2">
+            <h2 className="grow font-semibold">
+              {of.name} <Kind>hook</Kind>
+            </h2>
+            <Open script={of.handler.script} onOpen={onOpen} />
+          </header>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+            <dt className="text-muted-foreground">Called at</dt>
+            <dd>
+              <code>POST /app/hooks/{of.name}</code>
+              <span className="text-muted-foreground">
+                {" "}
+                by anybody: its code checks who it is
+              </span>
+            </dd>
+            <dt className="text-muted-foreground">Runs as</dt>
+            <dd>{of.role}</dd>
+            <Reaches {...of} />
+          </dl>
+        </section>
       ))}
       {data.settings.length > 0 ? (
         <section className="grid gap-1.5" aria-label="Settings">
@@ -106,6 +151,44 @@ export function Operations({ onOpen }: { onOpen: (goal: Goal) => void }) {
   );
 }
 
+const Kind = ({ children }: { children: string }) => (
+  <span className="text-xs font-normal text-muted-foreground">{children}</span>
+);
+
+const Open = ({
+  script,
+  onOpen,
+}: {
+  script: Script;
+  onOpen: (goal: Goal) => void;
+}) => (
+  <Button
+    size="sm"
+    variant="ghost"
+    onClick={() =>
+      onOpen({ file: script.file, path: `export ${script.export}` })
+    }
+  >
+    <FileCode /> {script.file}
+  </Button>
+);
+
+/** Where the code sends requests, and the secrets it has for that. */
+const Reaches = ({ hosts, secrets }: Outside) => (
+  <>
+    <dt className="text-muted-foreground">Sends to</dt>
+    <dd>{hosts.join(", ") || "no other service"}</dd>
+    {secrets.length > 0 ? (
+      <>
+        <dt className="text-muted-foreground">Secrets</dt>
+        <dd>
+          <code>{secrets.join(", ")}</code>
+        </dd>
+      </>
+    ) : null}
+  </>
+);
+
 function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
   const embedded = useEmbedded();
   const [trying, setTrying] = React.useState(false);
@@ -117,17 +200,11 @@ function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
       className="grid gap-3 rounded-xl border bg-card p-4 shadow-card"
     >
       <header className="flex flex-wrap items-center gap-2">
-        <h2 className="grow font-semibold">{of.name}</h2>
+        <h2 className="grow font-semibold">
+          {of.name} {of.outside ? <Kind>function</Kind> : null}
+        </h2>
         {code ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() =>
-              onOpen({ file: code.file, path: `export ${code.export}` })
-            }
-          >
-            <FileCode /> {code.file}
-          </Button>
+          <Open script={code} onOpen={onOpen} />
         ) : (
           <span className="text-muted-foreground">
             In Rust, in the program that runs Atom
@@ -169,6 +246,7 @@ function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
             </p>
           ))}
         </dd>
+        {of.outside ? <Reaches {...of.outside} /> : null}
         {of.jobs.length > 0 ? (
           <>
             <dt className="text-muted-foreground">Runs by itself</dt>

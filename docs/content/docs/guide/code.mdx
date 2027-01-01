@@ -349,9 +349,8 @@ A `[[call]]` in `access.tests.toml` runs the code on the records of your tests, 
   their token may run the operation on that record. A field left out and one sent
   as `null` are two different requests.
 - **It may run more than once.** When another write came first, Atom runs it again
-  from its start. So keep nothing in variables outside the function, and send no
-  mail from it: use [an event](/guide/integrations#react-after-a-write), which
-  goes out only when it is committed.
+  from its start. So keep nothing in variables outside the function. Mail is for a
+  [job](/guide/functions#do-it-later), which starts only when the operation is committed.
 - **Guard what you read.** On PostgreSQL, a record you only read may change
   before your write is committed. Give `update` the revision you read, take with
   `{ add: -1n }` and hold the limit with `@check`, or both.
@@ -377,5 +376,6 @@ A `[[call]]` in `access.tests.toml` runs the code on the records of your tests, 
 | Several writes that the caller knows beforehand | [`/app/write`](/guide/writes#several-at-once) |
 | A limit, a unique value, no two at the same time | [`@check`, `@unique`, `@no_overlap`](/guide/annotations) |
 | To run it later, or every night | [A job](/guide/jobs), which runs an operation |
-| To do something after a write: mail, a payment | [An event](/guide/integrations#react-after-a-write) |
-| To call other services, or work for minutes | [Your own server](/guide/backend) |
+| To call another service: mail, a payment, an AI | [A function](/guide/functions) |
+| To tell your own systems of a write | [An event](/guide/integrations#react-after-a-write) |
+| To work for minutes, or a package | [Your own server](/guide/backend) |

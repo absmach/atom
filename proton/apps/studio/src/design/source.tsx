@@ -15,7 +15,7 @@ import { useWork } from "../work";
 import { place } from "./cedar";
 import { CodeFile } from "./code";
 import { useDrafts } from "./drafts";
-import { type Operation, useOperations } from "./operations";
+import { type Code, useOperations } from "./operations";
 
 /** A place in the sources: a file's, or the first that has it. */
 export type Goal = { file: string | null; path: string };
@@ -224,19 +224,29 @@ export function Production({ missing }: { missing: Requirement[] }) {
 
 /** A script that `proton.toml` names and is not there: with what it has to
  * export, to go on from. */
-export function script(file: string, operations: Operation[]) {
-  const of = operations.flatMap((o) =>
-    "script" in o.handler && o.handler.script.file === file
-      ? [[o.handler.script.export, o.name]]
+export function script(file: string, { operations, hooks }: Code) {
+  const all = [
+    ...operations.map((o) => ({
+      ...o,
+      type: o.outside ? "AppFunction" : "Operation",
+    })),
+    ...hooks.map((h) => ({ ...h, type: "Hook" })),
+  ];
+  const of = all.flatMap(({ name, type, handler }) =>
+    "script" in handler && handler.script.file === file
+      ? [{ as: handler.script.export, name, type }]
       : [],
   );
+  const types = [...new Set(of.map((o) => o.type))].sort();
   const typed = file.endsWith(".ts");
   const up = "../".repeat(file.split("/").length - 2) || "./";
   return [
-    ...(typed ? [`import type { Operation } from "${up}atom"\n`] : []),
+    ...(typed && of.length > 0
+      ? [`import type { ${types.join(", ")} } from "${up}atom"\n`]
+      : []),
     ...of.map(
-      ([as, name]) =>
-        `export const ${as}${typed ? `: Operation<"${name}">` : ""} = async ({ fail }) => {\n  return fail("not written yet")\n}\n`,
+      ({ as, name, type }) =>
+        `export const ${as}${typed ? `: ${type}<"${name}">` : ""} = async ({ fail }) => {\n  return fail("not written yet")\n}\n`,
     ),
   ].join("\n");
 }
@@ -264,7 +274,7 @@ function Start({
       variant="outline"
       className="mx-3 mb-2"
       disabled={start.isPending}
-      onClick={() => start.mutate(script(file, data.operations))}
+      onClick={() => start.mutate(script(file, data))}
     >
       Start the file
     </Button>

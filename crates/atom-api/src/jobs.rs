@@ -5,12 +5,14 @@
 //! writes, events and history are those of any call. [`atom_app::jobs`] has
 //! how one is started, taken and ended.
 
+use std::panic::AssertUnwindSafe;
 use std::time::{Duration, Instant};
 
 pub use atom_app::jobs::Filter;
-use atom_app::jobs::{account, drop_it, went_wrong, Taken};
+use atom_app::jobs::{drop_it, went_wrong, Taken};
 use atom_app::operations::{Call, Fault};
-use atom_app::{App, ListError, Who};
+use atom_app::{App, ListError};
+use futures_util::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tokio::task::{JoinHandle, JoinSet};
@@ -20,12 +22,14 @@ use uuid::Uuid;
 use crate::authz::proton::{self, Check};
 use crate::operation::callout;
 use crate::{
-    app, audit, auth::AuthContext, error::AppError, metrics, models::enums::AuditOutcome,
-    state::AppState,
+    app, audit, auth::AuthContext, error::AppError, functions, metrics,
+    models::enums::AuditOutcome, state::AppState,
 };
 
-/// How many run at once in this process.
-const AT_ONCE: usize = 4;
+/// How many run at once in this process: of those that run an operation, which
+/// keep the database busy, and of those that run a function, which mostly wait
+/// for another service.
+const AT_ONCE: [usize; 2] = [4, 16];
 /// How soon a job is seen that nobody woke this process for: one whose time
 /// has come, or that another process started and did not run.
 const LOOK: Duration = Duration::from_secs(1);
@@ -46,6 +50,7 @@ pub fn spawn_with_shutdown(state: AppState, stop: CancellationToken) -> Option<J
     let tasks = state.background_tasks.clone();
     Some(tasks.spawn(async move {
         let mut running = JoinSet::new();
+        let mut busy = [0, 0];
         let mut tidied: Option<Instant> = None;
         while !stop.is_cancelled() {
             if tidied.is_none_or(|at| at.elapsed() > TIDY) {
@@ -54,11 +59,16 @@ pub fn spawn_with_shutdown(state: AppState, stop: CancellationToken) -> Option<J
                     tracing::warn!("old jobs stay: {e}");
                 }
             }
-            let wait = match take(&state, app, AT_ONCE - running.len()).await {
+            let room = [AT_ONCE[0] - busy[0], AT_ONCE[1] - busy[1]];
+            let wait = match take(&state, app, room).await {
                 Ok(taken) => {
-                    for job in taken {
+                    for (lane, job) in taken {
                         let state = state.clone();
-                        running.spawn(async move { one(&state, app, job).await });
+                        busy[lane] += 1;
+                        running.spawn(async move {
+                            let run = AssertUnwindSafe(one(&state, app, job)).catch_unwind();
+                            (lane, run.await.is_ok())
+                        });
                     }
                     LOOK
                 }
@@ -71,12 +81,13 @@ pub fn spawn_with_shutdown(state: AppState, stop: CancellationToken) -> Option<J
                 biased;
                 _ = stop.cancelled() => {}
                 // One ended: there is room for the next.
-                Some(ended) = running.join_next() => {
-                    if let Err(e) = ended {
-                        tracing::error!("a job stopped half way: {e}");
+                Some(Ok((lane, whole))) = running.join_next() => {
+                    busy[lane] -= 1;
+                    if !whole {
+                        tracing::error!("a job stopped half way");
                     }
                 }
-                _ = state.jobs.notified(), if running.len() < AT_ONCE => {}
+                _ = state.jobs.notified(), if busy != AT_ONCE => {}
                 _ = tokio::time::sleep(wait) => {}
             }
         }
@@ -91,7 +102,7 @@ pub async fn pass(state: &AppState) -> Result<usize, AppError> {
     let taken = take(state, app, AT_ONCE).await?;
     let count = taken.len();
     let mut running = JoinSet::new();
-    for job in taken {
+    for (_, job) in taken {
         let state = state.clone();
         running.spawn(async move { one(&state, app, job).await });
     }
@@ -99,13 +110,20 @@ pub async fn pass(state: &AppState) -> Result<usize, AppError> {
     Ok(count)
 }
 
-/// Up to `room` jobs to run now.
-async fn take(state: &AppState, app: &App, room: usize) -> Result<Vec<Taken>, sqlx::Error> {
-    if room == 0 {
-        return Ok(Vec::new());
-    }
+/// The jobs to run now: up to `room` that run an operation, and up to as many
+/// that run a function.
+async fn take(
+    state: &AppState,
+    app: &App,
+    room: [usize; 2],
+) -> Result<Vec<(usize, Taken)>, sqlx::Error> {
     app.tick(state.pool()).await?;
-    app.take(state.pool(), room).await
+    let mut all = Vec::new();
+    for (lane, room) in room.into_iter().enumerate() {
+        let taken = app.take(state.pool(), lane == 1, room).await?;
+        all.extend(taken.into_iter().map(|job| (lane, job)));
+    }
+    Ok(all)
 }
 
 /// Why a job did nothing, and whether another attempt may go through.
@@ -147,9 +165,9 @@ async fn one(state: &AppState, app: &'static App, job: Taken) {
             // A job ends with its record. What it was refused is not asked
             // about then.
             let of = app.job(&job.name).map_or("", |of| of.model());
-            let kept = match app.is_there(db, of, job.target).await {
-                Ok(false) => drop_it(db, &job).await.map(|()| "gone"),
-                Ok(true) => (went_wrong(db, &job, &wrong.why, wrong.again).await).map(|over| {
+            let kept = match app.home(db, of, job.target).await {
+                Ok(None) => drop_it(db, &job).await.map(|()| "gone"),
+                Ok(Some(_)) => (went_wrong(db, &job, &wrong.why, wrong.again).await).map(|over| {
                     if over {
                         "failed"
                     } else {
@@ -177,7 +195,7 @@ async fn one(state: &AppState, app: &'static App, job: Taken) {
     metrics::record_job(&job.name, outcome);
 }
 
-async fn run(state: &AppState, app: &App, job: &Taken) -> Result<(), Wrong> {
+async fn run(state: &AppState, app: &'static App, job: &Taken) -> Result<(), Wrong> {
     let of = app.job(&job.name).ok_or_else(|| Wrong {
         why: "proton.toml declares no such job".into(),
         again: false,
@@ -189,16 +207,7 @@ async fn run(state: &AppState, app: &App, job: &Taken) -> Result<(), Wrong> {
             again: false,
         });
     }
-    let (caller, input) = (account(&of.role), Map::new());
-    let auth = AuthContext {
-        entity_id: caller,
-        tenant_id: None,
-        session_id: None,
-        credential_id: None,
-        scoped: false,
-        viewer: None,
-        cache: state.cache.clone(),
-    };
+    let (auth, input) = (functions::service(state, &of.role), Map::new());
     callout(state, &auth, "appExecute", || {
         json!({"input": {"operation": of.run, "tenant_id": job.tenant, "id": job.target, "input": input}})
     })
@@ -210,12 +219,17 @@ async fn run(state: &AppState, app: &App, job: &Taken) -> Result<(), Wrong> {
         input: &input,
         retry_key: None,
         job: Some(job),
+        ends: true,
+        function: None,
     };
-    let who = Who {
-        caller,
-        token: None,
-    };
-    app::run(state, who, call).await??;
+    let function = (app.operations().iter()).find(|o| o.name == of.run && o.outside.is_some());
+    if let Some(function) = function {
+        functions::call(state, &auth, function, call).await??;
+        // What it did is done. One that started itself again keeps waiting.
+        let ended = drop_it(state.pool(), job).await;
+        return ended.map_err(|e| AppError::from(e).into());
+    }
+    app::run(state, app::who(&auth)?, call).await??;
     Ok(())
 }
 

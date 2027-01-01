@@ -15,6 +15,7 @@ use tokio::{
     task::JoinSet,
     time::timeout,
 };
+use tower::Layer as _;
 
 use crate::{config::HttpServerConfig, connection_limit::PerIpConnectionLimiter};
 
@@ -88,14 +89,13 @@ where
                 continue;
             }
         };
-        let connection_router = router
-            .clone()
-            .layer(Extension(ConnectInfo::<SocketAddr>(remote_addr)));
+        // Around the router and not in it, where it would copy every route.
+        let app = Extension(ConnectInfo::<SocketAddr>(remote_addr)).layer(router.clone());
         let mut connection_shutdown = connection_shutdown.subscribe();
         connections.spawn(async move {
             let _permit = permit;
             let _ip_connection = ip_connection;
-            let service = TowerToHyperService::new(connection_router);
+            let service = TowerToHyperService::new(app);
             // HTTP/2 does not expose an equivalent to the HTTP/1 header read
             // timeout below. Restrict this listener to HTTP/1 so an incomplete
             // HTTP/2 preface or HEADERS frame cannot hold a connection permit

@@ -12,8 +12,9 @@ schema/*.cedarschema  models, the tenant and its roles
 schema/*.cedar        access policies
 access.props.cedar    properties to prove (optional)
 access.tests.toml     fixtures and expected decisions (optional)
-proton.toml           the runtime, the app's operations, the jobs that run them later and what
-                      their code takes from the environment, which no rule can read (optional)
+proton.toml           the runtime, the app's operations and functions, the jobs that run them later, the
+                      hooks that other services call, and what their code takes from the
+                      environment, which no rule can read (optional)
 operations/*.ts       their code (optional): see the operations guide
 ```
 

@@ -186,6 +186,24 @@ worker of one process, four at once. An app that declares no jobs has no worker 
 - **One subquery for each job's tenant.** With `OR EXISTS`, PostgreSQL read all tenants each time it took a job: 174 a
   second in place of 615.
 
+## Functions
+
+Measured on 1 January 2027, with `--only functions`: a function that asks a service on the same machine and then runs an
+operation that creates a record.
+
+| | SQLite | PostgreSQL |
+| --- | ---: | ---: |
+| Functions a second, 64 at once, of a service that answers after 1 s | 59 | 58.6 |
+| A write beside them, p50 and p95 ms, before | 0.50, 0.65 | 1.4, 1.7 |
+| The same while they wait | 0.61, 0.84 | 1.6, 2.0 |
+
+With a service that answers at once, on SQLite, such a call takes 3.6 ms for one client and 919 a second are done for 16
+clients, in 14 statements. An operation in TypeScript takes 1.1 ms. 64 functions that wait, with the 64 connections of their
+callers, take 43 MB.
+
+**Each open connection used to take 3.5 MB**, whatever it was used for: the server copied all of Atom's routes for each
+one. The routes are now shared. The same 64 connections took 239 MB before.
+
 ## A caller in 1,000 tenants
 
 Measured on 28 December 2026, median times in milliseconds. Atom used to ask about the audit log and the

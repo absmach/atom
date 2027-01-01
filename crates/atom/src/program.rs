@@ -106,14 +106,16 @@ impl Atom {
 
 /// Make the calls of the app's tests on the database in `file`, and print what
 /// became of them as the one line of the output. The settings of the code have
-/// their defaults, so that a test says the same on every machine.
+/// their defaults, so that a test says the same on every machine. Its secrets
+/// are not asked for: a test calls no other service.
 async fn test(operations: Operations, file: &str) -> anyhow::Result<()> {
     let app = atom_app::atom_project().map_err(|e| anyhow::anyhow!("Atom's Proton app: {e}"))?;
     let dir = app.dir().context("ATOM_APP_DIR names no app")?;
     let suite = proton_core::project::load(dir)?.suite.unwrap_or_default();
     let env = |name: &str| match app.settings().iter().find(|of| of.name == name) {
         Some(of) if of.default.is_some() => Err(std::env::VarError::NotPresent),
-        _ => std::env::var(name),
+        Some(_) => std::env::var(name),
+        None => Ok("a secret".into()),
     };
     let operations = runtime::ready(app, operations, env).await?;
     let pool = config::DbPoolConfig::default();

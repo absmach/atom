@@ -5,7 +5,7 @@
 
 Today an app's own code runs in Atom as an operation, in one transaction with no network access. An app that
 needs mail, a payment, a webhook, a reminder or a daily run has to write a server, with a queue and a clock of
-its own. The declarations of M88 and M89 below are proposals.
+its own. The declaration of M89 below is a proposal.
 
 **The apps here are only examples.** Shops, lending and posts show a shape. None of them gives Atom a name, a
 limit or a special case. What only one app needs stays in that app.
@@ -114,7 +114,8 @@ role = "lending-jobs"
    moves the row. Done, it is deleted in the transaction of the operation that did it, and the history has what it
    did. Application data stays in the record.
 2. **Claim.** A worker in each process takes up to four at once: a short transaction sets a claim id and moves the due
-   time to the end of the claim, a minute later. An operation ends within five seconds.
+   time to the end of the claim, 90 seconds later. An operation ends within five seconds and a function within 60. Functions
+   have 16 places of their own, so that a slow provider does not hold up operations.
 3. **Run.** The same path as `/app/execute`, as a service account with the declared platform role, which Atom makes as it
    starts. Nothing is allowed to it until a rule names the role. Its last statement deletes the row where the claim is
    still its own. If that finds none, everything rolls back: of two that run one job, one lasts.
@@ -149,79 +150,61 @@ records in batches, and a clock that was missed for three days. `examples/shop` 
 
 ## M88 · Functions that call other services
 
+**Done on 1 January 2027.** [How to use them](../../docs/content/docs/guide/functions.mdx). What was decided is in the
+[log](#log).
+
 ```toml
-[secrets]                         # names and types only
-APP_PAY_KEY = "String"
-APP_PAY_WEBHOOK_KEY = "String"
-APP_MAIL_KEY = "String"
-
-[functions."Order.checkout"]      # called by a person, on a record
+[functions."Order.checkout"]      # called by a person, or by a job, on a record
 result = { url = "String" }
-handler = "functions/checkout.ts#checkout"
-secrets = ["APP_PAY_KEY"]
+handler = "operations/pay.ts#checkout"
 hosts = ["api.pay.example"]
+secrets = ["APP_PAY_KEY"]         # the list is the declaration: names only
 
-[functions.payment]               # called from outside: checks the signature, then asks for the current state
-hook = true
+[hooks.payment]                   # called by another service, at /app/hooks/payment
 role = "shop-payments"
-handler = "functions/payment.ts#heard"
-secrets = ["APP_PAY_WEBHOOK_KEY", "APP_PAY_KEY"]
-hosts = ["api.pay.example"]
+handler = "operations/pay.ts#heard"
+secrets = ["APP_PAY_SIGNS"]
 
-[jobs.send_receipt]               # only this part needs M87
-after = "Order.pay"               # returns the paid order
-run = "functions/receipt.ts#send"
-role = "shop-mail"
-secrets = ["APP_MAIL_KEY"]
+[functions."Order.send_receipt"]
+result = "Bool"
+handler = "operations/receipt.ts#send"
 hosts = ["api.mail.example"]
+secrets = ["APP_MAIL_KEY"]
+
+[jobs.send_receipt]
+run = "Order.send_receipt"
+role = "shop-mail"
 ```
 
 An operation may start again after a conflict. On SQLite it holds the only writer. A payment request inside it could
-run twice and make every other write wait for the provider. Keep the distinction simple.
+run twice and make every other write wait for the provider. So there are two kinds of code:
 
 | | Operation | Function |
 | --- | --- | --- |
-| Transaction | One for the whole call | Each operation it calls commits separately |
+| Transaction | One for the whole call | Each operation it runs commits by itself |
 | Reads | Authorized in the transaction | Authorized on each call |
 | Writes | Directly under the rules | Through an authorized operation |
-| External calls | None | HTTPS to hosts granted to this handler |
-| Retries | Atom may retry a conflict | No automatic replay of a direct call. Jobs can run again |
+| External calls | None | HTTPS to the hosts declared for this code |
+| Tried again | By Atom, after a conflict | By a job, or by its caller, with the same id |
 
-Run trusted application code in QuickJS alongside Atom, close to its database. The process also holds Atom's signing
-keys. Hosting mutually untrusted projects requires isolation at the hosting boundary. Start without npm packages or
-another runtime. Provide HTTP requests and responses, headers, URLs, form, text and binary encoding, JSON, signature
-verification, time and invocation metadata. Atom knows no provider: what is special about one stays in the app's
-code. Try two providers of different kinds before expanding that surface.
+Functions are trusted code of the app, in QuickJS alongside Atom, in the process that holds Atom's signing keys.
+Hosting mutually untrusted projects requires isolation at the hosting boundary. There are no npm packages and there is
+no other runtime. Atom knows no provider: what is special about one stays in the app's code.
 
-**Calls and webhooks can ship before jobs.**
+### How it works
 
-1. **Declare.** Check the handler and its [typed result](#typed-results-and-aggregates). Generate `atom.d.ts` with just
-   the secrets granted to that handler. Default to no secrets and no outbound hosts. Treat wider grants, including
-   access to an existing secret, as changes requiring review in `atom release`. Values come from the environment, as
-   those of settings do. Keep them out of project files, generated clients, answers, events and logs.
-2. **Call.** A model function is a Cedar action through `/app/execute`, shared across REST, GraphQL, MCP and generated
-   clients. Carry the caller's identity, tenant, token limits and read-only restrictions through every nested call.
-   An agent acts as itself. Use a named operation for any extra authority permitted by the app's policies.
-3. **Call out.** Atom enforces HTTPS, the handler's host list and address restrictions on every connection and redirect.
-   Refuse internal addresses unless explicitly granted. Bound request and response sizes and cancel outstanding work
-   on timeout. Start with 30 seconds per call, 60 per job and 64 MB per engine. Bound total concurrency and buffering
-   separately from the 32 operation slots. Hold no database connection while waiting for HTTP.
-4. **Receive.** `POST /app/hooks/<name>` provides the raw body, headers and signature verification helpers. Verify the
-   provider before allowing service actions. Resolve the tenant from trusted app state. Use the webhook's scoped
-   service identity. Deduplicate the provider's event id in the operation that records the effect. When notifications
-   may be late or out of order, ask the provider for the current state.
-5. **Run in the background.** M87 supplies the service identity, tenant, job id, attempt and step. Direct calls have an
-   invocation id, stable across retries with the same caller and request key. Give the handler a stable id for each
-   logical effect and a separate attempt number. A provider may ignore or expire a key. After an ambiguous result,
-   check the provider's state before repeating the effect. If it cannot be established, surface the uncertainty for
-   review. External effects are outside Atom's commit guarantee.
-
-**Exit tests.** Use stand-ins for the providers, in two unrelated apps on both databases: a called function with a
-signed webhook, and a background message. Verify one recorded effect for duplicate and reordered notifications, and
-no writes on a bad signature. Stop after a provider succeeds and before recording the outcome. Test recovery with and
-without provider deduplication. Exercise a scoped agent, a revoked recipient and a foreign tenant. Refuse access to
-another handler's secrets or hosts, including through redirects. Check redaction and
-[performance under slow providers](#performance).
+1. **Declare.** `atom check` reads the declarations and makes the types, with just the secrets and hosts of each. A new host,
+   secret or hook, and changed code of a hook, wait for a person in `atom release`. Atom does not start while a
+   secret is missing.
+2. **Call.** A function is a Cedar action on a record, through `/app/execute`, GraphQL, MCP and the typed clients. The
+   caller's identity, tenant and token limits hold for everything it reads and runs. Rules know it as `context.function`.
+3. **Call out.** HTTPS to declared hosts at public addresses, no redirects, sizes and time bounded. `ATOM_APP_LOCAL_HOSTS` opens a
+   host on Atom's own network, and only who runs Atom can set it.
+4. **Receive.** A hook gets the raw body and the headers, checks the signature itself and acts as the service account of its role. It
+   finds a record by its id or by a field, in any tenant, and the rules then decide in the tenant of that record.
+5. **Try again.** `id` stays the same for each attempt of a job and for a call sent again under its `retry_key`. Code
+   makes the keys for a provider from it. No answer is told apart from an error answer. External effects are outside
+   Atom's commit guarantee, and the guide says how to live with that.
 
 ## M89 · Jobs for your own server
 
@@ -302,3 +285,23 @@ justify them.
     needs it.
   - *One look for each job's tenant.* With `OR EXISTS`, PostgreSQL read all tenants each time it took a job. A subquery for each
     row took 10,000 tenants from 174 to 614 jobs a second.
+- **1 January 2027, functions and hooks.**
+  - *A function is an operation with hosts and secrets*, and not a second concept: the same action, call, types, tests of its
+    rules and place in Studio. Only its transaction is missing, and with it everything that writes.
+  - *No `[secrets]` table.* Each name would be written twice. The `secrets` of a function declare it, and `[settings]` may not have
+    the same name.
+  - *Hooks have a table of their own*, where the plan had `hook = true` on a function. A hook has no record, no tenant, no
+    input and no caller, and takes a role instead.
+  - *The code stays in `operations/`.* A payment is a function, a hook and an operation that belong together in one file.
+  - *A call that ended is answered as before under its `retry_key`.* The typed clients send a call again by themselves when they
+    get no answer, and a second run would ask for a second payment page. One that failed is tried again with the same id.
+  - *No redirects, not even to a declared host.* APIs hardly use them, and following one can send a secret to where nobody
+    meant it to go. The 3xx is an answer, and code can send a request to its address.
+  - *A caller who goes does not stop a function.* It may have taken the money and not written it down yet.
+  - *No job follows a function.* A function can be tried again and ends in no transaction, so nothing could start the job exactly
+    once. The operation that it runs at its end can.
+  - *`after` starts a job at each call*, also of an operation that found nothing to do. Tried on a shop, a payment that was
+    told twice sent two receipts. The guides now start the mail in the code of the operation, where something changed.
+  - *The examples have no functions.* A secret that is not set would keep `atom run` from starting them. The guide shows a shop with
+    a payment and a receipt, tried on a running Atom with a stand-in, and the tests have a clinic and its laboratory.
+  - *`[[call]]` calls no function*, so that a test never sends a request to anybody.

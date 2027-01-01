@@ -16,7 +16,6 @@ use anyhow::{bail, Context as _, Result};
 use base64::Engine as _;
 use proton_core::atom;
 use proton_core::project;
-use proton_core::settings::Setting;
 use proton_core::sql::Dialect;
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -40,7 +39,8 @@ pub struct Written {
     pub ui: bool,
     /// The operation that needs events, while nothing says where they go.
     pub events_for: Option<String>,
-    /// The settings of the app that nothing says yet, and have no default.
+    /// The settings and secrets of the app that nothing says yet, and that
+    /// have to be there.
     pub unset: Vec<String>,
     /// Which app it runs, as Atom says it in `/health`.
     pub app: String,
@@ -88,8 +88,8 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
     let all = beside::read(dir)?.all;
     let own = own(&all, dir, &from)?;
     let needs = (p.operations.iter()).find(|of| of.requires_events && !says(&all, EVENTS));
-    let asked: Vec<&Setting> = (p.settings.iter())
-        .filter(|of| !says(&all, &of.name))
+    let asked: Vec<(&str, bool)> = (p.environment().into_iter())
+        .filter(|(name, _)| !says(&all, name))
         .collect();
     let name = dir
         .canonicalize()?
@@ -150,8 +150,8 @@ pub fn write(dir: &Path, out: &Path, ui_out: &str, without: &[String]) -> Result
         .filter(|_| !set.contains(&EVENTS))
         .map(|of| of.name.clone());
     written.unset = (asked.iter())
-        .filter(|of| of.default.is_none() && !set.contains(&of.name.as_str()))
-        .map(|of| of.name.clone())
+        .filter(|(name, needed)| *needed && !set.contains(name))
+        .map(|(name, _)| name.to_string())
         .collect();
     Ok(written)
 }
@@ -182,7 +182,7 @@ fn says(all: &Value, name: &str) -> bool {
 
 /// What Atom takes from `.env` for the app's own code. Docker Compose does not
 /// start while one is missing that has to be there.
-fn from_env(events: bool, settings: &[&Setting]) -> String {
+fn from_env(events: bool, asked: &[(&str, bool)]) -> String {
     let mut out = String::new();
     let mut line = |name: &str, needed: bool| {
         let or = if needed { ":?set it in .env" } else { ":-" };
@@ -191,12 +191,12 @@ fn from_env(events: bool, settings: &[&Setting]) -> String {
     if events {
         line(EVENTS, true);
     }
-    for of in settings {
-        line(&of.name, of.default.is_none());
+    for (name, needed) in asked {
+        line(name, *needed);
     }
     match out.is_empty() {
         true => out,
-        false => format!("      # What the code of the app's operations needs.\n{out}"),
+        false => format!("      # What the app's code needs.\n{out}"),
     }
 }
 

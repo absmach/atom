@@ -493,12 +493,27 @@ fn checked(
     }
     let calls = p.suite.iter().flat_map(|suite| &suite.calls);
     let called: BTreeSet<&str> = calls.map(|c| c.operation.as_str()).collect();
-    let names = p.operations.iter().map(|of| of.name.as_str());
+    // A call of a function would send requests.
+    let (functions, rest): (Vec<_>, Vec<_>) =
+        (p.operations.iter()).partition(|of| of.outside.is_some());
+    let names = rest.iter().map(|of| of.name.as_str());
     let untried: Vec<&str> = names.filter(|name| !called.contains(name)).collect();
     if !untried.is_empty() {
         let untried = untried.join(", ");
         not_run.push(format!(
             "{untried}: no `[[call]]` in access.tests.toml calls it"
+        ));
+    }
+    let hooks = p.hooks.iter().map(|of| format!("the hook {}", of.name));
+    let outside: Vec<String> = functions
+        .iter()
+        .map(|of| of.name.clone())
+        .chain(hooks)
+        .collect();
+    if !outside.is_empty() {
+        let outside = outside.join(", ");
+        not_run.push(format!(
+            "{outside}: what calls other services is for a run of Atom"
         ));
     }
     if !p.settings.is_empty() {

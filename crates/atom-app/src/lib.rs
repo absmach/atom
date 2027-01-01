@@ -10,6 +10,7 @@
 mod broker;
 pub mod calls;
 pub mod explore;
+pub mod functions;
 mod grants;
 mod history;
 pub mod jobs;
@@ -186,6 +187,8 @@ pub struct App {
     operations: Vec<proton_core::operations::Operation>,
     /// The jobs that run them later.
     jobs: Vec<jobs::Job>,
+    /// What other services call.
+    hooks: Vec<proton_core::functions::Hook>,
     /// The settings of their code, which it declares too.
     settings: Vec<proton_core::settings::Setting>,
     /// The project's folder; `None` for Atom's default app.
@@ -462,6 +465,8 @@ impl App {
         match compiled.schema {
             Some(schema) => Ok(Self {
                 jobs: proton_core::jobs::parse(&schema, &operations, settings)
+                    .map_err(LoadError::Invalid)?,
+                hooks: proton_core::functions::parse(&schema, settings)
                     .map_err(LoadError::Invalid)?,
                 operations,
                 settings: proton_core::settings::parse(Runtime::Atom, settings)

@@ -18,7 +18,8 @@ use serde_json::{Map, Value as Json};
 use toml::{Table, Value};
 
 use crate::diag::{closest, Diagnostic};
-use crate::policy::OPERATION;
+use crate::functions::Outside;
+use crate::policy::{FUNCTION, OPERATION};
 use crate::schema::{FieldType, Schema};
 
 /// The file operations are declared in.
@@ -37,6 +38,10 @@ pub struct Operation {
     /// Its event must reach a broker: it is refused where events are off.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub requires_events: bool,
+    /// What a function may use outside of Atom. It has no transaction: it
+    /// writes through operations. `None` for an operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<Outside>,
 }
 
 /// A value an operation takes.
@@ -214,6 +219,11 @@ impl Handler {
         if let Some(name) = text.strip_prefix("native:") {
             return (!name.is_empty()).then(|| Self::Native(name.into()));
         }
+        Self::script(text)
+    }
+
+    /// The handler `text` names, where that is an export of a script.
+    pub(crate) fn script(text: &str) -> Option<Self> {
         let (file, export) = text.split_once('#')?;
         let inside = file.starts_with("operations/")
             && !file.contains('\\')
@@ -352,8 +362,8 @@ impl Operation {
     }
 }
 
-/// The operations `settings`, the text of `proton.toml`, declares for
-/// `schema`, by name.
+/// The operations and functions `settings`, the text of `proton.toml`, declares
+/// for `schema`, by name.
 pub fn parse(schema: &Schema, settings: &str) -> Result<Vec<Operation>, Vec<Diagnostic>> {
     let bad = |message: String| Diagnostic::new("P0190", message).in_file(FILE);
     let settings: Table = settings
@@ -361,47 +371,50 @@ pub fn parse(schema: &Schema, settings: &str) -> Result<Vec<Operation>, Vec<Diag
         .map_err(|e| vec![bad(format!("{FILE}: {e}"))])?;
     let mut diags = Vec::new();
     let mut out = Vec::new();
-    match settings.get("operations") {
-        None => {}
-        Some(_) if schema.runtime != crate::Runtime::Atom => diags.push(
-            bad("operations run on Atom".into())
-                .at("operations")
-                .help("set runtime = \"atom\""),
-        ),
-        Some(Value::Table(all)) => {
-            for (name, of) in all {
-                match operation(schema, name, of) {
-                    Ok(of) => out.push(of),
-                    Err(d) => diags.push(d.in_file(FILE).at(format!("operations.{name:?}"))),
+    for kind in ["operations", "functions"] {
+        match settings.get(kind) {
+            None => {}
+            Some(_) if schema.runtime != crate::Runtime::Atom => diags.push(
+                bad(format!("{kind} run on Atom"))
+                    .at(kind)
+                    .help("set runtime = \"atom\""),
+            ),
+            Some(Value::Table(all)) => {
+                for (name, of) in all {
+                    let made = match out.iter().any(|o: &Operation| o.name == *name) {
+                        true => Err(bad(format!("`{name}` is an operation and a function"))
+                            .help("give one of them an action of its own")),
+                        false => operation(schema, name, of, kind == "functions"),
+                    };
+                    match made {
+                        Ok(of) => out.push(of),
+                        Err(d) => diags.push(d.in_file(FILE).at(format!("{kind}.{name:?}"))),
+                    }
                 }
             }
+            Some(_) => diags.push(bad(format!("{kind} is a table: [{kind}.\"Item.reserve\"]"))),
         }
-        Some(_) => diags.push(bad(
-            "operations is a table: [operations.\"Item.reserve\"]".into()
-        )),
     }
-    // A rule for an operation nobody can run would never hold.
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    // A rule for an operation or a function nobody can run would never hold.
     if diags.is_empty() {
         for (name, like, value) in schema.context_tests() {
-            if name == OPERATION
-                && !like
-                && !value.is_empty()
-                && !out.iter().any(|o| o.name == value)
-            {
-                diags.push(
-                    Diagnostic::new(
-                        "P0193",
-                        format!("a rule asks for the operation `{value}`, which is not declared"),
-                    )
-                    .in_file(FILE)
-                    .help(
-                        match closest(&value, out.iter().map(|o| o.name.as_str())) {
-                            Some(near) => format!("did you mean `{near}`?"),
-                            None => format!("declare it: [operations.{value:?}]"),
-                        },
-                    ),
-                );
+            let function = name == FUNCTION;
+            if !(function || name == OPERATION) || like || value.is_empty() {
+                continue;
             }
+            let all = || (out.iter()).filter(|o| o.outside.is_some() == function);
+            if all().any(|o| o.name == value) {
+                continue;
+            }
+            let says = format!("a rule asks for the {name} `{value}`, which is not declared");
+            let d = Diagnostic::new("P0193", says).in_file(FILE);
+            diags.push(
+                d.help(match closest(&value, all().map(|o| o.name.as_str())) {
+                    Some(near) => format!("did you mean `{near}`?"),
+                    None => format!("declare it: [{name}s.{value:?}]"),
+                }),
+            );
         }
     }
     match diags.is_empty() {
@@ -410,16 +423,29 @@ pub fn parse(schema: &Schema, settings: &str) -> Result<Vec<Operation>, Vec<Diag
     }
 }
 
-fn operation(schema: &Schema, name: &str, of: &Value) -> Result<Operation, Diagnostic> {
+fn operation(
+    schema: &Schema,
+    name: &str,
+    of: &Value,
+    function: bool,
+) -> Result<Operation, Diagnostic> {
     let bad = |message: String| Diagnostic::new("P0190", message);
     let of = of
         .as_table()
         .ok_or_else(|| bad(format!("`{name}` is a table")))?;
-    const KEYS: [&str; 4] = ["input", "result", "handler", "requires_events"];
-    if let Some(key) = of.keys().find(|k| !KEYS.contains(&k.as_str())) {
-        return Err(
-            bad(format!("an operation has no `{key}`")).help(format!("it has {}", KEYS.join(", ")))
-        );
+    let (what, own) = match function {
+        true => ("a function", &Outside::KEYS[..]),
+        false => ("an operation", &["requires_events"][..]),
+    };
+    let keys = [&["input", "result", "handler"][..], own].concat();
+    if let Some(key) = of.keys().find(|k| !keys.contains(&k.as_str())) {
+        let help = match Outside::KEYS.contains(&key.as_str()) {
+            true => format!(
+                "an operation calls nothing outside of Atom, a function does: [functions.{name:?}]"
+            ),
+            false => format!("it has {}", keys.join(", ")),
+        };
+        return Err(bad(format!("{what} has no `{key}`")).help(help));
     }
     let models = || schema.models.keys().map(String::as_str);
     let Some((model, action)) = name.split_once('.') else {
@@ -455,10 +481,16 @@ fn operation(schema: &Schema, name: &str, of: &Value) -> Result<Operation, Diagn
     })?;
     let result = Answer::parse(schema, result)?;
     let text = |key: &str| of.get(key).and_then(Value::as_str);
-    let handler = text("handler").and_then(Handler::parse).ok_or_else(|| {
-        bad("handler says where the code is".into()).help(format!(
-            "\"operations/{action}.ts#{action}\", or \"native:{name}\" for a function of your own binary"
-        ))
+    let code = match function {
+        true => Handler::script,
+        false => Handler::parse,
+    };
+    let handler = text("handler").and_then(code).ok_or_else(|| {
+        let script = format!("\"operations/{action}.ts#{action}\"");
+        bad("handler says where the code is".into()).help(match function {
+            true => script,
+            false => format!("{script}, or \"native:{name}\" for code of your own binary"),
+        })
     })?;
     let requires_events = match of.get("requires_events") {
         None => false,
@@ -473,6 +505,10 @@ fn operation(schema: &Schema, name: &str, of: &Value) -> Result<Operation, Diagn
         result,
         handler,
         requires_events,
+        outside: match function {
+            true => Some(Outside::parse(of)?),
+            false => None,
+        },
     })
 }
 

@@ -22,6 +22,7 @@ atom-platform = { workspace = true }
 atom-proto = { workspace = true }
 axum = { workspace = true }
 chrono = { workspace = true }
+futures-util = { workspace = true }
 indexmap = { workspace = true }
 jsonschema = { workspace = true }
 proton-core = { workspace = true }

@@ -9,6 +9,7 @@ license.workspace = true
 atom-app = { workspace = true }
 proton-script = { workspace = true }
 rquickjs = { workspace = true }
+ring = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 tracing = { workspace = true }

@@ -28,6 +28,13 @@ input = { title = "String" }
 result = "Note"
 handler = "native:Note.renew_later"
 
+# Asks another service, which answers after `wait` ms, and runs Note.renew.
+[functions."Note.send"]
+input = { title = "String", wait = "Long" }
+result = { heard = "String" }
+handler = "operations/load.ts#send"
+hosts = ["localhost:47811"]
+
 [operations."Note.stamp"]
 result = "Note"
 handler = "native:Note.stamp"

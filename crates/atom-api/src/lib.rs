@@ -17,6 +17,7 @@ pub mod caller;
 pub mod checks;
 pub mod console;
 pub mod database;
+pub mod functions;
 pub mod graphql;
 pub mod grpc;
 pub mod health;

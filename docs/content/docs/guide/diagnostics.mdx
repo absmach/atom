@@ -99,7 +99,7 @@ first one first: others often follow from it.
 | `P0190` | An operation or a [setting](/guide/code#settings) in `proton.toml` is not written right, or the project is not for Atom. The name of a setting begins with `APP_` |
 | `P0191` | Its name is not an action the schema declares on that model, as `Item.reserve` |
 | `P0192` | An input, the result or a setting has no such type. An enum has to be used by a model |
-| `P0193` | A rule compares `context.operation` with an operation that is not declared |
+| `P0193` | A rule compares `context.operation` or `context.function` with one that is not declared |
 | `P0194` | A script cannot be read, or stops while it loads. The message says where |
 | `P0195` | The file does not export the name after `#`, or it is no function |
 | `P0196` | A script imports what is not a file of `operations/`, such as a package |
@@ -109,8 +109,9 @@ first one first: others often follow from it.
 | `P0200` | A [job](/guide/jobs) in `proton.toml` is not written right, or its operation needs an input, which a job does not give |
 | `P0201` | A job runs an operation that is not declared, or follows something that gives it no record of its operation's model |
 | `P0202` | Jobs that follow each other in a circle would never end |
-| `P0203` | No rule lets the job's platform role run its operation |
-| `P0119` | `operation` is Atom's own name in `context`: an action cannot declare it |
+| `P0203` | No rule lets the job's platform role run its operation, or no rule names the role of a [hook](/guide/functions) |
+| `P0204` | The hosts or secrets of a [function](/guide/functions), or a hook, are not written right, or a secret is in `[settings]` too |
+| `P0119` | `operation` and `function` are Atom's own names in `context`: an action cannot declare them |
 
 See [Your own code](/guide/code) and [Typed clients](/guide/clients).
 

@@ -26,7 +26,7 @@ There is nothing else to set up. Jobs are kept in Atom's own database, and each 
 
 | Key | Means |
 |---|---|
-| `run` | The operation. It gets its record alone, so it takes no input that it needs |
+| `run` | The operation, or a [function](/guide/functions#do-it-later), which can call other services. It gets its record alone, so it takes no input that it needs |
 | `role` | The [platform role](#say-who-may) it runs with |
 | `after` | What it follows: `<Model>.create`, or an operation that answers with one record |
 | `delay` | How long after that: `30s`, `15m`, `6h`, `2d`. At once without it |
@@ -99,6 +99,8 @@ In Rust they are `ctx.enqueue("publish", id)` and `ctx.schedule("publish", id, a
 - The job starts with the operation's other writes, or not at all.
 - **A record has one job of a name.** Starting it again moves it to the new time. So when the author picks another
   day, call `schedule` again, and there is nothing to cancel.
+- **`after` starts it at each call** of that operation, also of one that found nothing to do. Where that matters, as for a
+  mail, start it in code.
 - It starts on the record the operation was called on, or on one that it read or wrote.
 - Each start counts as one of the 100 writes of an operation.
 
@@ -174,7 +176,7 @@ in `atom run`.
 
 ## What holds
 
-- **A job can be late.** Atom looks each second, and runs 4 at once in each process. While there are many, they wait in
+- **A job can be late.** Atom looks each second, and runs 4 at once in each process, and 16 that run functions. While there are many, they wait in
   the order of their time.
 - **A time that was missed comes once.** If Atom was not running at 02:00, the job runs when it starts again, and not
   once for each night it missed.
@@ -188,5 +190,5 @@ in `atom run`.
 | You need | Use |
 |---|---|
 | Something true at a time, such as "open until Friday" | A rule or a filter that compares with the time. No job has to change the record |
-| Mail, a payment, another system | [An event](/guide/integrations#react-after-a-write) and a server that hears it |
+| To tell your own systems of a write | [An event](/guide/integrations#react-after-a-write) and a server that hears it |
 | Work of minutes, files, a library | [Your own server](/guide/backend) |

@@ -86,6 +86,8 @@ pub struct AppState {
     pub operations: Arc<atom_app::operations::Operations>,
     /// Wakes who runs the app's jobs: one was started that can run now.
     pub jobs: Arc<tokio::sync::Notify>,
+    /// Sends the requests of the app's functions and hooks.
+    pub outbound: Arc<crate::outbound::Outbound>,
     /// `None` when caching is disabled or unconfigured — every call site
     /// checks this and falls through to Postgres, so the service runs
     /// cache-free with zero behavior change (this is what keeps `cargo test`
@@ -105,6 +107,7 @@ impl AppState {
         cache: Option<CacheClient>,
     ) -> Self {
         let grpc_status = GrpcRuntimeStatus::starting(config.grpc_addr.clone());
+        let outbound = crate::outbound::Outbound::new(config.app_local_hosts.clone());
         AppState {
             db: db.into(),
             reader: None,
@@ -117,6 +120,7 @@ impl AppState {
             callouts: CalloutService::disabled(),
             operations: Arc::default(),
             jobs: Arc::default(),
+            outbound: Arc::new(outbound),
             cache: cache.map(Arc::new),
             storage: StorageResolver::disabled(),
             grpc_status: Arc::new(RwLock::new(grpc_status)),

@@ -10,12 +10,11 @@
 
 use std::{
     collections::HashMap,
-    net::{IpAddr, SocketAddr},
-    sync::{Arc, LazyLock, Mutex, PoisonError},
+    sync::{LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
-use reqwest::dns::{Addrs, Name, Resolve, Resolving};
+use atom_platform::outbound;
 use serde::Deserialize;
 use url::{Host, Url};
 
@@ -101,13 +100,9 @@ pub(crate) fn address(cfg: &OAuthProviderConfig, client_id: &str) -> Result<Url,
 }
 
 async fn fetch(cfg: &OAuthProviderConfig, address: Url) -> anyhow::Result<Vec<u8>> {
-    let mut client = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(PATIENCE)
-        .no_proxy()
-        .user_agent("atom");
+    let mut client = outbound::plain().timeout(PATIENCE);
     if !cfg.insecure_documents {
-        client = client.https_only(true).dns_resolver(Arc::new(PublicOnly));
+        client = outbound::public_only(client);
     }
     let mut response = client
         .build()?
@@ -163,53 +158,6 @@ fn parse(client_id: &str, address: &Url, bytes: &[u8]) -> Result<Document, Strin
     })
 }
 
-/// Resolves names to public addresses alone. The connection goes to one of
-/// what this returns, so a name that changes its mind in between gains nothing.
-struct PublicOnly;
-
-impl Resolve for PublicOnly {
-    fn resolve(&self, name: Name) -> Resolving {
-        Box::pin(async move {
-            let found = tokio::net::lookup_host((name.as_str(), 0)).await?;
-            let public: Vec<SocketAddr> = found.filter(|a| is_public(a.ip())).collect();
-            if public.is_empty() {
-                return Err(format!("{} has no public address", name.as_str()).into());
-            }
-            Ok(Box::new(public.into_iter()) as Addrs)
-        })
-    }
-}
-
-/// Whether anybody on the Internet could reach `ip`: not this machine, its
-/// network, a cloud's metadata service, or an address with one of those in it.
-fn is_public(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => {
-            let [a, b, c, _] = ip.octets();
-            !(ip.is_private()
-                || ip.is_loopback()
-                || ip.is_link_local()
-                || ip.is_documentation()
-                || a == 0
-                || a >= 224
-                || (a == 100 && (64..128).contains(&b))
-                || (a == 192 && b == 0 && c == 0)
-                || (a == 192 && b == 88 && c == 99)
-                || (a == 198 && (18..20).contains(&b)))
-        }
-        IpAddr::V6(ip) => {
-            let [a, b, ..] = ip.segments();
-            // Global unicast, but for what tunnels to IPv4 (2001::/23 with
-            // Teredo, 2002::/16) and documentation.
-            (a & 0xe000) == 0x2000
-                && !(a == 0x2001 && b < 0x200)
-                && !(a == 0x2001 && b == 0xdb8)
-                && a != 0x2002
-                && a != 0x3fff
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,43 +167,8 @@ mod tests {
         OAuthProviderConfig::default_with("https://atom.example.com")
     }
 
-    #[test]
-    fn only_public_addresses_are_reached() {
-        for ip in ["1.1.1.1", "93.184.216.34", "2606:4700::1111", "100.63.0.1"] {
-            assert!(is_public(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in [
-            "127.0.0.1",
-            "0.0.0.0",
-            "10.1.2.3",
-            "172.16.0.1",
-            "192.168.1.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "192.0.0.1",
-            "198.18.0.1",
-            "224.0.0.1",
-            "255.255.255.255",
-            "::1",
-            "::",
-            "::ffff:127.0.0.1",
-            "::ffff:169.254.169.254",
-            "64:ff9b::a00:1",
-            "fe80::1",
-            "fd00:ec2::254",
-            "ff02::1",
-            "2002:7f00:1::",
-            "2001:0:7f00:1::",
-            "2001:db8::1",
-        ] {
-            assert!(!is_public(ip.parse().unwrap()), "{ip}");
-        }
-    }
-
     #[tokio::test]
     async fn a_name_of_this_machine_resolves_to_nothing() {
-        let resolved = PublicOnly.resolve("localhost".parse().unwrap()).await;
-        assert!(resolved.is_err());
         let refused = fetch(&cfg(), "https://localhost/app.json".parse().unwrap()).await;
         assert!(refused.is_err());
     }

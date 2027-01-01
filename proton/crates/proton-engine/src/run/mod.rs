@@ -232,9 +232,9 @@ fn only(dir: &Path) -> Result<std::fs::File> {
 
 /// How Atom says that it does not take the project itself.
 const REFUSES: [&str; 2] = ["Atom's Proton app: ", "the app's operations: "];
-/// How it says that a setting of the app is not set, or not right.
+/// How it says that a setting or a secret of the app is not set, or not right.
 const UNSET: &str = "the app's settings: ";
-/// Where the app's settings are, beside `proton.toml`.
+/// Where the app's settings and secrets are, beside `proton.toml`.
 const ENV: &str = ".env";
 
 /// The files a run depends on. Tests, properties and seeds are not.
@@ -289,7 +289,7 @@ fn check(dir: &Path) -> Result<(Dialect, String)> {
         runs.push_str(&name);
         runs.push_str(&text);
     }
-    if !p.settings.is_empty() {
+    if !p.environment().is_empty() {
         runs.push_str(&env(dir));
     }
     Ok((d, runs))
@@ -509,10 +509,10 @@ impl Run {
                 "ATOM_PKI_CA_KEY_ENCRYPTION_KEY": "YWJjZGVmMDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODk=",
             },
         });
-        let settings = project::load(&self.dir)?.settings;
-        let settings: Vec<&str> = settings.iter().map(|of| of.name.as_str()).collect();
-        self.atom.write_with(service, json!({}), &settings)?;
-        let env = (!settings.is_empty()).then(|| self.dir.join(ENV));
+        let project = project::load(&self.dir)?;
+        let asked: Vec<&str> = project.environment().into_keys().collect();
+        self.atom.write_with(service, json!({}), &asked)?;
+        let env = (!asked.is_empty()).then(|| self.dir.join(ENV));
         self.atom.add(self.compose.atom.as_ref())?;
         let values = env.as_deref().map(|_| self::env(&self.dir));
         let made = [id, self.atom.text(), values.unwrap_or_default()].join("\n");
@@ -563,7 +563,7 @@ impl Run {
                 )))
             }
             Err(e) if e.to_string().contains(UNSET) => Err(e.context(format!(
-                "Atom needs the settings that proton.toml declares: set them in {}, or in the \
+                "Atom needs the settings and secrets that proton.toml declares: set them in {}, or in the \
                  shell this runs in",
                 self.dir.join(ENV).display()
             ))),

@@ -3,7 +3,8 @@
 //! names unchanged. Caller identity and token scopes come from Atom.
 
 use crate::operation::callout;
-use atom_app::operations::{Call, Fault};
+use atom_app::jobs::Taken;
+use atom_app::operations::{Call, Fault, Operation};
 use atom_app::{
     Asked, GrantError, ListError, ListQuery, Named, NewGrant, RecordRef, Related, Summary, Unmade,
     Write,
@@ -13,7 +14,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
-    audit, auth::AuthContext, authz::proton, db::DbTransaction, error::AppError,
+    audit, auth::AuthContext, authz::proton, db::DbTransaction, error::AppError, functions,
     models::enums::AuditOutcome, state::AppState,
 };
 
@@ -76,7 +77,7 @@ pub struct ListRequest {
 /// Who asks: the caller, and its token when the token is scoped, so plans
 /// apply the token's scopes. A scoped token whose credential is unknown is
 /// refused.
-fn who(auth: &AuthContext) -> Result<atom_app::Who, AppError> {
+pub(crate) fn who(auth: &AuthContext) -> Result<atom_app::Who, AppError> {
     let token = match (auth.scoped, auth.credential_id) {
         (false, _) => None,
         (true, Some(c)) => Some(c),
@@ -112,12 +113,12 @@ pub(crate) fn tenant_of(
     Ok(tenant)
 }
 
-fn app() -> Result<&'static atom_app::App, AppError> {
+pub(crate) fn app() -> Result<&'static atom_app::App, AppError> {
     atom_app::atom_project()
         .map_err(|e| AppError::Internal(anyhow::anyhow!("Atom's Proton project: {e}")))
 }
 
-fn list_error(e: ListError) -> AppError {
+pub(crate) fn list_error(e: ListError) -> AppError {
     match e {
         ListError::Plan(_) | ListError::NotAnId(_) => AppError::bad_request(e.to_string()),
         ListError::Member | ListError::Set(_) | ListError::Taken | ListError::KeyUsed => {
@@ -147,7 +148,12 @@ fn grant_error(e: GrantError) -> AppError {
 
 /// An operation as its callers know it. Where its code is, is not theirs.
 fn described(of: &atom_app::operations::Operation) -> Value {
-    json!({ "name": of.name, "model": of.model, "input": of.input, "result": of.result })
+    let mut out =
+        json!({ "name": of.name, "model": of.model, "input": of.input, "result": of.result });
+    if of.outside.is_some() {
+        out["function"] = json!(true);
+    }
+    out
 }
 
 /// `GET /app/models`: the app's models and their fields, for a client that
@@ -845,7 +851,7 @@ pub struct ExecuteRequest {
 }
 
 /// The event of a call of an operation.
-const EXECUTE: &str = "app.operation.execute";
+pub(crate) const EXECUTE: &str = "app.operation.execute";
 
 /// What stands in the way of running the app's operations as Atom is set up.
 /// Their code reads and writes inside a transaction, where no other service
@@ -878,12 +884,32 @@ pub fn unready(state: &AppState) -> Result<(), String> {
     }
 }
 
-/// `POST /app/execute`: run one of the app's operations on a record, where the
-/// caller's rules allow its action. All that its code writes lasts, or none.
+/// What makes a call, where that is no client.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct By<'a> {
+    /// The job that it is made for.
+    pub job: Option<&'a Taken>,
+    /// The function or hook whose code makes it.
+    pub function: Option<&'a str>,
+}
+
+/// `POST /app/execute`: run one of the app's operations or functions on a
+/// record, where the caller's rules allow its action. All that the code of an
+/// operation writes lasts, or none.
 pub async fn execute(
     state: &AppState,
     auth: &AuthContext,
     req: ExecuteRequest,
+) -> Result<Value, AppError> {
+    execute_for(state, auth, req, By::default()).await
+}
+
+/// [`execute`], made by the code of a function, or by a client.
+pub(crate) async fn execute_for(
+    state: &AppState,
+    auth: &AuthContext,
+    req: ExecuteRequest,
+    by: By<'_>,
 ) -> Result<Value, AppError> {
     callout(state, auth, "appExecute", || json!({"input": &req})).await?;
     unready(state).map_err(AppError::ServiceUnavailable)?;
@@ -894,8 +920,20 @@ pub async fn execute(
         target: req.id,
         input: &req.input,
         retry_key: req.retry_key.as_deref(),
-        job: None,
+        job: by.job,
+        ends: false,
+        function: by.function,
     };
+    let function = |of: &&Operation| of.outside.is_some() && of.name == call.operation;
+    if let Some(of) = app()?.operations().iter().find(function) {
+        if by.function.is_some() {
+            let says = format!("`{}` is a function: run an operation", of.name);
+            return Err(AppError::BadRequest(says));
+        }
+        let done = functions::call(state, auth, of, call).await?;
+        let result = done.map_err(|e| functions::told(&of.name, e))?;
+        return Ok(json!({ "result": result }));
+    }
     let event = executed(auth.entity_id, &call, call.target, EXECUTE);
     match run(state, who(auth)?, call).await? {
         Ok(result) => Ok(json!({ "result": result })),
@@ -915,7 +953,12 @@ pub async fn execute(
 }
 
 /// An event of `call`, about record `id`.
-fn executed<'a>(caller: Uuid, call: &Call<'_>, id: Uuid, event: &'a str) -> audit::AuditEvent<'a> {
+pub(crate) fn executed<'a>(
+    caller: Uuid,
+    call: &Call<'_>,
+    id: Uuid,
+    event: &'a str,
+) -> audit::AuditEvent<'a> {
     audit::AuditEvent {
         actor_entity_id: Some(caller),
         tenant_id: call.tenant,
@@ -936,6 +979,7 @@ pub(crate) async fn run(
 ) -> Result<Result<Value, Fault>, AppError> {
     let (db, enabled) = (state.pool(), state.config.events.enabled());
     let (caller, operation, job) = (who.caller, call.operation, call.job);
+    let function = call.function;
     let of = |id, name, details| audit::AuditEvent {
         details,
         ..executed(caller, &call, id, name)
@@ -954,6 +998,9 @@ pub(crate) async fn run(
             details["job"] = json!(job.name);
             details["started_by"] = json!(job.actor);
         }
+        if let Some(function) = function {
+            details["function"] = json!(function);
+        }
         let mut events = vec![(of(call.target, EXECUTE, details), true)];
         events.extend(done.writes.iter().map(|(write, id)| {
             let (_, name, mut details) = alone(write);
@@ -968,13 +1015,13 @@ pub(crate) async fn run(
     Ok(Ok(done.result))
 }
 
-fn fault(operation: &str, e: Fault) -> AppError {
+pub(crate) fn fault(operation: &str, e: Fault) -> AppError {
     match e {
         Fault::Invalid(m) | Fault::Refused(m) => AppError::BadRequest(m),
         Fault::Forbidden => AppError::Forbidden,
         Fault::NotFound | Fault::Unknown(_) => AppError::not_found(e.to_string()),
         Fault::Conflict(m) => AppError::Conflict(m),
-        Fault::TimedOut => AppError::ServiceUnavailable(e.to_string()),
+        Fault::TimedOut | Fault::Unreachable(_) => AppError::ServiceUnavailable(e.to_string()),
         Fault::App(e) => list_error(e),
         // For the developer, in the log.
         Fault::Broken(_) | Fault::Database => {

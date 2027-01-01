@@ -8,6 +8,7 @@ description: Decide where to store bytes, when to contact another service and ho
 | Pictures and documents | [Files](#store-a-file) | |
 | Another service that can refuse | [A callout](#ask-before-a-write) | Before the write |
 | Another service that must know | [An event](#react-after-a-write) | After the write |
+| To use another service: a payment, mail, an AI | [A function or a hook](/guide/functions) | When your users, a job or that service call it |
 | MQTT topics under the same rules | [The broker](#authorize-a-broker) | On publish and subscribe |
 
 ## Store a file
@@ -71,7 +72,7 @@ Atom process, can overtake: go by `occurred_at` or the record's revision.
 <summary>A callout or an event?</summary>
 
 A callout can run for a write that then fails. Do not charge a card or send an
-email in one. Do that when the event arrives: then the change is certain.
+email in one. Do that in [a job](/guide/functions#do-it-later), or when the event arrives: then the change is certain.
 
 </details>
 

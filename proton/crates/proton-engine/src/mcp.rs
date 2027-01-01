@@ -35,8 +35,9 @@ the app's own UI in ui/, follow ui/AGENTS.md and call `ui_test` for each screen 
 access.props.cedar as permit policies tagged @never(\"...\") or @always(\"...\"). A step that reads and \
 decides, or whose writes must all hold or none, is an operation: code in operations/*.ts that Atom runs in one \
 transaction under the rules, declared in proton.toml; read operations/atom.d.ts, which `check` writes, before you write it. A value that differs between installations \
-is a setting of that code: [settings] in proton.toml, which `check` lists, never a secret. What has to happen later or every night is a job, \
-[jobs] in proton.toml, which runs an operation. When the person says that something waits in Studio, call \
+is a setting of that code: [settings] in proton.toml, which `check` lists, never a secret. What calls another service, such as a payment, mail or an AI, is a \
+function, and what such a service calls is a hook: [functions] and [hooks] there, each with the hosts and secrets it may use. What has to happen later or every night is a job, \
+[jobs] in proton.toml, which runs an operation or a function. When the person says that something waits in Studio, call \
 `tasks`, do what it gives, and call `task_done`. When a piece of work is whole and its checks pass, save it: read the guide \
 `cloud`, then `code`, `commit` and `push`.";
 
@@ -121,7 +122,7 @@ fn tools() -> Value {
     let mut all = json!([
         { "name": "guide", "description": "How to write a part of an app, one page for exactly this version. new-app: an app from a sentence. cedar: models, rules, tests, sample data. operations: a step that reads and decides, or changes several records at once, now, later or every night. backend: a server of your own beside Atom. cloud: when and how to commit the code and push it to Atom Cloud. Read the one for the task before you write.",
           "inputSchema": { "type": "object", "properties": { "name": { "type": "string", "enum": guides } }, "required": ["name"] } },
-        { "name": "check", "description": "Compile the Cedar schema and policies, and read the app's operations (proton.toml, operations/*.ts), whose types it writes to operations/atom.d.ts. Returns problems with codes, places and hints, or a summary of models, scopes, rules, operations, `jobs` and `settings` (environment variables the operations read; one without a default must be set, or Atom does not start), with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
+        { "name": "check", "description": "Compile the Cedar schema and policies, and read the app's operations (proton.toml, operations/*.ts), whose types it writes to operations/atom.d.ts. Returns problems with codes, places and hints, or a summary of models, scopes, rules, operations, `jobs`, `hooks` and `settings` (environment variables the operations read; one without a default must be set, or Atom does not start), with `warnings` where Atom does not do what the rules may suggest. With migrations: also whether the migration files (as edited) still give the tables Cedar describes, each difference with the file that introduced it; indexes and extra nullable columns are free, columns, types, NULL, defaults, foreign keys, unique and check constraints must match.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "migrations": { "type": "boolean", "description": "Also check the migrations for drift (Postgres needs Docker)" } } } },
         { "name": "new", "description": "Begin an app in an empty folder: proton.toml and the core schema files every app needs, with the tenant's model named in them. The app's own models and rules come next, in schema/app.cedarschema and schema/app.cedar.",
           "inputSchema": { "type": "object", "properties": { "dir": dir, "tenant": { "type": "string", "description": "The model whose data is kept apart: Library, Clinic" } }, "required": ["tenant"] } },
@@ -258,6 +259,7 @@ fn call(root: &Path, name: &str, args: &Value) -> Result<Value> {
                     "operations": p.operations,
                     "settings": p.settings,
                     "jobs": p.jobs,
+                    "hooks": p.hooks,
                     "models": s.models.values().map(|m| json!({
                         "name": m.name,
                         "scope": m.scope,

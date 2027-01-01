@@ -276,7 +276,7 @@ impl Pred {
     /// Whether it holds only while one of the app's operations runs.
     pub fn in_operation(&self) -> bool {
         match self {
-            Pred::Context { name, value, like } => name == OPERATION && !like && !value.is_empty(),
+            Pred::Context { name, value, like } => is_atoms(name) && !like && !value.is_empty(),
             Pred::And { args } => args.iter().any(Pred::in_operation),
             Pred::Or { args } => !args.is_empty() && args.iter().all(Pred::in_operation),
             _ => false,
@@ -461,6 +461,15 @@ pub fn platform_key(role: &str) -> String {
 /// (`Item.reserve`), empty outside one: `context.operation == "Item.reserve"`.
 /// The runtime sets it, on every action. It never comes from a client.
 pub const OPERATION: &str = "operation";
+
+/// The one that names the function which called that operation
+/// (`Order.checkout`), empty where none did.
+pub const FUNCTION: &str = "function";
+
+/// Whether the runtime alone sets the request attribute `name`.
+pub fn is_atoms(name: &str) -> bool {
+    matches!(name, OPERATION | FUNCTION)
+}
 
 /// How a request attribute rides in a set of roles a plan is folded with.
 pub fn context_key(name: &str, value: &str) -> String {

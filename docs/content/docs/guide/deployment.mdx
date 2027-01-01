@@ -64,6 +64,7 @@ Compose does not start without them. One that your own `compose.yaml` sets for
 | `ATOM_KEY_ENCRYPTION_KEY` | Protects the signing keys. Keep it for as long as the database |
 | `ADMIN_SECRET` | The first password of `admin`. Changing it later does nothing |
 | `ATOM_APP_WITHOUT` | Parts of Atom the app leaves out: `files`, `pki`, `check` |
+| `ATOM_APP_LOCAL_HOSTS` | Hosts on Atom's own network that the app's [functions](/guide/functions) may reach, and without HTTPS: `mailer:8025,pay:9000`. All others are reached at public addresses alone |
 | `ATOM_APP_STRICT=false` | Starts in spite of missing parts. For development only |
 | `ATOM_HTTP_REQUEST_TIMEOUT_SECS` | The longest a request may take, 30 by default. PostgreSQL stops a read after as long |
 

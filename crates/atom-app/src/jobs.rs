@@ -25,8 +25,11 @@ pub const STEPS: i32 = 10;
 /// What starts this much later begins a new row of steps: a record may keep a
 /// schedule of its own for ever.
 const APART: i64 = 60;
-/// How long who takes a job has for it: far longer than an operation runs.
-const CLAIM: Duration = Duration::from_secs(60);
+/// How long a function may take that a job runs.
+pub const FUNCTION_TIME: Duration = Duration::from_secs(60);
+/// How long who takes a job has for it: longer than an operation or a function
+/// runs.
+const CLAIM: Duration = Duration::from_secs(90);
 /// The record of a clock, which is on none.
 const CLOCK: Uuid = Uuid::nil();
 /// What failed this long ago is forgotten.
@@ -39,10 +42,14 @@ const SAID: usize = 2000;
 /// Tenants that are active: in another, a job waits.
 const ACTIVE: &str = "t.status = 'active' AND t.deleted_at IS NULL";
 
-/// The service that runs the jobs of platform role `role`: an account of
-/// Atom's own, which nobody signs in to.
+/// The service that runs the jobs and hooks of platform role `role`: an account
+/// of Atom's own, which nobody signs in to.
 pub fn account(role: &str) -> Uuid {
-    let name = format!("atom:jobs:{role}");
+    named(&format!("atom:service:{role}"))
+}
+
+/// The id that `name` has: the same for the same, and no other.
+pub fn named(name: &str) -> Uuid {
     let digest = ring::digest::digest(&ring::digest::SHA256, name.as_bytes());
     let mut id = [0; 16];
     id.copy_from_slice(&digest.as_ref()[..16]);
@@ -65,6 +72,16 @@ pub struct Taken {
     pub attempts: i32,
     #[sqlx(rename = "claim_id")]
     claim: Uuid,
+    created_at: DateTime<Utc>,
+}
+
+impl Taken {
+    /// The id of this run of the job: the same each time it is tried, and
+    /// another once it is started again.
+    pub fn id(&self) -> Uuid {
+        let begun = self.created_at.timestamp_micros();
+        named(&format!("atom:job:{}:{}:{begun}", self.name, self.target))
+    }
 }
 
 /// A job to start on record `target`, in so many seconds.
@@ -182,22 +199,27 @@ impl App {
         self.jobs.iter().find(|job| job.name == name)
     }
 
-    /// The names of the jobs, as a list of SQL. They are letters, digits and
-    /// `_`: the project was refused otherwise.
-    fn job_names(&self) -> String {
-        let names: Vec<_> = self.jobs.iter().map(|j| format!("'{}'", j.name)).collect();
+    /// The names of `jobs`, as a list of SQL. They are letters, digits and `_`:
+    /// the project was refused otherwise.
+    fn job_names<'a>(jobs: impl Iterator<Item = &'a Job>) -> String {
+        let names: Vec<_> = jobs.map(|j| format!("'{}'", j.name)).collect();
         names.join(", ")
     }
 
-    /// Which jobs may be taken: due, declared, and not in a tenant that is not
-    /// active. `$1` is now, and `$2` the record of the clocks.
-    fn due(&self) -> String {
+    /// Whether `job` runs a function, and no operation.
+    fn calls_out(&self, job: &Job) -> bool {
+        (self.operations.iter()).any(|of| of.name == job.run && of.outside.is_some())
+    }
+
+    /// Which of the jobs with these `names` may be taken: due, and not in a
+    /// tenant that is not active. `$1` is now, and `$2` the record of the
+    /// clocks.
+    fn due(names: &str) -> String {
         // One tenant looked up for each job. With `OR EXISTS`, PostgreSQL
         // reads all tenants each time.
         format!(
-            "j.failed_at IS NULL AND j.due_at <= $1 AND j.target_id <> $2 AND j.name IN ({})
-             AND COALESCE((SELECT {ACTIVE} FROM tenants t WHERE t.id = j.tenant_id), j.tenant_id IS NULL)",
-            self.job_names()
+            "j.failed_at IS NULL AND j.due_at <= $1 AND j.target_id <> $2 AND j.name IN ({names})
+             AND COALESCE((SELECT {ACTIVE} FROM tenants t WHERE t.id = j.tenant_id), j.tenant_id IS NULL)"
         )
     }
 
@@ -303,10 +325,19 @@ impl App {
         tx.commit().await
     }
 
-    /// Take up to `limit` jobs that are due. Asking takes no lock where there
-    /// are none.
-    pub async fn take(&self, db: &Database, limit: usize) -> Result<Vec<Taken>, sqlx::Error> {
-        let due = self.due();
+    /// Take up to `limit` jobs that are due, of those that run `functions` or of
+    /// those that do not. Asking takes no lock where there are none.
+    pub async fn take(
+        &self,
+        db: &Database,
+        functions: bool,
+        limit: usize,
+    ) -> Result<Vec<Taken>, sqlx::Error> {
+        let names = Self::job_names((self.jobs.iter()).filter(|j| self.calls_out(j) == functions));
+        if names.is_empty() || limit == 0 {
+            return Ok(Vec::new());
+        }
+        let due = Self::due(&names);
         let any: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(&format!(
             "SELECT 1 FROM jobs j WHERE {due} LIMIT 1"
         ))
@@ -324,7 +355,7 @@ impl App {
                ORDER BY j.due_at LIMIT $5 {})
              UPDATE jobs SET claim_id = $3, due_at = $4, attempts = attempts + 1
              FROM due WHERE name = due.job AND target_id = due.target
-             RETURNING name, target_id, tenant_id, actor_id, step, attempts, claim_id",
+             RETURNING name, target_id, tenant_id, actor_id, step, attempts, claim_id, created_at",
             // What another process takes right now is passed over.
             locking("FOR UPDATE OF j SKIP LOCKED")
         ))
@@ -405,34 +436,12 @@ impl App {
         Ok(true)
     }
 
-    /// Whether record `id` of `model` is there, whoever may read it.
-    pub async fn is_there(
-        &self,
-        db: &Database,
-        model: &str,
-        id: Uuid,
-    ) -> Result<bool, sqlx::Error> {
-        let Some(model) = self.schema.models.get(model) else {
-            return Ok(false);
-        };
-        let live = match &model.soft_delete {
-            Some(column) => format!(" AND \"{column}\" IS NULL"),
-            None => String::new(),
-        };
-        let sql = format!("SELECT 1 FROM \"{}\" WHERE id = $1{live}", model.table);
-        let found: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(&sql)
-            .bind(id)
-            .fetch_optional(pool)
-            .await)?;
-        Ok(found.is_some())
-    }
-
     /// The jobs there are, those that failed last first and then by their
     /// time. One that `proton.toml` no longer declares has failed.
     pub async fn shown(&self, db: &Database, of: &Filter) -> Result<Vec<Shown>, sqlx::Error> {
         let declared = match self.jobs.is_empty() {
             true => "1 = 0".to_string(),
-            false => format!("name IN ({})", self.job_names()),
+            false => format!("name IN ({})", Self::job_names(self.jobs.iter())),
         };
         let failed = match of.failed {
             None => "1 = 1".to_string(),
@@ -506,7 +515,7 @@ impl App {
             "DELETE FROM jobs WHERE (name, target_id) IN (
                SELECT name, target_id FROM jobs
                WHERE failed_at < $1 OR (due_at < $1 AND name NOT IN ({})) LIMIT $2)",
-            self.job_names()
+            Self::job_names(self.jobs.iter())
         );
         let before = At(Utc::now() - KEPT);
         on_pool!(db, |pool| sqlx::query(&sql)

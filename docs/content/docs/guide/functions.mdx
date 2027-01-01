@@ -1,0 +1,257 @@
+---
+title: Functions and hooks
+description: Take a payment, send mail or ask an AI from your app's own code in Atom, and hear from the other service.
+---
+
+Your app takes a payment: it asks a payment service for a page to pay on, and later the service says that the customer
+paid. The first is a **function**, and the second a **hook**. Both are code of your app that Atom runs, in the same
+`operations/` folder as your [operations](/guide/code), and you need no server for them.
+
+| | An operation | A function | A hook |
+|---|---|---|---|
+| Called by | Your users | Your users, or a [job](/guide/jobs) | Another service |
+| Calls other services | No | Yes | Yes |
+| Reads | The records | The records | The records |
+| Writes | All of it or nothing | Through operations | Through operations |
+
+A function cannot undo what another service did. So it has no transaction: it reads, asks the other service, and has an
+operation write down what came of it.
+
+## Declare them
+
+```toml
+# proton.toml
+[functions."Reservation.checkout"]
+result = { url = "String" }
+handler = "operations/pay.ts#checkout"
+hosts = ["api.pay.example"]
+secrets = ["APP_PAY_KEY"]
+
+[hooks.payment]
+role = "shop-payments"
+handler = "operations/pay.ts#heard"
+secrets = ["APP_PAY_SIGNS"]
+
+[operations."Reservation.pay"]
+result = "Reservation"
+handler = "operations/pay.ts#pay"
+```
+
+| Key | Means |
+|---|---|
+| `input`, `result`, `handler` | As for an [operation](/guide/code). The code is TypeScript |
+| `hosts` | The only hosts the code can send to, such as `api.pay.example`, or with a port. None without it |
+| `secrets` | The environment variables that this code gets, and no other code. Their names begin with `APP_` |
+| `role` | For a hook: the [platform role](#say-who-may) it runs with |
+
+Atom does not start while a secret is not set. For `atom run`, put `APP_PAY_KEY=…` in `.env` beside `proton.toml`, with
+a test key of the service. For `atom deploy`, it goes in `deploy/.env`. Never write a secret in `proton.toml` or in the code.
+
+## Say who may
+
+A function is an action in your schema, and a rule says who may call it. What it reads and runs is decided for the same
+caller:
+
+```cedar
+action "checkout" appliesTo { principal: [Human], resource: [Reservation] };
+action "pay" appliesTo { principal: [ServiceAccount], resource: [Reservation] };
+```
+
+```cedar
+permit (principal, action == Action::"checkout", resource is Reservation)
+when { resource.owner == principal };
+```
+
+A hook runs as a service that Atom keeps for its `role`. It may do nothing until a rule names the role, and only the
+hook should be able to say that something was paid:
+
+```cedar
+permit (principal is ServiceAccount, action in [Action::"read", Action::"pay"], resource is Reservation)
+when { context.platform_roles.contains("shop-payments") };
+permit (principal is ServiceAccount, action == Action::"update", resource is Reservation)
+when { context.operation == "Reservation.pay" && context.platform_roles.contains("shop-payments") };
+```
+
+To let an operation run only from a function, and never by a request of its caller, write
+`context.function == "Reservation.checkout"` in the rule for it. Only Atom sets that.
+
+## Ask another service
+
+```ts
+// operations/pay.ts
+import type { AppFunction, Hook, Operation } from "./atom"
+
+export const checkout: AppFunction<"Reservation.checkout"> = async ({ db, target, id, secrets, fetch, fail }) => {
+  const reserved = await db.Reservation.get(target)
+  if (reserved.paid) return fail("it is paid")
+  const answer = await fetch("https://api.pay.example/v1/sessions", {
+    headers: { authorization: `Bearer ${secrets.APP_PAY_KEY}`, "idempotency-key": `${id}:session` },
+    form: { amount: reserved.total, currency: "eur", reference: target },
+  })
+  if (!answer.ok) throw new Error(`the payment service answered ${answer.status}: ${answer.text()}`)
+  return { url: answer.json().url }
+}
+```
+
+Your app calls it as it calls an operation, with `POST /app/execute`, a [typed client](/guide/clients), GraphQL or MCP.
+
+| It gets | Which is |
+|---|---|
+| `db.<Model>` | `get`, `list`, `exists`, `count` and `summary`, as the caller. Nothing that writes |
+| `run(operation, id, input, { key })` | Runs an operation, as the caller. What it writes lasts from then on |
+| `fetch(url, { method, headers, body, json, form })` | Sends a request. `json`, `form` and `body` are what it sends, one of them |
+| `secrets` | Those that `proton.toml` gives this code |
+| `id`, `attempt` | [The same id each time](#once-and-not-twice) this is tried, and how often it was |
+| `crypto` | `sha256`, `hmac`, `same`, and `hex`, `base64` and `bytes` to write and read them |
+| `target`, `caller`, `tenant`, `now`, `settings`, `fail` | As in an operation |
+
+An answer has `status`, `ok`, `headers`, `text()`, `json()` and `bytes()`. A status such as 404 is an answer too, so look
+at `ok`.
+
+## Hear from it
+
+A hook is at `https://<your app>/app/hooks/<name>`. Give that address to the other service.
+
+```ts
+export const heard: Hook<"payment"> = async ({ secrets, crypto, now, run, fail }, { body, headers }) => {
+  // pay-signature: t=1790000000,v1=5257a8…
+  const signature = new Map((headers["pay-signature"] ?? "").split(",").map((part) => part.split("=") as [string, string]))
+  const at = signature.get("t") ?? ""
+  const signed = crypto.hex(crypto.hmac(secrets.APP_PAY_SIGNS, `${at}.${body}`))
+  if (!crypto.same(signed, signature.get("v1") ?? "")) fail("the signature is not right")
+  if (Math.abs(Number(now) - Number(at)) > 300) fail("it was signed too long ago")
+
+  const event = JSON.parse(body)
+  if (event.type === "session.paid") await run("Reservation.pay", event.reference, {})
+}
+
+export const pay: Operation<"Reservation.pay"> = async ({ db, jobs, target }) => {
+  const reserved = await db.Reservation.get(target)
+  if (reserved.paid) return target
+  await db.Reservation.update(target, { paid: true })
+  await jobs.enqueue("send_receipt", target)
+  return target
+}
+```
+
+> **Important** Anybody can send to a hook. Check the signature before anything else, on the `body` as it was sent, and
+> compare with `crypto.same`. The documentation of the service says how it signs.
+
+- **Expect each message more than once**, late, and in any order. Have the operation look whether there is still
+  something to do, as above, and start [what follows](#do-it-later) only then. Where the order matters, ask the service how things are now instead of believing the message.
+- **It is in no tenant.** `db.X.get(id)` and `run` go to the record they name, in its own tenant.
+  `db.X.find("payment", text)` finds the one record with that text, for a service that knows only an id of its own.
+  Mark that field `@unique`.
+- **What it answers:** nothing is 200, a text is sent as it is, and anything else as JSON. `fail` is a 400, and an error
+  a 500. Most services send again what was not answered with 200.
+
+## Do it later
+
+Nobody should wait for a mail. Have a [job](/guide/jobs) run the function:
+
+```toml
+[functions."Reservation.send_receipt"]
+result = "Bool"
+handler = "operations/receipt.ts#send"
+hosts = ["api.mail.example"]
+secrets = ["APP_MAIL_KEY"]
+
+[jobs.send_receipt]
+run = "Reservation.send_receipt"
+role = "shop-mail"
+```
+
+`Reservation.pay` above starts it, once the reservation is paid. With `after = "Reservation.pay"` it would start each time
+the operation is called, and the customer would get a second receipt when the payment service says the same twice.
+
+```ts
+export const send: AppFunction<"Reservation.send_receipt"> = async ({ db, target, id, secrets, fetch }) => {
+  const reserved = await db.Reservation.get(target)
+  if (!reserved.email) return false
+  const answer = await fetch("https://api.mail.example/v1/mail", {
+    headers: { authorization: `Bearer ${secrets.APP_MAIL_KEY}`, "idempotency-key": `${id}:mail` },
+    json: { to: reserved.email, subject: "Your receipt", text: `You paid ${reserved.total} cents. Thank you.` },
+  })
+  if (!answer.ok) throw new Error(`the mail service answered ${answer.status}`)
+  return true
+}
+```
+
+An error is tried again, for about a day. A `fail` is not.
+
+## Once, and not twice
+
+A request to another service can be lost on the way there, or the answer on the way back. Nobody can tell which. So:
+
+1. **Send a key with each request that does something**, made of `id`: `${id}:charge`. Most payment and mail services do a
+   thing once for a key. The `id` is the same each time a job tries again, and when a caller sends a call again under its
+   `retry_key`, which the typed clients do by themselves.
+2. **Give `run` a key too**, ``{ key: `${id}:paid` }``, where the operation should not happen twice. It is then answered as
+   it was the first time, for a day.
+3. **If the service takes no key**, ask it first whether the thing was done, or write down that you are about to do it.
+
+A call that ended well is not run again under its `retry_key`: it is answered as before.
+
+## When something fails
+
+| What happened | The code sees | The caller gets |
+|---|---|---|
+| The other service answers with an error | An answer, with `ok` false | What your code makes of it |
+| It does not answer, or not in time | An error with the `code` `"unreachable"` | 503 |
+| A rule refuses a read or an operation | An error with the `code` `"forbidden"` | 403 |
+| The code says `fail("why")` | It ends | 400, and reads why |
+| The code throws | It ends | 500. The reason is in the log |
+
+Errors may be caught. What operations wrote before stays, whatever happens then. A call that was begun goes on to its
+end when its caller has gone.
+
+## Try it
+
+**On your machine**, have a stand-in take the place of the other service, in
+[`compose.yaml`](/guide/studio-run#other-services):
+
+```yaml
+services:
+  pay:
+    image: node:24-alpine
+    command: node /pay/server.mjs
+    volumes: ["./pay:/pay:ro"]
+  atom:
+    environment:
+      ATOM_APP_LOCAL_HOSTS: pay:9000
+```
+
+Name `pay:9000` in `hosts`, and send to `http://pay:9000`. `ATOM_APP_LOCAL_HOSTS` is for whoever runs Atom: it opens hosts on
+Atom's own network, also without HTTPS. All others are reached over HTTPS at public addresses alone. To change between the
+two, keep the address in a [setting](/guide/code#settings).
+
+**The operations** that write down what came of it are tested with `[[call]]` in `access.tests.toml`, as all others. A
+function is not called there, so that no test sends a request.
+
+**Studio** lists functions and hooks under **Advanced → Operations**, with the hosts and the secrets of each.
+
+## Before a release
+
+`atom release` has a person agree to each new host, secret and hook, and to a change in a hook's code, which says whom the
+app believes. The history has an `app.operation.execute` for each function that ran, and one for each operation with the
+`function` that ran it. The metric is `atom_functions_total{function, outcome}`, with the outcomes `done`, `refused` and `failed`.
+
+## What holds
+
+- **Time.** A call and a hook have as long as a request of your app, 30 seconds
+  (`ATOM_HTTP_REQUEST_TIMEOUT_SECS`). A job has 60. A request to another service ends two seconds earlier, so that the code
+  can write down that it does not know.
+- **Size.** 8 MB for what is sent and answered, 1 MB for what a hook is sent, 64 MB of memory for a run.
+- **At once.** 64 calls, 16 hooks and 16 jobs that run functions in each Atom process, beside the operations. While they
+  wait, they hold no connection to the database.
+- **Requests** follow no redirect: a 3xx is an answer. Secrets are taken out of the log and of errors, where your code
+  writes them there.
+- **Scripts are your own code**, in the same process as Atom. See [the note on operations](/guide/code#what-holds).
+
+## Or not at all
+
+| You need | Use |
+|---|---|
+| To tell your own systems of a change | [An event](/guide/integrations#react-after-a-write) |
+| Another service that can refuse a write | [A callout](/guide/integrations#ask-before-a-write) |
+| A package, other programs, or work of minutes | [Your own server](/guide/backend) |

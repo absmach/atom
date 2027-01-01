@@ -39,8 +39,10 @@ pub fn problems(p: &Project) -> Checked {
 /// What is wrong with the types. `None` for a project without TypeScript, or
 /// whose sources have to be mended first; an error when nobody knows.
 pub fn check(p: &Project) -> Result<Option<Checked>> {
-    let files: BTreeSet<&str> = (p.operations.iter())
-        .filter_map(|of| match &of.handler {
+    let hooks = p.hooks.iter().map(|of| &of.handler);
+    let files: BTreeSet<&str> = (p.operations.iter().map(|of| &of.handler))
+        .chain(hooks)
+        .filter_map(|of| match of {
             Handler::Script { file, .. } => Some(file.as_str()),
             Handler::Native(_) => None,
         })
@@ -63,7 +65,7 @@ pub fn check(p: &Project) -> Result<Option<Checked>> {
     for (name, text) in scripts(&p.root) {
         write(&name, &text)?;
     }
-    let types = proton_script::types(schema, &p.operations, &p.settings, &p.jobs);
+    let types = proton_script::types(schema, &p.operations, &p.hooks, &p.settings, &p.jobs);
     write(proton_script::TYPES_FILE, &types)?;
     let config = format!("{FOLDER}/tsconfig.json");
     let own = fs::read_to_string(p.root.join(&config));

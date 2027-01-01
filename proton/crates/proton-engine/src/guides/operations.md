@@ -2,8 +2,9 @@
 
 An operation is one step on Atom's records, run by Atom in one transaction, as
 the person who called it, under the rules. A job has Atom run one later, by
-itself: section 7. There is no other way to run code in Atom: no hooks, no
-routes. Read the `cedar` guide for the rules.
+itself: section 7. A function calls other services, and a hook is called by one:
+section 8. There is no other way to run code in Atom: no routes. Read the `cedar`
+guide for the rules.
 
 ## 1. Does it need code?
 
@@ -17,8 +18,9 @@ Take the first that is enough:
 | Read, decide, then write; or a value the client must not choose | **an operation** |
 | The same step later, each night, or after another write | an operation, and **a job** that runs it: section 7 |
 | True at a time, such as "open until Friday" | a rule or a filter that compares with the time, and no job |
-| After the write: mail, a payment, another system | an event (AMQP), and a server that hears it |
-| Other systems during the step, minutes of work, files | a server of your own: the `backend` guide |
+| Call another service: mail, a payment, an AI, and hear from it | **a function** and **a hook**: section 8 |
+| Tell systems of the person's own of each write | an event (AMQP), and a server that hears it |
+| Minutes of work, files, npm packages | a server of your own: the `backend` guide |
 
 Do not write an operation that only creates or updates one record with what it
 was given. Do not repeat a rule in code: the rules hold there too.
@@ -58,7 +60,7 @@ A number or a text that the code needs, and no caller sends:
 | is the same everywhere | a constant in the code |
 | differs by tenant, or somebody changes it in the app | a field of a record, such as `shop.max_per_reservation` |
 | differs by installation, and who runs the app sets it | a **setting** |
-| is a password or a key | never in a script: see the `backend` guide, or section 8 |
+| is a password or a key | a **secret**, which only the function or hook that names it gets: section 8 |
 
 A setting is an environment variable that `proton.toml` declares:
 
@@ -170,7 +172,7 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, s
 | Ask `exists`, `count` or `summary` (groups, sums) instead of reading a `list` to count it | The database does it, with what the operation wrote so far. Like a `list`, they leave out what the caller may not read: a limit over all records needs a number kept in one of them |
 | Page a `list`: at most 1000 records, 50 without `limit` | It says nothing when there are more |
 
-There is no `fetch`, `process.env` (use `settings`), `Date.now` to rely on (use `now`), `setTimeout`,
+An operation has no `fetch`, `process.env` (use `settings`), `Date.now` to rely on (use `now`), `setTimeout`,
 file or npm package. Files in `operations/` may import each other. A read or
 write that is refused, or given what it cannot take, ends the operation, also
 when the code catches it. Only the "not found" of a `get` or `hold` may be caught. Limits: 5
@@ -179,7 +181,7 @@ seconds, 1000 reads and writes, of which 100 writes.
 ## 5. Check and try it
 
 1. `check` until it has no problems. `P0190` to `P0196` are about operations,
-   `P0200` to `P0203` about jobs.
+   `P0200` to `P0203` about jobs, `P0204` about functions and hooks.
 2. `P0198` is a type error, such as a wrong field or a `1` for `1n`. `P0199` says
    that no TypeScript checked the types: ask to install it, or say that they were
    not checked.
@@ -274,7 +276,72 @@ role = "blog-jobs"
   that a person may not call it, and a property that only the job does what it does.
 - To see it run, write `delay = "1m"` for a moment, use the app in `atom run`, and read the record. Put the delay back.
 
-## 8. In Rust
+## 8. Call other services: functions and hooks
+
+```toml
+[functions."Reservation.checkout"]      # called as an operation is, or by a job
+result = { url = "String" }
+handler = "operations/pay.ts#checkout"
+hosts = ["api.pay.example"]             # the only ones its fetch reaches, over HTTPS
+secrets = ["APP_PAY_KEY"]               # environment variables that only this code gets
+
+[hooks.payment]                         # POST /app/hooks/payment, called by the service
+role = "shop-payments"
+handler = "operations/pay.ts#heard"
+secrets = ["APP_PAY_SIGNS"]
+```
+
+```ts
+import type { AppFunction, Hook } from "./atom"
+
+export const checkout: AppFunction<"Reservation.checkout"> = async ({ db, target, id, secrets, fetch, fail }) => {
+  const reserved = await db.Reservation.get(target)
+  if (reserved.paid) return fail("it is paid")
+  const answer = await fetch("https://api.pay.example/v1/sessions", {
+    headers: { authorization: `Bearer ${secrets.APP_PAY_KEY}`, "idempotency-key": `${id}:session` },
+    form: { amount: reserved.total, currency: "eur", reference: target },   // or json, or body
+  })
+  if (!answer.ok) throw new Error(`the payment service answered ${answer.status}: ${answer.text()}`)
+  return { url: answer.json().url }
+}
+
+export const heard: Hook<"payment"> = async ({ secrets, crypto, run, fail }, { body, headers, query }) => {
+  const signed = crypto.hex(crypto.hmac(secrets.APP_PAY_SIGNS, body))
+  if (!crypto.same(signed, headers["x-signature"] ?? "")) fail("the signature is not right")
+  const event = JSON.parse(body)
+  if (event.type === "paid") await run("Reservation.pay", event.reference, {})
+}
+```
+
+- A function has **no transaction**: its `db` only reads. It writes with `run("Model.operation", id, input)`, and what
+  that wrote stays, also when the function fails later. Write the operation first, with its `[[call]]`.
+- It needs the rules of an operation: an action of the schema and a rule for who calls it. What it reads and runs is
+  decided for the same caller. An operation that only a function may run has `context.function == "Reservation.checkout"`
+  in its rule.
+- **Send `id` as the key of every request that does something** (`${id}:charge`): it is the same when a job tries
+  again and when a client sends a call again. With `{ key }` as the last argument, `run` does an operation once too. If the
+  service takes no key, ask it first whether the thing was done.
+- Look at `answer.ok`: a 404 is an answer. No answer is an error with the `code` `"unreachable"`: the service may have done
+  it or not. Redirects are not followed.
+- **A hook is open to everyone.** Check the signature as the documentation of the service says, before anything else,
+  on `body` as it is, with `crypto.same`, and its time if it signs one. Messages come twice, late and in any order: the
+  operation looks whether there is still something to do.
+- A hook is in no tenant: `db.X.get(id)`, `db.X.find("field", text)` (one record of any tenant; mark the field
+  `@unique`) and `run`, each in the tenant of the record. Its role is as that of a job: `principal is ServiceAccount` and
+  `context.platform_roles.contains("shop-payments")`, for each `read`, the operation and its writes.
+- Mail after a write is a job that runs a function (`run = "Reservation.send_receipt"`), and the person does not wait.
+  Start it with `jobs.enqueue` in the operation, where something really changed. With `after` it would start at each call, so
+  twice when a service says the same twice.
+  Throw where it should try again, and `fail` where that is of no use.
+- Name only the hosts and secrets that the code uses. Each new one waits for a person in `atom release`. Tell the person
+  the name of each secret, where to get it, and the address of the hook to give to the service. They put the secret in `.env` (a test key)
+  and in `deploy/.env`: Atom does not start without it. Never ask for a secret in the conversation, and never write one in a file.
+- To try it without the service, write a small stand-in in `compose.yaml` and open it:
+  `services: { atom: { environment: { ATOM_APP_LOCAL_HOSTS: "pay:9000" } } }`, with `pay:9000` in `hosts` and
+  `http://pay:9000` in the code. Keep the address in a setting, so that the code stays the same. `[[call]]` tests no function.
+- Limits: 30 seconds for a call and a hook, 60 in a job, 8 MB for a body, 1 MB for what a hook gets.
+
+## 9. In Rust
 
 Move an operation to Rust when it needs a crate, or when its time was measured
 and is too much; not before. The rules, the declaration, the callers and the

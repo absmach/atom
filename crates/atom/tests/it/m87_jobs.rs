@@ -571,7 +571,10 @@ async fn a_late_result_is_undone() {
     let of = Office::open().await;
     // Atom stops after it took the job.
     let task = of.working("").await;
-    let taken = app().take(of.w.state.pool(), 1).await.expect("taken");
+    let taken = app()
+        .take(of.w.state.pool(), false, 1)
+        .await
+        .expect("taken");
     assert_eq!(taken.len(), 1);
     assert_eq!(of.jobs("?job=work").await[0]["state"], "running");
     assert_eq!(of.run().await, 0);

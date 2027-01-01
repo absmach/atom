@@ -14,5 +14,6 @@ pub mod events;
 pub mod http_server;
 pub mod keys;
 pub mod mail;
+pub mod outbound;
 pub mod rate_limit;
 pub mod state;

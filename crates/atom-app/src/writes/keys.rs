@@ -1,7 +1,7 @@
 //! Retry keys: a caller names a group of writes, and may send it again under
 //! that name when the answer was lost. It is made once.
 
-use atom_core::db::{on_tx, DbTransaction};
+use atom_core::db::{on_pool, on_tx, Database, DbTransaction};
 use proton_core::contract::AccessContext;
 use proton_core::list::Value;
 use proton_core::policy::{Action, Target};
@@ -14,6 +14,16 @@ use crate::{App, ListError};
 /// The longest key taken.
 const LONGEST: usize = 200;
 
+/// Whether `key` can be one.
+pub(crate) fn check(key: &str) -> Result<(), ListError> {
+    match key.len() {
+        1..=LONGEST => Ok(()),
+        _ => Err(ListError::Plan(format!(
+            "`retry_key` has 1 to {LONGEST} characters"
+        ))),
+    }
+}
+
 /// Name the group `request` of `caller` by `key`, in the transaction that
 /// makes it: `None` to go on and make it, or what the same group answered with
 /// when it was made. Another one under way with this key is waited for.
@@ -23,10 +33,7 @@ pub(crate) async fn begin<T: DeserializeOwned>(
     key: &str,
     request: &str,
 ) -> Result<Option<Vec<T>>, ListError> {
-    if key.is_empty() || key.len() > LONGEST {
-        let says = format!("`retry_key` has 1 to {LONGEST} characters");
-        return Err(ListError::Plan(says));
-    }
+    check(key)?;
     let new = on_tx!(&mut *tx, |conn| sqlx::query(
         "INSERT INTO write_keys (caller_id, key, request) VALUES ($1, $2, $3)
          ON CONFLICT DO NOTHING"
@@ -40,17 +47,41 @@ pub(crate) async fn begin<T: DeserializeOwned>(
     if new {
         return Ok(None);
     }
-    let (made, records): (String, String) = on_tx!(tx, |conn| sqlx::query_as(
-        "SELECT request, records FROM write_keys WHERE caller_id = $1 AND key = $2"
-    )
-    .bind(caller)
-    .bind(key)
-    .fetch_one(conn)
-    .await)?;
+    let made = on_tx!(tx, |conn| sqlx::query_as(MADE)
+        .bind(caller)
+        .bind(key)
+        .fetch_one(conn)
+        .await)?;
+    answered(made, request).map(Some)
+}
+
+const MADE: &str = "SELECT request, records FROM write_keys WHERE caller_id = $1 AND key = $2";
+
+/// What the same `request` was answered with, if `made` is that.
+fn answered<T: DeserializeOwned>(
+    (made, records): (String, String),
+    request: &str,
+) -> Result<Vec<T>, ListError> {
     match made == request {
-        true => Ok(Some(serde_json::from_str(&records).unwrap_or_default())),
+        true => Ok(serde_json::from_str(&records).unwrap_or_default()),
         false => Err(ListError::KeyUsed),
     }
+}
+
+/// What [`begin`] finds, where no transaction makes the request.
+pub(crate) async fn find<T: DeserializeOwned>(
+    db: &Database,
+    caller: Uuid,
+    key: &str,
+    request: &str,
+) -> Result<Option<Vec<T>>, ListError> {
+    check(key)?;
+    let made: Option<(String, String)> = on_pool!(db, |pool| sqlx::query_as(MADE)
+        .bind(caller)
+        .bind(key)
+        .fetch_optional(pool)
+        .await)?;
+    made.map(|made| answered(made, request)).transpose()
 }
 
 /// Keep what the group answered with, for who asks again: the ids of the

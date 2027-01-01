@@ -13,6 +13,7 @@
 //! Atom runs in this process and is asked over TCP. The database must be empty:
 //! the tool fills it. Statements are counted on one request.
 
+mod functions;
 mod jobs;
 mod statements;
 mod world;
@@ -30,7 +31,7 @@ use anyhow::{ensure, Context as _};
 use atom::{
     config::{Config, DbPoolConfig, SecretBytes},
     db::Database,
-    keys, metrics, routes,
+    http_server, keys, metrics, routes,
     state::AppState,
 };
 use serde_json::{json, Value};
@@ -190,8 +191,11 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
     let mut config = Config::for_tests();
     config.self_registration_enabled = true;
     config.dev_allow_unverified_email_login = true;
+    config.app_local_hosts = vec![functions::HOST.into()];
+    functions::serve().await?;
     config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32])?);
     let active = keys::rotate(&db, &config.signing_keys).await?;
+    let served = config.http_server;
     let state = AppState::new(db.clone(), config, active, None);
     let state = state.with_operations(world::operations().await);
     let app = routes::create_router(state.clone());
@@ -200,7 +204,10 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
         http: reqwest::Client::new(),
         base: format!("http://{}", listener.local_addr()?),
     };
-    tokio::spawn(async move { axum::serve(listener, app).await });
+    let stop = std::future::pending();
+    tokio::spawn(http_server::serve_with_shutdown(
+        listener, app, served, 64, stop,
+    ));
 
     let (member, member_token) = client.person("load-member").await?;
     let (admin, admin_token) = client.person("load-admin").await?;
@@ -220,7 +227,7 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
     );
 
     let mut figures = Vec::new();
-    for ask in world::asks() {
+    for ask in world::asks().into_iter().chain([functions::ask()]) {
         if !ask.name.contains(&args.only) {
             continue;
         }
@@ -290,19 +297,25 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
         }
     }
     // Last: they write to the same records.
-    let jobs = match "jobs".contains(&args.only) {
+    let record = json!({ "tenant_id": world.tenant, "model": "Ticket",
+        "id": world.tickets[0], "values": { "title": "changed" } });
+    let functions = match "functions".contains(&args.only) {
         true => {
-            let record = json!({ "tenant_id": world.tenant, "model": "Ticket",
-                "id": world.tickets[0], "values": { "title": "changed" } });
-            jobs::measure(&state, &client, &admin_token, record).await?
+            let record = record.clone();
+            functions::measure(&world, &client, &member_token, &admin_token, record).await?
         }
+        false => Value::Null,
+    };
+    println!("\nfunctions {functions:#}");
+    let jobs = match "jobs".contains(&args.only) {
+        true => jobs::measure(&state, &client, &admin_token, record).await?,
         false => Value::Null,
     };
     println!("\njobs {jobs:#}");
     if let Some(path) = &args.json {
         let text = serde_json::to_string_pretty(&json!({
             "database": db.kind().as_str(), "records": args.records,
-            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "jobs": jobs,
+            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "functions": functions, "jobs": jobs,
         }))?;
         std::fs::write(path, text + "\n")?;
     }

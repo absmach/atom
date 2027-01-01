@@ -25,6 +25,7 @@ use serde::Serialize;
 use toml::{Table, Value};
 
 use crate::diag::{closest, Diagnostic};
+use crate::functions::{is_plain, role};
 use crate::operations::{Answer, InputType, Operation};
 use crate::schema::Schema;
 use crate::Runtime;
@@ -218,9 +219,7 @@ fn job(
     of: &Value,
 ) -> Result<Job, Diagnostic> {
     let bad = |message: String| Diagnostic::new("P0200", message);
-    let plain = name.starts_with(|c: char| c.is_ascii_lowercase())
-        && (name.chars()).all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
-    if !plain {
+    if !is_plain(name) {
         return Err(bad(format!("`{name}` is no name for a job")).help("as in release_hold"));
     }
     let of = of
@@ -255,13 +254,7 @@ fn job(
         .help("read what it needs from the record"));
     }
     let model = &operation.model;
-    let role = text("role")?.ok_or_else(|| {
-        bad("role says as which platform role it runs".into()).help("role = \"shop-jobs\"")
-    })?;
-    if role == "atom-admin" {
-        return Err(bad("the role atom-admin is for who keeps Atom".into())
-            .help("give the job a role of its own, and name that in the rules"));
-    }
+    let role = role(of, "P0200")?;
     let mut named = Default::default();
     let rules = (schema.models.get(model)).and_then(|m| m.access.custom.get(&operation.action));
     for of in rules.iter().flat_map(|r| &r.allow) {
@@ -350,6 +343,10 @@ fn follows(
 ) -> Result<(), Diagnostic> {
     let bad = |message: String| Diagnostic::new("P0201", message);
     if let Some(of) = operations.iter().find(|of| of.name == after) {
+        if of.outside.is_some() {
+            return Err(bad(format!("a job follows no function, as `{after}`"))
+                .help("a function has no transaction to start it in: follow an operation that it calls"));
+        }
         return match &of.result {
             Answer::One(InputType::Record { model: gives }) if gives == model => Ok(()),
             _ => Err(bad(format!(

@@ -179,12 +179,17 @@ pub fn held_for(
     let guarding = changed.iter().filter(|of| operations::guards(now, of));
     held.extend(guarding.map(|of| {
         Held::said(format!(
-            "the code of `{of}` changed, and the rules name it: what they allow only inside it, \
-             its code decides"
+            "the code of `{of}` changed, and {}",
+            match of.starts_with("hooks.") {
+                true => "it says whom the app believes",
+                false => "the rules name it: what they allow only inside it, its code decides",
+            }
         ))
     }));
     // A job does what its role may, with nobody asking for it.
     held.extend((operations::jobs(&before.jobs, &now.jobs).into_iter()).map(Held::said));
+    // A record that is sent to another service is read there.
+    held.extend((operations::outside(before, now).into_iter()).map(Held::said));
     for (name, how) in operations::settings(&before.settings, &now.settings) {
         let by = operations::trusted_with(now, code, &name);
         if !by.is_empty() {

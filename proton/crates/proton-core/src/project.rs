@@ -10,12 +10,13 @@
 //!                      `[operations."Item.reserve"]` declares an operation,
 //!                      `[jobs.release_hold]` one that Atom runs later, and
 //!                      `[clients]` the files of the app's typed clients
-//! operations/*.ts      the code of operations (optional)
+//! operations/*.ts      the code of operations, functions and hooks (optional)
 //! ```
 
 use crate::calls;
 use crate::cases::{self, Suite};
 use crate::diag::Diagnostic;
+use crate::functions::{self, Hook, Outside};
 use crate::jobs::{self, Job};
 use crate::operations::{self, Operation};
 use crate::schema::{compile_for, Runtime, Schema, Source};
@@ -38,13 +39,34 @@ pub struct Project {
     pub schema: Option<Schema>,
     pub props: Props,
     pub suite: Option<Suite>,
-    /// The operations it declares (`proton.toml`).
+    /// The operations and functions it declares (`proton.toml`).
     pub operations: Vec<Operation>,
+    /// What other services call (`proton.toml`).
+    pub hooks: Vec<Hook>,
     /// The jobs that run them (`proton.toml`).
     pub jobs: Vec<Job>,
     /// The settings of their code (`proton.toml`).
     pub settings: Vec<Setting>,
     pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Project {
+    /// What the functions and hooks may use outside of Atom, by their names.
+    pub fn outside(&self) -> impl Iterator<Item = (&str, &Outside)> {
+        let functions = (self.operations.iter())
+            .filter_map(|of| Some((of.name.as_str(), of.outside.as_ref()?)));
+        functions.chain((self.hooks.iter()).map(|of| (of.name.as_str(), &of.outside)))
+    }
+
+    /// What the app's code reads of the environment, its settings and its
+    /// secrets, by name: whether Atom does not start without it.
+    pub fn environment(&self) -> BTreeMap<&str, bool> {
+        let settings = (self.settings.iter()).map(|of| (of.name.as_str(), of.default.is_none()));
+        let secrets = self.outside().flat_map(|(_, of)| &of.secrets);
+        settings
+            .chain(secrets.map(|name| (name.as_str(), true)))
+            .collect()
+    }
 }
 
 /// Read every `.cedarschema` and `.cedar` file under `dir/schema` (or `dir` itself when it has
@@ -119,6 +141,7 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
                 props: Props::default(),
                 suite: None,
                 operations: Vec::new(),
+                hooks: Vec::new(),
                 jobs: Vec::new(),
                 settings: Vec::new(),
                 diagnostics: vec![d],
@@ -139,6 +162,10 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
             Ok(all) => p.operations = all,
             Err(d) => p.diagnostics.extend(d),
         }
+        match functions::parse(schema, &text) {
+            Ok(all) => p.hooks = all,
+            Err(d) => p.diagnostics.extend(d),
+        }
         match jobs::parse(schema, &p.operations, &text) {
             Ok(all) => p.jobs = all,
             Err(d) => p.diagnostics.extend(d),
@@ -157,6 +184,7 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
         Ok(all) => p.settings = all,
         Err(d) => p.diagnostics.extend(d),
     }
+    (p.diagnostics).extend(functions::told(&p.settings, p.outside().map(|(_, of)| of)));
     Ok(p)
 }
 
@@ -254,6 +282,7 @@ pub fn load_for(
             props: Props::default(),
             suite: None,
             operations: Vec::new(),
+            hooks: Vec::new(),
             jobs: Vec::new(),
             settings: Vec::new(),
             diagnostics: vec![d],
@@ -270,6 +299,7 @@ pub fn load_for(
         props: Props::default(),
         suite: None,
         operations: Vec::new(),
+        hooks: Vec::new(),
         jobs: Vec::new(),
         settings: Vec::new(),
         diagnostics: Vec::new(),

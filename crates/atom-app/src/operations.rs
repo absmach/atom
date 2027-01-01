@@ -25,7 +25,7 @@ use futures_util::FutureExt as _;
 use proton_core::contract::AccessContext;
 use proton_core::list::{Summary, Value};
 pub use proton_core::operations::Operation;
-use proton_core::policy::{Target, OPERATION};
+use proton_core::policy::{Target, FUNCTION, OPERATION};
 use proton_core::settings::Setting;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -33,6 +33,7 @@ use serde_json::{Map, Value as Json};
 use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
+use crate::functions;
 use crate::jobs::{self, Cause, Job, Start, Taken};
 use crate::writes::{keys, retried, Made, Named, Write, MAX_WRITES};
 use crate::{only, App, ListError, ListQuery, Who};
@@ -73,6 +74,9 @@ pub enum Fault {
     Unknown(String),
     #[error("the operation took too long: nothing of it lasts")]
     TimedOut,
+    /// Another service did not answer. It may have done what it was asked.
+    #[error("{0}")]
+    Unreachable(String),
     /// The code is wrong. Its caller is not told how.
     #[error("{0}")]
     Broken(String),
@@ -101,7 +105,7 @@ impl Fault {
             Self::Forbidden => 403,
             Self::NotFound | Self::Unknown(_) => 404,
             Self::Conflict(_) => 409,
-            Self::TimedOut => 503,
+            Self::Unreachable(_) | Self::TimedOut => 503,
             Self::Broken(_) | Self::Database | Self::App(_) => 500,
         }
     }
@@ -129,6 +133,7 @@ impl Fault {
             Self::Database => Self::Database,
             Self::Unknown(m) => Self::Unknown(m.clone()),
             Self::TimedOut => Self::TimedOut,
+            Self::Unreachable(m) => Self::Unreachable(m.clone()),
             Self::Broken(m) => Self::Broken(m.clone()),
         }
     }
@@ -263,17 +268,14 @@ impl Run {
     /// Refuse a `result` that `proton.toml` does not declare, or that names a
     /// record the code neither read nor wrote: its caller may not know of it.
     fn may_answer(&self, of: &Operation, result: &Json) -> Result<(), Fault> {
+        fits(of, result)?;
         let wrong = |why: String| Fault::broken(format!("its result: {why}"));
-        of.result.check(result).map_err(wrong)?;
         for (model, id) in of.result.records(result) {
             if !id.parse().is_ok_and(|id| self.knows(model, id)) {
                 return Err(wrong(format!("{id} is no {model} it read or wrote")));
             }
         }
-        match result.to_string().len() > MAX_RESULT {
-            true => Err(wrong(format!("it has more than {MAX_RESULT} bytes"))),
-            false => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -658,8 +660,12 @@ pub struct Operations {
     code: BTreeMap<String, Code>,
     /// Registered more than once.
     twice: BTreeSet<String>,
+    /// The code of its functions and hooks.
+    pub(crate) functions: BTreeMap<String, functions::Code>,
     /// What the environment says of the settings the app declares.
-    settings: Arc<Map<String, Json>>,
+    pub(crate) settings: Arc<Map<String, Json>>,
+    /// And of the secrets that its functions and hooks name.
+    pub(crate) secrets: Map<String, Json>,
     time: Duration,
     slots: Semaphore,
 }
@@ -669,7 +675,9 @@ impl Default for Operations {
         Self {
             code: BTreeMap::new(),
             twice: BTreeSet::new(),
+            functions: BTreeMap::new(),
             settings: Arc::default(),
+            secrets: Map::new(),
             time: TIME,
             slots: Semaphore::new(AT_ONCE),
         }
@@ -749,8 +757,8 @@ impl Operations {
         self
     }
 
-    /// Give the code the settings that `app` declares, from the environment:
-    /// `env` is `std::env::var`. All that is wrong with them, if anything is.
+    /// Give the code the settings and secrets that `app` declares, from the
+    /// environment: `env` is `std::env::var`. All that is wrong with them, if anything is.
     pub fn settings(
         mut self,
         app: &App,
@@ -768,6 +776,16 @@ impl Operations {
                 Err(why) => wrong.push(why),
             }
         }
+        for (of, outside) in app.outside() {
+            for name in &outside.secrets {
+                match env(name) {
+                    Ok(text) if !text.is_empty() => {
+                        self.secrets.insert(name.clone(), text.into());
+                    }
+                    Ok(_) | Err(_) => wrong.push(format!("the secret {name} of `{of}` is not set")),
+                }
+            }
+        }
         if !wrong.is_empty() {
             return Err(wrong.join("; "));
         }
@@ -781,11 +799,22 @@ impl Operations {
         if let Some(name) = self.twice.first() {
             return Err(format!("`{name}` is registered twice"));
         }
-        for of in &app.operations {
+        let unrun =
+            |of: &str, name: &str| format!("`{of}` runs {name}, and this Atom runs no scripts");
+        let functions = (app.operations.iter())
+            .filter(|of| of.outside.is_some())
+            .map(|of| (&of.name, &of.handler));
+        for (of, handler) in functions.chain(app.hooks().iter().map(|of| (&of.name, &of.handler))) {
+            let name = handler.to_string();
+            if !self.functions.contains_key(&name) {
+                return Err(unrun(of, &name));
+            }
+        }
+        for of in app.operations.iter().filter(|of| of.outside.is_none()) {
             let name = of.handler.to_string();
             let Some(code) = self.code.get(&name) else {
                 return Err(match name.contains('#') {
-                    true => format!("`{}` runs {name}, and this Atom runs no scripts", of.name),
+                    true => unrun(&of.name, &name),
                     false => format!(
                         "`{}` runs `{name}`, which this program does not register: \
                          .operation({:?}, …)",
@@ -832,8 +861,22 @@ pub struct Call<'a> {
     /// The caller's own name for the call. Sent again under it, it is not run
     /// again.
     pub retry_key: Option<&'a str>,
-    /// The job that makes the call. It ends with what the call does.
+    /// The job that causes the call.
     pub job: Option<&'a Taken>,
+    /// The job ends with what the call does: it runs this operation.
+    pub ends: bool,
+    /// The function or hook whose code makes the call.
+    pub function: Option<&'a str>,
+}
+
+/// Why `result` is not what `of` declares, or is too large to be one.
+pub fn fits(of: &Operation, result: &Json) -> Result<(), Fault> {
+    let wrong = |why: String| Fault::broken(format!("its result: {why}"));
+    of.result.check(result).map_err(wrong)?;
+    match result.to_string().len() {
+        size if size > MAX_RESULT => Err(wrong(format!("it has more than {MAX_RESULT} bytes"))),
+        _ => Ok(()),
+    }
 }
 
 /// What a call did: the result it declares, and the writes it made with the
@@ -849,7 +892,7 @@ pub struct Executed {
 
 /// The digest of a call, however its fields are ordered. What runs it is no
 /// part of it: a call is the same after its code moved to another language.
-fn digest(call: &Call<'_>) -> String {
+pub(crate) fn digest(call: &Call<'_>) -> String {
     keys::digest(serde_json::json!([
         "operation",
         call.operation,
@@ -888,6 +931,7 @@ impl App {
     ) -> Result<Executed, Fault> {
         let of = (self.operations.iter())
             .find(|of| of.name == call.operation)
+            .filter(|of| of.outside.is_none())
             .ok_or_else(|| Fault::Unknown(call.operation.into()))?;
         of.check(call.input).map_err(Fault::Invalid)?;
         let (caller, request) = (caller.into(), digest(call));
@@ -940,11 +984,14 @@ impl App {
                 };
             }
         }
+        if let Some(function) = call.function {
+            access.context.insert(FUNCTION.into(), function.into());
+        }
         if !(self.holds(&mut tx, &access, &of.model, call.target, &target)).await? {
             return Err(Fault::Forbidden);
         }
         // From here on the rules know what runs.
-        access.context = BTreeMap::from([(OPERATION.into(), of.name.clone())]);
+        (access.context).insert(OPERATION.into(), of.name.clone());
         let ctx = Context(Arc::new(Running {
             app: self,
             operation: of.name.clone(),
@@ -989,7 +1036,7 @@ impl App {
             let result = std::slice::from_ref(&result);
             keys::keep(&mut run.tx, caller.caller, key, result).await?;
         }
-        if let Some(job) = call.job {
+        if let Some(job) = call.job.filter(|_| call.ends) {
             if !jobs::end(&mut run.tx, job).await.map_err(ListError::from)? {
                 return Err(Fault::Conflict("another run has the job now".into()));
             }

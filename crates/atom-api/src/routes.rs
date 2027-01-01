@@ -415,6 +415,11 @@ pub fn create_router(state: AppState) -> Router {
             "/.well-known/oauth-protected-resource/mcp",
             get(crate::oauth::mcp_resource),
         )
+        // What the app's code hears from other services, and checks itself
+        .route(
+            "/app/hooks/:name",
+            post(crate::rest::app::hook).layer(DefaultBodyLimit::max(crate::functions::HEARD)),
+        )
         .route("/oauth/token", post(crate::oauth::token))
         .route("/oauth/revoke", post(crate::oauth::revoke))
         .route(

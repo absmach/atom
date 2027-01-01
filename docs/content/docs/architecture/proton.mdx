@@ -101,7 +101,7 @@ my-app/
     postgres/0001_init.sql     written by `atom migrate`, then yours
     postgres/schema.json       the model the migrations were written from
     sqlite/...                 the same for SQLite
-  operations/*.ts              code of the app's own, which Atom runs (optional)
+  operations/*.ts              code of the app's own, which Atom runs: operations, functions, hooks (optional)
   compose.yaml                 what else runs with the app, for Docker Compose (optional)
 ```
 
@@ -600,6 +600,12 @@ onto the tables Proton generates, so a database made by `main` does not fit.
   runs it again on a new snapshot, up to three times in all. What still
   conflicts, and any other conflicting write, answers 503 and may be sent
   again: nothing was written, its event neither.
+- **Functions have no snapshot of their own.** Code that calls other services runs
+  outside a transaction and holds no connection. Each read, and each operation it
+  runs, is asked for the same caller as if it had come as a request, so a
+  revocation counts from the next one. Atom decides which hosts it reaches, in
+  `crates/atom-platform/src/outbound.rs`. Only the service account of a hook's
+  role acts for a request without a caller.
 - **Entity and tenant listings.** After authentication and the external
   callout, Atom rechecks the session or access token in the same database
   snapshot as platform permissions, memberships, scopes, visible rows and

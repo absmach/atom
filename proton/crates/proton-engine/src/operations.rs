@@ -4,6 +4,7 @@
 use crate::clients;
 use anyhow::{Context as _, Result};
 use proton_core::diag::Diagnostic;
+use proton_core::functions::Outside;
 use proton_core::jobs::Job;
 use proton_core::operations::{self, Handler, Operation};
 use proton_core::project::{self, Project};
@@ -32,7 +33,7 @@ pub(crate) const CONFIG: &str = r#"{
 /// The project in `dir`, with what is wrong with its scripts.
 pub fn load(dir: &Path) -> std::io::Result<Project> {
     let mut p = project::load(dir)?;
-    if let Err(wrong) = proton_script::prepare(dir, &p.operations) {
+    if let Err(wrong) = proton_script::prepare(dir, &p.operations, &p.hooks) {
         p.diagnostics.extend(wrong);
     }
     p.diagnostics.extend(clients::declared(dir).err());
@@ -65,8 +66,8 @@ pub fn open(dir: &Path) -> Result<Project> {
 pub fn types(p: &Project) -> Option<String> {
     let schema = p.schema.as_ref()?;
     let scripts = |of: &Operation| matches!(of.handler, Handler::Script { .. });
-    (p.operations.iter().any(scripts))
-        .then(|| proton_script::types(schema, &p.operations, &p.settings, &p.jobs))
+    (p.operations.iter().any(scripts) || !p.hooks.is_empty())
+        .then(|| proton_script::types(schema, &p.operations, &p.hooks, &p.settings, &p.jobs))
 }
 
 fn keep(dir: &Path, types: &str) -> std::io::Result<()> {
@@ -90,29 +91,32 @@ pub fn of(dir: &Path, schema: &Schema) -> Vec<Operation> {
     operations::parse(schema, &settings).unwrap_or_default()
 }
 
-/// What runs for each operation of a project. `None` where a script does not
-/// load. Without types and comments: those change nothing.
+/// What runs for each operation of a project, and for each hook, which has its
+/// name after [`HOOK`]. `None` where a script does not load. Without types and
+/// comments: those change nothing.
 pub struct Code(BTreeMap<String, Option<String>>);
+
+/// As in proton.toml: `hooks.payment`.
+const HOOK: &str = "hooks.";
 
 impl Code {
     pub fn of(p: &Project) -> Self {
-        let scripts = proton_script::prepare(&p.root, &p.operations).ok();
-        let text = |of: &Operation| match &of.handler {
+        let scripts = proton_script::prepare(&p.root, &p.operations, &p.hooks).ok();
+        let text = |of: &Handler| match of {
             // The project does not have the code itself.
-            Handler::Native(_) => Some(of.handler.to_string()),
+            Handler::Native(_) => Some(of.to_string()),
             Handler::Script { file, .. } => {
                 let scripts = scripts.as_ref()?;
-                Some(format!(
-                    "{}\n{}",
-                    of.handler,
-                    proton_script::text(scripts, file)
-                ))
+                Some(format!("{of}\n{}", proton_script::text(scripts, file)))
             }
         };
-        Self((p.operations.iter().map(|of| (of.name.clone(), text(of)))).collect())
+        let hooks = (p.hooks.iter()).map(|of| (format!("{HOOK}{}", of.name), text(&of.handler)));
+        let operations = p.operations.iter();
+        let operations = operations.map(|of| (of.name.clone(), text(&of.handler)));
+        Self(operations.chain(hooks).collect())
     }
 
-    /// The operations whose code is other than it `was`, or cannot be compared
+    /// The operations and hooks whose code is other than it `was`, or cannot be compared
     /// with it. A new one is new in the app's API.
     pub fn changed(&self, was: &Self) -> Vec<&str> {
         let now = self.0.iter();
@@ -161,19 +165,55 @@ pub fn settings(was: &[Setting], now: &[Setting]) -> Vec<(String, String)> {
 
 /// How the jobs of the app differ from what they were.
 pub fn jobs(was: &[Job], now: &[Job]) -> Vec<String> {
-    let says = |of: &Job| format!("`{}` as `{}`, {}", of.run, of.role, of.when());
-    let mut out = Vec::new();
-    for of in now {
-        let old = was.iter().find(|w| w.name == of.name);
-        let how = match old {
-            Some(old) if old == of => continue,
-            Some(old) => format!("changed: {}, and before {}", says(of), says(old)),
-            None => format!("is new: {}", says(of)),
+    let says = |of: &Job| {
+        let says = format!("`{}` as `{}`, {}", of.run, of.role, of.when());
+        (format!("the job `{}`", of.name), says)
+    };
+    differ(was.iter().map(says), now.iter().map(says))
+}
+
+/// How what the code of the app does outside of Atom differs from what it did:
+/// where its functions and hooks send requests, and what other services call.
+pub fn outside(was: &Project, now: &Project) -> Vec<String> {
+    let says = |of: &Outside| {
+        let all = |of: &[String]| format!("`{}`", of.join("`, `"));
+        let hosts = match of.hosts.is_empty() {
+            true => "sends nothing".into(),
+            false => format!("sends to {}", all(&of.hosts)),
         };
-        out.push(format!("the job `{}` {how}", of.name));
+        match of.secrets.is_empty() {
+            true => hosts,
+            false => format!("{hosts}, and has the secrets {}", all(&of.secrets)),
+        }
+    };
+    let of = |p: &Project| {
+        let functions = p.operations.iter();
+        let functions = functions.filter_map(|of| Some((&of.name, says(of.outside.as_ref()?))));
+        let functions = functions.map(|(name, says)| (format!("the function `{name}`"), says));
+        let hooks = p.hooks.iter().map(|of| {
+            let says = format!("runs as `{}`, {}", of.role, says(&of.outside));
+            (format!("the hook `{}`", of.name), says)
+        });
+        functions.chain(hooks).collect::<Vec<_>>()
+    };
+    differ(of(was), of(now))
+}
+
+/// How what each of `now` says, by its name, differs from what it said.
+fn differ(
+    was: impl IntoIterator<Item = (String, String)>,
+    now: impl IntoIterator<Item = (String, String)>,
+) -> Vec<String> {
+    let mut was: BTreeMap<_, _> = was.into_iter().collect();
+    let mut out = Vec::new();
+    for (name, says) in now {
+        match was.remove(&name) {
+            Some(old) if old == says => {}
+            Some(old) => out.push(format!("{name} changed: {says}, and before {old}")),
+            None => out.push(format!("{name} is new: {says}")),
+        }
     }
-    let gone = was.iter().filter(|w| !now.iter().any(|n| n.name == w.name));
-    out.extend(gone.map(|w| format!("the job `{}` is gone: {}", w.name, says(w))));
+    out.extend((was.into_iter()).map(|(name, old)| format!("{name} is gone: {old}")));
     out
 }
 
@@ -187,8 +227,12 @@ pub fn trusted_with<'a>(p: &'a Project, code: &Code, name: &str) -> Vec<&'a str>
 }
 
 /// Whether a rule of `p` names `operation`: what may be written only inside it
-/// is then for its code to guard.
+/// is then for its code to guard. The code of a hook always does: it says whom
+/// it believes.
 pub fn guards(p: &Project, operation: &str) -> bool {
+    if operation.starts_with(HOOK) {
+        return true;
+    }
     let name = format!("{operation:?}");
     (p.sources.iter()).any(|s| s.name.ends_with(".cedar") && s.text.contains(&name))
 }
@@ -259,6 +303,65 @@ mod tests {
         codes();
         assert!(types().contains("pages: bigint"), "{}", types());
         assert_eq!(scripts(&dir).len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn what_goes_outside_says_how_it_changed() {
+        let dir = std::env::temp_dir().join(format!("proton-outside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("schema")).unwrap();
+        fs::create_dir_all(dir.join(FOLDER)).unwrap();
+        let write = |name: &str, text: &str| fs::write(dir.join(name), text).unwrap();
+        write(
+            "schema/a.cedarschema",
+            "@tenant entity Shop { admin: Role };\nentity Bill in [Shop] { shop: Shop };\n\
+             action \"pay\" appliesTo { principal: [Human], resource: [Bill] };",
+        );
+        write(
+            "schema/a.cedar",
+            "permit (principal, action == Action::\"read\", resource is Bill)\n\
+             when { context.platform_roles.contains(\"desk\") };",
+        );
+        write(
+            "operations/pay.ts",
+            "export const pay = async () => ({ url: \"\" })\nexport const heard = async () => null\n",
+        );
+        let with = |hosts: &str, hook: &str| {
+            let function = "[functions.\"Bill.pay\"]\nresult = { url = \"String\" }\n\
+                            handler = \"operations/pay.ts#pay\"";
+            let text = format!("runtime = \"atom\"\n{function}\nhosts = {hosts}\n{hook}");
+            write("proton.toml", &text);
+            let p = load(&dir).unwrap();
+            assert!(p.diagnostics.is_empty(), "{:?}", p.diagnostics);
+            p
+        };
+        let was = with("[\"a.example\"]", "");
+        let hook = "[hooks.payment]\nrole = \"desk\"\nsecrets = [\"APP_KEY\"]\n\
+                    handler = \"operations/pay.ts#heard\"";
+        let now = with("[\"a.example\", \"b.example\"]", hook);
+        assert_eq!(
+            outside(&was, &now),
+            [
+                "the function `Bill.pay` changed: sends to `a.example`, `b.example`, \
+                 and before sends to `a.example`",
+                "the hook `payment` is new: runs as `desk`, sends nothing, and has the secrets \
+                 `APP_KEY`",
+            ]
+        );
+        assert!(outside(&now, &now).is_empty());
+        assert!(now.environment()["APP_KEY"]);
+
+        // Whose code it is that says whom the app believes, a person looks at.
+        let before = Code::of(&now);
+        write(
+            "operations/pay.ts",
+            "export const pay = async () => ({ url: \"\" })\nexport const heard = async () => 1\n",
+        );
+        let code = Code::of(&now);
+        let changed = code.changed(&before);
+        assert_eq!(changed, ["Bill.pay", "hooks.payment"]);
+        assert!(guards(&now, "hooks.payment") && !guards(&now, "Bill.pay"));
         fs::remove_dir_all(&dir).unwrap();
     }
 

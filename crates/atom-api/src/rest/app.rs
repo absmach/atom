@@ -1,9 +1,15 @@
 //! HTTP extraction and response codes for the shared app operations.
 use super::{Json, Path, Query};
-use crate::{app, auth::AuthContext, error::AppError, jobs, state::AppState};
-use axum::{extract::State, http::StatusCode};
+use crate::{app, auth::AuthContext, error::AppError, functions, jobs, state::AppState};
+use axum::{
+    body::Bytes,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+};
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
@@ -184,6 +190,22 @@ pub async fn retry_job(
 ) -> Result<StatusCode, AppError> {
     jobs::retry(&state, &auth, req).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Text is answered as it is, for a service that asks for a word of its own.
+pub async fn hook(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Query(query): Query<BTreeMap<String, String>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, AppError> {
+    let sent = functions::sent(&body, &headers, query)?;
+    Ok(match functions::heard(&state, &name, sent).await? {
+        Value::Null => StatusCode::OK.into_response(),
+        Value::String(text) => text.into_response(),
+        other => axum::Json(other).into_response(),
+    })
 }
 
 pub async fn list_members(

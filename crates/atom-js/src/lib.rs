@@ -1,9 +1,11 @@
-//! The scripts of an app's operations, run by QuickJS.
+//! The scripts of an app's own code, run by QuickJS.
 //!
-//! This registers each script with [`Operations::operation`], as a program
+//! This registers each operation with [`Operations::operation`], as a program
 //! registers its functions of Rust: Atom knows no difference. A script gets
 //! what its [`Context`] offers and nothing else: no files, no network, no
 //! packages, and of the environment only the settings the project declares.
+//! The functions and hooks get what their [`Run`] offers, which has requests
+//! to other services.
 //!
 //! Every call has an engine of its own, so nothing of one is left to the next.
 //! It runs on a thread of its own, not on one that serves requests, and stops
@@ -14,6 +16,7 @@
 //! code to the rules; it is no wall between people who do not trust each other.
 
 mod convert;
+mod function;
 #[cfg(test)]
 mod tests;
 
@@ -21,12 +24,14 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, PoisonError};
 
+use atom_app::functions::Run;
 use atom_app::operations::{Context, Fault, Input, Operations};
 use atom_app::App;
 use proton_script::engine::{self, Files};
 use rquickjs::function::{Async, Func};
 use rquickjs::{
-    AsyncContext, AsyncRuntime, CatchResultExt, Ctx, Error, Function, Module, Promise, Value,
+    AsyncContext, AsyncRuntime, CatchResultExt, Ctx, Error, Function, Module, Object, Promise,
+    Value,
 };
 use serde_json::{json, Value as Json};
 use tokio::sync::oneshot;
@@ -35,9 +40,14 @@ use uuid::Uuid;
 
 use convert::{from_js, Js};
 
-const PRELUDE: &str = include_str!("prelude.js");
-/// Its name among the scripts, which none of them can have.
-const PRELUDE_NAME: &str = "atom:prelude";
+/// What runs before the scripts, by names that none of them can have.
+const PRELUDES: [(&str, &str); 3] = [
+    ("atom:base", include_str!("base.js")),
+    (OPERATION, include_str!("operation.js")),
+    (FUNCTION, include_str!("function.js")),
+];
+const OPERATION: &str = "atom:operation";
+const FUNCTION: &str = "atom:function";
 /// The engines kept ready, for calls at the same time.
 const READY: usize = 8;
 
@@ -47,7 +57,7 @@ pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operation
     let Some(dir) = app.dir() else {
         return Ok(operations);
     };
-    let scripts = proton_script::prepare(dir, app.operations()).map_err(|all| {
+    let scripts = proton_script::prepare(dir, app.operations(), app.hooks()).map_err(|all| {
         let all: Vec<String> = all.iter().map(ToString::to_string).collect();
         all.join("\n")
     })?;
@@ -55,7 +65,7 @@ pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operation
         return Ok(operations);
     }
     let models: Vec<Json> = app.models().into_iter().map(|m| m.name.into()).collect();
-    let own = BTreeMap::from([(PRELUDE_NAME, PRELUDE)]);
+    let own = BTreeMap::from(PRELUDES);
     let code = Arc::new(Code {
         scripts: engine::Code::new(scripts, own)?,
         models: models.into(),
@@ -64,21 +74,28 @@ pub async fn with_scripts(app: &App, operations: Operations) -> Result<Operation
     let mut out = operations;
     // Two operations may run one export; it is registered once.
     let mut named = std::collections::BTreeSet::new();
-    for of in app.operations() {
-        let name = of.handler.to_string();
+    let operations = (app.operations().iter()).map(|of| (&of.handler, of.outside.is_some()));
+    let hooks = app.hooks().iter().map(|of| (&of.handler, true));
+    for (handler, function) in operations.chain(hooks) {
+        let name = handler.to_string();
         let Some((file, export)) = name.split_once('#') else {
             continue;
         };
-        if !named.insert(name.clone()) {
+        if !named.insert((name.clone(), function)) {
             continue;
         }
         let entry = Arc::new((file.to_string(), export.to_string()));
         let (code, engines) = (code.clone(), engines.clone());
-        out = out.operation(&name, move |ctx: Context, input: Input| {
-            engines
-                .clone()
-                .call(code.clone(), entry.clone(), ctx, input)
-        });
+        let call = move |of: Of| engines.clone().call(code.clone(), entry.clone(), of);
+        out = match function {
+            true => out.function(
+                &name,
+                Box::new(move |run| Box::pin(call(Of::Function(run)))),
+            ),
+            false => out.operation(&name, move |ctx: Context, input: Input| {
+                call(Of::Operation(ctx, input))
+            }),
+        };
     }
     Ok(out)
 }
@@ -120,31 +137,29 @@ impl Drop for Until {
 #[derive(Default)]
 struct Engines(Mutex<Vec<mpsc::Sender<Job>>>);
 
-/// One call of an operation, for the thread that runs it.
+/// What a script runs as, and with.
+enum Of {
+    Operation(Context, Input),
+    Function(Run),
+}
+
+/// One call of a script, for the thread that runs it.
 struct Job {
     entry: Entry,
-    app: Context,
-    input: Input,
+    of: Of,
     stop: Stop,
     span: tracing::Span,
     answer: oneshot::Sender<Result<Json, Fault>>,
 }
 
 impl Engines {
-    async fn call(
-        self: Arc<Self>,
-        code: Arc<Code>,
-        entry: Entry,
-        app: Context,
-        input: Input,
-    ) -> Result<Json, Fault> {
+    async fn call(self: Arc<Self>, code: Arc<Code>, entry: Entry, of: Of) -> Result<Json, Fault> {
         let stop = Stop::default();
         let _until = Until(stop.clone());
         let (answer, done) = oneshot::channel();
         let job = Job {
             entry,
-            app,
-            input,
+            of,
             stop,
             span: tracing::Span::current(),
             answer,
@@ -212,7 +227,7 @@ impl Code {
     async fn answer(self: &Arc<Self>, engine: Result<AsyncContext, Error>, job: Job) {
         let done = match engine {
             Ok(engine) => {
-                let run = self.run(engine, &job.entry, job.app, job.input, &job.stop);
+                let run = self.run(engine, &job.entry, job.of, &job.stop);
                 run.instrument(job.span).await
             }
             Err(e) => Err(Fault::broken(format!("its engine did not start: {e}"))),
@@ -225,13 +240,15 @@ impl Code {
         self: &Arc<Self>,
         context: AsyncContext,
         entry: &Entry,
-        app: Context,
-        input: Input,
+        of: Of,
         stop: &Stop,
     ) -> Result<Json, Fault> {
         until(&context, stop).await;
         let work = context.async_with(async |ctx| {
-            let done = outcome(&ctx, entry, app, input, &self.models).await;
+            let done = match of {
+                Of::Operation(app, input) => outcome(&ctx, entry, app, input, &self.models).await,
+                Of::Function(run) => function::outcome(&ctx, entry, run, &self.models).await,
+            };
             done.catch(&ctx).map_err(|e| e.to_string())
         });
         let done = tokio::select! {
@@ -254,6 +271,7 @@ impl Code {
             Some("conflict") => Fault::Conflict(message),
             Some("invalid") => Fault::Refused(message),
             Some("database") => Fault::Database,
+            Some("unreachable") => Fault::Unreachable(message),
             Some(_) => Fault::broken(message),
             None => Fault::broken(self.scripts.placed(&text("broken").unwrap_or_default())),
         })
@@ -270,7 +288,7 @@ async fn until(context: &AsyncContext, stop: &Stop) {
 /// The function `entry` names, once its file and those it imports have run.
 async fn handler<'js>(ctx: &Ctx<'js>, entry: &Entry) -> Result<Function<'js>, Error> {
     let (file, export) = (&entry.0, &entry.1);
-    let module: rquickjs::Object = Module::import(ctx, file.as_str())?.into_future().await?;
+    let module: Object = Module::import(ctx, file.as_str())?.into_future().await?;
     let value: Value = module.get(export.as_str())?;
     value
         .into_function()
@@ -304,10 +322,26 @@ async fn outcome<'js>(
             })
         }
     }));
+    let given = Object::new(ctx.clone())?;
+    given.set("call", call)?;
+    given.set("log", log)?;
+    given.set("about", Js(about))?;
+    given.set("given", Js(Json::Object(input)))?;
+    ran(ctx, entry, OPERATION, given).await
+}
+
+/// How the function `entry` names went, when `prelude` ran it with what it is
+/// `given`.
+async fn ran<'js>(
+    ctx: &Ctx<'js>,
+    entry: &Entry,
+    prelude: &str,
+    given: Object<'js>,
+) -> Result<Json, Error> {
     let handler = handler(ctx, entry).await?;
-    let prelude: rquickjs::Object = Module::import(ctx, PRELUDE_NAME)?.into_future().await?;
+    let prelude: Object = Module::import(ctx, prelude)?.into_future().await?;
     let prelude: Function = prelude.get("default")?;
-    let run: Function = prelude.call((call, log, Js(about), Js(Json::Object(input))))?;
+    let run: Function = prelude.call((given,))?;
     let done: Promise = run.call((handler,))?;
     let done: Value = done.into_future().await?;
     Ok(from_js(&done))
@@ -321,6 +355,7 @@ fn code(e: &Fault) -> &'static str {
         Fault::NotFound => "not_found",
         Fault::Conflict(_) => "conflict",
         Fault::Database => "database",
+        Fault::Unreachable(_) => "unreachable",
         Fault::Unknown(_) | Fault::TimedOut | Fault::Broken(_) | Fault::App(_) => "broken",
     }
 }

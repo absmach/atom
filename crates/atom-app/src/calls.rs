@@ -92,6 +92,8 @@ impl App {
             input: &call.input,
             retry_key: None,
             job: None,
+            ends: false,
+            function: None,
         };
         let mut wrong = Vec::new();
         let (got, answer) = match self.execute(db, code, caller, &asked).await {

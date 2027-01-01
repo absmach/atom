@@ -1,9 +1,10 @@
-//! The types an app's operations are written against, from its schema.
+//! The types an app's own code is written against, from its schema.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use proton_core::api::{shapes, Kind, Value};
+use proton_core::functions::Hook;
 use proton_core::jobs::Job;
 use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::schema::Schema;
@@ -12,7 +13,7 @@ use proton_core::settings::Setting;
 /// Where [`types`] go in the project.
 pub const TYPES_FILE: &str = "operations/atom.d.ts";
 
-const HEAD: &str = r#"// What Atom gives the operations of this app. Written from the schema and
+const HEAD: &str = r#"// What Atom gives the code of this app. Written from the schema and
 // proton.toml: do not edit it.
 //
 //   import type { Operation } from "./atom"
@@ -21,7 +22,11 @@ const HEAD: &str = r#"// What Atom gives the operations of this app. Written fro
 // An operation runs in one transaction, as its caller: all that it writes
 // lasts, or none. It may run again from its start, so it keeps nothing outside
 // `db`. Wait for each read and write (`await`), one after another. Every
-// number is a bigint: 1n.
+// number of a record is a bigint: 1n.
+//
+// A function (AppFunction) and a hook (Hook) call other services with `fetch`.
+// They have no transaction: each read is one of its own, and they write
+// through operations, with `run`.
 
 /** The id of a record. */
 export type Id = string
@@ -93,26 +98,17 @@ export type Counted = [revision: bigint]
 export type Uncounted = []
 
 /**
- * The records of a model, as the caller may read and write them. `Json` names
- * its fields of JSON, and `Kinds` those that only say what kind of caller
- * another field names: neither is sorted on.
+ * The records of a model, as the caller may read them. `Json` names its fields of JSON, and
+ * `Kinds` those that only say what kind of caller another field names: neither is sorted on.
  */
-export interface Records<
-  M,
-  New,
-  Values,
-  Revision extends Counted | Uncounted,
-  Sets extends string,
-  Json = never,
-  Kinds = never,
-> {
-  /** The record. One that is not there, or not the caller's to read, ends the operation. */
+export interface Reads<M, Json = never, Kinds = never> {
+  /** The record. One that is not there, or not the caller's to read, ends the code. */
   get(id: Id): Promise<M>
   list(of?: List<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<M[]>
   /** Whether there is any that the caller may read. It stops at the first. */
   exists(of?: Matching<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<boolean>
   /**
-   * How many the caller may read, with what the operation wrote. What is hidden from the caller is
+   * How many the caller may read, in an operation with what it wrote. What is hidden from the caller is
    * not counted: for a limit over all records, keep the number in one that the operation writes.
    */
   count(of?: Matching<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<bigint>
@@ -126,6 +122,18 @@ export interface Records<
   >(
     of?: Summary<Exclude<keyof M & string, Json | Kinds>, Numbers<M>, Json, B, S, A, L, H>,
   ): Promise<Group<M, B, S, A, L, H>[]>
+}
+
+/** The records of a model, as an operation reads and writes them. */
+export interface Records<
+  M,
+  New,
+  Values,
+  Revision extends Counted | Uncounted,
+  Sets extends string,
+  Json = never,
+  Kinds = never,
+> extends Reads<M, Json, Kinds> {
   /**
    * Hold the record until the operation ends. When two hold the same one at once, the second runs
    * again after the first, on what that left: for a limit over several records, such as three loans
@@ -179,32 +187,173 @@ export type Operation<Name extends keyof Operations> = (
   input: Operations[Name],
 ) => Promise<Results[Name]>
 
+/** A request to another service, with one of `body`, `json` and `form`, or without. */
+export interface Sends {
+  /** GET, or POST with something to send, unless it says another. */
+  method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"
+  headers?: Record<string, string>
+  body?: string | Uint8Array
+  /** Sent as JSON. A bigint is a number there. */
+  json?: unknown
+  /** Sent as a form is. */
+  form?: Record<string, string | number | bigint | boolean>
+}
+
+/** What another service answered, whatever its status. */
+export interface Answered {
+  status: number
+  /** Whether the status is 200 to 299. */
+  ok: boolean
+  /** By their names in lower case. */
+  headers: Record<string, string>
+  text(): string
+  // biome-ignore lint/suspicious/noExplicitAny: only the service knows.
+  json(): any
+  bytes(): Uint8Array
+}
+
+export interface Crypto {
+  /** The bytes of a text, or those that it writes in hex or base64. */
+  bytes(text: string, as?: "hex" | "base64"): Uint8Array
+  hex(data: string | Uint8Array): string
+  base64(data: string | Uint8Array): string
+  sha256(data: string | Uint8Array): Uint8Array
+  /** HMAC with SHA-256, which most services sign with. */
+  hmac(key: string | Uint8Array, data: string | Uint8Array): Uint8Array
+  /** Whether two texts are the same, in a time that does not tell where they differ. */
+  same(a: string, b: string): boolean
+}
+
+/** What a function and a hook have. */
+export interface Outer<Name extends keyof Secrets> {
+  caller: { id: Id }
+  /** The function or hook that runs. */
+  name: string
+  /** When it began, in seconds since 1970. */
+  now: bigint
+  /** What the environment says of `[settings]` in proton.toml. */
+  settings: Settings
+  /** The secrets that proton.toml gives this code. They stay out of Atom's log. */
+  secrets: { readonly [Key in Secrets[Name]]: string }
+  /**
+   * The same each time this is tried: the run of a job has one, and so have calls of one caller
+   * with one `retry_key`. Give it to a service that does a thing once for a key, such as
+   * `${id}:charge`.
+   */
+  id: Id
+  /** 1, and one more each time a job tries again. */
+  attempt: number
+  /**
+   * Run an operation of the app, as the caller. What it writes lasts when this returns, whatever
+   * becomes of the function. With a `key`, an operation that was done for it already is not done
+   * again within a day, and answers as it did.
+   */
+  run<Of extends keyof Operations>(
+    operation: Of,
+    target: Id,
+    input: Operations[Of],
+    of?: { key?: string },
+  ): Promise<Results[Of]>
+  /**
+   * Send a request to one of the `hosts` that proton.toml names, over HTTPS. A redirect is
+   * answered and not followed. No answer in time is an error with the `code` "unreachable": the
+   * service may have done it or not.
+   */
+  fetch(url: string, sends?: Sends): Promise<Answered>
+  crypto: Crypto
+  /** Say no: who called reads why. What operations have written stays. */
+  fail(why: string): never
+}
+
+export interface FunctionContext<Name extends keyof Secrets> extends Outer<Name> {
+  /** The app's records, as the caller may read them now. */
+  db: ReadDb
+  /** The record the function was called on. */
+  target: Id
+  tenant: Id | null
+}
+
+/** The code of a function. It answers with the `result` that proton.toml declares. */
+export type AppFunction<Name extends keyof Functions> = (
+  context: FunctionContext<Name>,
+  input: Functions[Name],
+) => Promise<FunctionResults[Name]>
+
+/**
+ * What another service sent. Nobody has checked who it is from: compare its signature with your own
+ * before anything else.
+ */
+export interface Heard {
+  /** As it was sent, for its signature. */
+  body: string
+  /** By their names in lower case. */
+  headers: Record<string, string>
+  query: Record<string, string>
+}
+
+/** The records of a model in every tenant, as the service of the hook may read them. */
+export interface Finds<M, Text extends keyof M> {
+  get(id: Id): Promise<M>
+  /** The one whose `field` is this text, such as the number that the other service gave it. */
+  find(field: Text, is: string): Promise<M | null>
+}
+
+export interface HookContext<Name extends keyof Secrets> extends Outer<Name> {
+  db: HookDb
+}
+
+/**
+ * The code of a hook, which runs as the service of its `role`. Reads and operations are in the
+ * tenant of the record they name. It answers with text, with JSON, or with nothing.
+ */
+export type Hook<Name extends keyof Secrets> = (context: HookContext<Name>, heard: Heard) => Promise<unknown>
+
 declare global {
   /** To Atom's log. */
   const console: { log(...of: unknown[]): void; error(...of: unknown[]): void }
 }
 "#;
 
-/// The types of the operations of an app, of their settings and of its jobs, as
-/// `operations/atom.d.ts`.
+/// The types of an app's operations, functions and hooks, of their settings and
+/// of its jobs, as `operations/atom.d.ts`.
 pub fn types(
     schema: &Schema,
     operations: &[Operation],
+    hooks: &[Hook],
     settings: &[Setting],
     jobs: &[Job],
 ) -> String {
     let mut out = String::from(HEAD);
-    out.push_str("\n/** What each operation takes. */\nexport interface Operations {\n");
-    for of in operations {
-        let _ = writeln!(out, "  {:?}: {}", of.name, fields(&of.input));
+    let (functions, own): (Vec<_>, Vec<_>) =
+        (operations.iter()).partition(|of| of.outside.is_some());
+    for (all, what, takes, gives) in [
+        (own, "operation", "Operations", "Results"),
+        (functions, "function", "Functions", "FunctionResults"),
+    ] {
+        let _ = writeln!(
+            out,
+            "\n/** What each {what} takes. */\nexport interface {takes} {{"
+        );
+        for of in &all {
+            let _ = writeln!(out, "  {:?}: {}", of.name, fields(&of.input));
+        }
+        let _ = writeln!(
+            out,
+            "}}\n\n/** What each {what} answers with. */\nexport interface {gives} {{"
+        );
+        for of in &all {
+            let ty = match &of.result {
+                Answer::One(ty) => written(ty),
+                Answer::Fields(all) => fields(all),
+            };
+            let _ = writeln!(out, "  {:?}: {ty}", of.name);
+        }
+        out.push_str("}\n");
     }
-    out.push_str("}\n\n/** What each operation answers with. */\nexport interface Results {\n");
-    for of in operations {
-        let ty = match &of.result {
-            Answer::One(ty) => written(ty),
-            Answer::Fields(all) => fields(all),
-        };
-        let _ = writeln!(out, "  {:?}: {ty}", of.name);
+    out.push_str("\n/** The secrets of each function and hook. */\nexport interface Secrets {\n");
+    let functions = (operations.iter()).filter_map(|of| Some((&of.name, of.outside.as_ref()?)));
+    for (name, of) in functions.chain(hooks.iter().map(|of| (&of.name, &of.outside))) {
+        let _ = writeln!(out, "  {name:?}: {}", one_of(&of.secrets));
     }
     out.push_str("}\n\n/** The settings proton.toml declares. */\nexport interface Settings {\n");
     for of in settings {
@@ -216,6 +365,8 @@ pub fn types(
         "}}\n\n/** The jobs proton.toml declares. */\nexport type Job = {}",
         one_of(&jobs)
     );
+    let mut reads = String::from("\nexport interface ReadDb {\n");
+    let mut finds = String::from("\nexport interface HookDb {\n");
     out.push_str("\nexport interface Db {\n");
     let shapes = shapes(schema);
     for s in &shapes {
@@ -233,6 +384,7 @@ pub fn types(
         let json = named(|v| !v.kind.compares());
         let kinds = named(|v| v.of.is_some());
         // The two that few models have are left out where they are empty.
+        let mut read = vec![name.clone()];
         let revision = match s.model.revision() {
             Some(_) => "Counted",
             None => "Uncounted",
@@ -240,10 +392,15 @@ pub fn types(
         let mut fields = vec![revision.into(), one_of(&sets)];
         if !(json.is_empty() && kinds.is_empty()) {
             fields.push(one_of(&json));
+            read.push(one_of(&json));
         }
         if !kinds.is_empty() {
             fields.push(one_of(&kinds));
+            read.push(one_of(&kinds));
         }
+        let _ = writeln!(reads, "  {name}: Reads<{}>", read.join(", "));
+        let texts = named(|v| v.kind == Kind::Text && v.of.is_none());
+        let _ = writeln!(finds, "  {name}: Finds<{name}, {}>", one_of(&texts));
         let fields = fields.join(", ");
         let _ = writeln!(
             out,
@@ -251,6 +408,10 @@ pub fn types(
         );
     }
     out.push_str("}\n");
+    for of in [reads, finds] {
+        out.push_str(&of);
+        out.push_str("}\n");
+    }
     for s in shapes {
         let name = &s.model.name;
         interface(&mut out, name, "  id: Id\n", &s.record);

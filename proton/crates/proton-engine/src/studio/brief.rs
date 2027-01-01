@@ -56,7 +56,8 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
          for any database, and [[generate]] blocks for many records; the seeds tool checks them), \
          [operations] in proton.toml and operations/*.ts the app's own code, which Atom runs in one transaction under the \
          rules: for a step that reads and decides, or whose writes must all hold or none (`check` writes operations/atom.d.ts, \
-         its types); [jobs] there has Atom run an operation later: after another write, by the clock, or when code starts it; [settings] there declares what that code takes from the environment (APP_… names, set in .env, no secrets). Any sample data goes there, never in a script or a database directly. \
+         its types); [jobs] there has Atom run an operation later: after another write, by the clock, or when code starts it; [functions] there are code \
+         that calls other services, and [hooks] what such services call, each with the hosts and secrets it may use; [settings] there declares what that code takes from the environment (APP_… names, set in .env, no secrets). Any sample data goes there, never in a script or a database directly. \
          Use the proton MCP tools (check, prove, test, explain, matrix, list, advise, migrate, seeds, rls, materialize, cedar; ui_check, ui_prepare and ui_test for the app's own UI in ui/, which \
          ui/AGENTS.md describes) to check \
          your work; the proton-cedar skill describes the format, and proton-operations the code. Access lives in the \
@@ -125,11 +126,23 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
                     .collect();
                 let _ = writeln!(
                     s,
-                    "Operation {}({}) answers with {}: {}",
+                    "{} {}({}) answers with {}: {}",
+                    match of.outside {
+                        Some(_) => "Function",
+                        None => "Operation",
+                    },
                     of.name,
                     input.join(", "),
                     of.result,
                     of.handler
+                );
+            }
+            for of in &p.hooks {
+                let (name, handler) = (&of.name, &of.handler);
+                let _ = writeln!(
+                    s,
+                    "Hook {name}, called by another service, as {}: {handler}",
+                    of.role
                 );
             }
             for of in &p.jobs {

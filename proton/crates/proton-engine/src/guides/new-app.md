@@ -25,6 +25,9 @@ Work out, as most such apps do it:
   `operations` guide (`atom guide operations`).
 - **What happens by itself**: an unpaid order that lapses, a list that closes every night. That is an
   operation with a job, in the same guide. What only depends on the time, as "open until Friday", is a rule.
+- **What other services do**: take a payment, send mail, answer as an AI. That is a function, and a hook where the
+  service tells the app something, in the same guide. Write them when the person names the service. Else say in one
+  line that it can be added.
 - **Optional parts**, only when they plainly fit:
 
 | Part | When |

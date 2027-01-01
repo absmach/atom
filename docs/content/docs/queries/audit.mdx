@@ -81,7 +81,7 @@ admins read their tenant's rows, and asking for another tenant is
 | `auth.logout` | Session revocation | `{}` |
 | `entity.update` / `entity.enable` / `entity.disable` / `entity.delete` / `entity.restore` / `entity.purge` | Entity lifecycle changes | changed fields or status where relevant |
 | `app.record.update` / `app.record.delete` / `app.record.members` | Writes of the app's records, allowed and refused | `model`, the record and its changes |
-| `app.operation.execute` | One of the app's [operations](/guide/code) ran | `operation`, the `records` written, and for a [job](/guide/jobs) its name and who started it |
+| `app.operation.execute` | One of the app's [operations](/guide/code) or [functions](/guide/functions) ran | `operation`, the `records` written, the `function` that ran it or the `run` of one, and for a [job](/guide/jobs) its name and who started it |
 | `app.job.fail` / `app.job.retry` | Atom gave up a job, or somebody had it run again | `job`, and for a failure `started_by` and `attempts` |
 | `credential.create` | Password or access-token credential created | `kind`, optionally `credential_id` |
 | `credential.revoke` | Credential revoked | `credential_id` |

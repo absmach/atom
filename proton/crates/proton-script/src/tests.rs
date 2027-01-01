@@ -46,7 +46,7 @@ fn ready(name: &str, files: &[(&str, &str)]) -> Result<Scripts, Vec<Diagnostic>>
         std::fs::create_dir_all(at.parent().expect("folder")).expect("folder");
         std::fs::write(at, text).expect("file");
     }
-    let done = prepare(&dir, &project().1);
+    let done = prepare(&dir, &project().1, &[]);
     let _ = std::fs::remove_dir_all(&dir);
     done
 }
@@ -226,7 +226,7 @@ fn the_types_are_those_of_the_app() {
     let (schema, operations) = project();
     let text = "[settings]\nAPP_MOST = { type = \"Long\", default = 5 }\nAPP_OPEN = \"Bool\"";
     let settings = proton_core::settings::parse(Runtime::Atom, text).expect("settings");
-    let text = types(&schema, &operations, &settings, &[]);
+    let text = types(&schema, &operations, &[], &settings, &[]);
     for line in [
         "export type Job = never\n",
         "  \"Item.reserve\": {\n    quantity: bigint\n    size?: \"small\" | \"large\" | null\n  }",
@@ -244,4 +244,29 @@ fn the_types_are_those_of_the_app() {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, &text, SourceType::d_ts()).parse();
     assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
+}
+
+#[test]
+fn a_function_has_its_own_types_and_secrets() {
+    let (schema, _) = project();
+    let text = r#"
+[functions."Item.reserve"]
+result = { url = "String" }
+handler = "operations/pay.ts#pay"
+secrets = ["APP_PAY_KEY", "APP_OTHER_KEY"]
+"#;
+    let all = proton_core::operations::parse(&schema, text).expect("a function");
+    let out = types(&schema, &all, &[], &[], &[]);
+    let has = |of: &str, text: &str| {
+        let of = out.split(&format!("interface {of} {{\n")).nth(1);
+        of.is_some_and(|of| of.split("\n}").next().unwrap_or_default().contains(text))
+    };
+    assert!(has("Functions", "\"Item.reserve\""), "{out}");
+    assert!(!has("Operations", "Item.reserve"));
+    assert!(has(
+        "Secrets",
+        "\"Item.reserve\": \"APP_PAY_KEY\" | \"APP_OTHER_KEY\""
+    ));
+    assert!(has("ReadDb", "Item: Reads<Item"));
+    assert!(has("HookDb", "Order: Finds<Order, \"state\">"), "{out}");
 }

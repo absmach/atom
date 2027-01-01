@@ -60,6 +60,10 @@ pub struct Config {
     /// What the app leaves out on purpose (`ATOM_APP_WITHOUT`, comma-separated:
     /// `files`, `pki`, `endpoints`, `check`): neither warned of nor refused.
     pub app_without: Vec<String>,
+    /// Hosts that the app's functions and hooks may reach on Atom's own
+    /// network, without HTTPS too (`ATOM_APP_LOCAL_HOSTS`, comma-separated:
+    /// `mailer:8025`). `proton.toml` has to name them as well.
+    pub app_local_hosts: Vec<String>,
     /// Rotating opaque refresh tokens (issue #100). Off by default; see
     /// [`RefreshTokenConfig`].
     pub refresh_tokens: RefreshTokenConfig,
@@ -1251,6 +1255,7 @@ impl Config {
             sql_console_enabled: env_bool("ATOM_SQL_CONSOLE_ENABLED")?,
             ui_dir: ui_dir_from_env()?,
             app_without: comma_list("ATOM_APP_WITHOUT"),
+            app_local_hosts: comma_list("ATOM_APP_LOCAL_HOSTS"),
             refresh_tokens,
             view_as_enabled: env_bool("ATOM_VIEW_AS_ENABLED")?,
             oauth_provider,
@@ -1371,6 +1376,7 @@ impl Config {
             sql_console_enabled: false,
             ui_dir: None,
             app_without: Vec::new(),
+            app_local_hosts: Vec::new(),
             refresh_tokens: RefreshTokenConfig::default_with(3600),
             view_as_enabled: false,
             oauth_provider: OAuthProviderConfig::default_with("http://localhost:8080"),

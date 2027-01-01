@@ -506,14 +506,14 @@ async fn types(State(app): Shared) -> Answer {
     .await
 }
 
-/// The app's own operations, and the settings of their code.
+/// The app's own operations and hooks, and the settings of their code.
 async fn operations(State(app): Shared) -> Answer {
     work(app, |app| {
         let open = app.open();
         let (p, s) = compiled(&open)?;
         let matrix = app.matrix(&open)?;
         let shown = code::shown(&p.operations, &p.jobs, s, &matrix, &Rules::new(s, &matrix));
-        Ok(json!({ "operations": shown, "settings": p.settings }))
+        Ok(json!({ "operations": shown, "hooks": p.hooks, "settings": p.settings }))
     })
     .await
 }

@@ -15,7 +15,7 @@
 //! the prelude and every backend are shared with the rest of the compiler.
 
 use crate::diag::Diagnostic;
-use crate::policy::{RawRule, OPERATION};
+use crate::policy::{is_atoms, RawRule};
 use cedar_policy as cp;
 use serde_json::Value as J;
 use std::str::FromStr;
@@ -242,7 +242,8 @@ pub(crate) fn schema_table(
                 .flatten()
             {
                 let at = format!("action {name}.context.{attr}");
-                if matches!(attr.as_str(), "now" | "platform_roles" | OPERATION)
+                if matches!(attr.as_str(), "now" | "platform_roles")
+                    || is_atoms(attr)
                     || crate::clock::Part::named(attr).is_some()
                 {
                     diags.push(fail(

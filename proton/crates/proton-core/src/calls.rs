@@ -148,6 +148,15 @@ fn resolved(schema: &Schema, operations: &[Operation], mut call: Call) -> Result
             None => d.help("declare it in proton.toml"),
         });
     };
+    if of.outside.is_some() {
+        return Err(wrong(format!(
+            "`{}` is a function, which calls other services",
+            of.name
+        ))
+        .help(
+            "call the operations that it writes through, and ask for the function in a [[case]]",
+        ));
+    }
     if parse_principal(schema, &call.caller).is_none() {
         return Err(wrong(format!("`{}` is no caller", call.caller))
             .help("name one of the fixtures by its kind and id: \"human:11\""));

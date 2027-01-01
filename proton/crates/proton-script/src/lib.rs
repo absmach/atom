@@ -1,4 +1,5 @@
-//! The scripts of an app's operations (`operations/*.ts`), made ready to run.
+//! The scripts of an app's own code (`operations/*.ts`), made ready to run: its
+//! operations, its functions and its hooks.
 //!
 //! [`prepare`] reads each script a handler names, with the project's own files
 //! it imports, takes the types off, loads it as Atom does ([`engine`]), and says
@@ -15,6 +16,7 @@ use oxc::parser::Parser;
 use oxc::semantic::SemanticBuilder;
 use oxc::span::{GetSpan, SourceType, Span};
 use oxc::transformer::{TransformOptions, Transformer};
+use proton_core::functions::Hook;
 use proton_core::operations::{Handler, Operation};
 use proton_core::Diagnostic;
 
@@ -65,19 +67,73 @@ pub fn text(scripts: &Scripts, file: &str) -> String {
     texts.collect()
 }
 
-/// Make the scripts of `operations` ready, from the project in `dir`.
-pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diagnostic>> {
+/// One export that Atom calls.
+struct Entry<'a> {
+    name: &'a str,
+    file: &'a str,
+    export: &'a str,
+    /// Its type: `Operation<"Item.reserve">`.
+    ty: String,
+    /// What it mostly takes from its context.
+    takes: &'static str,
+}
+
+impl Entry<'_> {
+    fn written(&self) -> String {
+        let (export, ty, takes) = (self.export, &self.ty, self.takes);
+        format!("export const {export}: {ty} = async ({{ {takes} }}, input) => {{ … }}")
+    }
+}
+
+fn entries<'a>(operations: &'a [Operation], hooks: &'a [Hook]) -> Vec<Entry<'a>> {
+    let entry = |name: &'a str, handler: &'a Handler, ty: &str, takes| match handler {
+        Handler::Script { file, export } => Some(Entry {
+            name,
+            file,
+            export,
+            ty: format!("{ty}<{name:?}>"),
+            takes,
+        }),
+        Handler::Native(_) => None,
+    };
+    let operations = operations.iter().filter_map(|of| match of.outside {
+        None => entry(
+            &of.name,
+            &of.handler,
+            "Operation",
+            "db, target, caller, fail",
+        ),
+        Some(_) => entry(
+            &of.name,
+            &of.handler,
+            "AppFunction",
+            "db, target, run, fetch, secrets",
+        ),
+    });
+    let hooks = (hooks.iter()).filter_map(|of| {
+        entry(
+            &of.name,
+            &of.handler,
+            "Hook",
+            "run, fetch, secrets, crypto, fail",
+        )
+    });
+    operations.chain(hooks).collect()
+}
+
+/// Make the scripts of `operations` and `hooks` ready, from the project in
+/// `dir`.
+pub fn prepare(
+    dir: &Path,
+    operations: &[Operation],
+    hooks: &[Hook],
+) -> Result<Scripts, Vec<Diagnostic>> {
+    let entries = entries(operations, hooks);
     let mut out = Scripts::new();
     let mut diags = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
-    let mut next: Vec<(String, String)> = operations
-        .iter()
-        .filter_map(|of| match &of.handler {
-            Handler::Script { file, .. } => {
-                Some((file.clone(), format!("proton.toml, {:?}", of.name)))
-            }
-            Handler::Native(_) => None,
-        })
+    let mut next: Vec<(String, String)> = (entries.iter())
+        .map(|of| (of.file.to_string(), format!("proton.toml, {:?}", of.name)))
         .collect();
     while let Some((file, from)) = next.pop() {
         if !seen.insert(file.clone()) {
@@ -88,17 +144,13 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
             Err(e) => {
                 let says = format!("{from} names {file}, which cannot be read: {e}");
                 let mut d = Diagnostic::new("P0194", says).in_file(&file);
-                let named: Vec<String> = (operations.iter())
-                    .filter_map(|of| match &of.handler {
-                        Handler::Script { file: f, export } if *f == file => {
-                            Some(format!("export const {export}: Operation<{:?}>", of.name))
-                        }
-                        Handler::Script { .. } | Handler::Native(_) => None,
-                    })
+                let named: Vec<String> = (entries.iter())
+                    .filter(|of| of.file == file)
+                    .map(Entry::written)
                     .collect();
                 if !named.is_empty() {
                     d = d.help(format!(
-                        "write it, against the types in {TYPES_FILE}: {} = async ({{ db, target, caller, fail }}, input) => {{ … }}",
+                        "write it, against the types in {TYPES_FILE}: {}",
                         named.join(", and ")
                     ));
                 }
@@ -125,17 +177,12 @@ pub fn prepare(dir: &Path, operations: &[Operation]) -> Result<Scripts, Vec<Diag
         Ok(code) => code,
         Err(e) => return Err(vec![Diagnostic::new("P0194", e)]),
     };
-    for of in operations {
-        let Handler::Script { file, export } = &of.handler else {
-            continue;
-        };
+    for of in &entries {
+        let (file, export) = (of.file, of.export);
         let Err(wrong) = code.load(file, export) else {
             continue;
         };
-        let write = format!(
-            "export const {export}: Operation<{:?}> = async (…) => …",
-            of.name
-        );
+        let write = of.written();
         let (code, says, help) = match wrong {
             Wrong::Fails(why) => ("P0194", format!("{file} does not load: {why}"), None),
             Wrong::Is(what) => {

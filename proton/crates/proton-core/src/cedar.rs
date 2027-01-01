@@ -22,7 +22,8 @@
 use crate::diag::{closest, Diagnostic};
 use crate::eval::{Ent, Request, Val, World};
 use crate::policy::{
-    Access, Action, FieldAction, Op, Path, Pred, RawRule, Rule, Target, Term, OPERATION,
+    is_atoms, Access, Action, FieldAction, Op, Path, Pred, RawRule, Rule, Target, Term, FUNCTION,
+    OPERATION,
 };
 use crate::schema::{FieldType, Lit, Model, Scalar, Schema, Scope};
 use cedar_policy as cp;
@@ -154,7 +155,7 @@ pub fn schema_text(schema: &Schema, raw: &[(String, RawRule)]) -> String {
     // On Atom a request also carries the caller's platform roles, and the
     // operation it runs in.
     let ctx = if schema.runtime == crate::Runtime::Atom {
-        "context: { \"now\": Long, \"weekday\": Long, \"hour\": Long, \"minute\": Long, \"platform_roles\": Set<String>, \"operation\": String }"
+        "context: { \"now\": Long, \"weekday\": Long, \"hour\": Long, \"minute\": Long, \"platform_roles\": Set<String>, \"operation\": String, \"function\": String }"
     } else {
         "context: { \"now\": Long, \"weekday\": Long, \"hour\": Long, \"minute\": Long }"
     };
@@ -896,7 +897,7 @@ impl Tr<'_> {
                 Some(Place::PlatformRoles)
             }
             None if dot["left"].get("Var").and_then(Value::as_str) == Some("context")
-                && attr == OPERATION
+                && is_atoms(&attr)
                 && self.schema.runtime == crate::Runtime::Atom =>
             {
                 Some(Place::Context(attr))
@@ -1300,7 +1301,9 @@ fn context_json(schema: &Schema, req: &Request, action: &str) -> Value {
     });
     if schema.runtime == crate::Runtime::Atom {
         ctx["platform_roles"] = json!(req.platform_roles);
-        ctx[OPERATION] = json!(req.context.get(OPERATION).cloned().unwrap_or_default());
+        for name in [OPERATION, FUNCTION] {
+            ctx[name] = json!(req.context.get(name).cloned().unwrap_or_default());
+        }
     }
     for a in schema.context.get(action).into_iter().flatten() {
         ctx[a] = json!(req.context.get(a).cloned().unwrap_or_default());

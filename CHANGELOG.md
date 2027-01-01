@@ -34,6 +34,10 @@ release on GitHub.
   every night in each tenant; or when your code says so with `jobs.enqueue` and `jobs.schedule`. Declare it under
   `[jobs]` in `proton.toml`, and name its platform role in the rules. No queue or broker to set up. What fails is tried
   again, and is under **Jobs** in the console, with the reason. See the guide, *Jobs*.
+- **Functions and hooks.** The app's own code can call other services: take a payment, send mail, ask an AI. A
+  function is called as an operation is, or by a job, and `[functions]` in `proton.toml` names the only hosts and secrets it
+  gets. A hook, under `[hooks]`, is what another service calls, at `/app/hooks/<name>`. Both write through operations, and
+  `atom release` has a person agree to each new host, secret and hook. See the guide, *Functions and hooks*.
 - **Sign in with Atom.** Atom can be the OAuth 2.1 and OpenID Connect provider of other apps: Claude and other agents
   connect to `/mcp` with a sign-in in the browser instead of a token, and people sign in to your other apps with
   their account here. They see what an app asks for, can give it less, and disconnect it on their profile. Off by default:

@@ -205,7 +205,9 @@ fn clause(c: &str) -> String {
     if let Some(rest) = c.strip_prefix('!') {
         return format!("not ({})", clause(rest));
     }
-    if let Some(name) = c.strip_prefix("context.operation == ") {
+    // A function has the name of no operation.
+    let name = ["context.operation == ", "context.function == "];
+    if let Some(name) = name.iter().find_map(|code| c.strip_prefix(code)) {
         return format!("{DURING}{}", name.trim_matches('"'));
     }
     if let Some(grant) = c.strip_prefix("granted(") {

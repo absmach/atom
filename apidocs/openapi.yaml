@@ -863,6 +863,17 @@ paths:
                 type: object
                 properties:
                   tenant_model: { type: string, nullable: true }
+                  operations:
+                    type: array
+                    description: The app's own operations and functions, for `/app/execute`. Left out when it has none
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string, example: Item.reserve }
+                        model: { type: string, description: "Of the record it is called on" }
+                        input: { type: object, additionalProperties: true, description: "What it takes, by name, each with its `type` and whether it is `optional`" }
+                        result: { type: object, additionalProperties: true, description: "What it answers with" }
+                        function: { type: boolean, description: "Its code can call other services, and has no transaction" }
                   items:
                     type: array
                     items:
@@ -1427,6 +1438,14 @@ paths:
         operation's action on the record, and the app's rules hold for each
         read and write inside it. A scoped token needs the scopes for those
         too. A callout on it is asked before it runs.
+
+
+        A function, which `GET /app/models` marks with `function`, is called in
+        the same way. Its code can call other services, so it has no
+        transaction: what it did stays when it fails later. Sent again under
+        its `retry_key`, one that ended well is answered as before. Another is
+        tried again, and gives the other services the same id as the first
+        time. It goes on to its end when its caller has gone.
       security:
         - bearerAuth: []
       requestBody:
@@ -1469,7 +1488,35 @@ paths:
         "409": { description: "Someone else changed a record first" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
-        "503": { description: "It took too long, and nothing of it lasts: send it again" }
+        "503": { description: "An operation took too long, and nothing of it lasts: send it again. Or a function took too long, or another service did not answer it: what it did until then stays" }
+
+  /app/hooks/{name}:
+    post:
+      tags: [Apps]
+      operationId: appHook
+      summary: Tell the app something, as another service
+      description: >
+        For a service that the app uses, such as one for payments. The app
+        declares its hooks in `proton.toml`. Nobody signs in: the code of the
+        hook checks the signature of the service, and acts as a service that
+        Atom keeps for it.
+      security: []
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string }, example: payment }
+      requestBody:
+        description: Whatever the service sends, as UTF-8 of at most 1 MB
+        content:
+          "*/*":
+            schema: { type: string }
+      responses:
+        "200": { description: "Heard. The code of the hook says what is answered: nothing, text or JSON" }
+        "400": { description: "The code says no, in `error`, as where the signature is not right" }
+        "404": { description: "The app has no such hook, or its code looked for a record that is not there" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+        "413": { description: "The body is too large" }
+        "500": { description: "The code failed. The reason is in Atom's log" }
+        "503": { description: "It took too long, or too many run: send it again" }
 
   /app/jobs:
     get:

@@ -85,11 +85,16 @@ pub fn parse(runtime: Runtime, text: &str) -> Result<Vec<Setting>, Vec<Diagnosti
     }
 }
 
-fn setting(name: &str, of: &Value) -> Result<Setting, Diagnostic> {
-    let bad = |message: String| Diagnostic::new("P0190", message);
+/// Whether `name` is an environment variable that an app may ask for.
+pub(crate) fn is_name(name: &str) -> bool {
     let rest = name.strip_prefix(PREFIX).unwrap_or_default();
     let plain = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_';
-    if rest.is_empty() || !rest.chars().all(plain) {
+    !rest.is_empty() && rest.chars().all(plain)
+}
+
+fn setting(name: &str, of: &Value) -> Result<Setting, Diagnostic> {
+    let bad = |message: String| Diagnostic::new("P0190", message);
+    if !is_name(name) {
         return Err(bad(format!("`{name}` is no name for a setting")).help(
             "it is an environment variable that begins with APP_, as APP_MAX_PER_RESERVATION",
         ));

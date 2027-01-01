@@ -680,7 +680,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "app_execute",
         title: "App execute",
-        description: "Run one of the app's own operations on a record, such as Item.reserve: its code reads and writes several records, all of it or none. app_models lists the operations, with what each takes and its result. The ids of records in it are read with app_get.",
+        description: "Run one of the app's own operations on a record, such as Item.reserve: its code reads and writes several records, all of it or none. One that app_models marks as a `function` may also call other services, and what it did stays when it fails. app_models lists the operations, with what each takes and its result. The ids of records in it are read with app_get.",
         input_schema: || {
             app_schema(
                 json!({
@@ -698,7 +698,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "app_jobs",
         title: "App jobs",
-        description: "List the app's jobs that wait, run or failed, each with its record and what went wrong last. A job runs one of the app's operations later. Those that are done are in the audit log. Needs a platform role that reads Atom.",
+        description: "List the app's jobs that wait, run or failed, each with its record and what went wrong last. A job runs one of the app's operations or functions later. Those that are done are in the audit log. Needs a platform role that reads Atom.",
         input_schema: || {
             object_schema(
                 json!({

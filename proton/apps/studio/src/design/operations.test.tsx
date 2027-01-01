@@ -57,6 +57,22 @@ vi.mock("../server", async (actual) => ({
   ...server,
 }));
 
+const pay: Operation = {
+  ...reserve,
+  name: "Item.pay",
+  handler: { script: { file: "operations/pay.ts", export: "pay" } },
+  outside: { hosts: ["api.pay.example"], secrets: ["APP_PAY_KEY"] },
+  opens: [],
+  jobs: [],
+};
+const heard = {
+  name: "payment",
+  role: "payments",
+  handler: { script: { file: "operations/pay.ts", export: "heard" } },
+  hosts: [],
+  secrets: ["APP_PAY_SIGNS"],
+};
+
 const project = { database: "sqlite", dir: "/shop" } as Project;
 beforeEach(() => forgetCalls(placeOf(project)));
 afterEach(cleanup);
@@ -74,7 +90,7 @@ async function trying(called: () => Promise<Made>) {
     },
   ];
   const answers: Record<string, unknown> = {
-    "/operations": { operations: [reserve], settings: [] },
+    "/operations": { operations: [reserve], hooks: [], settings: [] },
     "/run": { up: true, heard: { people } },
     "/operations/records": { items: [{ id: "item-1234", title: "Lamp" }] },
     "/project": project,
@@ -281,10 +297,38 @@ test("the code completes its models, then their calls", () => {
 });
 
 test("a file is started with what it has to export", () => {
-  expect(script("operations/reserve.ts", [reserve])).toBe(
+  const code = { operations: [reserve, pay], hooks: [heard] };
+  expect(script("operations/reserve.ts", code)).toBe(
     'import type { Operation } from "./atom"\n\n' +
       'export const reserve: Operation<"Item.reserve"> = async ({ fail }) => {\n' +
       '  return fail("not written yet")\n}\n',
   );
-  expect(script("operations/a/b.ts", [])).toContain('"../atom"');
+  const both = script("operations/pay.ts", code);
+  expect(both).toContain('import type { AppFunction, Hook } from "./atom"');
+  expect(both).toContain('export const pay: AppFunction<"Item.pay">');
+  expect(both).toContain('export const heard: Hook<"payment">');
+  const deep = { script: { file: "operations/a/b.ts", export: "b" } };
+  const below = { operations: [{ ...reserve, handler: deep }], hooks: [] };
+  expect(script("operations/a/b.ts", below)).toContain('"../atom"');
+});
+
+test("a function and a hook say what they reach", async () => {
+  server.ask.mockImplementation(async (path: string) =>
+    path === "/operations"
+      ? { operations: [pay], hooks: [heard], settings: [] }
+      : project,
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Operations onOpen={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  const of = (name: string) => screen.findByRole("region", { name });
+  const text = (await of("Item.pay")).textContent;
+  expect(text).toContain("Sends toapi.pay.example");
+  expect(text).toContain("APP_PAY_KEY");
+  const hook = (await of("Hook payment")).textContent;
+  expect(hook).toContain("POST /app/hooks/payment");
+  expect(hook).toContain("Runs aspayments");
+  expect(hook).toContain("no other service");
 });
