@@ -39,17 +39,7 @@ pub async fn initialize_with(
         .await
         .context("load Atom's Proton app")?
         .map_err(|err| atom_app::StartError::Load(err.to_string()))?;
-    // Scripts are registered as the program's own functions are.
-    #[cfg(feature = "scripts")]
-    let operations = atom_js::with_scripts(app, operations)
-        .await
-        .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;
-    let operations = operations
-        .settings(app, |name| std::env::var(name))
-        .map_err(|e| anyhow::anyhow!("the app's settings: {e}"))?;
-    operations
-        .check(app)
-        .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;
+    let operations = ready(app, operations, |name| std::env::var(name)).await?;
     let missing = crate::authz::contract::verify(app, cfg.app_strict, &cfg.app_without)?;
     let database = db::Database::connect(&cfg.database_url, &cfg.db_pool).await?;
     match db::location(&cfg.database_url) {
@@ -144,6 +134,27 @@ pub async fn initialize_with(
         tracing::info!("event publishing disabled (ATOM_EVENTS_AMQP_URL not set)");
     }
     Ok(state)
+}
+
+/// The code of the app's operations with its settings, or why it is not what
+/// the app declares.
+pub(crate) async fn ready(
+    app: &'static atom_app::App,
+    operations: Operations,
+    env: impl Fn(&str) -> Result<String, std::env::VarError>,
+) -> anyhow::Result<Operations> {
+    // Scripts are registered as the program's own functions are.
+    #[cfg(feature = "scripts")]
+    let operations = atom_js::with_scripts(app, operations)
+        .await
+        .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;
+    let operations = operations
+        .settings(app, env)
+        .map_err(|e| anyhow::anyhow!("the app's settings: {e}"))?;
+    operations
+        .check(app)
+        .map_err(|e| anyhow::anyhow!("the app's operations: {e}"))?;
+    Ok(operations)
 }
 
 /// Runs all enabled Atom surfaces and drains their database work on shutdown.

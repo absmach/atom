@@ -472,6 +472,11 @@ impl App {
         self.digest.as_deref()
     }
 
+    /// The settings of its operations' code, as `proton.toml` declares them.
+    pub fn settings(&self) -> &[proton_core::settings::Setting] {
+        &self.settings
+    }
+
     /// The project's folder; `None` for Atom's default app.
     pub fn dir(&self) -> Option<&Path> {
         self.dir.as_deref()
@@ -547,6 +552,12 @@ impl App {
     /// come after (see [`migrate`]).
     pub async fn install(&self, db: &Database) -> Result<Vec<String>, MigrateError> {
         let applied = self.migrate(db).await?;
+        self.views(db).await?;
+        Ok(applied)
+    }
+
+    /// What Atom reads the app's own tables through.
+    pub(crate) async fn views(&self, db: &Database) -> Result<(), sqlx::Error> {
         let kinds: Vec<postgres::KindTable> = self
             .schema
             .principal_models()
@@ -574,7 +585,7 @@ impl App {
                 Database::Sqlite(lite) => sqlite::platform(&lite.pool, &table).await?,
             }
         }
-        Ok(applied)
+        Ok(())
     }
 
     /// The records of `q.model` the caller may read in `tenant`, as JSON

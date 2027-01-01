@@ -87,6 +87,21 @@ impl Fault {
         Self::Broken(why.into())
     }
 
+    /// The status that REST answers it with.
+    pub fn status(&self) -> u16 {
+        if let Self::App(ListError::UnknownCaller) = self {
+            return 401;
+        }
+        match self.told() {
+            Self::Invalid(_) | Self::Refused(_) => 400,
+            Self::Forbidden => 403,
+            Self::NotFound | Self::Unknown(_) => 404,
+            Self::Conflict(_) => 409,
+            Self::TimedOut => 503,
+            Self::Broken(_) | Self::Database | Self::App(_) => 500,
+        }
+    }
+
     /// What the code of an operation is told of `self`.
     fn told(&self) -> Self {
         match self {
