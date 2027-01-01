@@ -12,6 +12,7 @@
 //! operations/*.ts      the code of operations (optional)
 //! ```
 
+use crate::calls;
 use crate::cases::{self, Suite};
 use crate::diag::Diagnostic;
 use crate::operations::{self, Operation};
@@ -131,6 +132,15 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
     if let Some(schema) = &p.schema {
         match operations::parse(schema, &text) {
             Ok(all) => p.operations = all,
+            Err(d) => p.diagnostics.extend(d),
+        }
+        let tests = read("access.tests.toml").unwrap_or_default();
+        match calls::parse(schema, &p.operations, &tests) {
+            Ok(all) => {
+                if let Some(suite) = &mut p.suite {
+                    suite.calls = all;
+                }
+            }
             Err(d) => p.diagnostics.extend(d),
         }
     }

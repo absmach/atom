@@ -1858,6 +1858,7 @@ mod tests {
             now: 1_700_000_000,
             world,
             lists: Vec::new(),
+            calls: Vec::new(),
             cases: vec![
                 case(&["atom-admin"], Action::Read, true),
                 case(&["atom-admin"], Action::Delete, true),
@@ -1958,6 +1959,7 @@ mod tests {
             now: 1_700_000_000,
             world,
             lists: Vec::new(),
+            calls: Vec::new(),
             cases: vec![
                 case(None, 10, true),
                 case(None, 11, false),

@@ -5,6 +5,7 @@ pub mod access;
 pub mod advise;
 pub mod api;
 pub mod atom;
+pub mod calls;
 pub mod cases;
 pub mod cedar;
 mod cedar_src;

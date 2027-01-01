@@ -493,8 +493,7 @@ pub fn replay(schema: &Schema, findings: &mut [Finding]) -> Result<()> {
                 &Suite {
                     now: req.now,
                     world: world.clone(),
-                    cases: Vec::new(),
-                    lists: Vec::new(),
+                    ..Suite::default()
                 },
             )?;
             let allowed = sb.allows(schema, req, &s.record, &s.target)?;
@@ -1136,6 +1135,7 @@ mod tests {
             world,
             cases: Vec::new(),
             lists: Vec::new(),
+            calls: Vec::new(),
         };
         sb.load(&schema, &suite).unwrap();
         let read = Target::Action(Action::Read);

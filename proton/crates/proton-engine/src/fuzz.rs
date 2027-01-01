@@ -607,7 +607,7 @@ pub fn suite(schema: &Schema, seed: u64) -> Suite {
         now: NOW,
         world,
         cases,
-        lists: Vec::new(),
+        ..Suite::default()
     }
 }
 

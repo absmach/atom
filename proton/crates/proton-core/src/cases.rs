@@ -67,6 +67,9 @@ pub struct Suite {
     pub cases: Vec<Case>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lists: Vec<ListCase>,
+    /// The `[[call]]`s, for Atom to run ([`crate::calls`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub calls: Vec<crate::calls::Call>,
 }
 
 #[derive(Clone, Debug, Serialize)]

@@ -1888,7 +1888,7 @@ mod tests {
                     now: suite.now,
                     world: suite.world.clone(),
                     cases: vec![c.clone()],
-                    lists: Vec::new(),
+                    ..Default::default()
                 },
             );
             let atom = atom[0].decision.allowed;
