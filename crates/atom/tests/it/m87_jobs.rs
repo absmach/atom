@@ -2,8 +2,12 @@
 //! with the write that causes them and end with what they do, whatever goes
 //! wrong between. On PostgreSQL and SQLite.
 
+use std::io::{BufRead as _, BufReader};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
+use std::time::Duration;
 
+use atom::db::{testing, Database};
 use atom_api::jobs::pass;
 use atom_app::jobs::{account, Does, ATTEMPTS, STEPS};
 use atom_app::operations::{Context, Fault, Input, Operations};
@@ -84,6 +88,9 @@ export const postpone: Operation<"Task.postpone"> = async ({ jobs, target, now }
 }
 "#;
 
+/// What a slow run says once it has written, and before it ends.
+const WORKED: &str = "worked";
+
 /// Lets go of the runs that wait in `work`, where a test holds them.
 static GATE: Semaphore = Semaphore::const_new(0);
 
@@ -112,6 +119,11 @@ async fn work(ctx: Context, _: Input) -> Result<Uuid, Fault> {
         "broken" => return Err(Fault::broken("a mistake in the code")),
         "no" => return Err(Fault::invalid("not this one")),
         "held" => GATE.acquire().await.expect("the gate").forget(),
+        // Long enough to be killed between its write and its end.
+        "slow" => {
+            println!("{WORKED}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         // Started again at once by what it starts, without end.
         "circle" => ctx.enqueue("close", id).await?,
         // Every hour, without end.
@@ -140,6 +152,29 @@ async fn sweep(ctx: Context, _: Input) -> Result<Uuid, Fault> {
     Ok(ctx.target())
 }
 
+/// The app of this module.
+fn load() {
+    let files = [("operations/postpone.ts", SCRIPT)];
+    crate::common::load("Task", MODELS, RULES, SETTINGS, &files);
+}
+
+/// Atom with the app, on what `db` has.
+async fn atom_on(db: Database) -> World {
+    let mut w = World::start(db).await;
+    let code = Operations::new()
+        .operation("plan", plan)
+        .operation("work", work)
+        .operation("close", close)
+        .operation("sweep", sweep);
+    let code = atom_js::with_scripts(app(), code).await;
+    let code = code.expect("the scripts");
+    code.check(app()).expect("the operations of the app");
+    w.state = w.state.with_operations(code);
+    let keys = &w.state.config.signing_keys;
+    (atom::bootstrap::prepare_jobs(w.state.pool(), keys, app()).await).expect("prepared");
+    w
+}
+
 /// A tenant with Ada in it, and the jobs of its app.
 struct Office {
     w: World,
@@ -150,25 +185,17 @@ struct Office {
 
 impl Office {
     async fn open() -> Self {
-        let files = [("operations/postpone.ts", SCRIPT)];
-        let db = crate::common::pool_for("Task", MODELS, RULES, SETTINGS, &files).await;
+        load();
+        Self::on(crate::common::pool().await).await
+    }
+
+    async fn on(db: Database) -> Self {
         // Another test's tenants would be swept too, and their jobs run.
         for table in ["jobs", "task", "tenants"] {
             let all = format!("DELETE FROM {table}");
             query(&all).execute(&db).await.expect("none left");
         }
-        let mut w = World::start(db).await;
-        let code = Operations::new()
-            .operation("plan", plan)
-            .operation("work", work)
-            .operation("close", close)
-            .operation("sweep", sweep);
-        let code = atom_js::with_scripts(app(), code).await;
-        let code = code.expect("the scripts");
-        code.check(app()).expect("the operations of the app");
-        w.state = w.state.with_operations(code);
-        let keys = &w.state.config.signing_keys;
-        (atom::bootstrap::prepare_jobs(w.state.pool(), keys, app()).await).expect("prepared");
+        let w = atom_on(db).await;
         let id = w.tenant("Office").await;
         let (ada_id, ada) = w.person("ada").await;
         w.join(id, ada_id, "member").await;
@@ -645,5 +672,132 @@ async fn a_script_starts_jobs() {
         let (status, says) = later(task, soon).await;
         assert_eq!(status, StatusCode::OK, "{says}");
         assert_eq!((of.run().await, of.runs(task).await), (ran, ran as i64));
+    }
+}
+
+/// Names the database to a process that this test starts: it is the worker.
+const WORKER: &str = "ATOM_TEST_WORKER_ON";
+
+/// A process with Atom's worker, which ends when no work is left.
+struct Worker {
+    process: Child,
+    says: BufReader<std::process::ChildStdout>,
+}
+
+impl Worker {
+    fn start(url: &str) -> Self {
+        let test = "m87_jobs::a_process_that_is_killed_does_each_job_once";
+        let mut process = Command::new(std::env::current_exe().expect("this program"))
+            .args([test, "--exact", "--include-ignored", "--nocapture"])
+            .env(WORKER, url)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("another process");
+        let says = BufReader::new(process.stdout.take().expect("what it says"));
+        Self { process, says }
+    }
+
+    /// Kill it, with no time to clean up, in the middle of its `n`th run.
+    fn kill_at(mut self, n: usize) {
+        let runs = ((&mut self.says).lines().map_while(Result::ok))
+            .filter(|line| line.contains(WORKED))
+            .take(n);
+        assert_eq!(runs.count(), n, "it ended too soon");
+        self.process.kill().expect("killed");
+        let ended = self.process.wait().expect("its end");
+        assert_eq!(ended.code(), None, "by the signal: {ended}");
+    }
+
+    fn end(mut self) {
+        let _ = std::io::copy(&mut self.says, &mut std::io::sink());
+        let ended = self.process.wait().expect("its end");
+        assert!(ended.success(), "{ended}");
+    }
+}
+
+/// The process that runs the jobs is killed again and again between what a job
+/// writes and its end. In the end each one counts once: none is lost, and none
+/// is done twice. At each kill the database has whole jobs alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore]
+async fn a_process_that_is_killed_does_each_job_once() {
+    const JOBS: i64 = 60;
+    const LEFT: &str = "SELECT COUNT(*) FROM jobs WHERE name = 'work'";
+    load();
+    let open = async |url: &str| {
+        let db = Database::connect(url, &testing::pool_config()).await;
+        let db = db.expect("the database");
+        atom_app::migrate(&db).await.expect("migrated");
+        db
+    };
+    let count = async |db: &Database, sql: &str| {
+        let count = query_scalar::<i64>(sql).fetch_one(db).await;
+        count.expect("a count")
+    };
+    if let Ok(url) = std::env::var(WORKER) {
+        let w = atom_on(open(&url).await).await;
+        let stop = tokio_util::sync::CancellationToken::new();
+        let worker = atom_api::jobs::spawn_with_shutdown(w.state.clone(), stop.clone());
+        while count(w.state.pool(), LEFT).await > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        stop.cancel();
+        return worker.expect("a worker").await.expect("its end");
+    }
+    // One process alone has a file of SQLite, and this one has the others'.
+    let url = match testing::is_sqlite() {
+        true => format!("{}-killed", testing::database_url()),
+        false => testing::database_url(),
+    };
+    if let Some(file) = url.strip_prefix("sqlite://") {
+        for of in ["", "-wal", "-shm", ".atom-lock"] {
+            let _ = std::fs::remove_file(format!("{file}{of}"));
+        }
+    }
+    let of = Office::on(open(&url).await).await;
+    for _ in 0..JOBS {
+        of.working("slow").await;
+    }
+    let office = of.id;
+    drop(of);
+    let (mut before, mut cut_short) = (0, 0);
+    for _ in 0..3 {
+        Worker::start(&url).kill_at(12);
+        let db = open(&url).await;
+        // In one look: what it sent last may still be under way.
+        let all = format!("SELECT (SELECT COUNT(*) FROM task WHERE runs = 1) + ({LEFT})");
+        assert_eq!(count(&db, &all).await, JOBS);
+        let done = count(&db, "SELECT COUNT(*) FROM task WHERE runs = 1").await;
+        assert_eq!(
+            count(&db, "SELECT COUNT(*) FROM task WHERE runs > 1").await,
+            0
+        );
+        assert!(done > before, "some are done each time");
+        before = done;
+        // What it had is free once its claim ends.
+        let over = "UPDATE jobs SET due_at = created_at WHERE claim_id IS NOT NULL";
+        let over = query(over).execute(&db).await.expect("over");
+        cut_short += over.rows_affected();
+    }
+    assert!(cut_short >= 3, "one at least was under way each time");
+    Worker::start(&url).end();
+    let db = open(&url).await;
+    assert_eq!(count(&db, LEFT).await, 0);
+    let once = count(&db, "SELECT COUNT(*) FROM task WHERE runs = 1").await;
+    assert_eq!(once, JOBS, "each has run once");
+    for (table, tells) in [
+        ("audit_logs", "COUNT(*)"),
+        ("audit_logs", "COUNT(DISTINCT target_id)"),
+        ("event_outbox", "COUNT(*)"),
+    ] {
+        let sql = format!(
+            "SELECT {tells} FROM {table} WHERE event = 'app.operation.execute'
+             AND tenant_id = $1 AND actor_entity_id = $2"
+        );
+        let told = query_scalar::<i64>(&sql)
+            .bind(office)
+            .bind(account("workers"));
+        let told = told.fetch_one(&db).await.expect("a count");
+        assert_eq!(told, JOBS, "{tells} in {table}");
     }
 }

@@ -3,11 +3,12 @@
 **Built on 1 January 2027**, in the order of work below. Status is kept in the
 [roadmap](MASTER-PLAN.md#jobs-and-functions), and what was decided on the way in the [log](#log).
 
-Complete in its features, reviewed once and [measured](../development/runtime-baseline.md#jobs) on both databases. Not shown yet:
+Implemented, and being qualified: reviewed twice and [measured](../development/runtime-baseline.md#jobs) on both databases. Not shown yet:
 
 - A day of real work: nothing ran for longer than some minutes.
 - A real payment or mail service. The tests have one of their own that is slow, fails or hangs up.
-- A machine that loses its power. A process was killed while it worked.
+- A machine that loses its power. A test kills the process of Atom's worker while it works, and counts what each job did.
+- One tenant's backlog beside others that wait. They come after it, and how to share is open.
 - A backup restored in the middle of work. What was done since it was made is done again; the guide says what to do about that.
 
 Before this, an app's own code ran in Atom only as an operation, in one transaction with no network access. An app that
@@ -401,3 +402,7 @@ fewest running.
     may. It never could write so.
   - *A server of one tenant looks at that tenant's jobs alone.* It passed by the due ones of all others, 105 ms on SQLite beside 100,000 of
     them, and now 0.4 ms. The tenant has its own condition and an index, in place of the one that only its deletion used.
+  - *A process that is killed is now a test.* These pages said that one was, and it was not: the measurement stopped the worker inside a
+    process that went on, so that its transactions were undone in good order. The test starts a process of its own with the
+    worker, kills it three times between what a job writes and its end, and starts it again. Whole jobs alone were there after each kill, and
+    in the end each of 60 had run once, with one event, on both databases.

@@ -1,5 +1,5 @@
 //! Jobs when much goes on at once, or went wrong: who waits behind a tenant
-//! with a backlog, what one job that starts many costs, a process that dies,
+//! with a backlog, what one job that starts many costs, a worker that is stopped,
 //! jobs that fail, and what a month of failures leaves.
 
 use std::collections::HashMap;
@@ -217,7 +217,7 @@ pub async fn measure(
     }
     let fan = drained(state, person, LEFT).await?;
 
-    // A process that dies in the middle: what it had waits for the end of its
+    // A worker that is stopped in the middle: what it had waits for the end of its
     // claim, and the next does the rest at once.
     start(state, "stamp", 3_000).await?;
     let worker = jobs::spawn_with_shutdown(state.clone(), CancellationToken::new());
@@ -275,7 +275,7 @@ pub async fn measure(
         "operations_behind_a_backlog": operations, "database_bytes_for_each_job": grew,
         "functions_of_200_ms_behind_a_backlog": functions,
         "twenty_jobs_start_100_each": fan,
-        "killed_with": claimed, "rest_after_kill": rest,
+        "stopped_with": claimed, "rest_after_stop": rest,
         "failing_2000": failing, "look_after_all_this_ms": churned,
         "failed_long_ago": old, "bytes_each": each, "look_with_them_ms": with_old,
         "list_failed_ms": listed, "forgotten_at_once": forgotten, "in_seconds": forgetting,

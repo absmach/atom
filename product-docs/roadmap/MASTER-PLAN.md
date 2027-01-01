@@ -52,9 +52,9 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `atom new` writes `examples/first-app` with a UI that works, and the guide goes through it. Trying it with someone new is left |
 | After First app | [Browser playground](#browser-playground-with-webassembly) | A visitor changes a rule and sees which records each person can read without installing Atom | Proton compiled the shop example and generated SQL in Wasm. Browser execution of SQL and the playground are planned |
 | Done | [Typed results and aggregates](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates) · Follow-up to M73–M75 | An operation can count or sum what its caller may see and return a typed answer in one request | Done, 1 January 2027: `result` takes named values, and operations have `exists`, `count` and `summary` |
-| Done | [M87](JOBS-AND-FUNCTIONS.md#m87--jobs-that-run-operations) · Jobs that run operations | An operation can schedule work now or at a chosen time. A recurring job can finish a large tenant in batches | 1 January 2027, on both databases, with the console, Studio, MCP and the examples |
-| Done | [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) · Functions | An app takes a payment, sends mail and hears a webhook without a server of its own | 1 January 2027, on both databases, over every API, with Studio, MCP and the guides |
-| Done | [M89](JOBS-AND-FUNCTIONS.md#m89--jobs-for-your-own-server) · Jobs for your own server | A server beside Atom takes its work from Atom, and needs no queue of its own | 1 January 2027, on both databases, with the clients in TypeScript and Go, the console, Studio and the guides |
+| Built, being qualified | [M87](JOBS-AND-FUNCTIONS.md#m87--jobs-that-run-operations) · Jobs that run operations | An operation can schedule work now or at a chosen time. A recurring job can finish a large tenant in batches | 1 January 2027, on both databases, with the console, Studio, MCP and the examples |
+| Built, being qualified | [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) · Functions | An app takes a payment, sends mail and hears a webhook without a server of its own | 1 January 2027, on both databases, over every API, with Studio, MCP and the guides |
+| Built, being qualified | [M89](JOBS-AND-FUNCTIONS.md#m89--jobs-for-your-own-server) · Jobs for your own server | A server beside Atom takes its work from Atom, and needs no queue of its own | 1 January 2027, on both databases, with the clients in TypeScript and Go, the console, Studio and the guides |
 
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
@@ -64,8 +64,8 @@ M77 builds on M73, and takes how history names both people from M81. Larger scal
 optimization continue throughout.
 
 [Jobs and functions](#jobs-and-functions) were built on 1 January 2027, beside M84 and in an order of
-their own. Calls to operations in tests ([M79](#m79--release-gate)), typed results, M87, M88 and M89 are done. They have been
-reviewed and measured, and have not run a real app yet: [what is not shown](JOBS-AND-FUNCTIONS.md).
+their own. Calls to operations in tests ([M79](#m79--release-gate)) and typed results are done. M87, M88 and M89 are implemented and
+being qualified: reviewed twice and measured, and no real app has run on them yet. [What is not shown](JOBS-AND-FUNCTIONS.md).
 
 ## M84 · Ready for a stable release
 

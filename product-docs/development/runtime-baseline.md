@@ -209,7 +209,7 @@ With `--only backlog`. One tenant starts many jobs at once, and others start one
 | The longest that a job of another tenant waited meanwhile | 15 s | 11 s |
 | 20 jobs that each start 100 more, until all are done | 43 s | 8 s |
 | A person's write beside them, p50 and p95 ms | 17, 27 | 4.8, 6.6 |
-| The process killed with 1,500 jobs left, until all are done | 26 s | 6 s |
+| The worker stopped with 1,500 jobs left, and another one started, until all are done | 26 s | 6 s |
 | 2,000 jobs that fail for good | 36 s | 8 s |
 | One job in the database, with its indexes | 1.3 KB | 1.3 KB |
 | One look beside 500,000 old failures | 0.1 ms | 0.6 ms |
@@ -218,7 +218,9 @@ With `--only backlog`. One tenant starts many jobs at once, and others start one
 
 - **One tenant's backlog holds up the jobs of all others.** They run in the order of their time. People who write hardly
   notice. There are no quotas: how to share is a decision for when an app has such tenants.
-- **After a kill, the rest goes on at once.** What was claimed is free again after its claim ends.
+- **After a stop, the rest goes on at once.** What was claimed is free again after its claim ends. This measures the worker
+  inside a process that goes on. That nothing is lost or done twice when the process itself is killed is a test:
+  `m87_jobs::a_process_that_is_killed_does_each_job_once`.
 
 ### Jobs for your own server
 

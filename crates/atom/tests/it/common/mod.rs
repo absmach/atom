@@ -57,6 +57,12 @@ pub async fn pool_for(
     settings: &str,
     files: &[(&str, &str)],
 ) -> Database {
+    load(model, models, rules, settings, files);
+    pool().await
+}
+
+/// The app of [`pool_for`], without a database.
+pub fn load(model: &str, models: &str, rules: &str, settings: &str, files: &[(&str, &str)]) {
     static APP: std::sync::Once = std::sync::Once::new();
     APP.call_once(|| {
         let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
@@ -75,7 +81,6 @@ pub async fn pool_for(
             "run this module on its own: another app is loaded"
         );
     });
-    pool().await
 }
 
 /// Connect to the test Redis with `CacheConfig::default`'s production TTLs,
