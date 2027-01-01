@@ -723,6 +723,22 @@ pub async fn end(tx: &mut DbTransaction<'_>, job: &Taken) -> Result<bool, sqlx::
     .map(|done| done.rows_affected() == 1))
 }
 
+/// Whether `job` is still of who took it, and until `tx` ends nobody else's.
+/// What is written for a job asks this last, as [`end`] does: its locks are
+/// then in the same order.
+pub(crate) async fn holds(tx: &mut DbTransaction<'_>, job: &Taken) -> Result<bool, sqlx::Error> {
+    let held: Option<i32> = on_tx!(tx, |conn, locking| sqlx::query_scalar(&format!(
+        "SELECT 1 FROM jobs WHERE name = $1 AND target_id = $2 AND claim_id = $3 {}",
+        locking("FOR SHARE")
+    ))
+    .bind(&job.name)
+    .bind(job.target)
+    .bind(job.claim)
+    .fetch_optional(conn)
+    .await)?;
+    Ok(held.is_some())
+}
+
 /// [`end`], for a job whose record is gone.
 pub async fn drop_it(db: &Database, job: &Taken) -> Result<(), sqlx::Error> {
     let mut tx = db.begin().await?;

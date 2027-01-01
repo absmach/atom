@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::keys;
 use super::plans::{retried, Record};
-use crate::jobs::{Cause, Taken};
+use crate::jobs::{self, Cause, Taken};
 use crate::{App, ListError};
 
 /// The most writes one group takes.
@@ -187,6 +187,11 @@ impl App {
             if let Some((key, _)) = &named {
                 keys::keep(&mut tx, caller.caller, key, &ids).await?;
             }
+            if let Some(job) = group.job {
+                if !jobs::holds(&mut tx, job).await? {
+                    return Err(ListError::Lost);
+                }
+            }
             let created = (writes.iter().zip(&ids))
                 .filter(|(write, _)| write.is_create() && !self.jobs().is_empty())
                 .map(|(write, id)| (format!("{}.create", write.model()), *id));
@@ -214,7 +219,8 @@ impl App {
                 e @ (ListError::UnknownCaller
                 | ListError::Inactive
                 | ListError::Outsider
-                | ListError::KeyUsed),
+                | ListError::KeyUsed
+                | ListError::Lost),
             ) => Err(e),
             Err(e) => Ok(Err(Unmade { at, why: Some(e) })),
         }

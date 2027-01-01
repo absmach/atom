@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use atom::config::DbPoolConfig;
 use atom_api::jobs::pass;
-use atom_app::jobs::{ATTEMPTS, STEPS};
-use atom_app::operations::{Context, Fault, Input, Operations};
+use atom_app::jobs::{Asks, ATTEMPTS, STEPS};
+use atom_app::operations::{Call, Context, Fault, Input, Operations};
+use atom_app::{Group, ListError, Write};
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -319,6 +320,66 @@ async fn a_job_goes_on_to_another_server() {
     );
     assert!(of.take(&of.one, &["encode", "thumbnail"]).await.is_null());
     assert!(of.jobs().await.is_empty());
+}
+
+/// A server may lose its job while a write is under way. The write looks last
+/// whose job it is, and then nothing of it lasts.
+#[tokio::test]
+#[ignore]
+async fn a_write_of_who_lost_the_job_does_not_last() {
+    let of = Film::open().await;
+    let clip = of.clip().await;
+    let app = atom_app::atom_project().expect("app");
+    let db = of.w.state.pool();
+    let jobs = [app.job("encode").expect("the job")];
+    let take = async || {
+        let asks = Asks {
+            who: of.one_id,
+            jobs: &jobs,
+            tenant: None,
+        };
+        let taken = app.take_for(db, &asks).await.expect("a look");
+        taken.expect("the job").1
+    };
+    let lost = take().await;
+    of.now(&json!({ "job": "encode", "id": clip })).await;
+    let held = take().await;
+
+    let writes: Vec<Write> = serde_json::from_value(json!([
+        { "op": "update", "model": "Clip", "id": clip, "values": { "state": "written" } },
+    ]))
+    .expect("a write");
+    let input = serde_json::Map::new();
+    for (job, lasts) in [(&lost, false), (&held, true)] {
+        let group = Group {
+            tenant: Some(of.id),
+            retry_key: None,
+            job: Some(job),
+            writes: &writes,
+        };
+        let wrote = app.write(db, of.one_id, group).await;
+        let call = Call {
+            operation: "Clip.cut",
+            tenant: Some(of.id),
+            target: clip,
+            input: &input,
+            retry_key: None,
+            job: Some(job),
+            ends: false,
+            function: None,
+        };
+        match wrote {
+            Ok(Ok(done)) if lasts => done.tx.expect("made").commit().await.expect("made"),
+            Err(ListError::Lost) if !lasts => {}
+            other => panic!("{lasts}: {:?}", other.map(|made| made.map(|w| w.ids))),
+        }
+        let cut = app.execute(db, &of.w.state.operations, of.one_id, &call);
+        match cut.await {
+            Ok(done) if lasts => done.tx.expect("made").commit().await.expect("made"),
+            Err(e) if !lasts => assert_eq!(e.status(), 409, "{e}"),
+            other => panic!("{lasts}: {:?}", other.map(|done| done.result)),
+        }
+    }
 }
 
 /// What goes wrong is tried again after a pause, and given up in the end, when

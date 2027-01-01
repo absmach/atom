@@ -122,7 +122,8 @@ impl Fault {
                 | ListError::Moved(_)
                 | ListError::Set(_)
                 | ListError::Taken
-                | ListError::KeyUsed => Self::Conflict(e.to_string()),
+                | ListError::KeyUsed
+                | ListError::Lost => Self::Conflict(e.to_string()),
                 ListError::Database(_) => Self::Database,
             },
             Self::Invalid(m) => Self::Invalid(m.clone()),
@@ -892,14 +893,18 @@ pub struct Executed {
 
 /// The digest of a call, however its fields are ordered. What runs it is no
 /// part of it: a call is the same after its code moved to another language.
+/// The function that makes it is: the rules may allow the call to that alone,
+/// and its answer is not for who makes the same call without it.
 pub(crate) fn digest(call: &Call<'_>) -> String {
-    keys::digest(serde_json::json!([
-        "operation",
-        call.operation,
-        call.tenant,
-        call.target,
-        call.input
-    ]))
+    let mut asked = vec![
+        serde_json::json!("operation"),
+        serde_json::json!(call.operation),
+        serde_json::json!(call.tenant),
+        serde_json::json!(call.target),
+        serde_json::json!(call.input),
+    ];
+    asked.extend(call.function.map(Json::from));
+    keys::digest(asked.into())
 }
 
 /// The answer of `code`. A panic of it is a fault of its own, and not the end
@@ -1036,9 +1041,13 @@ impl App {
             let result = std::slice::from_ref(&result);
             keys::keep(&mut run.tx, caller.caller, key, result).await?;
         }
-        if let Some(job) = call.job.filter(|_| call.ends) {
-            if !jobs::end(&mut run.tx, job).await.map_err(ListError::from)? {
-                return Err(Fault::Conflict("another run has the job now".into()));
+        if let Some(job) = call.job {
+            let mine = match call.ends {
+                true => jobs::end(&mut run.tx, job).await,
+                false => jobs::holds(&mut run.tx, job).await,
+            };
+            if !mine.map_err(ListError::from)? {
+                return Err(ListError::Lost.into());
             }
         }
         let starts = self.start_after(of, call, caller.caller, &mut run, &result);

@@ -115,7 +115,8 @@ curl -fsS "$base/app/jobs/take" -H "Authorization: Bearer $token" \
 ```
 
 `job` is `null` when there is none. Send the `claim` with the other three calls, and as the header `atom-job` with each
-write that you make for the job. Then the history says what the write was for, and a late one is refused.
+write that you make for the job. Then the history says what the write was for, and a late one is refused: a write that
+began in time, but ends when the job is another's, leaves nothing behind.
 
 | The answer | Means |
 |---|---|

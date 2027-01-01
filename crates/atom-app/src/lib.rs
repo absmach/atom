@@ -280,6 +280,9 @@ pub enum ListError {
     /// The caller made another group of writes under this key.
     #[error("`retry_key` was used for another request")]
     KeyUsed,
+    /// The write is made for a job that someone else has now, or nobody.
+    #[error("the job is not yours any more: its claim ended, or it was started again")]
+    Lost,
     #[error("`{0}` is not an id")]
     NotAnId(String),
     #[error("run the list: {0}")]

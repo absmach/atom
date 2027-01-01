@@ -347,7 +347,8 @@ A `[[call]]` in `access.tests.toml` runs the code on the records of your tests, 
 - **Once for each `retry_key`.** The same request under the same key is not run
   again: it gets the result the first one got, as it was then, for a day, while the caller is in the tenant and
   their token may run the operation on that record. A field left out and one sent
-  as `null` are two different requests.
+  as `null` are two different requests, and so are a caller's own and the one that a
+  [function](/guide/functions) makes for them.
 - **It may run more than once.** When another write came first, Atom runs it again
   from its start. So keep nothing in variables outside the function. Mail is for a
   [job](/guide/functions#do-it-later), which starts only when the operation is committed.

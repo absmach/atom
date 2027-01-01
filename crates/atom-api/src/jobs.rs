@@ -471,7 +471,7 @@ pub(crate) async fn held(
 }
 
 fn lost() -> AppError {
-    AppError::conflict("the job is not yours any more: its claim ended, or it was started again")
+    AppError::conflict(ListError::Lost.to_string())
 }
 
 /// [`held`], by who may still take it.
