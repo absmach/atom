@@ -66,7 +66,7 @@ pub async fn beside(
     while !stop.is_cancelled() {
         let began = Instant::now();
         let answer = client.post("/app/update", &token, &body).await;
-        assert!(answer.is_ok_and(|(status, _)| status == 200), "a write");
+        assert!(matches!(answer, Ok((200, _))), "a write: {answer:?}");
         took.push(began.elapsed().as_secs_f64() * 1e3);
     }
     took.sort_by(f64::total_cmp);

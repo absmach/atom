@@ -626,7 +626,7 @@ pub(super) async fn memberships(
 ) -> Result<MembershipList, sqlx::Error> {
     let roles = match tx {
         DbTransaction::Postgres(_) => "to_jsonb(tm.roles)",
-        DbTransaction::Sqlite(_) => "tm.roles",
+        DbTransaction::Sqlite(_, _) => "tm.roles",
     };
     // Only a filter that is given is in the query, so its index serves it.
     let filters = match (tenant_id, entity_id) {

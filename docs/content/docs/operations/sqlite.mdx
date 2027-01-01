@@ -54,11 +54,11 @@ Every connection is opened with:
 | `synchronous` | `FULL` | a committed transaction survives power loss |
 | `foreign_keys` | `ON` | the schema's referential integrity is enforced |
 | `recursive_triggers` | `ON` | trigger semantics match PostgreSQL |
-| `busy_timeout` | 30 s | a contended write waits, then fails closed |
 
 Every write transaction starts with `BEGIN IMMEDIATE`, so a transaction that
-reads then writes can never deadlock against another writer. If the write lock
-cannot be taken within the busy timeout, the request fails with **HTTP 503 /
+reads then writes can never deadlock against another writer. Writers take turns in
+the order they asked, and readers wait for none of them. If a write has no turn
+within 30 seconds, the request fails with **HTTP 503 /
 gRPC `UNAVAILABLE`** ("database is busy; retry shortly") instead of hanging.
 
 ## One process per database

@@ -44,7 +44,7 @@ macro_rules! on_tx {
                 let $conn: &mut sqlx::PgConnection = tx;
                 $query
             }
-            $crate::db::DbTransaction::Sqlite(tx) => {
+            $crate::db::DbTransaction::Sqlite(tx, _) => {
                 let $conn: &mut sqlx::SqliteConnection = tx;
                 $query
             }
@@ -57,7 +57,7 @@ macro_rules! on_tx {
                 let $locking = |clause: &'static str| clause;
                 $query
             }
-            $crate::db::DbTransaction::Sqlite(tx) => {
+            $crate::db::DbTransaction::Sqlite(tx, _) => {
                 let $conn: &mut sqlx::SqliteConnection = tx;
                 let $locking = |_: &'static str| "";
                 $query
@@ -67,7 +67,7 @@ macro_rules! on_tx {
     ($tx:expr, $call:ident($($arg:expr),* $(,)?)) => {
         match $tx {
             $crate::db::DbTransaction::Postgres(tx) => postgres::$call(tx, $($arg),*).await,
-            $crate::db::DbTransaction::Sqlite(tx) => sqlite::$call(tx, $($arg),*).await,
+            $crate::db::DbTransaction::Sqlite(tx, _) => sqlite::$call(tx, $($arg),*).await,
         }
     };
 }

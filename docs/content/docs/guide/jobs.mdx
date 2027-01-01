@@ -186,6 +186,8 @@ in `atom run`.
   once for each night it missed.
 - **A late job looks first.** It may run long after its time, when Atom was not running or its tenant was deleted and brought back.
   Before it sends a reminder or asks for a payment, it reads whether that is still right.
+- **A restored backup has the jobs of its time.** What was done since is done again, with the same `id` or `run` for other services.
+  Those that started since are gone with their records.
 - **Jobs that start one another end.** `atom check` refuses a circle in `after`. Where code makes one, the tenth run in
   a row fails. A job that leaves a minute between its runs, or goes on with its own record as above, is none.
 - **A change to `proton.toml` is for all.** Jobs that wait follow the new declaration, at the time they have. Those of a job that is gone are not run,

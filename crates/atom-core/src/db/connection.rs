@@ -18,7 +18,7 @@ impl DbExecutor for DbTransaction<'_> {
     fn connection(&mut self) -> ConnectionRef<'_> {
         match self {
             DbTransaction::Postgres(tx) => ConnectionRef::Postgres(tx),
-            DbTransaction::Sqlite(tx) => ConnectionRef::Sqlite(tx),
+            DbTransaction::Sqlite(tx, _) => ConnectionRef::Sqlite(tx),
         }
     }
 }

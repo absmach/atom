@@ -358,3 +358,10 @@ justify them.
     that it is deleted. It is, when the tenant is purged.
   - *A job that goes on with itself has no limit.* Any write lets it, and Atom cannot tell progress from the same write again. The
     metric shows one that never ends, and the guide says so. A limit would stop a long batch that is right.
+- **1 January 2027, SQLite on a disk.** The first figures were taken with the file in memory, where a write is too short for
+  others to wait. On a disk a person's write failed after 30 seconds, while jobs wrote one after another.
+  - *Write transactions take turns, and the rest looks each millisecond.* SQLite has a waiting write look again ever later, at last ten times
+    a second, and it misses the short pauses of the others. A queue alone made the few writes outside a transaction wait
+    up to 3.1 s, and looking each millisecond alone had readers wait for a connection. With both, the longest wait for a write went
+    from 5.6 s to 0.1 s, and the median read from 9 ms to 0.2 ms, beside four who write without a pause.
+  - *No connection in time is a 503*, as a busy database always was. It was a 500, which tells a client not to ask again.

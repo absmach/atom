@@ -918,7 +918,7 @@ pub(crate) async fn context(
     let timer = AppTimer::start(tx.kind(), "context");
     timer.finish(match tx {
         DbTransaction::Postgres(conn) => postgres::context(conn, schema, who, tenant).await,
-        DbTransaction::Sqlite(conn) => sqlite::context(conn, schema, who, tenant).await,
+        DbTransaction::Sqlite(conn, _) => sqlite::context(conn, schema, who, tenant).await,
     })
 }
 
@@ -933,7 +933,7 @@ pub(crate) async fn contexts(
     let timer = AppTimer::start(tx.kind(), "contexts");
     timer.finish(match tx {
         DbTransaction::Postgres(conn) => postgres::contexts(conn, schema, who, tenants).await,
-        DbTransaction::Sqlite(conn) => sqlite::contexts(conn, schema, who, tenants).await,
+        DbTransaction::Sqlite(conn, _) => sqlite::contexts(conn, schema, who, tenants).await,
     })
 }
 
@@ -946,7 +946,7 @@ pub(crate) async fn run(
     let timer = AppTimer::start(tx.kind(), stage);
     timer.finish(match tx {
         DbTransaction::Postgres(conn) => postgres::run(&mut **conn, plan).await,
-        DbTransaction::Sqlite(conn) => sqlite::run(&mut **conn, plan).await,
+        DbTransaction::Sqlite(conn, _) => sqlite::run(&mut **conn, plan).await,
     })
 }
 
@@ -958,7 +958,7 @@ pub(crate) async fn run_returning_id(
     let timer = AppTimer::start(tx.kind(), "create_sql");
     timer.finish(match tx {
         DbTransaction::Postgres(tx) => postgres::run_returning_id(&mut **tx, plan).await,
-        DbTransaction::Sqlite(tx) => sqlite::run_returning_id(&mut **tx, plan).await,
+        DbTransaction::Sqlite(tx, _) => sqlite::run_returning_id(&mut **tx, plan).await,
     })
 }
 

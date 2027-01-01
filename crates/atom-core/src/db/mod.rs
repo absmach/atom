@@ -6,6 +6,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgPoolOptions},
     Acquire, PgPool, Postgres, Sqlite, Transaction,
 };
+use tokio::sync::OwnedSemaphorePermit;
 use tracing::Instrument as _;
 
 use crate::config::DbPoolConfig;
@@ -268,15 +269,19 @@ impl Database {
 
     /// Opens a new top-level transaction. SQLite transactions begin
     /// `IMMEDIATE`, taking the single write reservation up front so a
-    /// read-then-write transaction can never deadlock against another writer.
+    /// read-then-write transaction can never deadlock against another writer,
+    /// and one after another in the order they asked.
     /// Nested (savepoint) transactions are opened from an existing
     /// [`DbTransaction`] via [`DbTransaction::begin`].
     pub async fn begin(&self) -> Result<DbTransaction<'static>, sqlx::Error> {
         match self {
             Database::Postgres(pool) => begin_on(pool, "BEGIN").await.map(DbTransaction::Postgres),
-            Database::Sqlite(db) => Ok(DbTransaction::Sqlite(
-                begin_on(&db.pool, "BEGIN IMMEDIATE").await?,
-            )),
+            Database::Sqlite(db) => {
+                // Before a connection, which readers need while this waits.
+                let turn = db.turn().await?;
+                let tx = begin_on(&db.pool, "BEGIN IMMEDIATE").await?;
+                Ok(DbTransaction::Sqlite(tx, Some(turn)))
+            }
         }
     }
 
@@ -286,7 +291,9 @@ impl Database {
         let timer = crate::metrics::AppTimer::start(self.kind(), "read_snapshot");
         timer.finish(match self {
             Database::Postgres(pool) => begin_on(pool, READ).await.map(DbTransaction::Postgres),
-            Database::Sqlite(db) => (begin_on(&db.pool, "BEGIN").await).map(DbTransaction::Sqlite),
+            Database::Sqlite(db) => {
+                (begin_on(&db.pool, "BEGIN").await).map(|tx| DbTransaction::Sqlite(tx, None))
+            }
         })
     }
 
@@ -411,14 +418,15 @@ impl From<PgPool> for Database {
 /// borrowed from the parent for a nested savepoint opened via [`Self::begin`].
 pub enum DbTransaction<'c> {
     Postgres(Transaction<'c, Postgres>),
-    Sqlite(Transaction<'c, Sqlite>),
+    /// With its turn to write, which ends after it.
+    Sqlite(Transaction<'c, Sqlite>, Option<OwnedSemaphorePermit>),
 }
 
 impl<'c> DbTransaction<'c> {
     pub fn kind(&self) -> DatabaseKind {
         match self {
             DbTransaction::Postgres(_) => DatabaseKind::Postgres,
-            DbTransaction::Sqlite(_) => DatabaseKind::Sqlite,
+            DbTransaction::Sqlite(..) => DatabaseKind::Sqlite,
         }
     }
 
@@ -429,21 +437,21 @@ impl<'c> DbTransaction<'c> {
     pub async fn begin(&mut self) -> Result<DbTransaction<'_>, sqlx::Error> {
         match self {
             DbTransaction::Postgres(tx) => Ok(DbTransaction::Postgres(tx.begin().await?)),
-            DbTransaction::Sqlite(tx) => Ok(DbTransaction::Sqlite(tx.begin().await?)),
+            DbTransaction::Sqlite(tx, _) => Ok(DbTransaction::Sqlite(tx.begin().await?, None)),
         }
     }
 
     pub async fn commit(self) -> Result<(), sqlx::Error> {
         match self {
             DbTransaction::Postgres(tx) => tx.commit().await,
-            DbTransaction::Sqlite(tx) => tx.commit().await,
+            DbTransaction::Sqlite(tx, _turn) => tx.commit().await,
         }
     }
 
     pub async fn rollback(self) -> Result<(), sqlx::Error> {
         match self {
             DbTransaction::Postgres(tx) => tx.rollback().await,
-            DbTransaction::Sqlite(tx) => tx.rollback().await,
+            DbTransaction::Sqlite(tx, _turn) => tx.rollback().await,
         }
     }
 

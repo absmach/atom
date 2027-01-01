@@ -6,7 +6,7 @@
 //!   --records 100000   of each large model
 //!   --clients 1,16     that ask at once, one after another
 //!   --seconds 1.5      for each case and number of clients
-//!   --only page        cases whose name has this in it
+//!   --only page,jobs   cases whose name has one of these in it
 //!   --json out.json    the figures, to compare with later
 //! ```
 //!
@@ -45,6 +45,12 @@ struct Args {
     time: Duration,
     only: String,
     json: Option<String>,
+}
+
+impl Args {
+    fn wants(&self, case: &str) -> bool {
+        self.only.split(',').any(|part| case.contains(part))
+    }
 }
 
 fn args() -> anyhow::Result<Args> {
@@ -230,7 +236,7 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
 
     let mut figures = Vec::new();
     for ask in world::asks().into_iter().chain([functions::ask()]) {
-        if !ask.name.contains(&args.only) {
+        if !args.wants(ask.name) {
             continue;
         }
         let ask = Arc::new(ask);
@@ -301,7 +307,7 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
     // Last: they write to the same records.
     let record = json!({ "tenant_id": world.tenant, "model": "Ticket",
         "id": world.tickets[0], "values": { "title": "changed" } });
-    let functions = match "functions".contains(&args.only) {
+    let functions = match args.wants("functions") {
         true => {
             let record = record.clone();
             functions::measure(&world, &client, &member_token, &admin_token, record).await?
@@ -309,17 +315,17 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
         false => Value::Null,
     };
     println!("\nfunctions {functions:#}");
-    let jobs = match "jobs".contains(&args.only) {
+    let jobs = match args.wants("jobs") {
         true => jobs::measure(&state, &client, &admin_token, record.clone()).await?,
         false => Value::Null,
     };
     println!("\njobs {jobs:#}");
-    let backlog = match "backlog".contains(&args.only) {
+    let backlog = match args.wants("backlog") {
         true => backlog::measure(&state, &world, &client, &admin_token, &record).await?,
         false => Value::Null,
     };
     println!("\nbacklog {backlog:#}");
-    let workers = match "workers".contains(&args.only) {
+    let workers = match args.wants("workers") {
         true => workers::measure(&state, &client).await?,
         false => Value::Null,
     };

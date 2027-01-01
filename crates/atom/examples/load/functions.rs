@@ -52,6 +52,10 @@ fn memory() -> f64 {
     (kb.unwrap_or(0.0) / 1e3).round()
 }
 
+fn threads() -> usize {
+    std::fs::read_dir("/proc/self/task").map_or(0, |all| all.count())
+}
+
 /// As many functions as run at once wait for a slow service, for a few
 /// seconds, while `client` changes `record` as `admin`.
 pub async fn measure(
@@ -64,6 +68,7 @@ pub async fn measure(
     const AT_ONCE: usize = 64;
     let mut writes = Vec::new();
     let mut memories = vec![memory()];
+    let mut running = vec![threads()];
     let mut rate = 0.0;
     // First alone, for two seconds.
     for run in [false, true] {
@@ -86,6 +91,7 @@ pub async fn measure(
                 });
             }
             memories.push(memory());
+            running.push(threads());
             while let Some(done) = all.join_next().await {
                 done?;
             }
@@ -98,7 +104,7 @@ pub async fn measure(
     }
     Ok(json!({
         "at_once": AT_ONCE, "service_ms": 1000, "per_second": rate,
-        "memory_mb_before_and_during": memories,
+        "memory_mb_before_and_during": memories, "threads_before_and_during": running,
         "write_p50_p95_ms": writes[0], "write_beside_functions_p50_p95_ms": writes[1],
     }))
 }

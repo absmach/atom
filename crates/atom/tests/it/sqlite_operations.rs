@@ -4,11 +4,14 @@
 //! every test creates its own database file — so they run in the default
 //! `cargo test`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 use atom::{
     config::DbPoolConfig,
-    db::{Database, DatabaseKind},
+    db::{on_tx, Database, DatabaseKind},
     error::{db_err, AppError},
 };
 use uuid::Uuid;
@@ -60,7 +63,67 @@ async fn connections_apply_the_fixed_durability_policy() {
     assert_eq!(pragma_int(&db, "synchronous").await, 2);
     assert_eq!(pragma_int(&db, "foreign_keys").await, 1);
     assert_eq!(pragma_int(&db, "recursive_triggers").await, 1);
-    assert_eq!(pragma_int(&db, "busy_timeout").await, 30_000);
+    drop(db);
+    cleanup(&path);
+}
+
+/// With four that write without a pause, a write has its turn soon, in a
+/// transaction or not, and a read needs none.
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_waits_long_while_others_write() {
+    let path = temp_db_path();
+    let db = open(&path).await;
+    let Database::Sqlite(lite) = &db else {
+        unreachable!("this is SQLite")
+    };
+    let pool = lite.pool.clone();
+    sqlx::query("CREATE TABLE written (n INTEGER)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    const WRITE: &str = "INSERT INTO written VALUES (1)";
+    async fn in_turn(db: &Database) {
+        let mut tx = db.begin().await.unwrap();
+        on_tx!(&mut tx, |conn| sqlx::query(WRITE)
+            .execute(conn)
+            .await
+            .map(drop))
+        .unwrap();
+        // As long as a disk takes, also where the file is in memory.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        tx.commit().await.unwrap();
+    }
+    let others: Vec<_> = (0..4)
+        .map(|_| {
+            let db = db.clone();
+            tokio::spawn(async move {
+                loop {
+                    in_turn(&db).await;
+                }
+            })
+        })
+        .collect();
+    let mut longest = [Duration::ZERO; 3];
+    for _ in 0..60 {
+        let began = Instant::now();
+        in_turn(&db).await;
+        longest[0] = longest[0].max(began.elapsed());
+        let began = Instant::now();
+        sqlx::query(WRITE).execute(&pool).await.unwrap();
+        longest[1] = longest[1].max(began.elapsed());
+        let began = Instant::now();
+        sqlx::query("SELECT n FROM written LIMIT 1")
+            .execute(&pool)
+            .await
+            .unwrap();
+        longest[2] = longest[2].max(began.elapsed());
+    }
+    others.iter().for_each(|other| other.abort());
+    assert!(
+        longest.iter().all(|most| *most < Duration::from_secs(1)),
+        "{longest:?}"
+    );
+    drop(pool);
     drop(db);
     cleanup(&path);
 }

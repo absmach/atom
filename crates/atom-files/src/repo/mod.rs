@@ -153,7 +153,7 @@ pub(crate) async fn lock_tenant_in_tx(
 ) -> Result<(), AppError> {
     match tx {
         DbTransaction::Postgres(pg) => postgres::lock_tenant(pg, tenant_id).await,
-        DbTransaction::Sqlite(_) => Ok(()),
+        DbTransaction::Sqlite(_, _) => Ok(()),
     }
 }
 

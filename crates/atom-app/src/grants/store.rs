@@ -193,7 +193,7 @@ impl App {
         self.manages(&mut tx, caller, tenant, r).await?;
         let mut found = match &mut tx {
             DbTransaction::Postgres(conn) => postgres::on_record(conn, &grants, tenant, r).await?,
-            DbTransaction::Sqlite(conn) => {
+            DbTransaction::Sqlite(conn, _) => {
                 let grant = &self.schema().models[GRANT];
                 sqlite::on_record(conn, grant, tenant, r).await?
             }

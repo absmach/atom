@@ -404,10 +404,12 @@ fn database_code(e: &sqlx::Error) -> Option<std::borrow::Cow<'_, str>> {
     }
 }
 
+/// With no connection free, or no turn to write, nothing was asked of it yet.
 fn is_busy(e: &sqlx::Error) -> bool {
-    database_code(e).is_some_and(|code| {
-        is_write_conflict_code(&code) || is_sqlite_busy_code(&code) || code == TOOK_TOO_LONG
-    })
+    matches!(e, sqlx::Error::PoolTimedOut)
+        || database_code(e).is_some_and(|code| {
+            is_write_conflict_code(&code) || is_sqlite_busy_code(&code) || code == TOOK_TOO_LONG
+        })
 }
 
 /// PostgreSQL's `query_canceled`, as after its `statement_timeout`.
@@ -541,10 +543,16 @@ mod tests {
                 "FORBIDDEN",
             ),
             (
-                AppError::Database(sqlx::Error::PoolTimedOut),
+                AppError::Database(sqlx::Error::WorkerCrashed),
                 500,
                 "database error",
                 "INTERNAL",
+            ),
+            (
+                AppError::Database(sqlx::Error::PoolTimedOut),
+                503,
+                super::BUSY,
+                "SERVICE_UNAVAILABLE",
             ),
         ] {
             let response = error.into_response();

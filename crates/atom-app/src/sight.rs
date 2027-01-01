@@ -40,7 +40,7 @@ impl App {
         let (sql, columns) = (&survey.sql, survey.columns());
         let held = match &mut tx {
             DbTransaction::Postgres(tx) => crate::postgres::survey(tx, sql, columns).await?,
-            DbTransaction::Sqlite(tx) => crate::sqlite::survey(tx, sql, columns).await?,
+            DbTransaction::Sqlite(tx, _) => crate::sqlite::survey(tx, sql, columns).await?,
         };
         Ok(survey.answer(held))
     }
