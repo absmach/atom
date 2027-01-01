@@ -60,10 +60,12 @@ pub fn spawn_with_shutdown(state: AppState, stop: CancellationToken) -> Option<J
         let mut tidied: Option<Instant> = None;
         while !stop.is_cancelled() {
             if tidied.is_none_or(|at| at.elapsed() > TIDY) {
-                tidied = Some(Instant::now());
-                if let Err(e) = app.forget(state.pool()).await {
+                // What is left is for the next time around.
+                let more = app.forget(state.pool()).await.unwrap_or_else(|e| {
                     tracing::warn!("old jobs stay: {e}");
-                }
+                    false
+                });
+                tidied = (!more).then(Instant::now);
             }
             let room = [AT_ONCE[0] - busy[0], AT_ONCE[1] - busy[1]];
             let wait = match take(&state, app, room).await {

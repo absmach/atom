@@ -22,10 +22,13 @@ when { resource.owner == principal };
 permit (principal, action in [Action::"put", Action::"put_script", Action::"look", Action::"keep"], resource is Stock)
 when { principal in resource.tenant.member };
 
-permit (principal is ServiceAccount, action in [Action::"read", Action::"update", Action::"stamp"], resource is Note)
+permit (principal is ServiceAccount, action in [Action::"read", Action::"update", Action::"stamp", Action::"break", Action::"tell"], resource is Note)
 when { context.platform_roles.contains("load-jobs") };
 
-permit (principal is ServiceAccount, action == Action::"sweep", resource is Tenant)
+permit (principal is ServiceAccount, action in [Action::"read", Action::"create", Action::"update", Action::"mark"], resource is Ticket)
+when { context.platform_roles.contains("load-jobs") };
+
+permit (principal is ServiceAccount, action in [Action::"sweep", Action::"fan"], resource is Tenant)
 when { context.platform_roles.contains("load-jobs") };
 
 permit (principal, action == Action::"read", resource is Note)

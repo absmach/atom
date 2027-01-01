@@ -13,6 +13,7 @@
 //! Atom runs in this process and is asked over TCP. The database must be empty:
 //! the tool fills it. Statements are counted on one request.
 
+mod backlog;
 mod functions;
 mod jobs;
 mod statements;
@@ -309,10 +310,15 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
     };
     println!("\nfunctions {functions:#}");
     let jobs = match "jobs".contains(&args.only) {
-        true => jobs::measure(&state, &client, &admin_token, record).await?,
+        true => jobs::measure(&state, &client, &admin_token, record.clone()).await?,
         false => Value::Null,
     };
     println!("\njobs {jobs:#}");
+    let backlog = match "backlog".contains(&args.only) {
+        true => backlog::measure(&state, &world, &client, &admin_token, &record).await?,
+        false => Value::Null,
+    };
+    println!("\nbacklog {backlog:#}");
     let workers = match "workers".contains(&args.only) {
         true => workers::measure(&state, &client).await?,
         false => Value::Null,
@@ -321,7 +327,7 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
     if let Some(path) = &args.json {
         let text = serde_json::to_string_pretty(&json!({
             "database": db.kind().as_str(), "records": args.records,
-            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "functions": functions, "jobs": jobs, "workers": workers,
+            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "functions": functions, "jobs": jobs, "backlog": backlog, "workers": workers,
         }))?;
         std::fs::write(path, text + "\n")?;
     }

@@ -307,6 +307,23 @@ pub async fn operations() -> Operations {
             ctx.update("Note", ctx.target(), &change, None).await?;
             Ok(ctx.target())
         })
+        .operation("Note.break", |ctx: Context, _: Input| async move {
+            ctx.get("Note", ctx.target()).await?;
+            Err::<Uuid, _>(Fault::broken("a mistake in the code"))
+        })
+        .operation("Ticket.mark", |ctx: Context, _: Input| async move {
+            let change = json!({ "title": "marked" });
+            ctx.update("Ticket", ctx.target(), &change, None).await?;
+            Ok(ctx.target())
+        })
+        .operation("Tenant.fan", |ctx: Context, _: Input| async move {
+            // `Ticket.create` starts a job on each.
+            for _ in 0..100 {
+                let values = json!({ "title": "fan", "made": ctx.now() });
+                ctx.create("Ticket", &values).await?;
+            }
+            Ok(ctx.target())
+        })
         .operation("Tenant.sweep", |ctx: Context, _: Input| async move {
             Ok(ctx.target())
         })

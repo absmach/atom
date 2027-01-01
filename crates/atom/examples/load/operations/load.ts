@@ -18,3 +18,8 @@ export const send: AppFunction<"Note.send"> = async ({ db, target, fetch, run },
   await run("Note.renew", target, { title })
   return { heard: answer.text() }
 }
+
+export const tell: AppFunction<"Note.tell"> = async ({ fetch }) => {
+  const answer = await fetch("http://localhost:47811/200", { json: {} })
+  return answer.ok
+}

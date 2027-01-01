@@ -167,6 +167,9 @@ What was decided from this:
 
 ## Jobs
 
+> The figures of this section and the next were taken with the databases in memory, and PostgreSQL without `fsync`. On a
+> disk, each commit waits for it, so jobs a second are fewer. They are being measured again.
+
 Measured on 1 January 2027, with `--only jobs`: an operation in Rust that changes the record of the job, run by the
 worker of one process, four at once. An app that declares no jobs has no worker and no statement more.
 

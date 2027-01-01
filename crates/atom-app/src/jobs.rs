@@ -484,6 +484,9 @@ impl App {
             return Ok(Vec::new());
         }
         let mut tx = db.begin().await?;
+        if let DbTransaction::Postgres(tx) = &mut tx {
+            crate::postgres::claims(tx).await?;
+        }
         let taken = on_tx!(&mut tx, |conn, locking| sqlx::query_as(&format!(
             "WITH due AS (
                SELECT j.name AS job, j.target_id AS target FROM jobs j WHERE {due}
@@ -686,8 +689,9 @@ impl App {
         .await)
     }
 
-    /// Forget what failed long ago, and what no longer is a job.
-    pub async fn forget(&self, db: &Database) -> Result<u64, sqlx::Error> {
+    /// Forget what failed long ago, and what no longer is a job, up to a
+    /// number at once. Whether there may be more.
+    pub async fn forget(&self, db: &Database) -> Result<bool, sqlx::Error> {
         let sql = format!(
             "DELETE FROM jobs WHERE (name, target_id) IN (
                SELECT name, target_id FROM jobs
@@ -700,7 +704,7 @@ impl App {
             .bind(FORGOTTEN)
             .execute(pool)
             .await
-            .map(|done| done.rows_affected()))
+            .map(|done| done.rows_affected() >= FORGOTTEN.unsigned_abs()))
     }
 }
 

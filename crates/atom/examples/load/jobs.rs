@@ -37,12 +37,12 @@ macro_rules! start {
     }};
 }
 
-async fn plain(db: &Database, sql: &str) -> Result<(), sqlx::Error> {
+pub async fn plain(db: &Database, sql: &str) -> Result<(), sqlx::Error> {
     on_pool!(db, |pool| sqlx::query(sql).execute(pool).await.map(drop))
 }
 
 /// Milliseconds of one look for jobs, and of taking one: the middle of many.
-async fn looks(app: &App, db: &Database) -> anyhow::Result<f64> {
+pub async fn looks(app: &App, db: &Database) -> anyhow::Result<f64> {
     let mut took = Vec::new();
     for _ in 0..200 {
         let began = Instant::now();

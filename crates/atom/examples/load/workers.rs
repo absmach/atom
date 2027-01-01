@@ -1,7 +1,13 @@
 //! What servers that do the app's jobs cost: while there is nothing to do,
 //! until they get a job, and how many they do.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
 
 use atom::{
     db::{on_pool, At},
@@ -34,15 +40,15 @@ async fn start(state: &AppState, count: usize, after: usize) -> anyhow::Result<(
     Ok(())
 }
 
-/// Seconds of a processor this process used so far.
+/// Seconds of a processor the threads of this process used so far. Not from
+/// `/proc/self/stat`, which counts in hundredths of a second.
 fn used() -> f64 {
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
-    let fields = stat.rsplit(") ").next().unwrap_or_default().split(' ');
-    let ticks = fields
-        .skip(11)
-        .take(2)
-        .filter_map(|n| n.parse::<f64>().ok());
-    ticks.sum::<f64>() / 100.0
+    let threads = std::fs::read_dir("/proc/self/task").into_iter().flatten();
+    let spent = threads.flatten().filter_map(|thread| {
+        let text = std::fs::read_to_string(thread.path().join("schedstat")).ok()?;
+        text.split(' ').next()?.parse::<f64>().ok()
+    });
+    spent.sum::<f64>() / 1e9
 }
 
 async fn take(client: &Client, token: &str, wait: u64) -> Option<String> {
@@ -69,7 +75,7 @@ pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value>
     .await
     .map(drop))?;
 
-    // Nothing to do, for five seconds: with nobody there, and with many.
+    // Nothing to do, for ten seconds: with nobody there, and with many.
     let mut shares = Vec::new();
     let mut busiest = 0;
     let mut waiting = JoinSet::new();
@@ -83,7 +89,7 @@ pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value>
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
         let (began, before) = (Instant::now(), used());
-        while began.elapsed() < Duration::from_secs(5) {
+        while began.elapsed() < Duration::from_secs(10) {
             let pool = state.pool();
             busiest = busiest.max(pool.size() as usize - pool.num_idle());
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -104,11 +110,20 @@ pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value>
     start(state, JOBS, 0).await?;
     let began = Instant::now();
     let mut working = JoinSet::new();
+    let (ended, nothing) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
     for _ in 0..WORK {
         let (client, token) = (client.clone(), token.clone());
+        let (ended, nothing) = (ended.clone(), nothing.clone());
         working.spawn(async move {
-            while let Some(claim) = take(&client, &token, 0).await {
-                done(&client, &token, claim).await;
+            // Nobody leaves before all is done, whatever it is told.
+            while ended.load(Ordering::Relaxed) < JOBS {
+                match take(&client, &token, 0).await {
+                    Some(claim) => {
+                        done(&client, &token, claim).await;
+                        ended.fetch_add(1, Ordering::Relaxed);
+                    }
+                    None => _ = nothing.fetch_add(1, Ordering::Relaxed),
+                }
             }
         });
     }
@@ -118,6 +133,7 @@ pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value>
     Ok(json!({
         "waiting": WAIT, "cpu_percent_idle_and_waiting": shares, "most_connections_in_use": busiest,
         "given_p50_p95_ms": [woke[WAIT / 2], woke[WAIT * 95 / 100]],
+        "told_there_is_nothing": nothing.load(Ordering::Relaxed),
         "servers": WORK, "jobs_per_second": JOBS as f64 / began.elapsed().as_secs_f64(),
     }))
 }

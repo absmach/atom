@@ -39,12 +39,47 @@ hosts = ["localhost:47811"]
 result = "Note"
 handler = "native:Note.stamp"
 
+[operations."Note.break"]
+result = "Note"
+handler = "native:Note.break"
+
+[operations."Ticket.mark"]
+result = "Ticket"
+handler = "native:Ticket.mark"
+
+[operations."Tenant.fan"]
+result = "Tenant"
+handler = "native:Tenant.fan"
+
+# Asks a service that answers after 200 ms.
+[functions."Note.tell"]
+result = "Bool"
+handler = "operations/load.ts#tell"
+hosts = ["localhost:47811"]
+
 [operations."Tenant.sweep"]
 result = "Tenant"
 handler = "native:Tenant.sweep"
 
 [jobs.stamp]
 run = "Note.stamp"
+role = "load-jobs"
+
+[jobs.break]
+run = "Note.break"
+role = "load-jobs"
+
+[jobs.tell]
+run = "Note.tell"
+role = "load-jobs"
+
+[jobs.mark]
+after = "Ticket.create"
+run = "Ticket.mark"
+role = "load-jobs"
+
+[jobs.fan]
+run = "Tenant.fan"
 role = "load-jobs"
 
 [jobs.sweep]

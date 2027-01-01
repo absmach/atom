@@ -315,8 +315,7 @@ justify them.
     hash of it with the account, so it is of no use to another account, or to who reads the table.
   - *Atom makes no account for these.* The server has one, with a token that its owner can replace.
   - *Who waits stands in line, and only the first looks.* A hundred servers that wait ask the database once a second, and not a
-    hundred times. At first those who do not wait stood there too and were told "none" while there was work: 143 jobs a second on
-    PostgreSQL then, and about 1,050 now.
+    hundred times. Who does not wait does not stand there: at first they did, and were told "none" while there was work.
   - *No job of this kind over MCP or GraphQL.* They are for a program that runs for days. An agent would pay for four more tools
     in every conversation. A write over `/app/graphql` can carry the header.
   - *A job ends with its record*, also for a server. The plan had thought of a cleanup job that follows the deletion. The event of the
@@ -325,3 +324,11 @@ justify them.
     end is all that Atom sees.
   - *The clients write no key by themselves.* The order of a job's writes can differ between attempts, and a key that fits another
     write would hide it. The guide gives the `run` as the key.
+- **1 January 2027, measured again.** The plan's table of workloads had gaps, and the load tool now has them as `--only backlog`.
+  - *PostgreSQL kept a bad plan.* It plans the claim of a job once for each connection, when few jobs wait, and then read and
+    sorted all that were due to hand out one: 10 ms with 4,000 of them. The first benchmark hid it with an `ANALYZE` after
+    it filled the table. The claim now turns sorting off, so that PostgreSQL goes through the jobs in the order of their time.
+  - *A claim does not wait for the disk.* A process gives out one claim after another, and each waited 2.5 ms for its commit. When
+    the database stops and loses a claim, the job is free again, as when a claim ends. What the job does is
+    committed as any write. With both changes, 4,000 jobs of one tenant take 7 s where they took 23 to 34.
+  - *Old failures are forgotten until none is left.* It was a thousand an hour, and more could fail than that.

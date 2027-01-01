@@ -505,6 +505,16 @@ pub(crate) async fn run(
     Ok(out)
 }
 
+/// Have `tx` take jobs: go through those that are due in their order, and stop.
+/// A plan made while few are due reads and sorts all of them, for each claim.
+/// And do not wait for the disk: when a crash of the database loses a claim,
+/// the job is free again.
+pub(crate) async fn claims(tx: &mut PgConnection) -> Result<(), sqlx::Error> {
+    let sql = "SELECT set_config('enable_sort', 'off', true),
+                      set_config('synchronous_commit', 'off', true)";
+    sqlx::query(sql).execute(tx).await.map(drop)
+}
+
 /// Whether each of the `columns` of the one row of an access survey is 1.
 pub(crate) async fn survey(
     c: &mut sqlx::PgConnection,
