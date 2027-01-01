@@ -2,6 +2,7 @@
 //! is done by one at a time, whoever stops half way, and only by who may. On
 //! PostgreSQL and SQLite.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -308,8 +309,14 @@ async fn a_job_goes_on_to_another_server() {
     // Started again meanwhile, it is another run, and for whoever is next.
     of.show(clip, "encode", 0).await;
     assert_eq!(of.done(&of.two, &second).await, StatusCode::CONFLICT);
-    let third = of.take(&of.one, &["encode"]).await;
-    assert_ne!(third["run"], first["run"]);
+    let mut third = of.take(&of.one, &["encode"]).await;
+    let mut runs = HashSet::from([first["run"].to_string(), third["run"].to_string()]);
+    for _ in 0..30 {
+        of.show(clip, "encode", 0).await;
+        third = of.take(&of.one, &["encode"]).await;
+        runs.insert(third["run"].to_string());
+    }
+    assert_eq!(runs.len(), 32, "however soon it is started again");
 
     // It ends with its record.
     of.now(&third).await;

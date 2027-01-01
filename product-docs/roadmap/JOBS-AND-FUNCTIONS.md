@@ -345,3 +345,10 @@ justify them.
     an error for something that went well.
   - *The whole run goes on without its caller*, with its place among the 64, its entry in the history and its answer. Only the
     code did, and the same call then ran again.
+  - *The `run` of a job is a random id, kept with it.* It was made of the time of the start, which SQLite has in milliseconds, so
+    two starts could be one to a payment service.
+  - *One index on the name and the time, in place of one on the time.* Without the statistics of `ANALYZE`, which a new app does not have,
+    SQLite read all 100,000 jobs that wait for later each time it looked for one: 97 ms. PostgreSQL passed over
+    100,000 due jobs of others in 11 to 19 ms. Now each claim asks for the first of each name, and takes at most 0.3 ms in
+    all of these cases on both. An insert costs the same as before.
+  - *The look for work is planned each time.* PostgreSQL kept the plan it made when the table was empty, which reads all of it.

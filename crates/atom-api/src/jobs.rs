@@ -390,7 +390,7 @@ pub async fn take_one(
         }
         if let Some((claim, job)) = next(state, app, &asks).await? {
             return Ok(json!({ "job": {
-                "job": job.name, "id": job.target, "tenant_id": job.tenant, "run": job.id(),
+                "job": job.name, "id": job.target, "tenant_id": job.tenant, "run": job.run,
                 "attempt": job.attempts, "started_by": job.actor,
                 "claim": claim.to_string(), "expires_at": job.due_at,
             }}));

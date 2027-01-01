@@ -263,7 +263,7 @@ impl Whole {
         // A server that calls it for its job is a caller as any other.
         let run_by = self.job.as_ref().filter(|_| self.ends);
         let id = match (run_by, &named) {
-            (Some(job), _) => job.id(),
+            (Some(job), _) => job.run,
             (None, Some(named)) => named.id(),
             (None, None) => Uuid::new_v4(),
         };

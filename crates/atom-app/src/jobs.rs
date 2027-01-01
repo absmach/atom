@@ -76,18 +76,12 @@ pub struct Taken {
     pub attempts: i32,
     #[sqlx(rename = "claim_id")]
     claim: Uuid,
-    /// When the claim ends.
-    pub due_at: DateTime<Utc>,
-    created_at: DateTime<Utc>,
-}
-
-impl Taken {
     /// The id of this run of the job: the same each time it is tried, and
     /// another once it is started again.
-    pub fn id(&self) -> Uuid {
-        let begun = self.created_at.timestamp_micros();
-        named(&format!("atom:job:{}:{}:{begun}", self.name, self.target))
-    }
+    #[sqlx(rename = "run_id")]
+    pub run: Uuid,
+    /// When the claim ends.
+    pub due_at: DateTime<Utc>,
 }
 
 /// What a server shows for a job that it took: which, and that it is still the
@@ -246,7 +240,7 @@ pub struct Filter {
 
 /// The columns of a [`Taken`].
 const TAKEN: &str =
-    "name, target_id, tenant_id, actor_id, step, attempts, claim_id, due_at, created_at";
+    "name, target_id, tenant_id, actor_id, step, attempts, claim_id, run_id, due_at";
 
 fn now() -> At {
     At(Utc::now())
@@ -345,6 +339,7 @@ impl App {
                    tenant_id = excluded.tenant_id, actor_id = excluded.actor_id,
                    step = excluded.step, due_at = excluded.due_at, error = excluded.error,
                    failed_at = excluded.failed_at, claim_id = NULL, attempts = 0,
+                   run_id = excluded.run_id,
                    created_at = excluded.created_at"
             )
             .bind(&start.job.name)
@@ -412,8 +407,10 @@ impl App {
         does: Does,
         limit: usize,
     ) -> Result<Vec<Taken>, sqlx::Error> {
-        let names = Self::job_names((self.jobs.iter()).filter(|j| self.does(j) == does));
-        Self::claim(db, &names, None, Uuid::new_v4(), limit).await
+        let jobs: Vec<&Job> = (self.jobs.iter())
+            .filter(|j| self.does(j) == does)
+            .collect();
+        Self::claim(db, &jobs, None, Uuid::new_v4(), limit).await
     }
 
     /// The job `name`, if servers of the app's own take it.
@@ -450,8 +447,7 @@ impl App {
             target: CLOCK,
             key: Uuid::new_v4(),
         };
-        let names = Self::job_names(asks.jobs.iter().copied());
-        let taken = Self::claim(db, &names, asks.tenant, claim.kept(asks.who), 1).await?;
+        let taken = Self::claim(db, asks.jobs, asks.tenant, claim.kept(asks.who), 1).await?;
         Ok(taken.into_iter().next().map(|job| {
             claim.job.clone_from(&job.name);
             claim.target = job.target;
@@ -459,25 +455,28 @@ impl App {
         }))
     }
 
-    /// Take up to `limit` of the jobs with these `names` that are due, in
-    /// `tenant` or in any. Asking takes no lock where there are none.
+    /// Take up to `limit` of `jobs` that are due, in `tenant` or in any. Asking
+    /// takes no lock where there are none.
     async fn claim(
         db: &Database,
-        names: &str,
+        jobs: &[&Job],
         tenant: Option<Uuid>,
         key: Uuid,
         limit: usize,
     ) -> Result<Vec<Taken>, sqlx::Error> {
-        if names.is_empty() || limit == 0 {
+        if jobs.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let due = Self::due(names);
+        let due = Self::due(&Self::job_names(jobs.iter().copied()));
         let any: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(&format!(
             "SELECT 1 FROM jobs j WHERE {due} LIMIT 1"
         ))
         .bind(now())
         .bind(CLOCK)
         .bind(tenant)
+        // Planned each time: PostgreSQL keeps the plan it makes while the
+        // table is empty, and that reads all of it.
+        .persistent(false)
         .fetch_optional(pool)
         .await)?;
         if any.is_none() {
@@ -487,15 +486,26 @@ impl App {
         if let DbTransaction::Postgres(tx) = &mut tx {
             crate::postgres::claims(tx).await?;
         }
+        // The first of each name, and of those the first: the index has each
+        // name in the order of its time, and not all of them together.
+        let first = |lock: &str| {
+            let each = jobs.iter().enumerate().map(|(n, job)| {
+                format!(
+                    "SELECT * FROM (
+                       SELECT j.name AS job, j.target_id AS target, j.due_at AS at FROM jobs j
+                       WHERE {} ORDER BY j.due_at LIMIT $6 {lock}) of{n}",
+                    Self::due(&format!("'{}'", job.name))
+                )
+            });
+            each.collect::<Vec<_>>().join(" UNION ALL ")
+        };
         let taken = on_tx!(&mut tx, |conn, locking| sqlx::query_as(&format!(
-            "WITH due AS (
-               SELECT j.name AS job, j.target_id AS target FROM jobs j WHERE {due}
-               ORDER BY j.due_at LIMIT $6 {})
+            "WITH due AS (SELECT job, target FROM ({}) every ORDER BY at LIMIT $6)
              UPDATE jobs SET claim_id = $4, due_at = $5, attempts = attempts + 1
              FROM due WHERE name = due.job AND target_id = due.target
              RETURNING {TAKEN}",
             // What another process takes right now is passed over.
-            locking("FOR UPDATE OF j SKIP LOCKED")
+            first(locking("FOR UPDATE OF j SKIP LOCKED"))
         ))
         .bind(now())
         .bind(CLOCK)
@@ -603,6 +613,7 @@ impl App {
              SELECT $1, t.id, t.id, $2 FROM tenants t WHERE {ACTIVE}
              ON CONFLICT (name, target_id) DO UPDATE SET
                due_at = excluded.due_at, created_at = excluded.created_at, actor_id = NULL,
+               run_id = excluded.run_id,
                step = 1, attempts = 0, claim_id = NULL, error = NULL, failed_at = NULL
              WHERE jobs.failed_at IS NOT NULL"
         ))
