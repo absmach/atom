@@ -179,7 +179,15 @@ fn prefix() -> Result<PathBuf> {
 /// the terminal is one more.
 pub struct Alone {
     pub prefix: PathBuf,
-    _held: File,
+    held: File,
+}
+
+impl Drop for Alone {
+    /// Closing the file is not enough: a program that another thread starts at
+    /// this moment has a copy of it until it runs, and would keep the lock.
+    fn drop(&mut self) {
+        let _ = self.held.unlock();
+    }
 }
 
 pub fn alone() -> Result<Alone> {
@@ -191,10 +199,7 @@ fn hold(prefix: PathBuf) -> Result<Alone> {
     let path = prefix.join("share/proton/update.lock");
     let file = File::create(&path).with_context(|| format!("opening {}", path.display()))?;
     match file.try_lock() {
-        Ok(()) => Ok(Alone {
-            prefix,
-            _held: file,
-        }),
+        Ok(()) => Ok(Alone { prefix, held: file }),
         Err(TryLockError::WouldBlock) => {
             bail!("it is being updated already, from another Studio or by `{CLI} update`")
         }
