@@ -562,7 +562,8 @@ async fn only_who_may_takes_a_job() {
         (StatusCode::OK, json!({ "job": null }))
     );
     let reads = of.w.token(&of.one, scope("read", None)).await;
-    let (_, said) = take(&reads, json!({ "jobs": ["encode"] })).await;
+    let here = json!({ "jobs": ["encode"], "tenant_id": of.id });
+    let (_, said) = take(&reads, here).await;
     let job = &said["job"];
     assert_eq!(job["id"], json!(clip));
     // It reads alone, also for a job.

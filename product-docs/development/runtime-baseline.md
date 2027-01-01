@@ -230,8 +230,14 @@ With `--only workers`: servers that take jobs over HTTP, in the same process.
 | Connections to the database in use meanwhile, at most | 0 | 1 |
 | From the start of a job until a waiting server has it, p50 and p95 ms | 12, 14 | 6.7, 8.2 |
 | Jobs a second, taken and done by 16 servers | 93 | 1,067 |
+| One look for a tenant without jobs, beside 100,000 due ones of another | 0.4 ms | 1.9 ms |
+| The same when it has 10,000 failed ones itself | 9.5 ms | 4.0 ms |
 
 A waiting request holds no connection: the tests have servers wait on a pool of one while others write.
+
+The last two rows are of 2 January 2027. Before, a look for one tenant passed by the jobs of all others: 105 ms on SQLite
+and 10 ms on PostgreSQL. An index alone did not help, as the condition was behind an `OR`. The index by tenant makes the
+start of a job 3 to 4 % slower.
 
 ### Writers to SQLite
 

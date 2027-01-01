@@ -286,13 +286,19 @@ impl App {
 
     /// Which of the jobs with these `names` may be taken: due, and not in a
     /// tenant that is not active. `$1` is now, `$2` the record of the clocks,
-    /// and `$3` the only tenant to look in, if any.
-    fn due(names: &str) -> String {
+    /// and `$3` the only tenant to look in, if `one` is.
+    fn due(names: &str, one: bool) -> String {
+        // Said only where there is one: behind an `OR` no index helps.
+        let tenant = if one {
+            "j.tenant_id = $3"
+        } else {
+            "$3 IS NULL"
+        };
         // One tenant looked up for each job. With `OR EXISTS`, PostgreSQL
         // reads all tenants each time.
         format!(
             "j.failed_at IS NULL AND j.due_at <= $1 AND j.target_id <> $2 AND j.name IN ({names})
-             AND ($3 IS NULL OR j.tenant_id = $3)
+             AND {tenant}
              AND COALESCE((SELECT {ACTIVE} FROM tenants t WHERE t.id = j.tenant_id), j.tenant_id IS NULL)"
         )
     }
@@ -467,7 +473,7 @@ impl App {
         if jobs.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let due = Self::due(&Self::job_names(jobs.iter().copied()));
+        let due = Self::due(&Self::job_names(jobs.iter().copied()), tenant.is_some());
         let any: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(&format!(
             "SELECT 1 FROM jobs j WHERE {due} LIMIT 1"
         ))
@@ -494,7 +500,7 @@ impl App {
                     "SELECT * FROM (
                        SELECT j.name AS job, j.target_id AS target, j.due_at AS at FROM jobs j
                        WHERE {} ORDER BY j.due_at LIMIT $6 {lock}) of{n}",
-                    Self::due(&format!("'{}'", job.name))
+                    Self::due(&format!("'{}'", job.name), tenant.is_some())
                 )
             });
             each.collect::<Vec<_>>().join(" UNION ALL ")

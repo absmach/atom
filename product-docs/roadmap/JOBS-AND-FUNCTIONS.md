@@ -399,3 +399,5 @@ fewest running.
     call of the tests, in order, or none of them was made.
   - *`context.function` is Atom's for who asks, too.* A client could ask `check` and `explain` as if a function ran, and was told that it
     may. It never could write so.
+  - *A server of one tenant looks at that tenant's jobs alone.* It passed by the due ones of all others, 105 ms on SQLite beside 100,000 of
+    them, and now 0.4 ms. The tenant has its own condition and an index, in place of the one that only its deletion used.
