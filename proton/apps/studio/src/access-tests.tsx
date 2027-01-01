@@ -43,6 +43,8 @@ type Suite =
       missing?: undefined;
       ok: boolean[];
       failing: number;
+      /** How many calls to operations there are, which Atom makes. */
+      calls: number;
       callers: [string, string][];
       tenants: [number | null, string][];
       run: {
@@ -73,6 +75,7 @@ type ListCheck = {
 export function Tests() {
   const { data, error } = useRules<Suite>("tests");
   const [only, setOnly] = React.useState(false);
+  const embedded = useEmbedded();
   if (error) return <Failure error={error} />;
   if (!data) return null;
   if (data.missing !== undefined)
@@ -150,10 +153,65 @@ export function Tests() {
           ))}
         </ul>
       </section>
+      {data.calls > 0 && !embedded ? <Calls of={data.calls} /> : null}
       {data.callers.length > 0 ? (
         <TestData callers={data.callers} tenants={data.tenants} />
       ) : null}
     </div>
+  );
+}
+
+type Call = {
+  call: { caller: string; operation: string; id: number; why?: string };
+  /** `done`, or the status and the words of the refusal. */
+  answer: string;
+  /** What is not as the test says. */
+  wrong: string[];
+};
+
+/** The calls to the app's operations. They take a container of Atom, so they
+ * come after the rest. */
+function Calls({ of }: { of: number }) {
+  const { data, error } = useRules<{ results: Call[] }>("tests/calls");
+  const results = data?.results ?? [];
+  const failing = results.filter((r) => r.wrong.length > 0).length;
+  return (
+    <section className="grid gap-2">
+      <h2 className="flex items-center gap-2 font-semibold">
+        Calls to operations
+        {data ? (
+          <Badge variant={failing ? "destructive" : "secondary"}>
+            {failing ? `${failing} fail` : `${of} pass`}
+          </Badge>
+        ) : null}
+      </h2>
+      {error ? <Failure error={error} /> : null}
+      {!data && !error ? (
+        <p className="text-sm text-muted-foreground">Atom makes them…</p>
+      ) : null}
+      {data ? (
+        <ul className="divide-y rounded-lg border bg-card">
+          {results
+            .toSorted((a, b) => b.wrong.length - a.wrong.length)
+            .map(({ call, answer, wrong }, i) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: two calls may be the same
+              <li key={i} className="px-4 py-2 text-sm">
+                <Mark ok={wrong.length === 0} /> {call.caller} calls{" "}
+                {call.operation} on #{call.id}
+                <span className="text-muted-foreground">
+                  {` · ${answer}`}
+                  {call.why ? ` · ${call.why}` : ""}
+                </span>
+                {wrong.map((why) => (
+                  <p key={why} className="text-destructive">
+                    {why}
+                  </p>
+                ))}
+              </li>
+            ))}
+        </ul>
+      ) : null}
+    </section>
   );
 }
 

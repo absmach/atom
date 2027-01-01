@@ -66,6 +66,48 @@ model = "Business"
 expect = [1]
 ```
 
+### Call an operation
+
+A `[[call]]` runs the [code of your app](/guide/code): who calls, on which record, with what, and what comes
+of it.
+
+```toml
+[[call]]
+caller = "human:11"
+tenant = 1
+operation = "Item.reserve"
+id = 100
+input = { quantity = 2 }
+expect = "done"
+after = [
+  { model = "Item", id = 100, has = { stock = 1 } },
+  { model = "Reservation", has = { item = 100, owner = 11, total = 9800 } },
+]
+
+[[call]]
+caller = "human:11"
+tenant = 1
+operation = "Item.reserve"
+id = 100
+input = { quantity = 4 }
+expect = 400
+says = "only 3 left"
+```
+
+| Key | What it says |
+|---|---|
+| `expect` | `"done"`, or the status of the refusal: 400, 403, 404 or 409 |
+| `says` | Words that the refusal has in it |
+| `after` | The records afterwards, whoever may read them. Without an `id`, some record of the model `has` the values. `gone = true` says that there is none |
+| `input` | As `proton.toml` declares it. A record is its `id` of the tests |
+
+`atom test` has Atom itself make the calls, in Docker, on a SQLite database with the records of the tests. Each
+call starts from those records, and nothing it writes stays. With `now` in the file they run at that time.
+Settings have their defaults; one without a default comes from `.env`. To test operations in Rust, name the image
+of your program in `ATOM_IMAGE`.
+
+Without Docker the calls are not made, and `atom test` says so. `atom release` does not let that through.
+
 ### Keep a counterexample as a test
 
 When `atom prove` finds a request that breaks a property, it prints the name

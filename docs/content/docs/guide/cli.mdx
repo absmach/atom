@@ -68,7 +68,7 @@ Studio [offers a newer release](/guide/studio#update-studio) too. Your apps in p
 | `atom check --migrations` | Also compares the migrations with the model |
 | `atom migrate --database <url>` | Which migrations a running database lacks, what each blocks, and for about how long. Only reads it |
 | `atom check --database <url>` | Also compares the tables of a running database with the model. Only reads it |
-| `atom test` | Runs `access.tests.toml` |
+| `atom test` | Runs `access.tests.toml`, and has Atom make its [calls to operations](/guide/verification#call-an-operation), in Docker |
 | `atom test --sql`, `--pg` | Also on SQLite, on PostgreSQL in Docker, or on both |
 | `atom prove` | Proves the built-in and your own properties. `--keep <check>` keeps a counterexample as a test |
 | `atom fuzz --worlds 50 --seed 7` | Compares Cedar's own engine, the compiled rules and the SQL on random records, runs the statements that write on them, and every list in the first of the 50 worlds. `--lists 5` compares them in five |

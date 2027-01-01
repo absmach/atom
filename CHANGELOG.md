@@ -50,6 +50,11 @@ release on GitHub.
 - **A list brings who is in a set.** `sets: ["tags"]` in `/app/list`, `/app/get` and `related` gives each record the ids
   of the members, 100 of each set at most.
 
+- **Tests call your operations.** A `[[call]]` in `access.tests.toml` says who calls what, and what comes of it: the
+  refusal and its words, or the records afterwards. `atom test` has Atom itself run them, in Docker, and keeps
+  nothing. `atom release` waits for them, and names the operations that no test calls.
+  [How](docs/content/docs/guide/verification.mdx#call-an-operation)
+
 ### Faster
 
 - `atom ui test` opens three screens at once. Two of them can run at the same time.

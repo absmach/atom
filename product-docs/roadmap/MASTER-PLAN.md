@@ -48,10 +48,10 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | 4 | [M75](#m75--typed-contract-and-clients) · Clients | A wrong field fails while developing | Done, 28 December 2026: `atom client` writes typed clients in TypeScript and Go, `atom openapi` describes the API for the rest |
 | 5 | [M76](#m76--upgrade-and-recovery) · Recovery | An upgrade and a restore are rehearsed on real amounts of data | Done: rehearsed at 1M records, restore is documented, `atom migrate --database` says what an upgrade will block |
 | 6 | [M77](#m77--delegated-agents) · Delegation | An agent acts for a person within limits, and history names both | Agent identities and scoped tokens |
-| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `atom release` does, and `--keep` turns a counterexample into a test |
+| Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `atom release` does. `--keep` turns a counterexample into a test, and tests call operations |
 | Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `atom new` writes `examples/first-app` with a UI that works, and the guide goes through it. Trying it with someone new is left |
 | After First app | [Browser playground](#browser-playground-with-webassembly) | A visitor changes a rule and sees which records each person can read without installing Atom | Proton compiled the shop example and generated SQL in Wasm. Browser execution of SQL and the playground are planned |
-| Started | [Typed results and aggregates](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates) · Follow-up to M73–M75 | An operation can count or sum what its caller may see and return a typed answer in one request | After executable operation tests in M79. No code |
+| Started | [Typed results and aggregates](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates) · Follow-up to M73–M75 | An operation can count or sum what its caller may see and return a typed answer in one request | Next. No code |
 | Started | [M87](JOBS-AND-FUNCTIONS.md#m87--jobs-that-run-operations) · Jobs that run operations | An operation can schedule work now or at a chosen time. A recurring job can finish a large tenant in batches | Designed, 1 January 2027. No code |
 | Started | [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) · Functions | An app takes a payment, sends mail and hears a webhook without a server of its own | Designed, 1 January 2027. No code. Needs typed results. Only background execution needs M87 |
 | Started | [M89](JOBS-AND-FUNCTIONS.md#m89--jobs-for-your-own-server) · Jobs for your own server | A server beside Atom takes its work from Atom, and needs no queue of its own | Designed, 1 January 2027. No code. Needs M87, not M88 |
@@ -59,13 +59,12 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
 
-What comes next, in this order: M84, the rest of M82, calls to operations in tests
-([M79](#m79--release-gate)), then the first app with someone new and the playground.
+What comes next, in this order: M84, the rest of M82, then the first app with someone new and the playground.
 M77 builds on M73, and takes how history names both people from M81. Larger scale runs and further
 optimization continue throughout.
 
 [Jobs and functions](#jobs-and-functions) were started on 1 January 2027, beside M84 and in an order of
-their own, which begins with calls to operations in tests.
+their own. Calls to operations in tests ([M79](#m79--release-gate)), the first step, are done.
 
 ## M84 · Ready for a stable release
 
@@ -90,7 +89,7 @@ for all of them.
 7. **"Ready" says for what.** Done. The guide has the missing step, and CI goes from `atom new` to a deployment
    (`scripts/redeploy.mjs`). `atom release --for postgres` asks for what `atom deploy` needs. Without it, the
    database is that of `proton.toml`, and the answer names it. Skipped proofs and operations that nothing
-   called are listed and are not in the way: calls in tests are part of [M79](#m79--release-gate).
+   called are listed and are not in the way.
 8. **A backup has every file it names.** Done for the guide and in a test: a file that was replaced or deleted
    after the copy of the database is there for `ATOM_FILE_DELETION_GRACE_SECS`, an hour by default, and the guide
    says to set more when a backup takes longer. The rehearsal of a whole restore is below.
@@ -425,16 +424,15 @@ covers one change against one baseline. What does not hold, nobody can approve.
 - Left: replay a counterexample against a running Atom.
 - Left: tell a check that is left out on purpose, such as SQL that only `atom fuzz` compares, from one
   that could not run.
-- Left: call an operation in a test. Until then the report says of each that its code loads and that
-  nothing calls it. The design:
-  - `[[call]]` in `access.tests.toml`, beside `[[case]]`: caller, tenant, operation, record and input; what
-    is expected, done or 400, 403 or 409 and its words; and the records afterwards.
-  - Atom runs them, not Proton: a second runtime could disagree with the real one. The Atom binary gets a
-    `test` mode that calls `App::execute` on a prepared SQLite database, looks at the records in the
-    transaction it gets back, and drops it. A Rust program with Atom inside tests its operations the same
-    way.
-  - Without Docker the calls are reported as not run, and `atom release` is blocked while some were not.
-  - Later: calls at once and repeated retry keys, so that a limit kept with `hold` can be tested. They need
+- A `[[call]]` in `access.tests.toml` calls an operation, and says what comes of it: done, with the records
+  afterwards, or a status with its words (done).
+  - Atom runs them, not Proton: a second runtime could disagree with the real one. `atom-server test <file>`
+    calls `App::execute` on a SQLite database that Proton filled, looks at the records in the transaction it
+    gets back, and drops it. A Rust program with Atom inside tests its operations the same way.
+  - They run at the `now` of the file, with the defaults of the settings.
+  - Without Docker the calls are reported as not run, and `atom release` is blocked while some were not. It
+    names the operations that no test calls.
+  - Left: calls at once and repeated retry keys, so that a limit kept with `hold` can be tested. They need
     commits, and mean something only on PostgreSQL.
 - `atom deploy` still runs no tests or proofs. The guide puts `atom release` before it.
 
