@@ -157,6 +157,14 @@ curl -fsS -X PUT "$base/tenants/$tenant/members/$person" \
   -H 'Content-Type: application/json' -d '{"roles": ["member"]}'
 ```
 
+To pause a tenant, bring it back or erase it takes `manage_platform`. So does
+deleting one, unless a rule lets its own people:
+
+```cedar
+permit (principal, action == Action::"delete", resource is Tenant)
+when { principal in resource.admin };
+```
+
 > **Important** `purge` cannot be undone. Delete first; a deleted tenant can be
 > restored until it is purged.
 

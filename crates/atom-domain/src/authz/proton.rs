@@ -66,7 +66,7 @@ impl Check<'static> {
     }
 
     /// May the caller do `action` on `tenant` itself (`read`, `update`,
-    /// `check_access`, `provision_pki`)?
+    /// `delete`, `check_access`, `provision_pki`)?
     pub fn tenant(auth: &AuthContext, tenant: Uuid, action: &'static str) -> Self {
         Self {
             kind: "tenant",

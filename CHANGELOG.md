@@ -20,6 +20,9 @@ release on GitHub.
   was there all along. Inviting again sends another.
 - A tenant's name and alias follow the rules of their own, `update.name` and `update.alias`, in Atom's tenant API too. A
   `forbid` on one of them did nothing there. Whoever may `manage_platform` still changes both.
+- A rule that permits `delete` on the tenant now lets those people delete it, with `DELETE /tenants/{id}` and
+  `deleteTenant`. Only `manage_platform` did until now, and still does. Check whom your rules give `delete` there. Nobody
+  else brings a deleted tenant back.
 
 ### New
 

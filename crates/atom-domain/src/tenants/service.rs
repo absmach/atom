@@ -191,6 +191,21 @@ async fn require_update(
     }
 }
 
+/// May the caller delete `tenant`: who runs the platform, or whom the app's
+/// rules let. Only the first brings it back.
+async fn require_delete(
+    state: &AppState,
+    auth: &AuthContext,
+    tenant: Uuid,
+) -> Result<(), AppError> {
+    let platform = proton::Check::platform(auth, "manage_platform");
+    if proton::allowed(state.pool(), auth, platform).await? {
+        return Ok(());
+    }
+    let check = proton::Check::tenant(auth, tenant, "delete");
+    proton::require(state.pool(), auth, check).await
+}
+
 /// Change a tenant's status, or delete it (`TenantStatus::Deleted`): a deleted
 /// tenant is hidden, and [`restore`] brings it back until it is purged. Every
 /// status but active also revokes its members' sessions.
@@ -213,8 +228,12 @@ pub async fn set_status(
         _ => json!({ "status": status }),
     };
     let result = async {
-        let check = proton::Check::platform(auth, "manage_platform");
-        proton::require(state.pool(), auth, check).await?;
+        if status == TenantStatus::Deleted {
+            require_delete(state, auth, id).await?;
+        } else {
+            let check = proton::Check::platform(auth, "manage_platform");
+            proton::require(state.pool(), auth, check).await?;
+        }
         match state.cache.as_deref() {
             None => write_status(state, auth, id, status, event).await,
             // Re-enabling revokes nothing, so the tenant's status is all that

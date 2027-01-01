@@ -1,6 +1,6 @@
 //! What an app's rules say of its tenants and of who is in them. A field's own
-//! rule holds in Atom's tenant API too, and `manage_members` is told what
-//! happens and about which role, so that rules can tell them apart. Who starts
+//! rule and that to delete one hold in Atom's tenant API too, and
+//! `manage_members` is told what happens and about which role, so that rules can tell them apart. Who starts
 //! a tenant gets the role that the app marks, and the last to have it stays.
 //! On an app of its own, PostgreSQL and SQLite.
 
@@ -15,11 +15,14 @@ use crate::common::{app::World, db::query};
 
 /// A tenant keeps its name. Owners do everything to members; admins only to
 /// members below them. A member sees the others, and anybody may leave. Any
-/// person starts a tenant, and is its owner.
+/// person starts a tenant, and is its owner, who may delete it.
 const RULES: &str = r#"
 permit (principal is Human, action == Action::"create_tenant", resource is Platform);
 
 forbid (principal, action == Action::"update.name", resource is Tenant);
+
+permit (principal, action == Action::"delete", resource is Tenant)
+when { principal in resource.owner };
 
 permit (principal, action == Action::"manage_members", resource is Tenant)
 when { principal in resource.owner };
@@ -140,6 +143,60 @@ async fn a_tenant_changes_as_the_rules_of_its_fields_say() {
         renamed["updateTenant"],
         json!({ "name": name, "alias": alias })
     );
+}
+
+#[tokio::test]
+#[ignore]
+async fn whom_the_rules_let_deletes_a_tenant_and_no_more_than_that() {
+    let (w, db) = world().await;
+    let (acme, other) = (w.tenant("acme").await, w.tenant("other").await);
+    let (owner, owner_t) = w.person("olga").await;
+    let (admin, admin_t) = w.person("ada").await;
+    for tenant in [acme, other] {
+        w.join(tenant, owner, "owner").await;
+        w.join(tenant, admin, "admin").await;
+    }
+    let (_, stranger_t) = w.person("sam").await;
+    let at = |tenant: Uuid, what: &str| format!("/tenants/{tenant}{what}");
+    let none = || json!({});
+
+    // Not who else is in it, nor a token that was not given this.
+    let scopes = json!([{ "model": "Tenant", "action": "read" }]);
+    let reads = w.token(&owner_t, scopes).await;
+    for token in [&admin_t, &stranger_t, &reads] {
+        let refused = status(&w, token, Method::DELETE, &at(acme, ""), none()).await;
+        assert_eq!(refused, 403);
+    }
+    // To pause it, and what comes after, stays with who runs the platform.
+    for what in ["/disable", "/freeze", "/purge", "/restore"] {
+        let refused = status(&w, &owner_t, Method::POST, &at(acme, what), none()).await;
+        assert_eq!(refused, 403, "{what}");
+    }
+
+    let gone = status(&w, &owner_t, Method::DELETE, &at(acme, ""), none()).await;
+    assert_eq!(gone, 204);
+    let delete = format!(r#"mutation {{ deleteTenant(id: "{other}") }}"#);
+    let refused = graphql(&w, &admin_t, delete.clone()).await;
+    assert_eq!(refused, Err(json!("FORBIDDEN")));
+    graphql(&w, &owner_t, delete).await.expect("deleted");
+
+    // They are still signed in, and do not bring it back.
+    let (said, mine) = w.send(Method::GET, "/auth/session", &owner_t, None).await;
+    assert_eq!(said, StatusCode::OK, "{mine}");
+    for tenant in [acme, other] {
+        let seen = status(&w, &owner_t, Method::GET, &at(tenant, ""), none()).await;
+        assert!(matches!(seen, 403 | 404), "{seen}");
+        let back = at(tenant, "/restore");
+        let refused = status(&w, &owner_t, Method::POST, &back, none()).await;
+        assert_eq!(refused, 403);
+    }
+    let (boss, boss_t) = w.person("boss").await;
+    crate::common::make_platform_admin(&db, boss).await;
+    let back = status(&w, &boss_t, Method::POST, &at(acme, "/restore"), none()).await;
+    assert_eq!(back, 200);
+    // Who runs the platform deletes any.
+    let gone = status(&w, &boss_t, Method::DELETE, &at(acme, ""), none()).await;
+    assert_eq!(gone, 204);
 }
 
 #[tokio::test]

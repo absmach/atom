@@ -211,9 +211,10 @@ pub const PLATFORM: [(&str, &str); 6] = [
     ),
 ];
 
-pub const TENANT: [(&str, &str); 5] = [
+pub const TENANT: [(&str, &str); 6] = [
     ("read", "reading a tenant"),
     ("update", "changing a tenant"),
+    ("delete", "deleting a tenant"),
     (MANAGE_MEMBERS, "a tenant's members, invitations, roles"),
     ("check_access", "the check API in a tenant"),
     ("provision_pki", "a tenant's certificate authority"),
