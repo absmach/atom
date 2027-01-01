@@ -120,6 +120,9 @@ export const markOverdue: Operation<"Company.mark_overdue"> = async ({ db, jobs,
 }
 ```
 
+Have it end when nothing is left. Atom lets a job that wrote something go on with its own record for as long as it does:
+one that always finds something to write never ends. `atom_jobs_total` of that job then climbs without a pause.
+
 ## When one fails
 
 | What happened | Atom |
@@ -127,7 +130,7 @@ export const markOverdue: Operation<"Company.mark_overdue"> = async ({ db, jobs,
 | The code is broken, it took too long, or another write came first | Tries it again after 10 seconds, then later and later, 12 times in about a day |
 | The rules refuse it, or the code said `fail` | Keeps it as failed at once: it would be refused again |
 | The record is gone | Drops it |
-| The tenant is not active | Lets it wait until the tenant is |
+| The tenant is frozen, not active or deleted | Lets it wait, and runs it once the tenant is back. It goes when a deleted tenant is purged |
 | Atom stopped while it ran | Runs it again. Nothing of the first run lasted |
 
 Nothing lasts of a run that failed, and what a run did lasts once, also with several Atom processes.
@@ -181,6 +184,8 @@ in `atom run`.
   the order of their time.
 - **A time that was missed comes once.** If Atom was not running at 02:00, the job runs when it starts again, and not
   once for each night it missed.
+- **A late job looks first.** It may run long after its time, when Atom was not running or its tenant was deleted and brought back.
+  Before it sends a reminder or asks for a payment, it reads whether that is still right.
 - **Jobs that start one another end.** `atom check` refuses a circle in `after`. Where code makes one, the tenth run in
   a row fails. A job that leaves a minute between its runs, or goes on with its own record as above, is none.
 - **A change to `proton.toml` is for all.** Jobs that wait follow the new declaration, at the time they have. Those of a job that is gone are not run,

@@ -129,7 +129,7 @@ role = "lending-jobs"
 | --- | --- |
 | Its record is deleted | Ends without running |
 | Its tenant is inactive or frozen | Waits, uses no attempts, and goes on when the tenant is active again |
-| Its tenant is deleted | Is deleted with it |
+| Its tenant is deleted | Waits too, as the tenant can be brought back. Is deleted when the tenant is purged |
 | Its declaration or permission is gone | Is shown as failed, and can run again once that is back |
 
 ### No endless loops
@@ -352,3 +352,9 @@ justify them.
     100,000 due jobs of others in 11 to 19 ms. Now each claim asks for the first of each name, and takes at most 0.3 ms in
     all of these cases on both. An insert costs the same as before.
   - *The look for work is planned each time.* PostgreSQL kept the plan it made when the table was empty, which reads all of it.
+  - *The caller of a `[[call]]` is a fixture of its kind.* Atom knows a caller by the id alone, so `service:11` ran as the
+    person 11 and the test passed. `atom check` refuses it now, and a caller that is no fixture.
+  - *The job of a deleted tenant waits*, as that of a frozen one. A tenant can be brought back, and its work with it. The plan had said
+    that it is deleted. It is, when the tenant is purged.
+  - *A job that goes on with itself has no limit.* Any write lets it, and Atom cannot tell progress from the same write again. The
+    metric shows one that never ends, and the guide says so. A limit would stop a long batch that is right.

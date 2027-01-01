@@ -383,6 +383,19 @@ async fn a_job_waits_for_its_tenant_and_ends_with_its_record() {
     tenant("active").await.expect("active");
     assert_eq!((of.run().await, of.runs(task).await), (1, 1));
 
+    // Who keeps Atom deletes the tenant, and may bring it back for a while.
+    let task = of.working("").await;
+    let keeper = of.keeper().await;
+    let at = format!("/tenants/{}", of.id);
+    let (status, said) = of.w.send(Method::DELETE, &at, &keeper, None).await;
+    assert!(status.is_success(), "{said}");
+    assert_eq!(of.run().await, 0);
+    assert_eq!(of.jobs("?job=work").await[0]["attempts"], 0);
+    let back = format!("{at}/restore");
+    let (status, said) = of.w.send(Method::POST, &back, &keeper, None).await;
+    assert!(status.is_success(), "{said}");
+    assert_eq!((of.run().await, of.runs(task).await), (1, 1));
+
     let task = of.working("").await;
     let gone = json!({ "model": "Task", "tenant_id": of.id, "id": task });
     assert_eq!(
