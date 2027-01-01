@@ -329,6 +329,58 @@ async fn a_job_goes_on_to_another_server() {
     assert!(of.jobs().await.is_empty());
 }
 
+/// The next server may sign in as another. What the first one wrote under a key
+/// of its own for the job counts once all the same, and it is told the answer.
+#[tokio::test]
+#[ignore]
+async fn what_two_servers_write_for_a_job_counts_once() {
+    let of = Film::open().await;
+    let clip = of.clip().await;
+    let wrote = async |token: &str, job: &Value, key: &Value| {
+        let claim = job["claim"].as_str().expect("a claim");
+        let on = json!({ "tenant_id": of.id, "id": clip, "retry_key": key });
+        let with = |more: Value| {
+            let mut body = on.clone();
+            let all = body.as_object_mut().expect("a table");
+            all.extend(more.as_object().cloned().unwrap_or_default());
+            Some(body)
+        };
+        let cut = with(json!({ "operation": "Clip.cut" }));
+        let cut = (of.w).send_for(claim, Method::POST, "/app/execute", token, cut);
+        let add = json!({ "model": "Clip", "values": { "cuts": { "add": 10 } }, "retry_key": format!("{key} too") });
+        let add = (of.w).send_for(claim, Method::POST, "/app/update", token, with(add));
+        let (cut, add) = (cut.await, add.await);
+        assert_eq!(
+            (cut.0, add.0),
+            (StatusCode::OK, StatusCode::OK),
+            "{} {}",
+            cut.1,
+            add.1
+        );
+        (cut.1, add.1)
+    };
+    let cuts = async || {
+        let sql = "SELECT cuts FROM clip WHERE id = $1";
+        let cuts = query_scalar::<i64>(sql)
+            .bind(clip)
+            .fetch_one(of.w.state.pool());
+        cuts.await.expect("cuts")
+    };
+    let first = of.take(&of.one, &["encode"]).await;
+    let told = wrote(&of.one, &first, &first["run"]).await;
+    of.now(&first).await;
+    let second = of.take(&of.two, &["encode"]).await;
+    assert_eq!(second["run"], first["run"]);
+    assert_eq!(wrote(&of.two, &second, &second["run"]).await, told);
+    assert_eq!(cuts().await, 11);
+
+    // Started again, it is to be done again.
+    of.show(clip, "encode", 0).await;
+    let third = of.take(&of.one, &["encode"]).await;
+    wrote(&of.one, &third, &third["run"]).await;
+    assert_eq!(cuts().await, 22);
+}
+
 /// A server may lose its job while a write is under way. The write looks last
 /// whose job it is, and then nothing of it lasts.
 #[tokio::test]

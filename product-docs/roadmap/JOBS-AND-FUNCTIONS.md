@@ -380,3 +380,13 @@ fewest running.
   - *No connection in time is a 503*, as a busy database always was. It was a 500, which tells a client not to ask again.
   - *A job's claim waits for the disk on SQLite*, and so a job is two commits: 74 jobs a second where PostgreSQL does 345. SQLite can
     leave out that wait only for a whole connection, and one given back to the pool like that could lose a later write.
+- **2 January 2027, a second review**, of all 23 commits. Each finding was tried on both databases first. All held but one.
+  - *A key that is sent for a job is the job's*, with its record, and not the account's. Two servers may sign in as two accounts. The guide
+    gave them `job.run` as the key, and each had that key to itself: what both wrote counted twice. The key is not bound to the run:
+    `job.run` tells runs apart by itself, and a key of the server's own still holds from one run to the next.
+  - *A token for something else is another request.* The answer of an operation has what its code read, and a narrower token of
+    the same person was told it. The scopes are now part of what a key stands for, so that is a 409, and nothing is done again. Servers
+    that do a job are told each other's answers: the claim stands for them, as their tokens may differ.
+  - *A write that began in time may end after its claim*, if nobody else has the job by then. This is the one that stays. The next
+    server sees what was written, and the same key tells it so. A check of the time would refuse finished work, and the time can pass
+    between that check and the commit too.

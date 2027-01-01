@@ -452,6 +452,22 @@ async fn a_function_may_what_its_caller_may() {
         assert_eq!(status, StatusCode::FORBIDDEN);
     }
     assert_eq!(of.orders("xray"), 0, "the lab heard nothing");
+    // One for the call alone reads no visit, and is not told what the function
+    // once answered to its caller without it.
+    let calls = of.w.token(&of.ada, scope(json!("refer"))).await;
+    let sent = |token: String, visit: Uuid| {
+        let body = json!({ "operation": "Visit.refer", "tenant_id": of.id, "id": visit,
+            "input": {}, "retry_key": visit });
+        let of = &of;
+        async move { of.post(&token, "/app/execute", body).await }
+    };
+    assert_eq!(sent(calls.clone(), visit).await.0, StatusCode::NOT_FOUND);
+    let told = of.visit("told once").await;
+    assert_eq!(sent(of.ada.clone(), told).await.0, StatusCode::OK);
+    let (status, said) = sent(calls, told).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    assert_eq!(of.orders("told once"), 1);
+
     let (status, _) = of.call("", "Visit.refer", visit, json!({})).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 

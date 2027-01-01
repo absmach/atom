@@ -87,7 +87,7 @@ what it does twice must count once:
 
 | What you do | How it counts once |
 |---|---|
-| Write to Atom | Give the write `job.run` as its [`retry_key`](/guide/writes). It is the same each time the job is tried, and another when it is started anew |
+| Write to Atom | Give the write `job.run` as its [`retry_key`](/guide/writes). It is the same each time the job is tried, and another when it is started anew. With `job.atom` the key is the job's and not your account's, so your servers may each have an account of their own |
 | Call another service | Send `job.run` as its idempotency key |
 | Write a file | Name it after the record, so that the second replaces the first |
 

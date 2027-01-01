@@ -10,6 +10,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
 use super::group::Write;
+use crate::jobs::{self, Taken};
 use crate::{App, ListError};
 
 /// The longest key taken.
@@ -25,21 +26,29 @@ pub(crate) fn check(key: &str) -> Result<(), ListError> {
     }
 }
 
-/// Name the group `request` of `caller` by `key`, in the transaction that
+/// Whose a key is: that of who sends it, or of the `job` it is sent for. The
+/// next server that has the job may sign in as another, and does the same.
+pub(crate) fn owner(caller: Uuid, job: Option<&Taken>) -> Uuid {
+    job.map_or(caller, |job| {
+        jobs::named(&format!("atom:job:{}:{}", job.name, job.target))
+    })
+}
+
+/// Name the group `request` of `owner` by `key`, in the transaction that
 /// makes it: `None` to go on and make it, or what the same group answered with
 /// when it was made. Another one under way with this key is waited for.
 pub(crate) async fn begin<T: DeserializeOwned>(
     tx: &mut DbTransaction<'_>,
-    caller: Uuid,
+    owner: Uuid,
     key: &str,
     request: &str,
 ) -> Result<Option<Vec<T>>, ListError> {
     check(key)?;
     let new = on_tx!(&mut *tx, |conn| sqlx::query(
-        "INSERT INTO write_keys (caller_id, key, request) VALUES ($1, $2, $3)
+        "INSERT INTO write_keys (owner_id, key, request) VALUES ($1, $2, $3)
          ON CONFLICT DO NOTHING"
     )
-    .bind(caller)
+    .bind(owner)
     .bind(key)
     .bind(request)
     .execute(conn)
@@ -49,14 +58,14 @@ pub(crate) async fn begin<T: DeserializeOwned>(
         return Ok(None);
     }
     let made = on_tx!(tx, |conn| sqlx::query_as(MADE)
-        .bind(caller)
+        .bind(owner)
         .bind(key)
         .fetch_one(conn)
         .await)?;
     answered(made, request).map(Some)
 }
 
-const MADE: &str = "SELECT request, records FROM write_keys WHERE caller_id = $1 AND key = $2";
+const MADE: &str = "SELECT request, records FROM write_keys WHERE owner_id = $1 AND key = $2";
 
 /// What the same `request` was answered with, if `made` is that.
 fn answered<T: DeserializeOwned>(
@@ -87,19 +96,19 @@ const NOTHING: &str = "[]";
 /// does anything. One that began before `over` has stopped half way.
 pub(crate) async fn take<T: DeserializeOwned>(
     db: &Database,
-    caller: Uuid,
+    owner: Uuid,
     key: &str,
     request: &str,
     over: At,
 ) -> Result<Begun<T>, ListError> {
     check(key)?;
     let new = on_pool!(db, |pool| sqlx::query(
-        "INSERT INTO write_keys (caller_id, key, request, created_at) VALUES ($1, $2, $3, $4)
-         ON CONFLICT (caller_id, key) DO UPDATE SET created_at = excluded.created_at
+        "INSERT INTO write_keys (owner_id, key, request, created_at) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (owner_id, key) DO UPDATE SET created_at = excluded.created_at
          WHERE write_keys.request = excluded.request AND write_keys.records = $5
            AND write_keys.created_at < $6"
     )
-    .bind(caller)
+    .bind(owner)
     .bind(key)
     .bind(request)
     .bind(At(Utc::now()))
@@ -112,7 +121,7 @@ pub(crate) async fn take<T: DeserializeOwned>(
         return Ok(Begun::New);
     }
     let made: Option<(String, String)> = on_pool!(db, |pool| sqlx::query_as(MADE)
-        .bind(caller)
+        .bind(owner)
         .bind(key)
         .fetch_optional(pool)
         .await)?;
@@ -125,15 +134,15 @@ pub(crate) async fn take<T: DeserializeOwned>(
 /// Give back a key that [`take`] took: nothing was answered.
 pub(crate) async fn free(
     db: &Database,
-    caller: Uuid,
+    owner: Uuid,
     key: &str,
     request: &str,
 ) -> Result<(), sqlx::Error> {
     on_pool!(db, |pool| sqlx::query(
         "DELETE FROM write_keys
-         WHERE caller_id = $1 AND key = $2 AND request = $3 AND records = $4"
+         WHERE owner_id = $1 AND key = $2 AND request = $3 AND records = $4"
     )
-    .bind(caller)
+    .bind(owner)
     .bind(key)
     .bind(request)
     .bind(NOTHING)
@@ -146,15 +155,15 @@ pub(crate) async fn free(
 /// records it wrote, or the one result of an operation.
 pub(crate) async fn keep<T: Serialize>(
     tx: &mut DbTransaction<'_>,
-    caller: Uuid,
+    owner: Uuid,
     key: &str,
     answer: &[T],
 ) -> Result<(), ListError> {
     let records = serde_json::to_string(answer).expect("ids and JSON serialize");
     on_tx!(tx, |conn| sqlx::query(
-        "UPDATE write_keys SET records = $3 WHERE caller_id = $1 AND key = $2"
+        "UPDATE write_keys SET records = $3 WHERE owner_id = $1 AND key = $2"
     )
-    .bind(caller)
+    .bind(owner)
     .bind(key)
     .bind(records)
     .execute(conn)

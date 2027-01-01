@@ -171,12 +171,12 @@ pub(crate) async fn call(
     if let Err(why) = of.check(call.input) {
         return Ok(Err(Fault::Refused(why)));
     }
-    let allowed = app.may(state.pool(), app::who(auth)?, of, &call).await;
-    let allowed = match allowed {
-        Ok(allowed) => allowed,
+    let request = app.may(state.pool(), app::who(auth)?, of, &call).await;
+    let request = match request {
+        Ok(request) => request,
         Err(e) => return Ok(Err(Fault::App(e))),
     };
-    if !allowed {
+    let Some(request) = request else {
         let event = audit::AuditEvent {
             outcome: AuditOutcome::Deny,
             details: json!({ "operation": of.name }),
@@ -184,9 +184,10 @@ pub(crate) async fn call(
         };
         audit::write(state.pool(), state.config.events.enabled(), event).await;
         return Ok(Err(Fault::Forbidden));
-    }
+    };
     let whole = Whole {
         of,
+        request,
         outside,
         tenant: call.tenant,
         target: call.target,
@@ -214,6 +215,8 @@ async fn to_its_end<T: Send + 'static>(
 /// to what the history and the next call under that key say of it.
 struct Whole {
     of: &'static Operation,
+    /// The digest of the call.
+    request: String,
     outside: &'static Outside,
     tenant: Option<Uuid>,
     target: Uuid,
@@ -242,7 +245,7 @@ impl Whole {
             function: None,
         };
         let db = state.pool();
-        let named = Named::of(auth.entity_id, &call);
+        let named = Named::of(auth.entity_id, &call, self.request.clone());
         if let Some(named) = &named {
             // None takes longer than a request, and a moment for what follows.
             let longest = state.config.http_server.request_timeout_secs + 10;

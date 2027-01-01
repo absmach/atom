@@ -894,8 +894,10 @@ pub struct Executed {
 /// The digest of a call, however its fields are ordered. What runs it is no
 /// part of it: a call is the same after its code moved to another language.
 /// The function that makes it is: the rules may allow the call to that alone,
-/// and its answer is not for who makes the same call without it.
-pub(crate) fn digest(call: &Call<'_>) -> String {
+/// and its answer is not for who makes the same call without it. So is what the
+/// caller's token is for: the code may have read more with another. A job is
+/// done by servers with tokens of their own, and its claim stands for them.
+pub(crate) fn digest(call: &Call<'_>, access: &AccessContext) -> String {
     let mut asked = vec![
         serde_json::json!("operation"),
         serde_json::json!(call.operation),
@@ -904,6 +906,13 @@ pub(crate) fn digest(call: &Call<'_>) -> String {
         serde_json::json!(call.input),
     ];
     asked.extend(call.function.map(Json::from));
+    if let (None, Some(scopes)) = (call.job, &access.scopes) {
+        let records = access.scoped_records.iter();
+        let records: BTreeSet<String> = records
+            .map(|of| serde_json::json!(of).to_string())
+            .collect();
+        asked.push(serde_json::json!([scopes, records]));
+    }
     keys::digest(asked.into())
 }
 
@@ -939,13 +948,13 @@ impl App {
             .filter(|of| of.outside.is_none())
             .ok_or_else(|| Fault::Unknown(call.operation.into()))?;
         of.check(call.input).map_err(Fault::Invalid)?;
-        let (caller, request) = (caller.into(), digest(call));
+        let caller = caller.into();
         let all = async {
             // Before a connection: who waits for a turn holds none.
             let waits = AppTimer::start(db.kind(), "operation_wait");
             let _slot = waits.finish(code.slots.acquire().await);
             let one = || async {
-                match self.run(db, of, code, caller, call, &request).await {
+                match self.run(db, of, code, caller, call).await {
                     Err(Fault::App(e @ ListError::Database(_))) => Err(e),
                     done => Ok(done),
                 }
@@ -964,15 +973,16 @@ impl App {
         all: &Operations,
         caller: Who,
         call: &Call<'_>,
-        request: &str,
     ) -> Result<Executed, Fault> {
         let code = all.code.get(&of.handler.to_string());
         let code = code.ok_or_else(|| Fault::broken(format!("no code for `{}`", of.handler)))?;
         let target = Target::Custom(of.action.clone());
         let mut tx = db.write_snapshot().await.map_err(ListError::from)?;
         let mut access = crate::context(&mut tx, self.schema(), caller, call.tenant).await?;
+        let owner = keys::owner(caller.caller, call.job);
         if let Some(key) = call.retry_key {
-            if let Some(results) = keys::begin(&mut tx, caller.caller, key, request).await? {
+            let request = digest(call, &access);
+            if let Some(results) = keys::begin(&mut tx, owner, key, &request).await? {
                 // As for a write asked again: the state it changed is not
                 // asked about, the tenant and the token are.
                 let on = Value::Text(call.target.to_string());
@@ -1039,7 +1049,7 @@ impl App {
         run.may_answer(of, &result)?;
         if let Some(key) = call.retry_key {
             let result = std::slice::from_ref(&result);
-            keys::keep(&mut run.tx, caller.caller, key, result).await?;
+            keys::keep(&mut run.tx, owner, key, result).await?;
         }
         if let Some(job) = call.job {
             let mine = match call.ends {

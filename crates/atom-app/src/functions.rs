@@ -9,7 +9,6 @@
 //! What it reaches is an [`Outer`]: the program that runs Atom decides how a
 //! read, an operation and a request to another service are done for its caller.
 
-use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -17,6 +16,7 @@ use std::time::Duration;
 
 use atom_core::db::{on_pool, At, Database};
 use chrono::Utc;
+use proton_core::policy::Target;
 use proton_core::schema::{FieldType, Scalar, Scope};
 use serde_json::{Map, Value as Json};
 use uuid::Uuid;
@@ -24,8 +24,8 @@ use uuid::Uuid;
 pub use proton_core::functions::{Hook, Outside};
 
 use crate::operations::{self, Call, Fault, Operation, Operations};
+use crate::writes::keys;
 pub use crate::writes::keys::Begun;
-use crate::writes::{keys, Question};
 use crate::{jobs, App, ListError, Who};
 
 type Doing<'a, T> = Pin<Box<dyn Future<Output = Result<T, Fault>> + Send + 'a>>;
@@ -74,29 +74,30 @@ pub type Code = Box<dyn Fn(Run) -> Doing<'static, Json> + Send + Sync>;
 
 /// A call of a function that its caller may send again.
 pub struct Named<'a> {
-    caller: Uuid,
+    owner: Uuid,
     key: &'a str,
     request: String,
 }
 
 impl<'a> Named<'a> {
-    /// `None` for a call without a retry key.
-    pub fn of(caller: Uuid, call: &Call<'a>) -> Option<Self> {
+    /// The `call` of `caller`, whose digest is `request`. `None` without a
+    /// retry key.
+    pub fn of(caller: Uuid, call: &Call<'a>, request: String) -> Option<Self> {
         Some(Self {
-            caller,
+            owner: keys::owner(caller, call.job),
             key: call.retry_key?,
-            request: operations::digest(call),
+            request,
         })
     }
 
     /// The id that the function gives to other services: the same each time.
     pub fn id(&self) -> Uuid {
         let Self {
-            caller,
+            owner,
             key,
             request,
         } = self;
-        jobs::named(&format!("atom:call:{caller}:{key}:{request}"))
+        jobs::named(&format!("atom:call:{owner}:{key}:{request}"))
     }
 
     /// Take the key for this call, before it does anything: who sends it again
@@ -104,39 +105,39 @@ impl<'a> Named<'a> {
     /// began `longest` ago has stopped half way, and may be tried again.
     pub async fn begin(&self, db: &Database, longest: Duration) -> Result<Begun<Json>, ListError> {
         let over = At(Utc::now() - longest);
-        keys::take(db, self.caller, self.key, &self.request, over).await
+        keys::take(db, self.owner, self.key, &self.request, over).await
     }
 
     /// Keep its `answer` for a day. Without one, the key is free again.
     pub async fn end(&self, db: &Database, answer: Option<&Json>) -> Result<(), ListError> {
-        let (caller, key) = (self.caller, self.key);
+        let (owner, key) = (self.owner, self.key);
         let Some(answer) = answer else {
-            return Ok(keys::free(db, caller, key, &self.request).await?);
+            return Ok(keys::free(db, owner, key, &self.request).await?);
         };
         let mut tx = db.begin().await?;
-        keys::keep(&mut tx, caller, key, std::slice::from_ref(answer)).await?;
+        keys::keep(&mut tx, owner, key, std::slice::from_ref(answer)).await?;
         Ok(tx.commit().await?)
     }
 }
 
 impl App {
-    /// Whether the rules let `who` make `call`, of the function `of`.
+    /// The digest of `call`, of the function `of`, as `who` makes it. `None`
+    /// when the rules do not let them.
     pub async fn may(
         &self,
         db: &Database,
         who: Who,
         of: &Operation,
         call: &Call<'_>,
-    ) -> Result<bool, ListError> {
-        let asked = Question {
-            who,
-            tenant: call.tenant,
-            model: &of.model,
-            id: call.target,
-            action: &of.action,
-            context: BTreeMap::new(),
+    ) -> Result<Option<String>, ListError> {
+        let mut tx = db.read_snapshot().await?;
+        let access = match crate::context(&mut tx, self.schema(), who, call.tenant).await {
+            Err(ListError::UnknownCaller | ListError::Inactive) => return Ok(None),
+            access => access?,
         };
-        Ok(self.check_each(db, vec![asked]).await? == [true])
+        let target = Target::Custom(of.action.clone());
+        let may = self.holds(&mut tx, &access, &of.model, call.target, &target);
+        Ok(may.await?.then(|| operations::digest(call, &access)))
     }
 
     /// What other services call.

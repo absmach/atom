@@ -141,7 +141,7 @@ async fn a_request_sent_again_is_made_once() {
 
     // Another request is not taken for it, nor another person's.
     let (status, answer) = shop.reserve(2, Some("a")).await;
-    let says = "`retry_key` was used for another request";
+    let says = "`retry_key` was used for another request, or with a token for something else";
     assert_eq!(
         (status, &answer["error"]),
         (StatusCode::CONFLICT, &json!(says))
@@ -232,8 +232,8 @@ async fn an_answer_is_given_again_to_who_may_still_ask() {
     atom::audit::forget_write_keys(db).await.expect("forget");
     assert_eq!(shop.reserve(1, Some("a")).await.0, StatusCode::OK);
     assert_eq!(shop.now().await.0, 4);
-    query("UPDATE write_keys SET created_at = now() - interval '25 hours' WHERE caller_id = $1")
-        .on_sqlite("UPDATE write_keys SET created_at = strftime('%Y-%m-%dT%H:%M:%f', 'now', '-25 hours') || '000Z' WHERE caller_id = $1")
+    query("UPDATE write_keys SET created_at = now() - interval '25 hours' WHERE owner_id = $1")
+        .on_sqlite("UPDATE write_keys SET created_at = strftime('%Y-%m-%dT%H:%M:%f', 'now', '-25 hours') || '000Z' WHERE owner_id = $1")
         .bind(shop.ben_id)
         .execute(db)
         .await

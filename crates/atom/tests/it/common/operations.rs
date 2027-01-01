@@ -651,26 +651,33 @@ pub async fn a_token_gains_nothing_from_an_operation(shop: Shop) {
     }
     assert_eq!(shop.now().await.1, 1);
 
-    // One for a single record is not told what was done to another, either.
-    let made = shop.reserve(1, Some("a")).await;
-    assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+    // What it did for its caller without the token is not told to the token:
+    // the code may have read more then. Nor is it done again.
+    let (status, made) = shop.reserve(1, Some("a")).await;
+    assert_eq!(status, StatusCode::OK, "{made}");
+    let now = shop.now().await;
+    let on = |action| json!({ "model": "Item", "action": action });
+    let token = shop.w.token(&shop.ben, json!([on("reserve")])).await;
+    let mut again = body.clone();
+    again["retry_key"] = "a".into();
+    let (status, says) = shop.post(&token, "execute", again).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{says}");
+    assert_eq!(shop.now().await, now);
+
+    // Another one that is for the same is told.
     let other = shop.stocked(5, 100).await;
-    for (record, allowed) in [(shop.item, true), (other, false)] {
+    for record in [shop.item, other] {
         let on = |action| json!({ "model": "Item", "action": action, "record_id": record });
         let make = json!({ "model": "Reservation", "action": "create" });
         let scopes = json!([on("reserve"), on("read"), on("update"), make]);
-        let token = shop.w.token(&shop.ben, scopes).await;
-        let mut again = body.clone();
-        again["retry_key"] = "a".into();
-        let answer = shop.post(&token, "execute", again).await;
-        match allowed {
-            true => assert_eq!(answer, made),
-            false => assert_eq!(answer.0, StatusCode::FORBIDDEN, "{}", answer.1),
-        }
         let mut new = body.clone();
         new["id"] = json!(record);
-        let (status, says) = shop.post(&token, "execute", new).await;
-        assert_eq!(status, StatusCode::OK, "{says}");
+        new["retry_key"] = json!(format!("of {record}"));
+        let token = shop.w.token(&shop.ben, scopes.clone()).await;
+        let made = shop.post(&token, "execute", new.clone()).await;
+        assert_eq!(made.0, StatusCode::OK, "{}", made.1);
+        let token = shop.w.token(&shop.ben, scopes).await;
+        assert_eq!(shop.post(&token, "execute", new).await, made);
     }
 }
 

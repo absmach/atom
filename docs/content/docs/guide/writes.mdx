@@ -191,7 +191,7 @@ again for one it created: ask again with the token that made it.
 | "`cancelledAt` is set once, and it is set already" | Someone was first. It keeps its value |
 | "this time is taken" | `@no_overlap`: another record holds it. Offer another time |
 | "the record changed since you read it" | Read it again, then send its new revision |
-| "`retry_key` was used for another request" | Use a new key for a new request |
+| "`retry_key` was used for another request, or with a token for something else" | Use a new key for a new request |
 
 `POST /app/explain` says which rule failed.
 

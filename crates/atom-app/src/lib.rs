@@ -278,7 +278,7 @@ pub enum ListError {
     #[error("this time is taken")]
     Taken,
     /// The caller made another group of writes under this key.
-    #[error("`retry_key` was used for another request")]
+    #[error("`retry_key` was used for another request, or with a token for something else")]
     KeyUsed,
     /// The write is made for a job that someone else has now, or nobody.
     #[error("the job is not yours any more: its claim ended, or it was started again")]

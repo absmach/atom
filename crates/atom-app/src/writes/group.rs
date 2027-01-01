@@ -159,13 +159,14 @@ impl App {
     ) -> Result<Result<Written, Unmade>, ListError> {
         let (caller, tenant, writes) = (caller.into(), group.tenant, group.writes);
         let named = (group.retry_key).map(|key| (key, keys::request(tenant, writes)));
+        let owner = keys::owner(caller.caller, group.job);
         let at = std::sync::atomic::AtomicUsize::new(0);
         let last = std::sync::atomic::Ordering::Relaxed;
         let done = retried(|| async {
             let mut tx = db.write_snapshot().await?;
             let ctx = crate::context(&mut tx, self.schema(), caller, tenant).await?;
             if let Some((key, request)) = &named {
-                if let Some(ids) = keys::begin(&mut tx, caller.caller, key, request).await? {
+                if let Some(ids) = keys::begin(&mut tx, owner, key, request).await? {
                     let may = self.may_ask_again(&ctx, writes, &ids);
                     let starts = false;
                     return Ok(may.then_some(Written {
@@ -185,7 +186,7 @@ impl App {
             }
             let ids: Vec<Uuid> = made.0.into_iter().map(|(id, _)| id).collect();
             if let Some((key, _)) = &named {
-                keys::keep(&mut tx, caller.caller, key, &ids).await?;
+                keys::keep(&mut tx, owner, key, &ids).await?;
             }
             if let Some(job) = group.job {
                 if !jobs::holds(&mut tx, job).await? {
