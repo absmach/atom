@@ -8,7 +8,7 @@
 // version. It works on a copy, and leaves nothing behind.
 
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import {
   appendFileSync,
   cpSync,
@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { promisify } from "node:util";
 
 const root = resolve(import.meta.dirname, "..");
 const cli = resolve(process.argv[2] ?? join(root, "proton/target/debug/atom"));
@@ -115,13 +116,13 @@ try {
     ["TypeScript", "typescript", process.execPath, ["main.ts"], ["edges.ts"], ["worker.ts"]],
     ["Go", "go", "go", ["run", "."], ["run", "./edges"], ["run", "./worker"]],
   ]) {
-    const run = (args) =>
-      execFileSync(program, [...args, url], {
-        cwd: join(project, "clients", folder),
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "inherit"],
-      });
-    const said = run(main);
+    // Not `execFileSync`: this process would not see meanwhile that Atom closes
+    // its idle connection, and ask over it.
+    const run = async (args) => {
+      const cwd = join(project, "clients", folder);
+      return (await promisify(execFile)(program, [...args, url], { cwd })).stdout;
+    };
+    const said = await run(main);
     for (const line of [
       "renamed twice at once: Blue Mug, 300 ml",
       "reserved 2 of Blue Mug, 300 ml for 1800, 3 left",
@@ -131,8 +132,8 @@ try {
     ]) {
       assert(said.includes(`${line}\n`), `${language}: "${line}" is not in\n${said}`);
     }
-    assert.equal(run(edges), "nothing changed, nothing left out\n");
-    assert.equal(run(worker), "4 labels printed, 1 given up\n");
+    assert.equal(await run(edges), "nothing changed, nothing left out\n");
+    assert.equal(await run(worker), "4 labels printed, 1 given up\n");
     console.log(`ok   ${language}`);
   }
   const { items } = await ask("GET", "/app/jobs?job=print_label");

@@ -504,14 +504,13 @@ async fn a_service_that_does_not_answer_holds_up_nobody() {
         })
         .collect();
     tokio::time::sleep(Duration::from_millis(500)).await;
-    let began = Instant::now();
     for _ in 0..10 {
         of.visit("").await;
     }
+    // However slow the machine is.
     assert!(
-        began.elapsed() < Duration::from_secs(1),
-        "{:?}",
-        began.elapsed()
+        slow.iter().all(|one| !one.is_finished()),
+        "the writes waited"
     );
     for said in slow {
         assert_eq!(said.await.expect("ended")["code"], "unreachable");
