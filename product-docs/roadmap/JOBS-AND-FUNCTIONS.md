@@ -395,3 +395,7 @@ fewest running.
     been the job. This is looked at as the call comes in, and not with a lock, so a write that is under way while the record goes may last.
   - *That a job failed, and the event of it, are one commit*, also where Atom runs it itself. They were two: a stop between them
     left a job that failed and nobody who was told.
+  - *A release counts the calls.* It asked whether one failed, and an image that told of none passed. What comes back now has to be every
+    call of the tests, in order, or none of them was made.
+  - *`context.function` is Atom's for who asks, too.* A client could ask `check` and `explain` as if a function ran, and was told that it
+    may. It never could write so.

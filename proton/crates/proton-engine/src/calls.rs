@@ -5,11 +5,12 @@
 use crate::run::process;
 use crate::{db, migrations, seeds, stack};
 use anyhow::{bail, Context as _, Result};
-use proton_core::calls::CallResult;
+use proton_core::calls::{Call, CallResult};
 use proton_core::project::Project;
 use proton_core::sql::Dialect;
 use proton_harness::process::Group;
 use serde::Serialize;
+use serde_json::json;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -51,11 +52,12 @@ impl Calls {
 
 /// Make the calls of the project's tests. Nothing starts where it has none.
 pub fn run(p: &Project) -> Calls {
-    let of = p.suite.as_ref().map_or(0, |suite| suite.calls.len());
+    let asked = p.suite.as_ref().map_or(&[][..], |suite| &suite.calls);
+    let of = asked.len();
     if of == 0 {
         return Calls::default();
     }
-    let (results, not_run) = match made(p, of) {
+    let (results, not_run) = match made(p, of).and_then(|made| all(asked, made)) {
         Ok(results) => (results, None),
         Err(why) => (Vec::new(), Some(format!("{why:#}"))),
     };
@@ -63,6 +65,17 @@ pub fn run(p: &Project) -> Calls {
         results,
         not_run,
         of,
+    }
+}
+
+/// What was made, if it is every call that was asked for, in order. One that
+/// nobody made has not passed.
+fn all(asked: &[Call], made: Vec<CallResult>) -> Result<Vec<CallResult>> {
+    let other = |(of, made): (&Call, &CallResult)| json!(of) != json!(made.call);
+    match asked.iter().zip(&made).position(other) {
+        Some(n) => bail!("Atom made another call than number {} of the tests", n + 1),
+        None if made.len() != asked.len() => bail!("Atom told of {} calls", made.len()),
+        None => Ok(made),
     }
 }
 
@@ -176,6 +189,41 @@ impl Drop for Filled {
             let mut path = self.path.clone().into_os_string();
             path.push(suffix);
             let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A release asks whether the calls passed, and none of them is no answer.
+    #[test]
+    fn a_call_that_nobody_made_has_not_passed() {
+        let call = |id: i64| -> Call {
+            let call = json!({
+                "caller": "ann", "operation": "Item.reserve", "id": id, "expect": "done",
+                "input": { "quantity": 2 },
+            });
+            serde_json::from_value(call).expect("a call")
+        };
+        let passed = |id: i64| CallResult {
+            call: call(id),
+            answer: "done".into(),
+            wrong: Vec::new(),
+        };
+        let asked = [call(1), call(2)];
+        let why = |made: Vec<CallResult>| all(&asked, made).err().map(|e| e.to_string());
+        assert_eq!(why(vec![passed(1), passed(2)]), None);
+        for (made, says) in [
+            (vec![], "told of 0 calls"),
+            (vec![passed(1)], "told of 1 calls"),
+            (vec![passed(1), passed(2), passed(2)], "told of 3 calls"),
+            (vec![passed(2), passed(1)], "than number 1"),
+            (vec![passed(1), passed(3)], "than number 2"),
+        ] {
+            let said = why(made).expect(says);
+            assert!(said.contains(says), "{said}");
         }
     }
 }

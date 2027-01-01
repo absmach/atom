@@ -10,7 +10,7 @@ use std::future::Future;
 use atom_core::{db::DbTransaction, error::is_write_conflict};
 use proton_core::contract::AccessContext;
 use proton_core::list::Value;
-use proton_core::policy::{Target, OPERATION};
+use proton_core::policy::{is_atoms, Target};
 use proton_core::write::{Changing, Values};
 use uuid::Uuid;
 
@@ -66,14 +66,14 @@ pub struct Question<'a> {
     pub context: BTreeMap<String, String>,
 }
 
-/// Refuse request attributes that name an operation: Atom alone says which one
-/// runs, and it asks no check of a client's while one does.
+/// Refuse request attributes that name an operation or a function: Atom alone
+/// says which one runs, and it asks no check of a client's while one does.
 pub fn client_context(context: &BTreeMap<String, String>) -> Result<(), ListError> {
-    match context.contains_key(OPERATION) {
-        true => Err(ListError::Plan(format!(
-            "`context.{OPERATION}` is Atom's: leave it out"
+    match context.keys().find(|name| is_atoms(name)) {
+        Some(name) => Err(ListError::Plan(format!(
+            "`context.{name}` is Atom's: leave it out"
         ))),
-        false => Ok(()),
+        None => Ok(()),
     }
 }
 

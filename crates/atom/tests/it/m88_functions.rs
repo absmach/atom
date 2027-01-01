@@ -394,6 +394,15 @@ async fn a_function_calls_a_service_and_writes_what_came_of_it() {
     let visit = of.visit("blood").await;
     let (status, _) = (of.call(&of.ada, "Visit.note", visit, json!({ "reference": "mine" }))).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "only the function may");
+    // Nor is who asks with its name told that it may.
+    let asks = json!({
+        "model": "Visit", "tenant_id": of.id, "id": visit, "action": "note",
+        "context": { "function": "Visit.refer" },
+    });
+    for ask in ["check", "explain"] {
+        let (status, said) = of.post(&of.ada, &format!("/app/{ask}"), asks.clone()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{ask}: {said}");
+    }
 
     let body = json!({
         "operation": "Visit.refer", "tenant_id": of.id, "id": visit, "input": {}, "retry_key": "a",
