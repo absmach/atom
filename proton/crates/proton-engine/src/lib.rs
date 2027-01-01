@@ -9,6 +9,7 @@
 pub const CLI: &str = "atom";
 
 pub mod agent;
+pub mod calls;
 pub mod catalog;
 pub mod checks;
 pub mod clients;

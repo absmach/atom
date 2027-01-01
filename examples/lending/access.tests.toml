@@ -735,3 +735,46 @@ tenant = 2
 model = "LoanRequest"
 expect = [400]
 why = "the other company finds its own"
+
+# ---- Calls, which Atom makes at the time of `now` ----
+
+[[call]]
+caller = "human:10"
+tenant = 1
+operation = "LoanRequest.refuse"
+id = 300
+input = { note = "It is being repaired" }
+expect = "done"
+after = [
+  { model = "LoanRequest", id = 300, has = { status = "refused", decidedBy = 10, decidedAt = 1700000000, note = "It is being repaired" } },
+  { model = "Item", id = 100, has = { timesLent = 0 } },
+]
+
+[[call]]
+caller = "human:10"
+tenant = 1
+operation = "LoanRequest.approve"
+id = 305
+expect = 400
+says = "the period asked for is over"
+
+[[call]]
+caller = "human:10"
+tenant = 1
+operation = "LoanRequest.approve"
+id = 304
+expect = 403
+why = "Ada does not approve her own request"
+
+[[call]]
+caller = "human:20"
+tenant = 2
+operation = "LoanRequest.approve"
+id = 400
+expect = "done"
+after = [
+  { model = "LoanRequest", id = 400, has = { status = "approved", decidedBy = 20 } },
+  { model = "Loan", has = { request = 400, item = 200, from = 1700100000, until = 1700200000 } },
+  { model = "Item", id = 200, has = { timesLent = 1 } },
+]
+why = "the request, the loan and the item change together"

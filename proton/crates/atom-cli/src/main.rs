@@ -259,7 +259,7 @@ enum Cmd {
         port: u16,
     },
     /// Run access.tests.toml through the evaluator (and SQLite with --sql,
-    /// Postgres with --pg).
+    /// Postgres with --pg), and have Atom make its calls, in Docker.
     Test {
         #[arg(default_value = ".")]
         dir: PathBuf,
@@ -2130,20 +2130,25 @@ fn run(cli: Cli) -> Result<bool> {
                     url,
                 )?);
             }
-            let passed =
-                lists_ok && results.iter().all(|r| r.passed) && on.iter().all(|d| d.passed);
+            let calls = proton_engine::calls::run(&p);
+            let passed = lists_ok
+                && results.iter().all(|r| r.passed)
+                && on.iter().all(|d| d.passed)
+                && calls.failing() == 0;
             if json {
                 let out = serde_json::json!({
                     "passed": passed,
                     "cases": results,
                     "lists": listed,
                     "databases": on,
+                    "calls": calls,
                 });
                 println!("{}", serde_json::to_string_pretty(&out)?);
             } else {
                 report::cases(&results, verbose);
                 report::lists(&listed);
                 on.iter().for_each(report::on_database);
+                report::calls(&calls);
             }
             Ok(passed)
         }

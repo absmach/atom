@@ -68,3 +68,36 @@ id = 200
 action = "read"
 expect = true
 why = "Ana does"
+
+# Atom makes the calls below, each on the records of seeds/ as they are.
+[[call]]
+caller = "human:11"
+tenant = 1
+operation = "Item.reserve"
+id = 100
+input = { quantity = 2, note = "for the hall" }
+expect = "done"
+after = [
+  { model = "Item", id = 100, has = { stock = 1, price = 4900 } },
+  { model = "Reservation", has = { item = 100, owner = 11, quantity = 2, total = 9800 } },
+]
+why = "two chairs at the price of the shop, not one that Ben names"
+
+[[call]]
+caller = "human:11"
+tenant = 1
+operation = "Item.reserve"
+id = 100
+input = { quantity = 4 }
+expect = 400
+says = "only 3 left"
+
+[[call]]
+caller = "human:11"
+tenant = 1
+operation = "Item.reserve"
+id = 101
+input = { quantity = 6 }
+expect = 400
+says = "at most 5 at a time"
+why = "the limit is the default of APP_MAX_PER_RESERVATION"

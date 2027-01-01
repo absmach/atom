@@ -304,6 +304,17 @@ pub fn squash(root: &Path, schema: &Schema, d: Dialect, force: bool) -> Result<O
 /// The tables for a sandbox: from the migration files when the project has
 /// them, else generated. Also says which.
 pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, String)> {
+    let (own, made) = own_tables(root, schema, d)?;
+    // The runtime's own tables are not migrated; a sandbox has them anyway.
+    Ok((own + &sql::external_ddl(schema, d), made))
+}
+
+/// [`tables_sql`] without the runtime's own, which Atom makes itself.
+pub fn app_tables(root: &Path, schema: &Schema, d: Dialect) -> Result<String> {
+    Ok(own_tables(root, schema, d)?.0)
+}
+
+fn own_tables(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, String)> {
     let m = load(root, schema, d)?;
     // Tested against, migrations that lag the model fail on what they lack:
     // say so instead.
@@ -314,16 +325,12 @@ pub fn tables_sql(root: &Path, schema: &Schema, d: Dialect) -> Result<(String, S
             m.pending.len() + usize::from(m.view_change.is_some())
         );
     }
-    // The runtime's own tables are not migrated; a sandbox has them anyway.
     Ok(match m.ddl() {
         Some(ddl) => (
-            ddl + &sql::external_ddl(schema, d),
+            ddl,
             format!("tables from {} ({} files)", m.dir, m.files.len()),
         ),
-        None => (
-            sql::ddl(schema, d) + &sql::external_ddl(schema, d),
-            "generated tables".into(),
-        ),
+        None => (sql::ddl(schema, d), "generated tables".into()),
     })
 }
 

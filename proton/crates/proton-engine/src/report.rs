@@ -483,6 +483,30 @@ pub fn lists(rs: &[ListResult]) {
     println!("{} lists, {failed} failed", rs.len());
 }
 
+/// The `[[call]]`s, as Atom ran them.
+pub fn calls(all: &crate::calls::Calls) {
+    for r in &all.results {
+        let c = &r.call;
+        let ok = match r.passed() {
+            true => "\x1b[32m✓\x1b[0m",
+            false => "\x1b[31m✗\x1b[0m",
+        };
+        let (caller, operation, id) = (&c.caller, &c.operation, c.id);
+        println!("{ok} {caller} calls {operation} on {id} → {}", r.answer);
+        for why in &r.wrong {
+            println!("    {why}");
+        }
+        if let Some(why) = &c.why {
+            println!("    {why}");
+        }
+    }
+    match &all.not_run {
+        Some(why) => println!("\x1b[33m{} calls not made: {why}\x1b[0m", all.of),
+        None if all.of > 0 => println!("{} calls, {} failed", all.of, all.failing()),
+        None => {}
+    }
+}
+
 /// What an agent does, as it does it.
 pub fn agent(e: &proton_harness::event::Event) {
     use proton_harness::event::{Change, Event, Outcome};
