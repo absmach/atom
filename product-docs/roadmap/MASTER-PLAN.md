@@ -64,7 +64,8 @@ M77 builds on M73, and takes how history names both people from M81. Larger scal
 optimization continue throughout.
 
 [Jobs and functions](#jobs-and-functions) were built on 1 January 2027, beside M84 and in an order of
-their own. Calls to operations in tests ([M79](#m79--release-gate)), typed results, M87, M88 and M89 are done.
+their own. Calls to operations in tests ([M79](#m79--release-gate)), typed results, M87, M88 and M89 are done. They have been
+reviewed and measured, and have not run a real app yet: [what is not shown](JOBS-AND-FUNCTIONS.md).
 
 ## M84 · Ready for a stable release
 

@@ -1,7 +1,14 @@
 # Jobs and functions
 
-**Done on 1 January 2027**, in the order of work below. Status is kept in the
+**Built on 1 January 2027**, in the order of work below. Status is kept in the
 [roadmap](MASTER-PLAN.md#jobs-and-functions), and what was decided on the way in the [log](#log).
+
+Complete in its features, reviewed once and [measured](../development/runtime-baseline.md#jobs) on both databases. Not shown yet:
+
+- A day of real work: nothing ran for longer than some minutes.
+- A real payment or mail service. The tests have one of their own that is slow, fails or hangs up.
+- A machine that loses its power. A process was killed while it worked.
+- A backup restored in the middle of work. What was done since it was made is done again; the guide says what to do about that.
 
 Before this, an app's own code ran in Atom only as an operation, in one transaction with no network access. An app that
 needed mail, a payment, a webhook, a reminder or a daily run had to write a server, with a queue and a clock of
@@ -255,6 +262,12 @@ report how long background work took to finish.
 Start with bounded batches and concurrency. Add tenant-specific scheduling or quotas only if the fairness measurements
 justify them.
 
+**Measured**, all but the allocations of an app that has no jobs, which starts no worker. The figures are in
+[the baseline](../development/runtime-baseline.md#a-backlog-failures-and-a-stop). One of them asks for a decision: behind 5,000 jobs
+of one tenant, a job of another waits until they are done, 14 s on PostgreSQL and 58 s on SQLite. Writes of people do not.
+Nothing was built for it. If an app has such tenants, the simplest step is to take the next job from the tenant that has the
+fewest running.
+
 ## Log
 
 - **1 January 2027.** Designed and parked. Jobs wait in Atom's database and not in a broker. Functions run in Atom's own
@@ -365,3 +378,5 @@ justify them.
     up to 3.1 s, and looking each millisecond alone had readers wait for a connection. With both, the longest wait for a write went
     from 5.6 s to 0.1 s, and the median read from 9 ms to 0.2 ms, beside four who write without a pause.
   - *No connection in time is a 503*, as a busy database always was. It was a 500, which tells a client not to ask again.
+  - *A job's claim waits for the disk on SQLite*, and so a job is two commits: 74 jobs a second where PostgreSQL does 345. SQLite can
+    leave out that wait only for a whole connection, and one given back to the pool like that could lose a later write.

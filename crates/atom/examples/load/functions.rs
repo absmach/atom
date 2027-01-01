@@ -90,6 +90,8 @@ pub async fn measure(
                     assert_eq!(status, 200, "{says}");
                 });
             }
+            // All of them wait by now.
+            tokio::time::sleep(Duration::from_millis(500)).await;
             memories.push(memory());
             running.push(threads());
             while let Some(done) = all.join_next().await {

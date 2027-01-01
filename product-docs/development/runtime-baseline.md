@@ -1,11 +1,11 @@
 # How fast Atom answers
 
-Measured on 27 December 2026 with the load tool of this repository, `a page and actions` on 31 December, and
-`operation: exists` and `count`, and [jobs](#jobs), on 1 January 2027. Use the figures to see what a change costs, on one machine. They are
-not a promise for another one.
+Measured with the load tool of this repository: reads on 27 December 2026, `a page and actions` on 31 December, and
+all that writes, with [jobs](#jobs) and [functions](#functions), on 1 January 2027. Use the figures to see what a change
+costs, on one machine. They are not a promise for another one.
 
 ```sh
-cargo run --release -p atom --example load                       # SQLite
+TMPDIR=~/load cargo run --release -p atom --example load         # SQLite, in a folder on the disk
 DATABASE_URL=postgres://… cargo run --release -p atom --example load   # an empty database
 ```
 
@@ -14,7 +14,11 @@ with later. `m78_statement_counts` checks in CI, on small tables, that each case
 statements below however long the page is, and that no list reads a whole table.
 
 **Machine.** AMD Ryzen 7 PRO 5850U, 16 threads, 15 GB, NVMe disk. The clients, Atom and PostgreSQL
-18.4 (in Docker, default settings) share it. Release build without link-time optimization.
+18 (in Docker, default settings) share it. A release build.
+
+**On the disk.** Until 1 January 2027, the writes of SQLite were measured in `/tmp`, which is memory on this machine: 2,900
+a second where the disk allows 180. Check with `df -T /tmp` and set `TMPDIR`. A PostgreSQL that runs without `fsync` or
+on `tmpfs` misleads in the same way. Where this page has older figures of SQLite's writes, it says so.
 
 **Data.** 100,000 each of notes, documents, pages and tickets in one tenant, and 10 tickets in
 another. The caller owns 1,000 notes, holds 40 documents directly and through three teams, and
@@ -42,18 +46,23 @@ another, 16 do so at once.
 | one record | 3 | 0.04 | 0.5 | 0.6 | 1947 | 1.9 | 2.2 | 8357 |
 | decision: allowed | 3 |  | 0.5 | 0.6 | 2007 | 1.8 | 2.0 | 8911 |
 | decision: denied | 3 |  | 0.5 | 0.6 | 2028 | 1.8 | 2.0 | 8885 |
-| create | 3 |  | 0.5 | 0.6 | 1902 | 3.8 | 7.4 | 2900 |
-| update: apart | 5 |  | 0.6 | 0.8 | 1497 | 5.5 | 8.0 | 2068 |
-| update: broad | 5 |  | 0.6 | 0.9 | 1470 | 5.3 | 6.6 | 2191 |
-| contended: one record | 5 |  | 0.7 | 0.8 | 1471 | 5.3 | 8.3 | 2198 |
-| writes: apart | 6 |  | 0.7 | 0.9 | 1374 | 6.0 | 8.3 | 1927 |
-| operation: Rust | 9 | 0.02 | 0.9 | 1.1 | 1052 | 8.5 | 10.7 | 1356 |
-| operation: script | 9 | 0.02 | 1.2 | 1.5 | 781 | 11.7 | 13.9 | 993 |
-| operation: exists | 5 | 0.02 | 0.6 | 0.8 | 1628 | 4.5 | 7.8 | 2660 |
-| operation: count | 5 |  | 3.6 | 4.1 | 272 | 36.6 | 38.8 | 303 |
-| writes: one record | 6 |  | 0.7 | 0.9 | 1333 | 6.1 | 8.1 | 1930 |
-| Rust: one record | 9 | 0.01 | 1.0 | 1.2 | 1009 | 8.5 | 9.7 | 1369 |
-| script: one record | 9 | 0.01 | 1.2 | 1.5 | 787 | 11.4 | 13.1 | 1019 |
+| create | 3 |  | 6.3 | 7.1 | 177 | 85.9 | 98.6 | 183 |
+| update: apart | 5 |  | 5.8 | 6.4 | 167 | 88.5 | 98.8 | 178 |
+| update: broad | 5 |  | 5.9 | 6.4 | 165 | 87.0 | 98.9 | 179 |
+| contended: one record | 5 |  | 6.0 | 7.0 | 159 | 91.5 | 102.8 | 173 |
+| writes: apart | 6 |  | 6.2 | 7.2 | 153 | 99.1 | 113.8 | 158 |
+| operation: Rust | 9 | 0.04 | 7.0 | 7.9 | 138 | 97.6 | 110.8 | 163 |
+| operation: script | 9 | 0.03 | 6.9 | 8.0 | 140 | 102.5 | 114.9 | 152 |
+| operation: exists | 5 | 0.03 | 6.0 | 6.6 | 162 | 90.4 | 101.3 | 174 |
+| operation: count | 5 |  | 10.3 | 11.3 | 96 | 151.6 | 163.3 | 105 |
+| writes: one record | 6 |  | 6.6 | 7.4 | 146 | 97.8 | 113.8 | 157 |
+| Rust: one record | 9 | 0.03 | 6.7 | 8.2 | 150 | 98.7 | 110.7 | 157 |
+| script: one record | 9 | 0.03 | 6.9 | 7.7 | 138 | 112.7 | 128.1 | 143 |
+| operation: starts a job | 10 | 0.04 | 6.4 | 7.3 | 148 | 97.0 | 109.7 | 160 |
+| function: asks, and writes | 14 | 0.03 | 15.6 | 16.5 | 63 | 178.8 | 234.1 | 86 |
+
+**A write waits for the disk**, and that is most of its time. SQLite commits one at a time, so 16 clients write no more
+than one does.
 
 ## PostgreSQL
 
@@ -73,18 +82,20 @@ another, 16 do so at once.
 | one record | 3 | 0.04 | 1.3 | 1.8 | 721 | 4.0 | 4.9 | 4010 |
 | decision: allowed | 3 |  | 1.3 | 1.7 | 746 | 4.0 | 4.9 | 3992 |
 | decision: denied | 3 |  | 1.3 | 1.5 | 742 | 4.0 | 5.0 | 3916 |
-| create | 3 |  | 4.8 | 5.5 | 205 | 5.4 | 8.1 | 2758 |
-| update: apart | 5 |  | 4.4 | 5.5 | 236 | 8.3 | 9.1 | 2014 |
-| update: broad | 5 |  | 5.1 | 5.7 | 198 | 8.3 | 9.1 | 2019 |
-| contended: one record | 5 |  | 4.9 | 5.5 | 202 | 67.0 | 71.0 | 236 |
-| writes: apart | 6 |  | 2.9 | 3.4 | 354 | 6.4 | 7.4 | 2473 |
-| operation: Rust | 9 | 0.02 | 2.9 | 3.8 | 330 | 8.0 | 9.4 | 1950 |
-| operation: script | 9 | 0.02 | 3.7 | 4.5 | 266 | 8.9 | 10.6 | 1786 |
-| operation: exists | 5 | 0.02 | 1.5 | 1.7 | 679 | 4.6 | 5.5 | 3457 |
-| operation: count | 5 |  | 8.5 | 9.3 | 117 | 22.1 | 26.0 | 724 |
-| writes: one record | 6 |  | 2.8 | 3.4 | 356 | 35.9 | 38.0 | 445 |
-| Rust: one record | 9 | 0.02 | 3.1 | 3.8 | 319 | 41.6 | 43.8 | 383 |
-| script: one record | 9 | 0.02 | 3.5 | 4.2 | 283 | 47.8 | 50.7 | 332 |
+| create | 3 |  | 4.5 | 5.0 | 219 | 7.0 | 8.1 | 2320 |
+| update: apart | 5 |  | 5.0 | 5.6 | 193 | 8.2 | 9.0 | 2058 |
+| update: broad | 5 |  | 4.9 | 5.5 | 202 | 8.1 | 9.2 | 2045 |
+| contended: one record | 5 |  | 4.8 | 5.3 | 206 | 66.5 | 69.3 | 239 |
+| writes: apart | 6 |  | 5.3 | 5.9 | 187 | 9.0 | 9.8 | 1858 |
+| operation: Rust | 9 | 0.03 | 5.9 | 6.5 | 167 | 10.1 | 11.1 | 1628 |
+| operation: script | 9 | 0.03 | 6.6 | 7.2 | 150 | 11.7 | 12.8 | 1429 |
+| operation: exists | 5 | 0.03 | 5.0 | 5.5 | 197 | 8.3 | 9.2 | 2001 |
+| operation: count | 5 |  | 12.3 | 12.8 | 81 | 26.5 | 30.4 | 598 |
+| writes: one record | 6 |  | 5.1 | 5.7 | 193 | 71.7 | 75.1 | 222 |
+| Rust: one record | 9 | 0.02 | 5.6 | 6.3 | 177 | 78.6 | 82.7 | 203 |
+| script: one record | 9 | 0.03 | 6.2 | 7.0 | 160 | 87.7 | 93.4 | 182 |
+| operation: starts a job | 10 | 0.03 | 6.5 | 7.1 | 154 | 10.6 | 11.9 | 1605 |
+| function: asks, and writes | 14 | 0.03 | 12.6 | 13.4 | 79 | 18.0 | 20.4 | 894 |
 
 ## What the first measurement found
 
@@ -102,7 +113,8 @@ another, 16 do so at once.
 ## Code of an app's own
 
 Measured on 28 December 2026, on the same machine and data. The rows from `operation: Rust` on are
-from then, but for `exists` and `count`; the others were measured again and stayed within what differs from run to run.
+from then, and SQLite had its file in memory; the tables above have been measured on the disk since. What is compared
+here is the work of Atom itself.
 
 `writes` is `/app/write` with an update and a create. `operation` does the same and reads the record
 first, in Rust and as a script. It takes three statements more: whether the caller may run it, that
@@ -167,55 +179,88 @@ What was decided from this:
 
 ## Jobs
 
-> The figures of this section and the next were taken with the databases in memory, and PostgreSQL without `fsync`. On a
-> disk, each commit waits for it, so jobs a second are fewer. They are being measured again.
-
 Measured on 1 January 2027, with `--only jobs`: an operation in Rust that changes the record of the job, run by the
 worker of one process, four at once. An app that declares no jobs has no worker and no statement more.
 
 | | SQLite | PostgreSQL |
 | --- | ---: | ---: |
-| One look for work, which a process does each second | 0.04 ms | 0.3 ms |
-| The same with 100,000 jobs that wait for later | 0.04 ms | 0.3 ms |
-| The same behind 10,000 due jobs of a frozen tenant | 3.2 ms | 12.6 ms |
-| The clock strikes in 10,000 active tenants | 26 ms | 352 ms |
-| Jobs a second, one in each of 10,000 tenants | 731 | 615 |
-| Jobs a second beside a person who writes without a pause | 254 | 704 |
-| A write of that person, p50 and p95 ms, before | 0.6, 0.7 | 1.3, 1.8 |
-| The same while the jobs run | 0.6, 1.7 | 1.9, 2.1 |
+| One look for work, which a process does each second | 0.1 ms | 0.7 ms |
+| The same with 100,000 jobs that wait for later | 0.1 ms | 0.6 ms |
+| The same behind 10,000 due jobs of a frozen tenant | 3.7 ms | 11.7 ms |
+| The clock strikes in 10,000 active tenants | 45 ms | 379 ms |
+| Jobs a second, one in each of 10,000 tenants | 74 | 345 |
+| Jobs a second beside a person who writes without a pause | 50 | 263 |
+| A write of that person, p50 and p95 ms, before | 6.7, 7.9 | 5.1, 5.7 |
+| The same while the jobs run | 12.1, 19.2 | 4.7, 6.7 |
 
-- **No quotas for a tenant.** A backlog hardly delays what people do: SQLite's one writer goes to them in turn, and
-  the jobs take longer.
+- **A job is two commits**, its claim and its work, and on SQLite each waits for the disk. On PostgreSQL the claim does not.
 - **One subquery for each job's tenant.** With `OR EXISTS`, PostgreSQL read all tenants each time it took a job: 174 a
-  second in place of 615.
+  second in place of 615, measured in memory.
+
+### A backlog, failures and a stop
+
+With `--only backlog`. One tenant starts many jobs at once, and others start one now and then.
+
+| | SQLite | PostgreSQL |
+| --- | ---: | ---: |
+| 5,000 operations of one tenant, until all are done | 58 s | 15 s |
+| The longest that a job of another tenant waited meanwhile | 58 s | 14 s |
+| 800 functions of 200 ms of one tenant, until all are done | 16 s | 11 s |
+| The longest that a job of another tenant waited meanwhile | 15 s | 11 s |
+| 20 jobs that each start 100 more, until all are done | 43 s | 8 s |
+| A person's write beside them, p50 and p95 ms | 17, 27 | 4.8, 6.6 |
+| The process killed with 1,500 jobs left, until all are done | 26 s | 6 s |
+| 2,000 jobs that fail for good | 36 s | 8 s |
+| One job in the database, with its indexes | 1.3 KB | 1.3 KB |
+| One look beside 500,000 old failures | 0.1 ms | 0.6 ms |
+| The list of those that failed | 111 ms | 273 ms |
+| 1,000 old failures forgotten | 14 ms | 11 ms |
+
+- **One tenant's backlog holds up the jobs of all others.** They run in the order of their time. People who write hardly
+  notice. There are no quotas: how to share is a decision for when an app has such tenants.
+- **After a kill, the rest goes on at once.** What was claimed is free again after its claim ends.
 
 ### Jobs for your own server
 
-Measured on 1 January 2027, with `--only workers`: servers that take jobs over HTTP, in the same process.
+With `--only workers`: servers that take jobs over HTTP, in the same process.
 
 | | SQLite | PostgreSQL |
 | --- | ---: | ---: |
-| 100 servers that wait, share of one processor they add | 0.2 % | 0.2 % |
-| Connections to the database in use meanwhile, at most | 1 | 2 |
-| From the start of a job until a waiting server has it, p50 and p95 ms | 0.5, 0.9 | 2.1, 5.5 |
-| Jobs a second, taken and done by 16 servers | 1,636–1,695 | 1,028–1,085 |
+| One processor's share, before and with 100 servers that wait | 1.0 %, 1.1 % | 1.0 %, 0.9 % |
+| Connections to the database in use meanwhile, at most | 0 | 1 |
+| From the start of a job until a waiting server has it, p50 and p95 ms | 12, 14 | 6.7, 8.2 |
+| Jobs a second, taken and done by 16 servers | 93 | 1,067 |
 
 A waiting request holds no connection: the tests have servers wait on a pool of one while others write.
 
+### Writers to SQLite
+
+Four who write without a pause, and beside them one more writer, a write outside a transaction and a reader. The longest
+wait of each kind of write, and the median read, in milliseconds:
+
+| A write that finds another under way | In a transaction | Outside one | A read |
+| --- | ---: | ---: | ---: |
+| Looks again as SQLite does by itself, ever later | 5,644 | 2,337 | 9.0 |
+| Looks each millisecond | 279 | 173 | 7.9 |
+| Waits in a queue, if it is a transaction | 259 | 3,141 | 0.2 |
+| **Both** | 100 | 108 | 0.2 |
+
+With 16 clients, the p95 of an operation went from 254 to 114 ms, and functions from 28 to 49 a second.
+
 ## Functions
 
-Measured on 1 January 2027, with `--only functions`: a function that asks a service on the same machine and then runs an
-operation that creates a record.
+With `--only functions`: a function that asks a service on the same machine and then runs an operation that creates a record.
 
 | | SQLite | PostgreSQL |
 | --- | ---: | ---: |
-| Functions a second, 64 at once, of a service that answers after 1 s | 59 | 58.6 |
-| A write beside them, p50 and p95 ms, before | 0.50, 0.65 | 1.4, 1.7 |
-| The same while they wait | 0.61, 0.84 | 1.6, 2.0 |
+| Functions a second, 64 at once, of a service that answers after 1 s | 49 | 59 |
+| A write beside them, p50 and p95 ms, before | 5.6, 6.1 | 4.7, 5.3 |
+| The same while they wait | 6.2, 59 | 5.0, 6.5 |
+| Memory, before and with 64 that wait | 65, 109 MB | 52, 96 MB |
+| Threads, before and with 64 that wait | 20, 96 | 18, 113 |
 
-With a service that answers at once, on SQLite, such a call takes 3.6 ms for one client and 919 a second are done for 16
-clients, in 14 statements. An operation in TypeScript takes 1.1 ms. 64 functions that wait, with the 64 connections of their
-callers, take 43 MB.
+Each call runs on a thread of its own, also while it waits. On SQLite, 64 that end together write one after
+another, and a person's write then waits for some of them.
 
 **Each open connection used to take 3.5 MB**, whatever it was used for: the server copied all of Atom's routes for each
 one. The routes are now shared. The same 64 connections took 239 MB before.
@@ -309,7 +354,8 @@ order, as one after another.
 
 - **Requests run at once.** With 16 clients both databases answer 4 to 5 times as many reads as with
   one. Clients, server and database share 8 cores, and SQLite has 5 connections.
-- **Writes to SQLite take turns**, as its one writer does. PostgreSQL commits several at once.
+- **SQLite writes 150 to 180 times a second**, and each write waits for the disk. PostgreSQL commits several at once: 2,000
+  a second with 16 clients. An app with many writes wants PostgreSQL.
 - **Planning is not worth a cache.** The longest rule takes 0.16 ms to compile.
 - **Totals are the dearest part of a page** over many records: they count them all. Ask for one
   only where it is shown.

@@ -61,6 +61,10 @@ the order they asked, and readers wait for none of them. If a write has no turn
 within 30 seconds, the request fails with **HTTP 503 /
 gRPC `UNAVAILABLE`** ("database is busy; retry shortly") instead of hanging.
 
+Each write waits until the disk has it, and they go one at a time: on an ordinary NVMe disk, about 150 a second, however many
+clients write. PostgreSQL commits several at once, about 2,000 a second on the same machine with 16 clients. Reads are as
+fast on either.
+
 ## One process per database
 
 Atom refuses to start if another Atom process already owns the database file. It
