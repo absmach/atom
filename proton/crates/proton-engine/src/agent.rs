@@ -183,6 +183,8 @@ pub fn held_for(
              its code decides"
         ))
     }));
+    // A job does what its role may, with nobody asking for it.
+    held.extend((operations::jobs(&before.jobs, &now.jobs).into_iter()).map(Held::said));
     for (name, how) in operations::settings(&before.settings, &now.settings) {
         let by = operations::trusted_with(now, code, &name);
         if !by.is_empty() {

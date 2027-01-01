@@ -329,6 +329,44 @@ pub fn v1_json_schema() -> Result<Value> {
         .context("failed to serialize the bootstrap v1 JSON Schema")
 }
 
+/// Have the services that run the app's jobs, each with its platform role, and
+/// the times of those that come again. The services have no credentials, and
+/// the API changes none of them.
+pub async fn prepare_jobs(
+    pool: &Database,
+    signing_keys: &SigningKeyConfig,
+    app: &atom_app::App,
+) -> Result<()> {
+    let roles: std::collections::BTreeSet<_> = app.jobs().iter().map(|job| &job.role).collect();
+    let account = |role: &String| BootstrapEntity {
+        id: atom_app::jobs::account(role),
+        kind: EntityKind::Service,
+        name: format!("Jobs of {role}"),
+        alias: None,
+        status: EntityStatus::Active,
+        attributes: None,
+        tenant_id: None,
+        credentials: Vec::new(),
+    };
+    let held = |role: &String| BootstrapPlatformRole {
+        principal_id: atom_app::jobs::account(role),
+        role: role.clone(),
+    };
+    if !roles.is_empty() {
+        let services = BootstrapConfig {
+            entities: roles.iter().map(|role| account(role)).collect(),
+            platform_roles: roles.iter().map(|role| held(role)).collect(),
+            ..BootstrapConfig::default()
+        };
+        apply(pool, signing_keys, &services)
+            .await
+            .context("the services of the app's jobs")?;
+    }
+    app.set_clocks(pool)
+        .await
+        .context("the times of the app's jobs")
+}
+
 /// Apply the bootstrap config against the database, in dependency order.
 /// Idempotent.
 pub async fn apply(

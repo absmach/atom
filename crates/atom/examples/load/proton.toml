@@ -22,6 +22,29 @@ handler = "native:Stock.keep"
 result = "Note"
 handler = "native:Stock.put"
 
+# As Note.renew, and starts a job.
+[operations."Note.renew_later"]
+input = { title = "String" }
+result = "Note"
+handler = "native:Note.renew_later"
+
+[operations."Note.stamp"]
+result = "Note"
+handler = "native:Note.stamp"
+
+[operations."Tenant.sweep"]
+result = "Tenant"
+handler = "native:Tenant.sweep"
+
+[jobs.stamp]
+run = "Note.stamp"
+role = "load-jobs"
+
+[jobs.sweep]
+every = "1d"
+run = "Tenant.sweep"
+role = "load-jobs"
+
 # Of many records at once, the way `how` says.
 [operations."Stock.look"]
 input = { how = "String" }

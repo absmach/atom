@@ -53,7 +53,9 @@ entity Stock in [Tenant] {
 };
 
 // Named operations, each once in Rust and once as a script.
-action "renew", "renew_script" appliesTo { principal: [Human], resource: [Note] };
+action "renew", "renew_script", "renew_later" appliesTo { principal: [Human], resource: [Note] };
+action "stamp" appliesTo { principal: [ServiceAccount], resource: [Note] };
+action "sweep" appliesTo { principal: [ServiceAccount], resource: [Tenant] };
 action "put", "put_script" appliesTo { principal: [Human], resource: [Stock] };
 action "look" appliesTo { principal: [Human], resource: [Stock] };
 action "keep" appliesTo { principal: [Human], resource: [Note, Stock] };

@@ -89,6 +89,9 @@ pub const EVENT_OUTBOX_PUBLISH_FAILURES: &str = "atom_event_outbox_publish_failu
 /// for a publish failure (broker outage, etc.) — those stay retryable
 /// forever regardless of `outbox_max_attempts`.
 pub const EVENT_OUTBOX_EXHAUSTED: &str = "atom_event_outbox_exhausted_total";
+/// Counter of the app's jobs that were run, labelled by `job`, as the app
+/// declares it, and `outcome` (done|again|failed|gone).
+pub const JOBS: &str = "atom_jobs_total";
 /// Gauge of DB pool connections, labelled by `state` (total|idle).
 pub const DB_POOL_CONNECTIONS: &str = "atom_db_pool_connections";
 /// Counter of callout attempts, labelled by `operation`, `endpoint`,
@@ -203,6 +206,10 @@ mod backend {
 
     pub fn record_outbox_exhausted() {
         metrics::counter!(EVENT_OUTBOX_EXHAUSTED).increment(1);
+    }
+
+    pub fn record_job(job: &str, outcome: &'static str) {
+        metrics::counter!(JOBS, "job" => job.to_string(), "outcome" => outcome).increment(1);
     }
 
     pub fn record_callout(
@@ -391,6 +398,8 @@ mod backend {
     #[inline]
     pub fn record_outbox_exhausted() {}
     #[inline]
+    pub fn record_job(_job: &str, _outcome: &'static str) {}
+    #[inline]
     pub fn record_callout(
         _operation: &str,
         _endpoint: &str,
@@ -438,8 +447,8 @@ mod backend {
 pub use backend::{
     enabled, init, record_audit_db_suppressed, record_audit_failure, record_cache_invalidation,
     record_cache_lookup, record_cache_populate, record_callout, record_decision,
-    record_deprecated_call, record_outbox_exhausted, record_outbox_publish_failure, record_pki_crl,
-    record_pki_enrollment, record_pki_enrollment_connection_rejection,
+    record_deprecated_call, record_job, record_outbox_exhausted, record_outbox_publish_failure,
+    record_pki_crl, record_pki_enrollment, record_pki_enrollment_connection_rejection,
     record_pki_enrollment_peer_rejection, record_pki_fleet_snapshot,
     record_pki_key_provider_operation, record_pki_lifecycle_operation, record_rate_limit_rejection,
     render,

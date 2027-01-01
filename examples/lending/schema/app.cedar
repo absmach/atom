@@ -71,7 +71,8 @@ when {
   resource.item == resource.request.item &&
   resource.from >= resource.request.from &&
   resource.until == resource.request.until &&
-  !(resource has returnedAt)
+  !(resource has returnedAt) &&
+  !resource.overdue
 };
 
 // An admin marks a loan as returned, at a time that has passed.
@@ -80,6 +81,19 @@ when {
   principal in resource.company.admin &&
   (!(resource has returnedAt) || (resource has returnedAt && resource.returnedAt <= context.now))
 };
+
+// A job marks the loans that are late. It runs as a service that Atom keeps
+// for it, which holds the platform role `lending-jobs` and is in no company.
+permit (principal is ServiceAccount, action == Action::"mark_overdue", resource is Company)
+when { context.platform_roles.contains("lending-jobs") };
+permit (principal is ServiceAccount, action == Action::"read", resource is Loan)
+when { context.platform_roles.contains("lending-jobs") };
+permit (principal is ServiceAccount, action in [Action::"update", Action::"update.overdue"], resource is Loan)
+when { context.operation == "Company.mark_overdue" && context.platform_roles.contains("lending-jobs") };
+
+// Only an admin says that an item is back.
+permit (principal is Human, action == Action::"update.returnedAt", resource is Loan)
+when { principal in resource.company.admin };
 
 // Nothing else about a loan changes.
 forbid (principal, action in [Action::"update.request", Action::"update.item", Action::"update.from", Action::"update.until"], resource is Loan);

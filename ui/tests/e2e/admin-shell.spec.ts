@@ -8,6 +8,7 @@ const PAGES = [
   ["entities", "People"],
   ["audit", "Audit Logs"],
   ["operations/health", "System Health"],
+  ["operations/jobs", "Jobs"],
   ["operations/signing-keys", "Signing Keys"],
   ["operations/apps", "Sign-in apps"],
   ["pki/authorities", "PKI Authorities"],

@@ -5,7 +5,7 @@
 
 Today an app's own code runs in Atom as an operation, in one transaction with no network access. An app that
 needs mail, a payment, a webhook, a reminder or a daily run has to write a server, with a queue and a clock of
-its own. The declarations of M87 to M89 below are proposals.
+its own. The declarations of M88 and M89 below are proposals.
 
 **The apps here are only examples.** Shops, lending and posts show a shape. None of them gives Atom a name, a
 limit or a special case. What only one app needs stays in that app.
@@ -85,6 +85,9 @@ against separate reads.
 
 ## M87 · Jobs that run operations
 
+**Done on 1 January 2027.** [How to use them](../../docs/content/docs/guide/jobs.mdx). What was decided is in the
+[log](#log).
+
 Three declarations, from three unrelated apps:
 
 ```toml
@@ -94,7 +97,7 @@ delay = "15m"
 run = "Reservation.release"
 role = "shop-jobs"
 
-[jobs.publish_post]              # scheduled by an operation
+[jobs.publish_post]              # started by an operation: jobs.enqueue, jobs.schedule
 run = "Post.publish"
 role = "editorial-jobs"
 
@@ -105,101 +108,44 @@ run = "Company.mark_overdue"
 role = "lending-jobs"
 ```
 
-For a business decision or a time chosen by the user, schedule the job inside an operation:
+### How it works
 
-```ts
-if (post.publishAt == null) {
-  await jobs.enqueue("publish_post", post.id)
-} else {
-  await jobs.schedule("publish_post", post.id, post.publishAt)
-}
-```
+1. **One row for each job and record**, in the table `jobs`, written in the transaction of its cause. Starting it again
+   moves the row. Done, it is deleted in the transaction of the operation that did it, and the history has what it
+   did. Application data stays in the record.
+2. **Claim.** A worker in each process takes up to four at once: a short transaction sets a claim id and moves the due
+   time to the end of the claim, a minute later. An operation ends within five seconds.
+3. **Run.** The same path as `/app/execute`, as a service account with the declared platform role, which Atom makes as it
+   starts. Nothing is allowed to it until a rule names the role. Its last statement deletes the row where the claim is
+   still its own. If that finds none, everything rolls back: of two that run one job, one lasts.
+4. **Recover.** A conflict or an error is tried again after 10 seconds, three times longer each time up to six hours,
+   12 times in all. A refusal is an answer, and is kept as failed at once. What failed is kept for 30 days, listed by
+   `GET /app/jobs` and run again with `POST /app/jobs/retry`, in the console and over MCP.
+5. **The clock** of a job with `every` is a row too. When it is due, one statement starts the job in each active tenant and
+   moves the clock to its next time, however many were missed. Processes race for the move, and one wins.
 
-### One-off jobs
-
-1. **Declare the target.** A create trigger uses the created record. A named operation trigger uses its result record,
-   which may be another model than the one it was called on. For a structured or scalar result, enqueue explicitly.
-   Keep conditions in application code. There are no automatic update triggers. For scheduled operations Proton
-   checks that the operation accepts the target and a service account and needs no input. An internal job cannot
-   follow deletion of its target.
-2. **Limit what can be enqueued.** A job may hold more rights than the person who caused it. So an operation can
-   enqueue only for a record it read or wrote in the same call and tenant, the check that its result already has.
-   Each explicit enqueue counts as one of its 100 writes.
-3. **Commit the work.** Use one jobs table with matching migrations on both databases. Save the declaration name,
-   tenant, target, initiating actor, due time, step and stable job id. Keep application data in the record. Add the
-   job in the transaction of the write or operation before `audit::commit_all`. A rollback or a replay of a
-   committed request creates no extra job.
-4. **Claim.** Index pending work by due time. Claim a bounded batch in a short transaction, following
-   [the outbox](../../crates/atom-platform/src/events/repository/mod.rs). Give each attempt a fresh claim id and
-   expiry. Wake the local worker after commit and poll with a bounded wait to recover missed wakeups and work added
-   by other processes. An app without jobs needs no poller.
-5. **Authorize.** Use an Atom-managed service account with the declared platform role. Cedar must permit the action
-   and each read and write in that tenant. Record both initiator and executor in history. Read current state,
-   including the due date: a paid hold or a withdrawn post should do nothing. Check a recipient's current access
-   before sending private data.
-6. **Finish atomically.** Use the same operation path as `/app/execute`. In the open transaction
-   [returned by the operation](../../crates/atom-app/src/operations.rs), mark the job complete only if the attempt
-   still owns the live claim. If that update fails, roll back the operation. Commit completion, writes, follow-up
-   jobs and events together. Retry keys expire after a day, and a job has to survive a longer outage, so do not rely
-   on them.
-7. **Recover.** On failure, roll back and record the failure against the current claim. Back off on transient errors,
-   then keep exhausted jobs for inspection. Missing permission or a removed declaration fails visibly. Authorize
-   listing (`GET /app/jobs`) and manual retry separately, expose both in the console and prune finished history in
-   bounded batches.
-
-What a waiting job does when its world changes:
-
-| Change | The job |
+| Change while it waits | The job |
 | --- | --- |
 | Its record is deleted | Ends without running |
 | Its tenant is inactive or frozen | Waits, uses no attempts, and goes on when the tenant is active again |
-| Its tenant is deleted | Ends without running |
-| Its declaration or permission is gone | Fails visibly and can be run again |
-
-### Recurring work
-
-Recurring work follows once one-off jobs pass.
-
-- **For each tenant:** `every`, with `at` for the time of day. Times are in UTC, and `at` is midnight when left out. Enforce
-  uniqueness per declaration, tenant and scheduled instant across processes. Coalesce missed runs into one after
-  downtime.
-- **For each record:** when people set the schedule, such as a weekly report or a reminder in their own time zone, an
-  operation works out the next time from the record and schedules its own next run, in the transaction of this
-  one. Atom needs no calendar language for it.
-- **More than one call can do:** stay within the operation limits of 100 writes and five seconds. Let an operation
-  signal that a bounded batch made progress and more remains. Commit the batch and one continuation together, then
-  yield to other work. Each batch selects the next records still due. Stop when none remain and fail a continuation
-  that makes no progress. Avoid creating a job for every row in a large scan.
+| Its tenant is deleted | Is deleted with it |
+| Its declaration or permission is gone | Is shown as failed, and can run again once that is back |
 
 ### No endless loops
 
 Atom cannot know in advance what an operation will write, so there are two guards:
 
-1. **Before it runs.** `atom check` refuses a circle of named triggers of any length: a job that runs what starts it, or
-   A that starts B that starts A.
-2. **While it runs.** Work started by a caller or by the clock is step 1. A job caused by a job is one step further. At a
-   limit, ten to begin with, the next job is kept as failed and names the chain. A job scheduled for at least a minute
-   later starts at 1 again, so a record can keep its own schedule. A continuation that makes progress is no step.
+1. **Before it runs.** `atom check` refuses a circle of named triggers of any length.
+2. **While it runs.** Work started by a caller or by the clock is step 1, and a job caused by a job is one further. After
+   ten, the next is kept as failed. One that runs at least a minute later starts at 1 again, so a record can keep its
+   own schedule. A job that starts itself on its own record, after it wrote something, is no step: that is how a large
+   tenant is done in batches.
 
-This limits how deep a chain goes and not how wide. A job that creates many records can still start many jobs before
-the limit. Measure that before adding quotas.
+This limits how deep a chain goes and not how wide.
 
-### Open
-
-- **Scheduling a record again.** Whether it moves the job that waits for the same declaration and record, or adds another.
-  Moving it is simpler for an app: a changed date leaves nothing behind. Decide before step 3.
-
-**Exit tests.** Two unrelated apps run with `atom run` on SQLite alone: `examples/shop` returns unpaid reservations to
-stock, and `examples/lending` marks 500 loans overdue. Update the guides. On both databases:
-
-- Exercise rollback, duplicate submissions, changed dates, each row of the table above, denied jobs and manual retry.
-- Stop Atom before and after completion and recover after retry-key cleanup. Verify one committed effect per batch.
-- Race two PostgreSQL processes for a due time, and expire a claim while the first worker is still running. Its late
-  result must roll back.
-- Refuse a circle of two triggers, and stop one that only the code makes. Let a record with a schedule of its own
-  run more often than the step limit.
-- Refuse to enqueue a record that the operation neither read nor wrote, and one of another tenant.
-- Measure [the workloads below](#performance).
+**Tested** on both databases in `m87_jobs`: rollback, duplicate submissions, changed dates, each row of the table above,
+denied jobs, manual retry, Atom stopping half way, several runners at once, two that run one job, both guards, 500
+records in batches, and a clock that was missed for three days. `examples/shop` and `examples/lending` each have a job.
 
 ## M88 · Functions that call other services
 
@@ -337,3 +283,22 @@ justify them.
 - **1 January 2027, a call sent again.** The caller must still belong to the tenant, and their token must still cover the
   operation on that record. The rule itself is not asked again: most operations change the state that allowed
   them, such as a draft that is approved once. They get what they were already given, for a day.
+- **1 January 2027, jobs.**
+  - *Starting a job again moves it.* One row for each job and record leaves nothing behind when a date changes, and makes
+    a duplicate impossible without a key. An app that wants two runs has two jobs.
+  - *A job that is done is deleted.* The plan was to keep and prune finished ones. The audit log already has each run, with
+    the job and who started it, so a second history would say the same.
+  - *No call of its own for "there is more".* An operation enqueues its own job for its own record. That is no step if it wrote
+    something, and a step if it did not, so one that makes no progress ends at ten.
+  - *The claim is checked last, and deletes the row.* The operation then takes its locks in the same order as a request. Checked
+    first, a job and a request on one record could wait for each other.
+  - *A refusal is not tried again.* The rules and `fail` would say the same in an hour. Somebody has to change something.
+  - *Each role has one service account*, made as Atom starts by the same code as the bootstrap file, without credentials.
+    `atom-admin` is refused: the rules of an app give that role too much.
+  - *Listing is for who keeps Atom*, not for a tenant's admins: what went wrong names code and fields. An app that shows its
+    people what waits keeps that on a record.
+  - *A new or changed job waits for a person in `atom release`*: it acts with a role, and nobody asks for it each time.
+  - *Tests call the operation as the service.* A `[[call]]` that starts jobs says nothing about them yet. Add that when an app
+    needs it.
+  - *One look for each job's tenant.* With `OR EXISTS`, PostgreSQL read all tenants each time it took a job. A subquery for each
+    row took 10,000 tenants from 174 to 614 jobs a second.

@@ -1,7 +1,7 @@
 # How fast Atom answers
 
 Measured on 27 December 2026 with the load tool of this repository, `a page and actions` on 31 December, and
-`operation: exists` and `count` on 1 January 2027. Use the figures to see what a change costs, on one machine. They are
+`operation: exists` and `count`, and [jobs](#jobs), on 1 January 2027. Use the figures to see what a change costs, on one machine. They are
 not a promise for another one.
 
 ```sh
@@ -148,6 +148,13 @@ No request was refused. It takes 7 statements, and the change 9.
 records, with the answer in its result. `exists` is a list that stops at the first record, and takes no longer than
 the operation around it: it needs no SQL of its own. `count` reads them all.
 
+**Starting a job.** One statement more, in the transaction of the operation. All three in one run:
+
+| | Statements | p50 ms, 1, SQLite | a second, 16, SQLite | p50 ms, 1, PostgreSQL | a second, 16, PostgreSQL |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `operation: Rust` | 9 | 0.8 | 1490 | 1.9 | 2018 |
+| `operation: starts a job` | 10 | 0.9 | 1419 | 2.3 | 2080 |
+
 What was decided from this:
 
 - **QuickJS stays, and scripts are the default way to add code.** 0.3 ms is less than one commit on
@@ -157,6 +164,27 @@ What was decided from this:
   have nothing to do with one another. So a record that an operation only reads may change before it
   commits: the guide says to write with the revision that was read, and to hold limits with `@check`, or
   with `hold` where they are over several records.
+
+## Jobs
+
+Measured on 1 January 2027, with `--only jobs`: an operation in Rust that changes the record of the job, run by the
+worker of one process, four at once. An app that declares no jobs has no worker and no statement more.
+
+| | SQLite | PostgreSQL |
+| --- | ---: | ---: |
+| One look for work, which a process does each second | 0.04 ms | 0.3 ms |
+| The same with 100,000 jobs that wait for later | 0.04 ms | 0.3 ms |
+| The same behind 10,000 due jobs of a frozen tenant | 3.2 ms | 12.6 ms |
+| The clock strikes in 10,000 active tenants | 26 ms | 352 ms |
+| Jobs a second, one in each of 10,000 tenants | 731 | 615 |
+| Jobs a second beside a person who writes without a pause | 254 | 704 |
+| A write of that person, p50 and p95 ms, before | 0.6, 0.7 | 1.3, 1.8 |
+| The same while the jobs run | 0.6, 1.7 | 1.9, 2.1 |
+
+- **No quotas for a tenant.** A backlog hardly delays what people do: SQLite's one writer goes to them in turn, and
+  the jobs take longer.
+- **One subquery for each job's tenant.** With `OR EXISTS`, PostgreSQL read all tenants each time it took a job: 174 a
+  second in place of 615.
 
 ## A caller in 1,000 tenants
 

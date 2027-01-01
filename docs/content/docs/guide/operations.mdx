@@ -39,6 +39,8 @@ Send the token with each call, as `Authorization: Bearer $token`.
 | Delete | `POST /app/delete` | `app_delete` |
 | Make several writes, all or none | `POST /app/write` | `app_write` |
 | Run [code of your own](/guide/code) | `POST /app/execute` | `app_execute` |
+| See the [jobs](/guide/jobs) that wait or failed | `GET /app/jobs` | `app_jobs` |
+| Run a job that failed again | `POST /app/jobs/retry` | `app_retry_job` |
 | See who is in a set | `GET /app/members` | `app_list_members` |
 | Add to a set, or remove | `POST /app/members` | `app_members` |
 

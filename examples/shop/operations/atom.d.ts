@@ -127,6 +127,18 @@ export interface Records<
   removeMember(id: Id, field: Sets, member: Id, ...revision: Revision): Promise<void>
 }
 
+/**
+ * The jobs that proton.toml declares. One starts on the operation's own record, or one it read or
+ * wrote, and runs after the operation: not at all if nothing of that lasts. A record has one job of
+ * a name: to start it again is to move it.
+ */
+export interface Jobs {
+  /** Run `job` on the record as soon as the operation has ended. */
+  enqueue(job: Job, id: Id): Promise<void>
+  /** Run `job` on the record at this time, in seconds since 1970. */
+  schedule(job: Job, id: Id, at: bigint | number): Promise<void>
+}
+
 export interface Context {
   db: Db
   /** The record the operation was called on. */
@@ -137,6 +149,7 @@ export interface Context {
   operation: string
   /** The time of this run, in seconds since 1970. */
   now: bigint
+  jobs: Jobs
   /** What the environment says of `[settings]` in proton.toml. No secrets. */
   settings: Settings
   /** Say no: the caller reads why, and nothing of the operation lasts. */
@@ -163,6 +176,8 @@ export interface Operations {
     note?: string | null
     quantity: bigint
   }
+  "Reservation.release": {
+  }
 }
 
 /** What each operation answers with. */
@@ -172,12 +187,16 @@ export interface Results {
     reservation: Id
     total: bigint
   }
+  "Reservation.release": boolean
 }
 
 /** The settings proton.toml declares. */
 export interface Settings {
   readonly APP_MAX_PER_RESERVATION: bigint
 }
+
+/** The jobs proton.toml declares. */
+export type Job = "release_unpaid"
 
 export interface Db {
   Human: Records<Human, never, HumanValues, Uncounted, never>
@@ -320,6 +339,7 @@ export interface Reservation {
   item: Id
   note: string | null
   owner: Id
+  paid: boolean
   quantity: bigint
   shop: Id
   total: bigint
@@ -329,6 +349,7 @@ export interface NewReservation {
   item: Id
   note?: string | null
   owner: Id
+  paid?: boolean
   quantity: bigint
   total: bigint
 }
@@ -337,6 +358,7 @@ export interface ReservationValues {
   item?: Id
   note?: string | null
   owner?: Id
+  paid?: boolean
   quantity?: Change
   total?: Change
 }

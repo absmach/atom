@@ -4,6 +4,7 @@
 use crate::clients;
 use anyhow::{Context as _, Result};
 use proton_core::diag::Diagnostic;
+use proton_core::jobs::Job;
 use proton_core::operations::{self, Handler, Operation};
 use proton_core::project::{self, Project};
 use proton_core::schema::Schema;
@@ -65,7 +66,7 @@ pub fn types(p: &Project) -> Option<String> {
     let schema = p.schema.as_ref()?;
     let scripts = |of: &Operation| matches!(of.handler, Handler::Script { .. });
     (p.operations.iter().any(scripts))
-        .then(|| proton_script::types(schema, &p.operations, &p.settings))
+        .then(|| proton_script::types(schema, &p.operations, &p.settings, &p.jobs))
 }
 
 fn keep(dir: &Path, types: &str) -> std::io::Result<()> {
@@ -158,6 +159,24 @@ pub fn settings(was: &[Setting], now: &[Setting]) -> Vec<(String, String)> {
     out
 }
 
+/// How the jobs of the app differ from what they were.
+pub fn jobs(was: &[Job], now: &[Job]) -> Vec<String> {
+    let says = |of: &Job| format!("`{}` as `{}`, {}", of.run, of.role, of.when());
+    let mut out = Vec::new();
+    for of in now {
+        let old = was.iter().find(|w| w.name == of.name);
+        let how = match old {
+            Some(old) if old == of => continue,
+            Some(old) => format!("changed: {}, and before {}", says(of), says(old)),
+            None => format!("is new: {}", says(of)),
+        };
+        out.push(format!("the job `{}` {how}", of.name));
+    }
+    let gone = was.iter().filter(|w| !now.iter().any(|n| n.name == w.name));
+    out.extend(gone.map(|w| format!("the job `{}` is gone: {}", w.name, says(w))));
+    out
+}
+
 /// The operations of `p` that a rule names and that may go by the setting
 /// `name`, with their `code`.
 pub fn trusted_with<'a>(p: &'a Project, code: &Code, name: &str) -> Vec<&'a str> {
@@ -197,6 +216,7 @@ pub fn scripts(dir: &Path) -> Vec<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proton_core::jobs::Starts;
 
     #[test]
     fn types_follow_the_models_and_a_wrong_script_is_told() {
@@ -240,5 +260,28 @@ mod tests {
         assert!(types().contains("pages: bigint"), "{}", types());
         assert_eq!(scripts(&dir).len(), 1);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_job_says_how_it_changed() {
+        let of = |name: &str, starts: Starts| Job {
+            name: name.into(),
+            run: "Shop.tidy".into(),
+            role: "jobs".into(),
+            starts,
+        };
+        let daily = |at: i64| Starts::Every { every: 86400, at };
+        let was = [of("a", daily(0)), of("b", Starts::Called {})];
+        let now = [of("a", daily(5400)), of("c", Starts::Called {})];
+        assert_eq!(
+            jobs(&was, &now),
+            [
+                "the job `a` changed: `Shop.tidy` as `jobs`, every 1d at 01:30 UTC, in each tenant, \
+                 and before `Shop.tidy` as `jobs`, every 1d at 00:00 UTC, in each tenant",
+                "the job `c` is new: `Shop.tidy` as `jobs`, when the code of an operation starts it",
+                "the job `b` is gone: `Shop.tidy` as `jobs`, when the code of an operation starts it",
+            ]
+        );
+        assert!(jobs(&now, &now).is_empty());
     }
 }

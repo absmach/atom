@@ -1,5 +1,6 @@
 // A shop. Customers take from the stock only by reserving, which is an
 // operation: its code is in operations/reserve.ts, and in server.rs once more.
+// What nobody pays for in a quarter of an hour goes back to the stock.
 
 @tenant
 entity Shop {
@@ -29,6 +30,9 @@ entity Reservation in [Shop] {
   // What it cost when it was made.
   total: Long,
   @length("0,500") note?: String,
+  // An admin says so, once the customer paid at the counter.
+  @default("false") paid: Bool,
 };
 
 action "reserve" appliesTo { principal: [Human], resource: [Item] };
+action "release" appliesTo { principal: [ServiceAccount], resource: [Reservation] };

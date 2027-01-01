@@ -1363,6 +1363,20 @@ async fn shared_operations_ask_their_callout_once() {
             json!({"operation":"Project.close","tenant_id":id,"id":id,"input":{"my_field":"a"}}),
         ),
         (
+            "appJobs",
+            "app_jobs",
+            Method::GET,
+            "/app/jobs?job=close&failed=true&limit=5".into(),
+            json!({"job":"close","failed":true,"limit":5,"offset":null}),
+        ),
+        (
+            "appRetryJob",
+            "app_retry_job",
+            Method::POST,
+            "/app/jobs/retry".into(),
+            json!({"job":"close","id":id}),
+        ),
+        (
             "appListMembers",
             "app_list_members",
             Method::GET,

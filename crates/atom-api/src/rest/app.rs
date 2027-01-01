@@ -1,6 +1,6 @@
 //! HTTP extraction and response codes for the shared app operations.
 use super::{Json, Path, Query};
-use crate::{app, auth::AuthContext, error::AppError, state::AppState};
+use crate::{app, auth::AuthContext, error::AppError, jobs, state::AppState};
 use axum::{extract::State, http::StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
@@ -167,6 +167,23 @@ pub async fn execute(
     Json(req): Json<app::ExecuteRequest>,
 ) -> Result<axum::Json<Value>, AppError> {
     Ok(axum::Json(app::execute(&state, &auth, req).await?))
+}
+
+pub async fn jobs(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Query(of): Query<jobs::Filter>,
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(jobs::list(&state, &auth, of).await?))
+}
+
+pub async fn retry_job(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<jobs::RetryRequest>,
+) -> Result<StatusCode, AppError> {
+    jobs::retry(&state, &auth, req).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn list_members(

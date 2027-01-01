@@ -7,7 +7,8 @@
 //! access.tests.toml     fixtures and expected decisions (optional)
 //! proton.toml          settings: `runtime = "atom"` compiles for Atom, `database`
 //!                      is what it runs on, "postgres" (as without it) or "sqlite",
-//!                      `[operations."Item.reserve"]` declares an operation, and
+//!                      `[operations."Item.reserve"]` declares an operation,
+//!                      `[jobs.release_hold]` one that Atom runs later, and
 //!                      `[clients]` the files of the app's typed clients
 //! operations/*.ts      the code of operations (optional)
 //! ```
@@ -15,6 +16,7 @@
 use crate::calls;
 use crate::cases::{self, Suite};
 use crate::diag::Diagnostic;
+use crate::jobs::{self, Job};
 use crate::operations::{self, Operation};
 use crate::schema::{compile_for, Runtime, Schema, Source};
 use crate::settings::{self, Setting};
@@ -38,6 +40,8 @@ pub struct Project {
     pub suite: Option<Suite>,
     /// The operations it declares (`proton.toml`).
     pub operations: Vec<Operation>,
+    /// The jobs that run them (`proton.toml`).
+    pub jobs: Vec<Job>,
     /// The settings of their code (`proton.toml`).
     pub settings: Vec<Setting>,
     pub diagnostics: Vec<Diagnostic>,
@@ -115,6 +119,7 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
                 props: Props::default(),
                 suite: None,
                 operations: Vec::new(),
+                jobs: Vec::new(),
                 settings: Vec::new(),
                 diagnostics: vec![d],
             })
@@ -132,6 +137,10 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
     if let Some(schema) = &p.schema {
         match operations::parse(schema, &text) {
             Ok(all) => p.operations = all,
+            Err(d) => p.diagnostics.extend(d),
+        }
+        match jobs::parse(schema, &p.operations, &text) {
+            Ok(all) => p.jobs = all,
             Err(d) => p.diagnostics.extend(d),
         }
         let tests = read("access.tests.toml").unwrap_or_default();
@@ -245,6 +254,7 @@ pub fn load_for(
             props: Props::default(),
             suite: None,
             operations: Vec::new(),
+            jobs: Vec::new(),
             settings: Vec::new(),
             diagnostics: vec![d],
         };
@@ -260,6 +270,7 @@ pub fn load_for(
         props: Props::default(),
         suite: None,
         operations: Vec::new(),
+        jobs: Vec::new(),
         settings: Vec::new(),
         diagnostics: Vec::new(),
     };

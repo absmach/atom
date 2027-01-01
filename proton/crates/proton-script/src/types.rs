@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use proton_core::api::{shapes, Kind, Value};
+use proton_core::jobs::Job;
 use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::schema::Schema;
 use proton_core::settings::Setting;
@@ -140,6 +141,18 @@ export interface Records<
   removeMember(id: Id, field: Sets, member: Id, ...revision: Revision): Promise<void>
 }
 
+/**
+ * The jobs that proton.toml declares. One starts on the operation's own record, or one it read or
+ * wrote, and runs after the operation: not at all if nothing of that lasts. A record has one job of
+ * a name: to start it again is to move it.
+ */
+export interface Jobs {
+  /** Run `job` on the record as soon as the operation has ended. */
+  enqueue(job: Job, id: Id): Promise<void>
+  /** Run `job` on the record at this time, in seconds since 1970. */
+  schedule(job: Job, id: Id, at: bigint | number): Promise<void>
+}
+
 export interface Context {
   db: Db
   /** The record the operation was called on. */
@@ -150,6 +163,7 @@ export interface Context {
   operation: string
   /** The time of this run, in seconds since 1970. */
   now: bigint
+  jobs: Jobs
   /** What the environment says of `[settings]` in proton.toml. No secrets. */
   settings: Settings
   /** Say no: the caller reads why, and nothing of the operation lasts. */
@@ -171,8 +185,14 @@ declare global {
 }
 "#;
 
-/// The types of the operations of an app and of their settings, as `operations/atom.d.ts`.
-pub fn types(schema: &Schema, operations: &[Operation], settings: &[Setting]) -> String {
+/// The types of the operations of an app, of their settings and of its jobs, as
+/// `operations/atom.d.ts`.
+pub fn types(
+    schema: &Schema,
+    operations: &[Operation],
+    settings: &[Setting],
+    jobs: &[Job],
+) -> String {
     let mut out = String::from(HEAD);
     out.push_str("\n/** What each operation takes. */\nexport interface Operations {\n");
     for of in operations {
@@ -190,7 +210,13 @@ pub fn types(schema: &Schema, operations: &[Operation], settings: &[Setting]) ->
     for of in settings {
         let _ = writeln!(out, "  readonly {}: {}", of.name, written(&of.ty));
     }
-    out.push_str("}\n\nexport interface Db {\n");
+    let jobs: Vec<String> = jobs.iter().map(|of| of.name.clone()).collect();
+    let _ = writeln!(
+        out,
+        "}}\n\n/** The jobs proton.toml declares. */\nexport type Job = {}",
+        one_of(&jobs)
+    );
+    out.push_str("\nexport interface Db {\n");
     let shapes = shapes(schema);
     for s in &shapes {
         let name = &s.model.name;

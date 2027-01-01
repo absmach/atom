@@ -16,8 +16,14 @@ when { principal in resource.tenant.admin };
 permit (principal, action in [Action::"read", Action::"update"], resource is Stock)
 when { principal in resource.tenant.member };
 
-permit (principal, action in [Action::"renew", Action::"renew_script", Action::"keep"], resource is Note)
+permit (principal, action in [Action::"renew", Action::"renew_script", Action::"renew_later", Action::"keep"], resource is Note)
 when { resource.owner == principal };
 
 permit (principal, action in [Action::"put", Action::"put_script", Action::"look", Action::"keep"], resource is Stock)
 when { principal in resource.tenant.member };
+
+permit (principal is ServiceAccount, action in [Action::"read", Action::"update", Action::"stamp"], resource is Note)
+when { context.platform_roles.contains("load-jobs") };
+
+permit (principal is ServiceAccount, action == Action::"sweep", resource is Tenant)
+when { context.platform_roles.contains("load-jobs") };

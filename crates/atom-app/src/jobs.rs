@@ -1,0 +1,567 @@
+//! The jobs that wait: operations that Atom runs later, on a record each.
+//!
+//! A job starts in the transaction of what starts it, so it is there when that
+//! is, and gone with it. It ends in the transaction of its operation. Between
+//! the two stands a row in `jobs`, one for each job and record: starting it
+//! again moves it, and a changed date leaves nothing behind.
+//!
+//! Who runs a job takes it with a claim that ends by itself. Only the claim
+//! that is live can end the job, so what two do at once lasts once.
+
+use std::time::Duration;
+
+use atom_core::db::{on_pool, on_tx, At, Database, DbTransaction};
+use chrono::{DateTime, Utc};
+pub use proton_core::jobs::Job;
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::App;
+
+/// How often a job that goes wrong is tried, over about a day.
+pub const ATTEMPTS: i32 = 12;
+/// How many jobs may start one another, one after the other.
+pub const STEPS: i32 = 10;
+/// What starts this much later begins a new row of steps: a record may keep a
+/// schedule of its own for ever.
+const APART: i64 = 60;
+/// How long who takes a job has for it: far longer than an operation runs.
+const CLAIM: Duration = Duration::from_secs(60);
+/// The record of a clock, which is on none.
+const CLOCK: Uuid = Uuid::nil();
+/// What failed this long ago is forgotten.
+const KEPT: Duration = Duration::from_secs(30 * 24 * 3600);
+/// The most that is forgotten at once.
+const FORGOTTEN: i64 = 1000;
+/// The most of an error that is kept.
+const SAID: usize = 2000;
+
+/// Tenants that are active: in another, a job waits.
+const ACTIVE: &str = "t.status = 'active' AND t.deleted_at IS NULL";
+
+/// The service that runs the jobs of platform role `role`: an account of
+/// Atom's own, which nobody signs in to.
+pub fn account(role: &str) -> Uuid {
+    let name = format!("atom:jobs:{role}");
+    let digest = ring::digest::digest(&ring::digest::SHA256, name.as_bytes());
+    let mut id = [0; 16];
+    id.copy_from_slice(&digest.as_ref()[..16]);
+    uuid::Builder::from_random_bytes(id).into_uuid()
+}
+
+/// A job that was taken, to run now.
+#[derive(Clone, Debug, sqlx::FromRow)]
+pub struct Taken {
+    pub name: String,
+    /// The record it is on.
+    #[sqlx(rename = "target_id")]
+    pub target: Uuid,
+    #[sqlx(rename = "tenant_id")]
+    pub tenant: Option<Uuid>,
+    /// Who made the write or the call that started it.
+    #[sqlx(rename = "actor_id")]
+    pub actor: Option<Uuid>,
+    pub step: i32,
+    pub attempts: i32,
+    #[sqlx(rename = "claim_id")]
+    claim: Uuid,
+}
+
+/// A job to start on record `target`, in so many seconds.
+pub(crate) struct Start<'a> {
+    pub job: &'a Job,
+    pub target: Uuid,
+    pub wait: i64,
+}
+
+/// What starts jobs: a write, or a run of an operation.
+pub(crate) struct Cause<'a> {
+    pub tenant: Option<Uuid>,
+    pub caller: Uuid,
+    /// The job that runs the operation.
+    pub job: Option<&'a Taken>,
+    /// Whether it wrote anything.
+    pub wrote: bool,
+}
+
+impl Cause<'_> {
+    /// Which step `start` is. A job that started itself on its own record after
+    /// it wrote something goes on with its work, and takes no step.
+    fn step(&self, start: &Start<'_>) -> i32 {
+        match self.job {
+            Some(by) if start.wait < APART => {
+                let itself = by.name == start.job.name && by.target == start.target;
+                by.step + i32::from(!(itself && self.wrote))
+            }
+            Some(_) | None => 1,
+        }
+    }
+}
+
+/// A job as its keepers see it.
+#[derive(Clone, Debug, Serialize)]
+pub struct Shown {
+    pub job: String,
+    pub operation: Option<String>,
+    pub tenant_id: Option<Uuid>,
+    /// The record it is on; none for the clock of a job that comes again.
+    pub id: Option<Uuid>,
+    pub state: State,
+    /// When it runs, or is tried again.
+    pub due_at: DateTime<Utc>,
+    pub attempts: i32,
+    /// Who made the write or the call that started it.
+    pub started_by: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub failed_at: Option<DateTime<Utc>>,
+    /// What went wrong last.
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Waiting,
+    Running,
+    /// Nobody tries it again by itself.
+    Failed,
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    name: String,
+    target_id: Uuid,
+    tenant_id: Option<Uuid>,
+    actor_id: Option<Uuid>,
+    due_at: DateTime<Utc>,
+    claim_id: Option<Uuid>,
+    attempts: i32,
+    error: Option<String>,
+    failed_at: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+}
+
+/// Which jobs to show.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Filter {
+    /// Only this job.
+    #[serde(default)]
+    pub job: Option<String>,
+    /// Only those that failed, or only those that did not.
+    #[serde(default)]
+    pub failed: Option<bool>,
+    /// Without it, 50, and at most 200.
+    #[serde(default)]
+    pub limit: Option<i64>,
+    #[serde(default)]
+    pub offset: Option<i64>,
+}
+
+fn now() -> At {
+    At(Utc::now())
+}
+
+fn later(by: Duration) -> At {
+    At(Utc::now() + by)
+}
+
+/// The pause after attempt `n`: 10 and 30 seconds, and so on to six hours.
+fn pause(n: i32) -> Duration {
+    let power = u32::try_from(n - 1).unwrap_or(0).min(10);
+    Duration::from_secs((10 * 3_u64.pow(power)).min(6 * 3600))
+}
+
+impl App {
+    /// The jobs the project declares.
+    pub fn jobs(&self) -> &[Job] {
+        &self.jobs
+    }
+
+    pub fn job(&self, name: &str) -> Option<&Job> {
+        self.jobs.iter().find(|job| job.name == name)
+    }
+
+    /// The names of the jobs, as a list of SQL. They are letters, digits and
+    /// `_`: the project was refused otherwise.
+    fn job_names(&self) -> String {
+        let names: Vec<_> = self.jobs.iter().map(|j| format!("'{}'", j.name)).collect();
+        names.join(", ")
+    }
+
+    /// Which jobs may be taken: due, declared, and not in a tenant that is not
+    /// active. `$1` is now, and `$2` the record of the clocks.
+    fn due(&self) -> String {
+        // One tenant looked up for each job. With `OR EXISTS`, PostgreSQL
+        // reads all tenants each time.
+        format!(
+            "j.failed_at IS NULL AND j.due_at <= $1 AND j.target_id <> $2 AND j.name IN ({})
+             AND COALESCE((SELECT {ACTIVE} FROM tenants t WHERE t.id = j.tenant_id), j.tenant_id IS NULL)",
+            self.job_names()
+        )
+    }
+
+    /// The jobs that follow what was `made`: `Hold.create` or `Hold.release`,
+    /// and its record.
+    pub(crate) fn following(&self, made: impl Iterator<Item = (String, Uuid)>) -> Vec<Start<'_>> {
+        let mut starts = Vec::new();
+        for (what, target) in made {
+            for job in &self.jobs {
+                if let Some(wait) = job.follows(&what) {
+                    starts.push(Start { job, target, wait });
+                }
+            }
+        }
+        starts
+    }
+
+    /// Start jobs in the transaction of their `cause`. Whether any can run as
+    /// soon as that is committed.
+    pub(crate) async fn start(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        cause: &Cause<'_>,
+        starts: Vec<Start<'_>>,
+    ) -> Result<bool, sqlx::Error> {
+        let mut at_once = false;
+        for start in starts {
+            let wait = start.wait.max(0);
+            let step = cause.step(&start);
+            let over = cause.job.filter(|_| step > STEPS).map(|by| {
+                format!(
+                    "{STEPS} jobs started one another without a pause, the last of them `{}`",
+                    by.name
+                )
+            });
+            at_once |= wait == 0 && over.is_none();
+            let due = later(Duration::from_secs(wait.unsigned_abs()));
+            on_tx!(&mut *tx, |conn| sqlx::query(
+                "INSERT INTO jobs
+                   (name, target_id, tenant_id, actor_id, step, due_at, error, failed_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                 ON CONFLICT (name, target_id) DO UPDATE SET
+                   tenant_id = excluded.tenant_id, actor_id = excluded.actor_id,
+                   step = excluded.step, due_at = excluded.due_at, error = excluded.error,
+                   failed_at = excluded.failed_at, claim_id = NULL, attempts = 0,
+                   created_at = excluded.created_at"
+            )
+            .bind(&start.job.name)
+            .bind(start.target)
+            .bind(cause.tenant)
+            .bind(cause.job.map_or(Some(cause.caller), |by| by.actor))
+            .bind(step)
+            .bind(due)
+            .bind(&over)
+            .bind(over.as_ref().map(|_| now()))
+            .execute(conn)
+            .await
+            .map(drop))?;
+        }
+        Ok(at_once)
+    }
+
+    /// Have the clocks of the jobs that come again be those the project
+    /// declares. One whose time passed while Atom was not there stays due.
+    pub async fn set_clocks(&self, db: &Database) -> Result<(), sqlx::Error> {
+        let mut tx = db.begin().await?;
+        let clocks: Vec<(String, DateTime<Utc>)> = on_tx!(&mut tx, |conn| sqlx::query_as(
+            "SELECT name, due_at FROM jobs WHERE target_id = $1"
+        )
+        .bind(CLOCK)
+        .fetch_all(conn)
+        .await)?;
+        let now = Utc::now().timestamp();
+        let next = |name: &str, from: i64| self.job(name).and_then(|job| job.next(from));
+        for (name, due) in &clocks {
+            if next(name, due.timestamp() - 1) != Some(due.timestamp()) {
+                on_tx!(&mut tx, |conn| sqlx::query(
+                    "DELETE FROM jobs WHERE name = $1 AND target_id = $2"
+                )
+                .bind(name)
+                .bind(CLOCK)
+                .execute(conn)
+                .await
+                .map(drop))?;
+            }
+        }
+        for job in &self.jobs {
+            let at = next(&job.name, now).and_then(|at| DateTime::from_timestamp(at, 0));
+            let Some(at) = at else {
+                continue;
+            };
+            on_tx!(&mut tx, |conn| sqlx::query(
+                "INSERT INTO jobs (name, target_id, due_at) VALUES ($1, $2, $3)
+                 ON CONFLICT DO NOTHING"
+            )
+            .bind(&job.name)
+            .bind(CLOCK)
+            .bind(At(at))
+            .execute(conn)
+            .await
+            .map(drop))?;
+        }
+        tx.commit().await
+    }
+
+    /// Take up to `limit` jobs that are due. Asking takes no lock where there
+    /// are none.
+    pub async fn take(&self, db: &Database, limit: usize) -> Result<Vec<Taken>, sqlx::Error> {
+        let due = self.due();
+        let any: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(&format!(
+            "SELECT 1 FROM jobs j WHERE {due} LIMIT 1"
+        ))
+        .bind(now())
+        .bind(CLOCK)
+        .fetch_optional(pool)
+        .await)?;
+        if any.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut tx = db.begin().await?;
+        let taken = on_tx!(&mut tx, |conn, locking| sqlx::query_as(&format!(
+            "WITH due AS (
+               SELECT j.name AS job, j.target_id AS target FROM jobs j WHERE {due}
+               ORDER BY j.due_at LIMIT $5 {})
+             UPDATE jobs SET claim_id = $3, due_at = $4, attempts = attempts + 1
+             FROM due WHERE name = due.job AND target_id = due.target
+             RETURNING name, target_id, tenant_id, actor_id, step, attempts, claim_id",
+            // What another process takes right now is passed over.
+            locking("FOR UPDATE OF j SKIP LOCKED")
+        ))
+        .bind(now())
+        .bind(CLOCK)
+        .bind(Uuid::new_v4())
+        .bind(later(CLAIM))
+        .bind(i64::try_from(limit).unwrap_or(i64::MAX))
+        .fetch_all(conn)
+        .await)?;
+        tx.commit().await?;
+        Ok(taken)
+    }
+
+    /// For each clock that is due, start its job in each active tenant and set
+    /// it to its next time. However many times passed, the job runs once.
+    /// Whether any was.
+    pub async fn tick(&self, db: &Database) -> Result<bool, sqlx::Error> {
+        let now = Utc::now();
+        let mut started = false;
+        for job in &self.jobs {
+            let next = (job.next(now.timestamp())).and_then(|at| DateTime::from_timestamp(at, 0));
+            let Some(next) = next else {
+                continue;
+            };
+            let due: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(
+                "SELECT 1 FROM jobs WHERE name = $1 AND target_id = $2 AND due_at <= $3"
+            )
+            .bind(&job.name)
+            .bind(CLOCK)
+            .bind(At(now))
+            .fetch_optional(pool)
+            .await)?;
+            if due.is_some() {
+                started |= self.strike(db, job, At(now), At(next)).await?;
+            }
+        }
+        Ok(started)
+    }
+
+    /// Start `job` in each active tenant, unless another process did.
+    async fn strike(
+        &self,
+        db: &Database,
+        job: &Job,
+        now: At,
+        next: At,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = db.begin().await?;
+        let mine = on_tx!(&mut tx, |conn| sqlx::query(
+            "UPDATE jobs SET due_at = $4 WHERE name = $1 AND target_id = $2 AND due_at <= $3"
+        )
+        .bind(&job.name)
+        .bind(CLOCK)
+        .bind(now)
+        .bind(next)
+        .execute(conn)
+        .await
+        .map(|done| done.rows_affected() == 1))?;
+        if !mine {
+            return Ok(false);
+        }
+        // One that waits still is the same run. One that failed is tried anew.
+        on_tx!(&mut tx, |conn| sqlx::query(&format!(
+            "INSERT INTO jobs (name, target_id, tenant_id, due_at)
+             SELECT $1, t.id, t.id, $2 FROM tenants t WHERE {ACTIVE}
+             ON CONFLICT (name, target_id) DO UPDATE SET
+               due_at = excluded.due_at, created_at = excluded.created_at, actor_id = NULL,
+               step = 1, attempts = 0, claim_id = NULL, error = NULL, failed_at = NULL
+             WHERE jobs.failed_at IS NOT NULL"
+        ))
+        .bind(&job.name)
+        .bind(now)
+        .execute(conn)
+        .await
+        .map(drop))?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// Whether record `id` of `model` is there, whoever may read it.
+    pub async fn is_there(
+        &self,
+        db: &Database,
+        model: &str,
+        id: Uuid,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(model) = self.schema.models.get(model) else {
+            return Ok(false);
+        };
+        let live = match &model.soft_delete {
+            Some(column) => format!(" AND \"{column}\" IS NULL"),
+            None => String::new(),
+        };
+        let sql = format!("SELECT 1 FROM \"{}\" WHERE id = $1{live}", model.table);
+        let found: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(&sql)
+            .bind(id)
+            .fetch_optional(pool)
+            .await)?;
+        Ok(found.is_some())
+    }
+
+    /// The jobs there are, those that failed last first and then by their
+    /// time. One that `proton.toml` no longer declares has failed.
+    pub async fn shown(&self, db: &Database, of: &Filter) -> Result<Vec<Shown>, sqlx::Error> {
+        let declared = match self.jobs.is_empty() {
+            true => "1 = 0".to_string(),
+            false => format!("name IN ({})", self.job_names()),
+        };
+        let failed = match of.failed {
+            None => "1 = 1".to_string(),
+            Some(true) => format!("(failed_at IS NOT NULL OR NOT ({declared}))"),
+            Some(false) => format!("failed_at IS NULL AND {declared}"),
+        };
+        let sql = format!(
+            "SELECT name, target_id, tenant_id, actor_id, due_at, claim_id, attempts, error,
+                    failed_at, created_at
+             FROM jobs WHERE {failed} AND ($1 IS NULL OR name = $1)
+             ORDER BY failed_at IS NULL, failed_at DESC, due_at, name, target_id
+             LIMIT $2 OFFSET $3"
+        );
+        let rows: Vec<Row> = on_pool!(db, |pool| sqlx::query_as(&sql)
+            .bind(&of.job)
+            .bind(of.limit.unwrap_or(50).clamp(1, 200))
+            .bind(of.offset.unwrap_or(0).max(0))
+            .fetch_all(pool)
+            .await)?;
+        let now = Utc::now();
+        let show = |row: Row| {
+            let job = self.job(&row.name);
+            Shown {
+                operation: job.map(|job| job.run.clone()),
+                state: match (job, row.failed_at, row.claim_id) {
+                    (None, _, _) | (_, Some(_), _) => State::Failed,
+                    (_, _, Some(_)) if row.due_at > now => State::Running,
+                    _ => State::Waiting,
+                },
+                error: match job {
+                    Some(_) => row.error,
+                    None => Some("proton.toml declares no such job".into()),
+                },
+                id: Some(row.target_id).filter(|id| *id != CLOCK),
+                job: row.name,
+                tenant_id: row.tenant_id,
+                due_at: row.due_at,
+                attempts: row.attempts,
+                started_by: row.actor_id,
+                created_at: row.created_at,
+                failed_at: row.failed_at,
+            }
+        };
+        Ok(rows.into_iter().map(show).collect())
+    }
+
+    /// Have a job that failed run again, in `tx`: the tenant it is in, or
+    /// `None` when there is no such job.
+    pub async fn run_again(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        job: &str,
+        id: Uuid,
+    ) -> Result<Option<Option<Uuid>>, sqlx::Error> {
+        on_tx!(tx, |conn| sqlx::query_scalar(
+            "UPDATE jobs SET due_at = $3, step = 1, attempts = 0, claim_id = NULL, error = NULL,
+                    failed_at = NULL
+             WHERE name = $1 AND target_id = $2 AND failed_at IS NOT NULL
+             RETURNING tenant_id"
+        )
+        .bind(job)
+        .bind(id)
+        .bind(now())
+        .fetch_optional(conn)
+        .await)
+    }
+
+    /// Forget what failed long ago, and what no longer is a job.
+    pub async fn forget(&self, db: &Database) -> Result<u64, sqlx::Error> {
+        let sql = format!(
+            "DELETE FROM jobs WHERE (name, target_id) IN (
+               SELECT name, target_id FROM jobs
+               WHERE failed_at < $1 OR (due_at < $1 AND name NOT IN ({})) LIMIT $2)",
+            self.job_names()
+        );
+        let before = At(Utc::now() - KEPT);
+        on_pool!(db, |pool| sqlx::query(&sql)
+            .bind(before)
+            .bind(FORGOTTEN)
+            .execute(pool)
+            .await
+            .map(|done| done.rows_affected()))
+    }
+}
+
+/// End a job in the transaction of what it did, or alone when there is nothing
+/// to do. `false` when it is not `job`'s any more: it was started again, or its
+/// claim ended and another took it.
+pub(crate) async fn end(tx: &mut DbTransaction<'_>, job: &Taken) -> Result<bool, sqlx::Error> {
+    on_tx!(tx, |conn| sqlx::query(
+        "DELETE FROM jobs WHERE name = $1 AND target_id = $2 AND claim_id = $3"
+    )
+    .bind(&job.name)
+    .bind(job.target)
+    .bind(job.claim)
+    .execute(conn)
+    .await
+    .map(|done| done.rows_affected() == 1))
+}
+
+/// [`end`], for a job whose record is gone.
+pub async fn drop_it(db: &Database, job: &Taken) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    end(&mut tx, job).await?;
+    tx.commit().await
+}
+
+/// A job went wrong, `why`. It runs again after a pause, if it is to run
+/// `again` and has an attempt left. Whether it is given up.
+pub async fn went_wrong(
+    db: &Database,
+    job: &Taken,
+    why: &str,
+    again: bool,
+) -> Result<bool, sqlx::Error> {
+    let over = !again || job.attempts >= ATTEMPTS;
+    let why: String = why.chars().take(SAID).collect();
+    let mine = on_pool!(db, |pool| sqlx::query(
+        "UPDATE jobs SET claim_id = NULL, due_at = $4, error = $5, failed_at = $6
+         WHERE name = $1 AND target_id = $2 AND claim_id = $3"
+    )
+    .bind(&job.name)
+    .bind(job.target)
+    .bind(job.claim)
+    .bind(later(pause(job.attempts)))
+    .bind(why)
+    .bind(over.then(now))
+    .execute(pool)
+    .await
+    .map(|done| done.rows_affected() == 1))?;
+    Ok(mine && over)
+}

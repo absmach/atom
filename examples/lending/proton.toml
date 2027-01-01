@@ -10,3 +10,15 @@ handler = "operations/decide.ts#approve"
 input = { note = "String" }
 result = "LoanRequest"
 handler = "operations/decide.ts#refuse"
+
+# Mark the loans that should be back. The job runs it in each company, and
+# nobody calls it.
+[operations."Company.mark_overdue"]
+result = "Long"
+handler = "operations/overdue.ts#markOverdue"
+
+[jobs.mark_overdue]
+every = "1d"
+at = "02:00"
+run = "Company.mark_overdue"
+role = "lending-jobs"

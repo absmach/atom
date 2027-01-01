@@ -168,7 +168,10 @@ fn main() -> anyhow::Result<()> {
 ```
 
 The rules hold for code too: it reads and writes as the person who called it,
-and its writes happen all or not at all. Read
+and its writes happen all or not at all. A few lines in `proton.toml` have an
+operation run by itself: some time after a write, or each day in every tenant.
+That is a [job](docs/content/docs/guide/jobs.mdx), and it needs no queue and no
+server. Read
 [Your own code](docs/content/docs/guide/code.mdx), or open
 [a shop](examples/shop/) and [equipment lending](examples/lending/).
 

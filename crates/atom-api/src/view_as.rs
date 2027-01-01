@@ -28,7 +28,7 @@ use atom_domain::view_as;
 
 /// The routes that only read. None answers with a credential, an invitation
 /// or a link that works without signing in, and none runs an app's own code.
-pub const READS: [(Method, &str); 29] = [
+pub const READS: [(Method, &str); 30] = [
     (Method::GET, "/health"),
     (Method::GET, "/health/live"),
     (Method::GET, "/health/ready"),
@@ -47,6 +47,7 @@ pub const READS: [(Method, &str); 29] = [
     (Method::GET, "/app/members"),
     (Method::GET, "/app/grants"),
     (Method::GET, "/app/holders"),
+    (Method::GET, "/app/jobs"),
     (Method::GET, "/files/:id"),
     (Method::GET, "/tenants"),
     (Method::GET, "/tenants/:id"),

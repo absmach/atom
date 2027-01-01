@@ -33,6 +33,7 @@ use serde_json::{Map, Value as Json};
 use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
+use crate::jobs::{self, Cause, Job, Start, Taken};
 use crate::writes::{keys, retried, Made, Named, Write, MAX_WRITES};
 use crate::{only, App, ListError, ListQuery, Who};
 
@@ -234,24 +235,38 @@ struct Run {
     /// The first read or write that failed. Nothing lasts then, whatever the
     /// code makes of it.
     failed: Option<Fault>,
-    /// The records read, and those written with how.
+    /// The record it is called on, those read, and those written with how.
     seen: BTreeSet<(String, Uuid)>,
     writes: Vec<(Write, Uuid)>,
+    /// The jobs its code starts, and on which records.
+    starts: Vec<Start<'static>>,
     calls: usize,
 }
 
 impl Run {
+    /// Whether the code read or wrote record `id` of `model`.
+    fn knows(&self, model: &str, id: Uuid) -> bool {
+        self.seen.contains(&(model.to_string(), id))
+            || (self.writes.iter()).any(|(w, wrote)| *wrote == id && w.model() == model)
+    }
+
+    /// Refuse one write, or one job started, too many.
+    fn may_write(&self) -> Result<(), Fault> {
+        match self.writes.len() + self.starts.len() < MAX_WRITES {
+            true => Ok(()),
+            false => Err(Fault::broken(format!(
+                "an operation makes at most {MAX_WRITES} writes, and a job it starts is one"
+            ))),
+        }
+    }
+
     /// Refuse a `result` that `proton.toml` does not declare, or that names a
     /// record the code neither read nor wrote: its caller may not know of it.
     fn may_answer(&self, of: &Operation, result: &Json) -> Result<(), Fault> {
         let wrong = |why: String| Fault::broken(format!("its result: {why}"));
         of.result.check(result).map_err(wrong)?;
         for (model, id) in of.result.records(result) {
-            let known = id.parse().is_ok_and(|id: Uuid| {
-                self.seen.contains(&(model.to_string(), id))
-                    || (self.writes.iter()).any(|(w, wrote)| *wrote == id && w.model() == model)
-            });
-            if !known {
+            if !id.parse().is_ok_and(|id| self.knows(model, id)) {
                 return Err(wrong(format!("{id} is no {model} it read or wrote")));
             }
         }
@@ -541,15 +556,50 @@ impl Context {
         self.write(Ok(write)).await.map(drop)
     }
 
+    /// Start a job on the operation's own record, or on one that it read or
+    /// wrote. It runs once the operation has ended, and not at all if nothing
+    /// of that lasts. One that waits for the record already is moved.
+    pub async fn enqueue(&self, job: &str, id: Uuid) -> Result<(), Fault> {
+        self.start(job, id, 0).await
+    }
+
+    /// [`Context::enqueue`], to run `at` that time, in seconds since 1970, or at
+    /// once when it has passed.
+    pub async fn schedule(&self, job: &str, id: Uuid, at: i64) -> Result<(), Fault> {
+        self.start(job, id, at.saturating_sub(self.now())).await
+    }
+
+    async fn start(&self, job: &str, target: Uuid, wait: i64) -> Result<(), Fault> {
+        let job = job.to_string();
+        self.in_run(|app, run| {
+            Box::pin(async move {
+                let found: Option<&Job> = app.job(&job);
+                let of = found.ok_or_else(|| {
+                    Fault::broken(format!("proton.toml declares no job `{job}`"))
+                })?;
+                run.may_write()?;
+                // A job may be allowed more than who starts it: not on any
+                // record, then, but on one this caller has to do with.
+                if !run.knows(of.model(), target) {
+                    return Err(Fault::broken(format!(
+                        "the job `{job}` starts on a {} that the operation is called on, read or wrote, and {target} is none",
+                        of.model()
+                    )));
+                }
+                let job = of;
+                run.starts.push(Start { job, target, wait });
+                Ok(())
+            })
+        })
+        .await
+    }
+
     /// `write`, or why there is none: that ends the run as a refused one does.
     async fn write(&self, write: Result<Write, Fault>) -> Result<Uuid, Fault> {
         self.in_run(|app, run| {
             Box::pin(async move {
                 let write = write?;
-                if run.writes.len() == MAX_WRITES {
-                    let says = format!("an operation makes at most {MAX_WRITES} writes");
-                    return Err(Fault::broken(says));
-                }
+                run.may_write()?;
                 let made = app
                     .one(&mut run.tx, &run.access, &Made::default(), &write)
                     .await?;
@@ -782,6 +832,8 @@ pub struct Call<'a> {
     /// The caller's own name for the call. Sent again under it, it is not run
     /// again.
     pub retry_key: Option<&'a str>,
+    /// The job that makes the call. It ends with what the call does.
+    pub job: Option<&'a Taken>,
 }
 
 /// What a call did: the result it declares, and the writes it made with the
@@ -790,6 +842,8 @@ pub struct Call<'a> {
 pub struct Executed {
     pub result: Json,
     pub writes: Vec<(Write, Uuid)>,
+    /// It started a job that can run as soon as this is committed.
+    pub starts: bool,
     pub tx: Option<DbTransaction<'static>>,
 }
 
@@ -830,19 +884,19 @@ impl App {
         db: &Database,
         code: &Operations,
         caller: impl Into<Who>,
-        call: Call<'_>,
+        call: &Call<'_>,
     ) -> Result<Executed, Fault> {
         let of = (self.operations.iter())
             .find(|of| of.name == call.operation)
             .ok_or_else(|| Fault::Unknown(call.operation.into()))?;
         of.check(call.input).map_err(Fault::Invalid)?;
-        let (caller, request) = (caller.into(), digest(&call));
+        let (caller, request) = (caller.into(), digest(call));
         let all = async {
             // Before a connection: who waits for a turn holds none.
             let waits = AppTimer::start(db.kind(), "operation_wait");
             let _slot = waits.finish(code.slots.acquire().await);
             let one = || async {
-                match self.run(db, of, code, caller, &call, &request).await {
+                match self.run(db, of, code, caller, call, &request).await {
                     Err(Fault::App(e @ ListError::Database(_))) => Err(e),
                     done => Ok(done),
                 }
@@ -879,6 +933,7 @@ impl App {
                     Some(result) if may => Ok(Executed {
                         result,
                         writes: Vec::new(),
+                        starts: false,
                         tx: None,
                     }),
                     _ => Err(Fault::Forbidden),
@@ -903,8 +958,10 @@ impl App {
                 tx,
                 access,
                 failed: None,
-                seen: BTreeSet::new(),
+                // The rules let the caller do this with its own record.
+                seen: BTreeSet::from([(of.model.clone(), call.target)]),
                 writes: Vec::new(),
+                starts: Vec::new(),
                 calls: 0,
             })),
         }));
@@ -932,10 +989,48 @@ impl App {
             let result = std::slice::from_ref(&result);
             keys::keep(&mut run.tx, caller.caller, key, result).await?;
         }
+        if let Some(job) = call.job {
+            if !jobs::end(&mut run.tx, job).await.map_err(ListError::from)? {
+                return Err(Fault::Conflict("another run has the job now".into()));
+            }
+        }
+        let starts = self.start_after(of, call, caller.caller, &mut run, &result);
+        let starts = starts.await.map_err(ListError::from)?;
         Ok(Executed {
             result,
             writes: run.writes,
+            starts,
             tx: Some(run.tx),
         })
+    }
+
+    /// Start the jobs that follow what `run` created, then those that follow
+    /// its operation, then those its code asked for, which so have the last
+    /// word. Whether one can run at once.
+    async fn start_after(
+        &'static self,
+        of: &Operation,
+        call: &Call<'_>,
+        caller: Uuid,
+        run: &mut Run,
+        result: &Json,
+    ) -> Result<bool, sqlx::Error> {
+        if self.jobs().is_empty() {
+            return Ok(false);
+        }
+        let cause = Cause {
+            tenant: call.tenant,
+            caller,
+            job: call.job,
+            wrote: !run.writes.is_empty(),
+        };
+        let created = (run.writes.iter())
+            .filter(|(write, _)| write.is_create())
+            .map(|(write, id)| (format!("{}.create", write.model()), *id));
+        let answered = (of.result.records(result).into_iter())
+            .filter_map(|(_, id)| Some((of.name.clone(), id.parse().ok()?)));
+        let mut starts = self.following(created.chain(answered));
+        starts.append(&mut run.starts);
+        self.start(&mut run.tx, &cause, starts).await
     }
 }

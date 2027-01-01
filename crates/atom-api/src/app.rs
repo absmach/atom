@@ -772,7 +772,7 @@ async fn make(
     let enabled = state.config.events.enabled();
     let who = who(auth).map_err(whole)?;
     let made = app.write(db, who, group).await;
-    let atom_app::Written { ids, tx } = match made.map_err(|e| whole(list_error(e)))? {
+    let atom_app::Written { ids, starts, tx } = match made.map_err(|e| whole(list_error(e)))? {
         Ok(made) => made,
         Err(Unmade { at, why: None }) => {
             let id = match &writes[at] {
@@ -806,6 +806,9 @@ async fn make(
             .collect();
         let done = audit::commit_all(db, tx, enabled, &events).await;
         done.map_err(whole)?;
+        if starts {
+            state.jobs.notify_one();
+        }
     }
     let counted = |model: &str| app.schema().models.get(model)?.revision();
     let items: Vec<Value> = writes
@@ -885,56 +888,84 @@ pub async fn execute(
     callout(state, auth, "appExecute", || json!({"input": &req})).await?;
     unready(state).map_err(AppError::ServiceUnavailable)?;
     let model = req.operation.split('.').next();
-    let tenant = tenant_of(auth, req.tenant_id, model)?;
-    let (db, enabled) = (state.pool(), state.config.events.enabled());
-    let event = |event, target_kind, target_id, outcome, details| audit::AuditEvent {
-        actor_entity_id: Some(auth.entity_id),
-        tenant_id: tenant,
-        target_kind: Some(target_kind),
-        target_id: Some(target_id),
-        event,
-        outcome,
-        details,
-    };
     let call = Call {
         operation: &req.operation,
-        tenant,
+        tenant: tenant_of(auth, req.tenant_id, model)?,
         target: req.id,
         input: &req.input,
         retry_key: req.retry_key.as_deref(),
+        job: None,
     };
-    let done = app()?
-        .execute(db, &state.operations, who(auth)?, call)
-        .await;
-    let done = match done {
-        Ok(done) => done,
+    let event = executed(auth.entity_id, &call, call.target, EXECUTE);
+    match run(state, who(auth)?, call).await? {
+        Ok(result) => Ok(json!({ "result": result })),
         Err(e) => {
             if matches!(e, Fault::Forbidden) {
                 let details = json!({ "operation": req.operation });
-                let deny = AuditOutcome::Deny;
-                let event = event(EXECUTE, "app_record", req.id, deny, details);
-                audit::write(db, enabled, event).await;
+                let event = audit::AuditEvent {
+                    outcome: AuditOutcome::Deny,
+                    details,
+                    ..event
+                };
+                audit::write(state.pool(), state.config.events.enabled(), event).await;
             }
-            return Err(fault(&req.operation, e));
+            Err(fault(&req.operation, e))
         }
+    }
+}
+
+/// An event of `call`, about record `id`.
+fn executed<'a>(caller: Uuid, call: &Call<'_>, id: Uuid, event: &'a str) -> audit::AuditEvent<'a> {
+    audit::AuditEvent {
+        actor_entity_id: Some(caller),
+        tenant_id: call.tenant,
+        target_kind: Some("app_record"),
+        target_id: Some(id),
+        event,
+        outcome: AuditOutcome::Allow,
+        details: json!({}),
+    }
+}
+
+/// Run `call`, of a caller or a job, and commit what it did with its events:
+/// what the operation answered, or why nothing of it lasts.
+pub(crate) async fn run(
+    state: &AppState,
+    who: atom_app::Who,
+    call: Call<'_>,
+) -> Result<Result<Value, Fault>, AppError> {
+    let (db, enabled) = (state.pool(), state.config.events.enabled());
+    let (caller, operation, job) = (who.caller, call.operation, call.job);
+    let of = |id, name, details| audit::AuditEvent {
+        details,
+        ..executed(caller, &call, id, name)
+    };
+    let done = match app()?.execute(db, &state.operations, who, &call).await {
+        Ok(done) => done,
+        Err(e) => return Ok(Err(e)),
     };
     // Ran before under its key: with its events, then.
     if let Some(tx) = done.tx {
         let records: Vec<_> = (done.writes.iter())
             .map(|(write, id)| json!({ "event": alone(write).1, "model": write.model(), "id": id }))
             .collect();
-        let details = json!({ "operation": req.operation, "records": records });
-        let of = |name, id, details| event(name, "app_record", id, AuditOutcome::Allow, details);
-        let call = of(EXECUTE, req.id, details);
-        let mut events = vec![(call, true)];
+        let mut details = json!({ "operation": operation, "records": records });
+        if let Some(job) = job {
+            details["job"] = json!(job.name);
+            details["started_by"] = json!(job.actor);
+        }
+        let mut events = vec![(of(call.target, EXECUTE, details), true)];
         events.extend(done.writes.iter().map(|(write, id)| {
-            let (name, mut details) = (alone(write).1, alone(write).2);
-            details["operation"] = json!(req.operation);
-            (of(name, *id, details), !write.is_create())
+            let (_, name, mut details) = alone(write);
+            details["operation"] = json!(operation);
+            (of(*id, name, details), !write.is_create())
         }));
         audit::commit_all(db, tx, enabled, &events).await?;
+        if done.starts {
+            state.jobs.notify_one();
+        }
     }
-    Ok(json!({ "result": done.result }))
+    Ok(Ok(done.result))
 }
 
 fn fault(operation: &str, e: Fault) -> AppError {

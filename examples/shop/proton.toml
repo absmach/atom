@@ -10,6 +10,18 @@ handler = "operations/reserve.ts#reserve"
 # To run the same in Rust instead, from server.rs:
 # handler = "native:Item.reserve"
 
+# Put back what was reserved and not paid for. The job below runs it, and nobody
+# calls it.
+[operations."Reservation.release"]
+result = "Bool"
+handler = "operations/release.ts#release"
+
+[jobs.release_unpaid]
+after = "Reservation.create"
+delay = "15m"
+run = "Reservation.release"
+role = "shop-jobs"
+
 # What the code takes from the environment, or from .env beside this file.
 [settings]
 APP_MAX_PER_RESERVATION = { type = "Long", default = 5 }

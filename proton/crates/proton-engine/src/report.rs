@@ -392,9 +392,10 @@ pub fn cases(rs: &[CaseResult], verbose: bool) {
     let mut failed = 0;
     for r in rs {
         let c = &r.case;
+        let action = c.custom.as_deref().unwrap_or(c.action.as_str());
         let what = match &c.field {
-            Some(f) => format!("{} {}.{f}", c.action.as_str(), c.model),
-            None => format!("{} {}", c.action.as_str(), c.model),
+            Some(f) => format!("{action} {}.{f}", c.model),
+            None => format!("{action} {}", c.model),
         };
         let ok = if r.passed {
             "\x1b[32m✓\x1b[0m"

@@ -105,6 +105,10 @@ export default (call, log, about, input) => {
     tenant: about.tenant,
     operation: about.operation,
     now: about.now,
+    jobs: Object.freeze({
+      enqueue: (job, id) => ask("jobs.enqueue", "enqueue", job, id),
+      schedule: (job, id, at) => ask("jobs.schedule", "schedule", job, id, at),
+    }),
     settings: Object.freeze(about.settings),
     fail: (why) => {
       refused ??= new Refusal(String(why).toWellFormed())

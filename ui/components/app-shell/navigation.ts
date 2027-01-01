@@ -2,6 +2,7 @@ import {
   Activity,
   Boxes,
   Building2,
+  CalendarClock,
   Code2,
   Database,
   FileKey,
@@ -32,6 +33,7 @@ export const NAV: NavItem[] = [
 export const ADVANCED: NavItem[] = [
   { title: "Database", href: "/database", icon: Database },
   { title: "Playground", href: "/playground", icon: Code2 },
+  { title: "Jobs", href: "/operations/jobs", icon: CalendarClock },
   { title: "System health", href: "/operations/health", icon: Activity },
   { title: "Signing keys", href: "/operations/signing-keys", icon: KeyRound },
   { title: "Sign-in apps", href: "/operations/apps", icon: Plug },

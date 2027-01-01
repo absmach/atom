@@ -13,6 +13,7 @@
 //! Atom runs in this process and is asked over TCP. The database must be empty:
 //! the tool fills it. Statements are counted on one request.
 
+mod jobs;
 mod statements;
 mod world;
 
@@ -192,7 +193,8 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
     config.signing_keys.key_encryption_key = Some(SecretBytes::new(vec![7; 32])?);
     let active = keys::rotate(&db, &config.signing_keys).await?;
     let state = AppState::new(db.clone(), config, active, None);
-    let app = routes::create_router(state.with_operations(world::operations().await));
+    let state = state.with_operations(world::operations().await);
+    let app = routes::create_router(state.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let client = Client {
         http: reqwest::Client::new(),
@@ -287,10 +289,20 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
             }));
         }
     }
+    // Last: they write to the same records.
+    let jobs = match "jobs".contains(&args.only) {
+        true => {
+            let record = json!({ "tenant_id": world.tenant, "model": "Ticket",
+                "id": world.tickets[0], "values": { "title": "changed" } });
+            jobs::measure(&state, &client, &admin_token, record).await?
+        }
+        false => Value::Null,
+    };
+    println!("\njobs {jobs:#}");
     if let Some(path) = &args.json {
         let text = serde_json::to_string_pretty(&json!({
             "database": db.kind().as_str(), "records": args.records,
-            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures,
+            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "jobs": jobs,
         }))?;
         std::fs::write(path, text + "\n")?;
     }

@@ -1,0 +1,192 @@
+---
+title: Jobs
+description: Have Atom run an operation later, after a write or every night, with nobody waiting for it.
+---
+
+A reservation that nobody pays for goes back to the stock after 15 minutes. Loans that are late are marked every
+night. Nobody sends a request for either, so the app declares a **job**: an [operation](/guide/code) that Atom runs
+by itself.
+
+```toml
+# proton.toml
+[jobs.release_unpaid]
+after = "Reservation.create"
+delay = "15m"
+run = "Reservation.release"
+role = "shop-jobs"
+
+[jobs.mark_overdue]
+every = "1d"
+at = "02:00"
+run = "Company.mark_overdue"
+role = "lending-jobs"
+```
+
+There is nothing else to set up. Jobs are kept in Atom's own database, and each Atom process runs them.
+
+| Key | Means |
+|---|---|
+| `run` | The operation. It gets its record alone, so it takes no input that it needs |
+| `role` | The [platform role](#say-who-may) it runs with |
+| `after` | What it follows: `<Model>.create`, or an operation that answers with one record |
+| `delay` | How long after that: `30s`, `15m`, `6h`, `2d`. At once without it |
+| `every` | How often, from `1m`. It has to divide a day, or be a number of days. Only for an operation on the tenant: it runs once in each active one |
+| `at` | For `every`: the time of the day, in UTC. `00:00` without it. `7d` is on Mondays |
+
+A job with neither `after` nor `every` is started [by your code](#start-one-in-code).
+
+## Say who may
+
+A job runs as a service that Atom keeps for its `role`, and your rules decide for it as for everyone. That service is
+in no tenant and may do nothing until a rule names the role:
+
+```cedar
+action "release" appliesTo { principal: [ServiceAccount], resource: [Reservation] };
+```
+
+```cedar
+permit (principal is ServiceAccount, action in [Action::"read", Action::"release"], resource is Reservation)
+when { context.platform_roles.contains("shop-jobs") };
+
+permit (principal is ServiceAccount, action == Action::"delete", resource is Reservation)
+when { context.operation == "Reservation.release" && context.platform_roles.contains("shop-jobs") && !resource.paid };
+```
+
+`atom check` refuses a job whose role no rule names for its operation. Give jobs a role of their own, and not one that
+people hold. If people may call the operation too, they are decided by their own rules.
+
+## Write the operation
+
+It is an operation like any other:
+
+```ts
+import type { Operation } from "./atom"
+
+export const release: Operation<"Reservation.release"> = async ({ db, target }) => {
+  const reserved = await db.Reservation.get(target)
+  if (reserved.paid) return false
+  const item = await db.Item.get(reserved.item)
+  await db.Item.update(item.id, { stock: { add: reserved.quantity } }, item.version)
+  await db.Reservation.delete(target)
+  return true
+}
+```
+
+**Look at the record first.** Much can happen in 15 minutes: the customer paid, or an admin changed it. A job never says
+"release this", only "see whether it is time to".
+
+## Start one in code
+
+`jobs.enqueue` runs a job as soon as the operation has ended, `jobs.schedule` at a time of your choice:
+
+```toml
+[jobs.publish]
+run = "Post.publish"
+role = "blog-jobs"
+```
+
+```ts
+export const plan: Operation<"Post.plan"> = async ({ db, jobs, target }, { at }) => {
+  const post = await db.Post.get(target)
+  await db.Post.update(target, { publishAt: at }, post.version)
+  await jobs.schedule("publish", target, at)
+  return target
+}
+```
+
+In Rust they are `ctx.enqueue("publish", id)` and `ctx.schedule("publish", id, at)`.
+
+- The job starts with the operation's other writes, or not at all.
+- **A record has one job of a name.** Starting it again moves it to the new time. So when the author picks another
+  day, call `schedule` again, and there is nothing to cancel.
+- It starts on the record the operation was called on, or on one that it read or wrote.
+- Each start counts as one of the 100 writes of an operation.
+
+### More than one run can do
+
+An operation has 5 seconds and 100 writes. Do a part, and have the job run again while there is more:
+
+```ts
+const AT_ONCE = 50
+
+export const markOverdue: Operation<"Company.mark_overdue"> = async ({ db, jobs, target, now }) => {
+  const late = await db.Loan.list({ filters: [/* not returned, not marked, over */], limit: AT_ONCE })
+  for (const loan of late) await db.Loan.update(loan.id, { overdue: true }, loan.version)
+  if (late.length === AT_ONCE) await jobs.enqueue("mark_overdue", target)
+  return BigInt(late.length)
+}
+```
+
+## When one fails
+
+| What happened | Atom |
+|---|---|
+| The code is broken, it took too long, or another write came first | Tries it again after 10 seconds, then later and later, 12 times in about a day |
+| The rules refuse it, or the code said `fail` | Keeps it as failed at once: it would be refused again |
+| The record is gone | Drops it |
+| The tenant is not active | Lets it wait until the tenant is |
+| Atom stopped while it ran | Runs it again. Nothing of the first run lasted |
+
+Nothing lasts of a run that failed, and what a run did lasts once, also with several Atom processes.
+
+To see the jobs that wait, run or failed, open **Jobs** in Atom's console, or:
+
+```bash
+curl -fsS "$base/app/jobs?failed=true" -H "Authorization: Bearer $token"
+```
+
+```json
+{"items": [{"job": "release_unpaid", "operation": "Reservation.release", "id": "018f…", "state": "failed",
+  "attempts": 1, "error": "Item must have `stock >= 0`", "started_by": "018e…", …}]}
+```
+
+Once its cause is gone, run it again:
+
+```bash
+curl -fsS "$base/app/jobs/retry" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{"job": "release_unpaid", "id": "018f…"}'
+```
+
+Listing takes the platform role that reads or manages Atom, and retrying the one that manages it: what went wrong is for
+who keeps the app, and not for its users. For MCP there are `app_jobs` and `app_retry_job`. A failed job is kept for 30 days.
+
+- **The history has what was done.** Each run is an `app.operation.execute` with the name of the `job` and who started
+  it, and one that Atom gave up is an `app.job.fail`. Both are [events](/guide/integrations#react-after-a-write) too.
+- **To be told**, watch the metric `atom_jobs_total{job, outcome}`. Its outcomes are `done`, `again`, `failed` and `gone`.
+
+## Test it
+
+Call the operation as the job would, in `access.tests.toml`:
+
+```toml
+[[call]]
+caller = "service:20"               # ServiceAccount = [{ id = 20, name = "Jobs" }]
+platform_roles = ["shop-jobs"]
+tenant = 1
+operation = "Reservation.release"
+id = 200
+expect = "done"
+after = [{ model = "Reservation", id = 200, gone = true }]
+```
+
+Try also the record for which it should do nothing. For the time itself, write `delay = "1m"` for a moment and use the app
+in `atom run`.
+
+## What holds
+
+- **A job can be late.** Atom looks each second, and runs 4 at once in each process. While there are many, they wait in
+  the order of their time.
+- **A time that was missed comes once.** If Atom was not running at 02:00, the job runs when it starts again, and not
+  once for each night it missed.
+- **Jobs that start one another end.** `atom check` refuses a circle in `after`. Where code makes one, the tenth run in
+  a row fails. A job that leaves a minute between its runs, or goes on with its own record as above, is none.
+- **A change to `proton.toml` is for all.** Jobs that wait follow the new declaration, at the time they have. Those of a job that is gone are not run,
+  and the list shows them.
+
+## Or not at all
+
+| You need | Use |
+|---|---|
+| Something true at a time, such as "open until Friday" | A rule or a filter that compares with the time. No job has to change the record |
+| Mail, a payment, another system | [An event](/guide/integrations#react-after-a-write) and a server that hears it |
+| Work of minutes, files, a library | [Your own server](/guide/backend) |

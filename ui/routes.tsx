@@ -85,6 +85,7 @@ export const routes: RouteObject[] = [
                 "System Health",
                 () => import("@/pages/system-health"),
               ),
+              page("operations/jobs", "Jobs", () => import("@/pages/jobs")),
               page(
                 "operations/signing-keys",
                 "Signing Keys",

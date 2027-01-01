@@ -32,6 +32,7 @@ use crate::{
     build_info,
     error::AppError,
     graphql::{auth::gql_error, AtomSchema},
+    jobs,
     state::AppState,
 };
 
@@ -377,11 +378,14 @@ type AppCall = for<'a> fn(
 /// The call of this name in [`crate::app`].
 macro_rules! app_call {
     ($call:ident) => {
+        app_call!(app::$call)
+    };
+    ($module:ident::$call:ident) => {
         Run::App(|state, auth, args| {
             Box::pin(async move {
                 let req = serde_json::from_value(args)
                     .map_err(|e| AppError::bad_request(format!("invalid arguments: {e}")))?;
-                let done = json!(app::$call(state, auth, req).await?);
+                let done = json!($module::$call(state, auth, req).await?);
                 // What has nothing to answer was done.
                 Ok(if done.is_null() { json!(true) } else { done })
             })
@@ -690,6 +694,40 @@ const TOOLS: &[Tool] = &[
         },
         access: Access::Write,
         run: app_call!(execute),
+    },
+    Tool {
+        name: "app_jobs",
+        title: "App jobs",
+        description: "List the app's jobs that wait, run or failed, each with its record and what went wrong last. A job runs one of the app's operations later. Those that are done are in the audit log. Needs a platform role that reads Atom.",
+        input_schema: || {
+            object_schema(
+                json!({
+                "job": {"type":"string","description":"Only this job, by its name in proton.toml."},
+                "failed": {"type":"boolean","description":"Only those that failed, or only those that did not."},
+                "limit": {"type":"integer","minimum":1,"maximum":200},
+                "offset": {"type":"integer","minimum":0}
+                }),
+                &[],
+            )
+        },
+        access: Access::Read,
+        run: app_call!(jobs::list),
+    },
+    Tool {
+        name: "app_retry_job",
+        title: "App retry job",
+        description: "Run a job that failed again, now that its cause is gone: app_jobs says what that was. Needs the platform role that manages Atom.",
+        input_schema: || {
+            object_schema(
+                json!({
+                "job": {"type":"string","description":"Its name from app_jobs."},
+                "id": uuid("The record it is on.")
+                }),
+                &["job", "id"],
+            )
+        },
+        access: Access::Write,
+        run: app_call!(jobs::retry),
     },
     Tool {
         name: "app_list_members",

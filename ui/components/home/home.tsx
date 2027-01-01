@@ -19,6 +19,7 @@ import { DisplayTimeCell } from "@/components/display-time";
 import { LoadProblem } from "@/components/load-problem";
 import { ChooseTenant } from "@/components/tenants/choose-tenant";
 import { graphqlClient } from "@/lib/graphql/client";
+import { listJobs } from "@/lib/jobs";
 import { useNameMap } from "@/lib/reconcile/use-name-map";
 import { tenantQueryValue } from "@/lib/tenant/context";
 
@@ -121,9 +122,22 @@ function Attention() {
       }>({ query: ATTENTION_QUERY, signal }),
     retry: false,
   });
+  const jobs = useQuery({
+    queryKey: ["home", "failed-jobs"],
+    queryFn: ({ signal }) => listJobs({ failed: true, limit: 100 }, signal),
+    retry: false,
+  });
+  const failed = jobs.data?.length ?? 0;
   const expiring = data?.expiringCredentials.length ?? 0;
   const plain = data?.systemStatus.signingKeyState?.plaintextCount ?? 0;
   const all = [
+    [
+      failed,
+      failed === 1
+        ? "1 job failed"
+        : `${failed}${failed === 100 ? " or more" : ""} jobs failed`,
+      "/operations/jobs",
+    ],
     [
       expiring,
       expiring === 1

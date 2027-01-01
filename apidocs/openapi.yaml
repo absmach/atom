@@ -1471,6 +1471,85 @@ paths:
           $ref: "#/components/responses/RequestTimeout"
         "503": { description: "It took too long, and nothing of it lasts: send it again" }
 
+  /app/jobs:
+    get:
+      tags: [Apps]
+      operationId: appJobs
+      summary: The app's jobs that wait, run or failed
+      description: >
+        A job runs one of the app's operations later, as a service that Atom
+        keeps for it. The app declares its jobs in `proton.toml`. One that is
+        done is not listed: the audit log has it, as `app.operation.execute`
+        with the name of the `job`. One that failed is kept for 30 days. For
+        callers with the platform action `read_platform` or `manage_platform`.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: job, in: query, schema: { type: string }, description: "Only this job, by its name" }
+        - { name: failed, in: query, schema: { type: boolean }, description: "Only those that failed, or only those that did not" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        "200":
+          description: "The jobs: those that failed first, the newest of them first, and then the next to run"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [job, state, due_at, attempts, created_at]
+                      properties:
+                        job: { type: string, example: release_hold }
+                        operation: { type: string, nullable: true, example: Reservation.release, description: "None when the app does not declare the job any more" }
+                        tenant_id: { type: string, format: uuid, nullable: true }
+                        id: { type: string, format: uuid, nullable: true, description: "The record it is on. None for the clock of a job with `every`" }
+                        state: { type: string, enum: [waiting, running, failed] }
+                        due_at: { type: string, format: date-time, description: "When it runs, or is tried again" }
+                        attempts: { type: integer }
+                        started_by: { type: string, format: uuid, nullable: true, description: "Who made the write or the call that started it" }
+                        created_at: { type: string, format: date-time }
+                        failed_at: { type: string, format: date-time, nullable: true }
+                        error: { type: string, nullable: true, description: "What went wrong last" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller does not read the platform" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/jobs/retry:
+    post:
+      tags: [Apps]
+      operationId: appRetryJob
+      summary: Run a job that failed again
+      description: >
+        Atom tries a job again by itself after a conflict or an error, for
+        about a day. A refusal, and the last of those attempts, wait for this.
+        For callers with the platform action `manage_platform`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [job, id]
+              properties:
+                job: { type: string, example: release_hold }
+                id: { type: string, format: uuid, description: The record it is on }
+      responses:
+        "204": { description: "It runs as soon as there is room" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller does not manage the platform" }
+        "404": { description: "No such job has failed" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
   /app/members:
     get:
       tags: [Apps]

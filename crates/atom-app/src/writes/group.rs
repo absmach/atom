@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::keys;
 use super::plans::{retried, Record};
+use crate::jobs::Cause;
 use crate::{App, ListError};
 
 /// The most writes one group takes.
@@ -96,6 +97,8 @@ pub struct Group<'a> {
 /// transaction it is in. `None` when it was made before, under its key.
 pub struct Written {
     pub ids: Vec<Uuid>,
+    /// They started a job that can run as soon as this is committed.
+    pub starts: bool,
     pub tx: Option<DbTransaction<'static>>,
 }
 
@@ -162,7 +165,12 @@ impl App {
             if let Some((key, request)) = &named {
                 if let Some(ids) = keys::begin(&mut tx, caller.caller, key, request).await? {
                     let may = self.may_ask_again(&ctx, writes, &ids);
-                    return Ok(may.then_some(Written { ids, tx: None }));
+                    let starts = false;
+                    return Ok(may.then_some(Written {
+                        ids,
+                        starts,
+                        tx: None,
+                    }));
                 }
             }
             let mut made = Made(Vec::with_capacity(writes.len()));
@@ -177,7 +185,22 @@ impl App {
             if let Some((key, _)) = &named {
                 keys::keep(&mut tx, caller.caller, key, &ids).await?;
             }
-            Ok(Some(Written { ids, tx: Some(tx) }))
+            let created = (writes.iter().zip(&ids))
+                .filter(|(write, _)| write.is_create() && !self.jobs().is_empty())
+                .map(|(write, id)| (format!("{}.create", write.model()), *id));
+            let cause = Cause {
+                tenant,
+                caller: caller.caller,
+                job: None,
+                wrote: true,
+            };
+            let starts = self.following(created);
+            let starts = self.start(&mut tx, &cause, starts).await?;
+            Ok(Some(Written {
+                ids,
+                starts,
+                tx: Some(tx),
+            }))
         })
         .await;
         let at = at.load(last);

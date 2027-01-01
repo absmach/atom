@@ -271,26 +271,60 @@ pub async fn fill(db: &Database, member: Uuid, admin: Uuid, records: usize) -> W
     }
 }
 
+/// Change a note, and keep what it was as another.
+async fn renew(ctx: &Context, input: &Input) -> Result<Uuid, Fault> {
+    let note = ctx.get("Note", ctx.target()).await?;
+    ctx.update(
+        "Note",
+        ctx.target(),
+        &json!({ "title": input["title"] }),
+        None,
+    )
+    .await?;
+    let values =
+        json!({ "title": note.text("title")?, "made": note.int("made")?, "owner": ctx.caller() });
+    ctx.create("Note", &values).await
+}
+
 /// The operations of the project, those of Rust and the scripts. Each pair does
 /// the same: reads a record, changes it, and creates a note.
 pub async fn operations() -> Operations {
     let code = Operations::new()
         .operation("Note.renew", |ctx: Context, input: Input| async move {
+            renew(&ctx, &input).await
+        })
+        .operation(
+            "Note.renew_later",
+            |ctx: Context, input: Input| async move {
+                let made = renew(&ctx, &input).await?;
+                ctx.enqueue("stamp", ctx.target()).await?;
+                Ok(made)
+            },
+        )
+        .operation("Note.stamp", |ctx: Context, _: Input| async move {
             let note = ctx.get("Note", ctx.target()).await?;
-            ctx.update("Note", ctx.target(), &json!({ "title": input["title"] }), None)
-                .await?;
-            let values = json!({ "title": note.text("title")?, "made": note.int("made")?, "owner": ctx.caller() });
-            ctx.create("Note", &values).await
+            let change = json!({ "made": note.int("made")? + 1 });
+            ctx.update("Note", ctx.target(), &change, None).await?;
+            Ok(ctx.target())
+        })
+        .operation("Tenant.sweep", |ctx: Context, _: Input| async move {
+            Ok(ctx.target())
         })
         .operation("Stock.put", |ctx: Context, _: Input| async move {
             let stock = ctx.get("Stock", ctx.target()).await?;
-            ctx.update("Stock", ctx.target(), &json!({ "left": { "add": 1 } }), None)
-                .await?;
+            ctx.update(
+                "Stock",
+                ctx.target(),
+                &json!({ "left": { "add": 1 } }),
+                None,
+            )
+            .await?;
             let values = json!({ "title": stock.text("name")?, "made": 0, "owner": ctx.caller() });
             ctx.create("Note", &values).await
         })
         .operation("Stock.look", |ctx: Context, input: Input| async move {
-            let closed = json!({ "filters": [{ "field": "state", "op": "eq", "value": "closed" }] });
+            let closed =
+                json!({ "filters": [{ "field": "state", "op": "eq", "value": "closed" }] });
             match input["how"].as_str() {
                 Some("exists") => ctx.exists("Ticket", &closed).await.map(i64::from),
                 Some("count") => ctx.count("Ticket", &closed).await,
@@ -458,6 +492,11 @@ pub fn asks() -> Vec<Ask> {
             "operation: script",
             "/app/execute",
             renew("Note.renew_script"),
+        ),
+        ask(
+            "operation: starts a job",
+            "/app/execute",
+            renew("Note.renew_later"),
         ),
         look("operation: exists", "exists"),
         look("operation: count", "count"),

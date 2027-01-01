@@ -15,6 +15,7 @@ pub mod contract;
 pub mod diag;
 pub mod eval;
 pub mod explore;
+pub mod jobs;
 pub mod list;
 pub mod materialize;
 pub mod migrate;

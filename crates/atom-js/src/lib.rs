@@ -343,8 +343,19 @@ async fn host(app: &Context, method: &str, args: Json) -> Result<Json, Fault> {
             .map(Some)
             .ok_or_else(|| Fault::broken(format!("{method}: the revision is a number"))),
     };
-    let model = text(0, "a model")?;
+    let model = text(0, "a name")?;
     Ok(match method {
+        "enqueue" => {
+            app.enqueue(model, id(1)?).await?;
+            Json::Null
+        }
+        "schedule" => {
+            let at = args[2].as_i64();
+            let at =
+                at.ok_or_else(|| Fault::broken("schedule: the time is a number of seconds"))?;
+            app.schedule(model, id(1)?, at).await?;
+            Json::Null
+        }
         "get" => Json::Object(app.get(model, id(1)?).await?.fields),
         "list" => {
             let all = app.list(model, &args[1]).await?;

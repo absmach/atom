@@ -39,6 +39,7 @@ const reserve: Operation = {
       except: ["price"],
     },
   ],
+  jobs: [{ name: "close_shop", role: "jobs", when: "every 1d at 02:00 UTC" }],
 };
 
 // What a select asks of a browser, and jsdom does not have.
@@ -98,6 +99,7 @@ async function trying(called: () => Promise<Made>) {
     </QueryClientProvider>,
   );
   await screen.findByText("update Item, but not its price");
+  expect(screen.getByText(/as jobs, job close_shop/)).toBeTruthy();
   await userEvent.click(screen.getByText("operations/reserve.ts"));
   expect(open).toHaveBeenCalledWith({
     file: "operations/reserve.ts",

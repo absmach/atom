@@ -12,6 +12,7 @@ pub mod calls;
 pub mod explore;
 mod grants;
 mod history;
+pub mod jobs;
 mod models;
 pub mod operations;
 mod postgres;
@@ -183,6 +184,8 @@ pub struct App {
     schema: Schema,
     /// The operations its `proton.toml` declares.
     operations: Vec<proton_core::operations::Operation>,
+    /// The jobs that run them later.
+    jobs: Vec<jobs::Job>,
     /// The settings of their code, which it declares too.
     settings: Vec<proton_core::settings::Setting>,
     /// The project's folder; `None` for Atom's default app.
@@ -451,10 +454,16 @@ impl App {
                 "a single-tenant app declares its tenant and works in its one record of it",
             )]));
         }
+        let invalid = LoadError::Invalid;
+        let operations = match &compiled.schema {
+            Some(schema) => proton_core::operations::parse(schema, settings).map_err(invalid)?,
+            None => Vec::new(),
+        };
         match compiled.schema {
             Some(schema) => Ok(Self {
-                operations: proton_core::operations::parse(&schema, settings)
+                jobs: proton_core::jobs::parse(&schema, &operations, settings)
                     .map_err(LoadError::Invalid)?,
+                operations,
                 settings: proton_core::settings::parse(Runtime::Atom, settings)
                     .map_err(LoadError::Invalid)?,
                 schema,

@@ -30,6 +30,10 @@ release on GitHub.
 
 ### New
 
+- **Jobs.** Atom runs an operation later: after a record is created or another operation ran, at once or after a delay;
+  every night in each tenant; or when your code says so with `jobs.enqueue` and `jobs.schedule`. Declare it under
+  `[jobs]` in `proton.toml`, and name its platform role in the rules. No queue or broker to set up. What fails is tried
+  again, and is under **Jobs** in the console, with the reason. See the guide, *Jobs*.
 - **Sign in with Atom.** Atom can be the OAuth 2.1 and OpenID Connect provider of other apps: Claude and other agents
   connect to `/mcp` with a sign-in in the browser instead of a token, and people sign in to your other apps with
   their account here. They see what an app asks for, can give it less, and disconnect it on their profile. Off by default:

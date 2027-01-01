@@ -59,10 +59,16 @@ entity Loan in [Company] {
   @type("timestamp") until: Long,
   // Set by an admin once the item is back.
   @once @type("timestamp") returnedAt?: Long,
+  // Its period was over and the item not back. A job looks every night.
+  @default("false") overdue: Bool,
   @revision version: Long,
 };
 
 action "approve", "refuse" appliesTo {
   principal: [Human],
   resource: [LoanRequest],
+};
+action "mark_overdue" appliesTo {
+  principal: [ServiceAccount],
+  resource: [Company],
 };

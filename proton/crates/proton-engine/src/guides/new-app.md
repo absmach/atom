@@ -23,6 +23,8 @@ Work out, as most such apps do it:
 - **Steps that need code**: a step that reads and then decides, changes several records at once,
   or sets a value the client may not choose. Most apps have none to three. See the
   `operations` guide (`atom guide operations`).
+- **What happens by itself**: an unpaid order that lapses, a list that closes every night. That is an
+  operation with a job, in the same guide. What only depends on the time, as "open until Friday", is a rule.
 - **Optional parts**, only when they plainly fit:
 
 | Part | When |

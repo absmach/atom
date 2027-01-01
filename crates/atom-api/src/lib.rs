@@ -20,6 +20,7 @@ pub mod database;
 pub mod graphql;
 pub mod grpc;
 pub mod health;
+pub mod jobs;
 pub mod mcp;
 pub mod oauth;
 pub mod platform;

@@ -1,8 +1,9 @@
 # Operations: an app's own code in Atom
 
 An operation is one step on Atom's records, run by Atom in one transaction, as
-the person who called it, under the rules. There is no other way to run code in
-Atom: no hooks, no routes, no jobs. Read the `cedar` guide for the rules.
+the person who called it, under the rules. A job has Atom run one later, by
+itself: section 7. There is no other way to run code in Atom: no hooks, no
+routes. Read the `cedar` guide for the rules.
 
 ## 1. Does it need code?
 
@@ -14,6 +15,8 @@ Take the first that is enough:
 | A limit, a unique value, no two at the same time, once only | `@check`, `@unique`, `@no_overlap`, `@once` |
 | Several writes, whose values the client may choose | `POST /app/write` |
 | Read, decide, then write; or a value the client must not choose | **an operation** |
+| The same step later, each night, or after another write | an operation, and **a job** that runs it: section 7 |
+| True at a time, such as "open until Friday" | a rule or a filter that compares with the time, and no job |
 | After the write: mail, a payment, another system | an event (AMQP), and a server that hears it |
 | Other systems during the step, minutes of work, files | a server of your own: the `backend` guide |
 
@@ -43,8 +46,8 @@ handler = "operations/reserve.ts#reserve"
   what it belongs to: `Shop.open_order` on the shop.
 - `result` is what it answers with: one type (`result = "Reservation"`, the id of
   a record), or named values of the same types. Give what the caller needs next
-  and would otherwise ask for again, as how many are left. A record in it is one
-  that the code read or wrote; its id lets nobody read it who may not.
+  and would otherwise ask for again, as how many are left. A record in it is the
+  target, or one that the code read or wrote; its id lets nobody read it who may not.
 - Leave out what the server can find itself. Never take a price, a total, an
   owner or a status as input.
 
@@ -55,7 +58,7 @@ A number or a text that the code needs, and no caller sends:
 | is the same everywhere | a constant in the code |
 | differs by tenant, or somebody changes it in the app | a field of a record, such as `shop.max_per_reservation` |
 | differs by installation, and who runs the app sets it | a **setting** |
-| is a password or a key | never in a script: see the `backend` guide, or section 7 |
+| is a password or a key | never in a script: see the `backend` guide, or section 8 |
 
 A setting is an environment variable that `proton.toml` declares:
 
@@ -175,7 +178,8 @@ seconds, 1000 reads and writes, of which 100 writes.
 
 ## 5. Check and try it
 
-1. `check` until it has no problems. `P0190` to `P0196` are about operations.
+1. `check` until it has no problems. `P0190` to `P0196` are about operations,
+   `P0200` to `P0203` about jobs.
 2. `P0198` is a type error, such as a wrong field or a `1` for `1n`. `P0199` says
    that no TypeScript checked the types: ask to install it, or say that they were
    not checked.
@@ -230,7 +234,47 @@ person the `error` of a 400. To know whether to offer it, ask `/app/check` with
 the action, `reserve`. GraphQL at `/app/graphql` has it as `itemReserve`, MCP
 has `app_execute`.
 
-## 7. In Rust
+## 7. Run it later: jobs
+
+A job runs an operation by itself, in `proton.toml`:
+
+```toml
+[jobs.release_unpaid]
+after = "Reservation.create"    # or an operation that answers with one record
+delay = "15m"                   # 30s, 15m, 6h, 2d; at once without it
+run = "Reservation.release"
+role = "shop-jobs"
+
+[jobs.mark_overdue]
+every = "1d"                    # 15m, 6h, 1d, 7d: once in each tenant
+at = "02:00"                    # UTC
+run = "Company.mark_overdue"    # an operation on the tenant
+role = "lending-jobs"
+
+[jobs.publish]                  # neither: the code starts it
+run = "Post.publish"
+role = "blog-jobs"
+```
+
+- It runs as a service of Atom's with the platform role `role`, in no tenant. Declare the action
+  with `principal: [ServiceAccount]`, and write its rules with `principal is ServiceAccount` and
+  `context.platform_roles.contains("shop-jobs")`: the action, each `read`, and each write with
+  `context.operation`, as in section 3. Give it the least it needs, and a role that no person has.
+- The operation takes no input that it needs: it reads its record. **Look first whether there is still
+  something to do**: the customer may have paid. Return then; that is no error.
+- In code: `await jobs.enqueue("publish", id)` runs it when this operation has ended,
+  `await jobs.schedule("publish", id, at)` at a time in seconds. On the target, or a record the code read or wrote.
+  A record has one job of a name: starting it again moves it, so there is nothing to cancel when a date changes.
+- For more than 100 writes, do 50 and `enqueue` the same job for the same record while there are more. In an operation on
+  the tenant, filter the `list` so that what is done does not come again.
+- A `fail`, or a rule that says no, is not tried again: it waits in `GET /app/jobs?failed=true` for a person. An error
+  or a conflict is tried again for a day. So do not `fail` where there is nothing to do.
+- Test the operation with a `[[call]]` as the service: `caller = "service:20"` from a `ServiceAccount` fixture,
+  `platform_roles = ["shop-jobs"]`, `expect = "done"`, and once more on a record where it does nothing. Write also a case
+  that a person may not call it, and a property that only the job does what it does.
+- To see it run, write `delay = "1m"` for a moment, use the app in `atom run`, and read the record. Put the delay back.
+
+## 8. In Rust
 
 Move an operation to Rust when it needs a crate, or when its time was measured
 and is too much; not before. The rules, the declaration, the callers and the

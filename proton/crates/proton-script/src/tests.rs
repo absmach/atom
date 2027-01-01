@@ -226,8 +226,9 @@ fn the_types_are_those_of_the_app() {
     let (schema, operations) = project();
     let text = "[settings]\nAPP_MOST = { type = \"Long\", default = 5 }\nAPP_OPEN = \"Bool\"";
     let settings = proton_core::settings::parse(Runtime::Atom, text).expect("settings");
-    let text = types(&schema, &operations, &settings);
+    let text = types(&schema, &operations, &settings, &[]);
     for line in [
+        "export type Job = never\n",
         "  \"Item.reserve\": {\n    quantity: bigint\n    size?: \"small\" | \"large\" | null\n  }",
         "  Item: Records<Item, NewItem, ItemValues, Counted, \"fans\">",
         "  Shop: Records<Shop, never, ShopValues, Uncounted, never>",

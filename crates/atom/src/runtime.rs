@@ -13,8 +13,8 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{
-    audit, bootstrap, cache, callout, certs, config, db, events, grpc, http_server, identity, keys,
-    metrics, purge, routes,
+    audit, bootstrap, cache, callout, certs, config, db, events, grpc, http_server, identity, jobs,
+    keys, metrics, purge, routes,
     state::{self, AppState, GrpcRuntimeStatus},
 };
 
@@ -95,6 +95,8 @@ pub async fn initialize_with(
         bootstrap::apply(&pool, &cfg.signing_keys, bootstrap_cfg).await?;
         tracing::info!("bootstrap file applied: {path}");
     }
+
+    bootstrap::prepare_jobs(&pool, &cfg.signing_keys, app).await?;
 
     keys::bootstrap_if_needed(&pool, &cfg.signing_keys).await?;
     let active_keys = keys::load_active_keys(&pool, &cfg.signing_keys).await?;
@@ -239,6 +241,10 @@ async fn serve_inner(
         (
             "events",
             events::spawn_event_publisher_with_shutdown(state.clone(), jobs_stop.clone()),
+        ),
+        (
+            "jobs",
+            jobs::spawn_with_shutdown(state.clone(), jobs_stop.clone()),
         ),
         (
             "pki",

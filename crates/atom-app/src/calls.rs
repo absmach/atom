@@ -91,9 +91,10 @@ impl App {
             target: id(call.id),
             input: &call.input,
             retry_key: None,
+            job: None,
         };
         let mut wrong = Vec::new();
-        let (got, answer) = match self.execute(db, code, caller, asked).await {
+        let (got, answer) = match self.execute(db, code, caller, &asked).await {
             Ok(done) => {
                 wrong.extend(differs(call.result.as_ref(), &done.result));
                 if let Some(mut tx) = done.tx {

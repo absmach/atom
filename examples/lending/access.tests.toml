@@ -15,6 +15,7 @@ Human = [
   { id = 30, name = "nora" },
 ]
 Device = [{ id = 3, name = "scanner", tenant = 1 }]
+ServiceAccount = [{ id = 40, name = "jobs" }]
 Membership = [
   { id = 1, company = 1, principal = "human:10", roles = ["admin"] },
   { id = 2, company = 1, principal = "human:11", roles = ["admin"] },
@@ -30,6 +31,7 @@ Item = [
   { id = 100, company = 1, name = "Laser level", category = "Measuring", serialNumber = "LL-1", timesLent = 0, notes = "Bought used" },
   { id = 101, company = 1, name = "Projector", category = "Office", serialNumber = "PR-1", timesLent = 3 },
   { id = 200, company = 2, name = "Drill", category = "Tools", serialNumber = "LL-1", timesLent = 0 },
+  { id = 201, company = 2, name = "Winch", category = "Tools", serialNumber = "WI-1", timesLent = 1 },
 ]
 LoanRequest = [
   # Mia's: waiting, approved, refused, and one that a client filled in itself.
@@ -44,6 +46,7 @@ LoanRequest = [
   # Ada's own, approved by Al.
   { id = 306, company = 1, item = 100, borrower = 10, from = 1699000000, until = 1699100000, reason = "Fair", status = "approved", decidedBy = 11, decidedAt = 1698900000 },
   { id = 400, company = 2, item = 200, borrower = 21, from = 1700100000, until = 1700200000, reason = "Shelf", status = "waiting" },
+  { id = 401, company = 2, item = 201, borrower = 21, from = 1699000000, until = 1699100000, reason = "Mast", status = "approved", decidedBy = 20, decidedAt = 1698900000 },
 ]
 Loan = [
   { id = 501, company = 1, request = 301, item = 101, from = 1699900000, until = 1700300000 },
@@ -52,6 +55,8 @@ Loan = [
   { id = 510, company = 1, request = 300, item = 100, from = 1700100000, until = 1700200000 },
   { id = 511, company = 1, request = 303, item = 101, from = 1700400000, until = 1700500000 },
   { id = 512, company = 1, request = 304, item = 100, from = 1700300000, until = 1700400000, returnedAt = 1700350000 },
+  # Bo's, which should be back.
+  { id = 520, company = 2, request = 401, item = 201, from = 1699000000, until = 1699100000 },
 ]
 
 # ---- Items: every member sees them ----
@@ -675,6 +680,28 @@ action = "update"
 expect = false
 why = "another company's admin returns nothing here"
 
+[[case]]
+caller = "human:20"
+tenant = 2
+model = "Loan"
+id = 520
+action = "update"
+field = "overdue"
+expect = false
+why = "no admin marks a loan as overdue"
+
+[[case]]
+caller = "service:40"
+platform_roles = ["lending-jobs"]
+tenant = 2
+model = "Loan"
+id = 520
+action = "update"
+field = "returnedAt"
+context = { operation = "Company.mark_overdue" }
+expect = false
+why = "nor does the job say that an item is back"
+
 # ---- Lists ----
 
 [[list]]
@@ -733,7 +760,7 @@ why = "a member finds their own loans"
 caller = "human:21"
 tenant = 2
 model = "LoanRequest"
-expect = [400]
+expect = [400, 401]
 why = "the other company finds its own"
 
 # ---- Calls, which Atom makes at the time of `now` ----
@@ -778,3 +805,22 @@ after = [
   { model = "Item", id = 200, has = { timesLent = 1 } },
 ]
 why = "the request, the loan and the item change together"
+
+[[call]]
+caller = "service:40"
+platform_roles = ["lending-jobs"]
+tenant = 2
+operation = "Company.mark_overdue"
+id = 2
+expect = "done"
+result = 1
+after = [{ model = "Loan", id = 520, has = { overdue = true } }]
+why = "the job marks what should be back"
+
+[[call]]
+caller = "human:20"
+tenant = 2
+operation = "Company.mark_overdue"
+id = 2
+expect = 403
+why = "nobody but the job"

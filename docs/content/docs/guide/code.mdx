@@ -49,7 +49,7 @@ handler = "operations/reserve.ts#reserve"
 | `handler` | A file and its export, or `native:<name>` for Rust |
 | `requires_events` | `true` refuses to run it while events are off |
 
-A record in the `result` is one that the code read or wrote, by its id. Who gets the id may still read the
+A record in the `result` is the one it was called on, or one that the code read or wrote, by its id. Who gets the id may still read the
 record only where the rules let them. Atom checks the result before anything lasts: a value that is missing or of
 another type undoes the operation. It has 64 KB at most.
 
@@ -123,6 +123,7 @@ the app runs, **Try it** calls one as a person of your sample data.
 | `caller.id`, `tenant` | Who called, and where. `db.Human.get(caller.id)` has their name |
 | `now` | The time, in seconds since 1970 |
 | `settings` | The [settings](#settings) that `proton.toml` declares |
+| `jobs` | `enqueue` and `schedule`, to have a [job](/guide/jobs) run later |
 | `fail(why)` | Says no. The caller reads `why`, with 400 |
 | `console.log` | Atom's log |
 
@@ -375,5 +376,6 @@ A `[[call]]` in `access.tests.toml` runs the code on the records of your tests, 
 |---|---|
 | Several writes that the caller knows beforehand | [`/app/write`](/guide/writes#several-at-once) |
 | A limit, a unique value, no two at the same time | [`@check`, `@unique`, `@no_overlap`](/guide/annotations) |
+| To run it later, or every night | [A job](/guide/jobs), which runs an operation |
 | To do something after a write: mail, a payment | [An event](/guide/integrations#react-after-a-write) |
 | To call other services, or work for minutes | [Your own server](/guide/backend) |

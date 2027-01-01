@@ -87,5 +87,7 @@ mod m83_related;
 mod m84_same_call;
 mod m85_oauth_provider;
 mod m86_member_rules;
+#[cfg(feature = "scripts")]
+mod m87_jobs;
 mod sqlite_operations;
 mod stateless_runtime;

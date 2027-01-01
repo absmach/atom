@@ -35,6 +35,7 @@
     "queries",
     "writes",
     "code",
+    "jobs",
     "graphql",
     "clients",
     "agents",

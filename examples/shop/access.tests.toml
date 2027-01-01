@@ -69,6 +69,35 @@ action = "read"
 expect = true
 why = "Ana does"
 
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Reservation"
+id = 200
+action = "update"
+field = "paid"
+expect = true
+why = "Ana says that it was paid"
+
+[[case]]
+caller = "human:12"
+tenant = 1
+model = "Reservation"
+id = 200
+action = "update"
+field = "paid"
+expect = false
+why = "Cleo does not"
+
+[[case]]
+caller = "human:10"
+tenant = 1
+model = "Reservation"
+id = 200
+action = "release"
+expect = false
+why = "only the job puts it back"
+
 # Atom makes the calls below, each on the records of seeds/ as they are.
 [[call]]
 caller = "human:11"
@@ -102,3 +131,28 @@ input = { quantity = 6 }
 expect = 400
 says = "at most 5 at a time"
 why = "the limit is the default of APP_MAX_PER_RESERVATION"
+
+[[call]]
+caller = "service:20"
+platform_roles = ["shop-jobs"]
+tenant = 1
+operation = "Reservation.release"
+id = 200
+expect = "done"
+result = true
+after = [
+  { model = "Reservation", id = 200, gone = true },
+  { model = "Item", id = 101, has = { stock = 42, price = 1900 } },
+]
+why = "the job puts back what Cleo did not pay for"
+
+[[call]]
+caller = "service:20"
+platform_roles = ["shop-jobs"]
+tenant = 1
+operation = "Reservation.release"
+id = 201
+expect = "done"
+result = false
+after = [{ model = "Reservation", id = 201, has = { paid = true } }]
+why = "and leaves what Ben paid for"

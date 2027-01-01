@@ -190,18 +190,26 @@ export interface Models {
       item: Id
       note: string | null
       owner: Id
+      paid: boolean
       quantity: number
       shop: Id
       total: number
     }
     create: never
-    update: never
+    update: {
+      item?: Id
+      note?: string | null
+      owner?: Id
+      paid?: boolean
+      quantity?: Amount<number>
+      total?: Amount<number>
+    }
     holds: { sums: "quantity" | "total"; times: never; json: never; kinds: never }
     refs: { item: "Item"; owner: "Human"; shop: "Shop" }
     sets: {}
     lists: {}
     revision: never
-    actions: never
+    actions: "release"
     shares: never
   }
   Shop: {
@@ -263,6 +271,11 @@ export interface Operations {
       reservation: Id
       total: Long
     }
+  }
+  "Reservation.release": {
+    input: {
+    }
+    result: boolean
   }
 }
 

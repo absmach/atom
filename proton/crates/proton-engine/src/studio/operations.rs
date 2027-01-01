@@ -2,6 +2,7 @@
 //! it, and what the rules let nobody do but its code.
 
 use proton_core::condition;
+use proton_core::jobs::Job;
 use proton_core::operations::Operation;
 use proton_core::screens::{either, Rules, Said};
 use proton_core::verify::{Cell, CellKind, Matrix};
@@ -17,6 +18,18 @@ pub struct Shown<'a> {
     /// The people who may call it, each with the condition.
     pub who: Vec<(String, Option<String>)>,
     pub opens: Vec<Opened<'a>>,
+    /// The jobs that run it.
+    pub jobs: Vec<Runs<'a>>,
+}
+
+/// A job, by the operation it runs.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub struct Runs<'a> {
+    pub name: &'a str,
+    /// The platform role of the service it runs as.
+    pub role: &'a str,
+    /// `15m after Reservation.create`
+    pub when: String,
 }
 
 /// What a rule allows while an operation runs, beyond what the caller may do
@@ -32,9 +45,11 @@ pub struct Opened<'a> {
     pub except: Vec<&'a str>,
 }
 
-/// The `operations` of the app whose access is `matrix`, in words of `rules`.
+/// The `operations` of the app whose access is `matrix`, in words of `rules`,
+/// with the `jobs` that run them.
 pub fn shown<'a>(
     operations: &'a [Operation],
+    jobs: &'a [Job],
     schema: &'a Schema,
     matrix: &'a Matrix,
     rules: &Rules,
@@ -47,6 +62,13 @@ pub fn shown<'a>(
             .collect(),
         who: callers(&said, of),
         opens: opened(matrix, &of.name),
+        jobs: (jobs.iter().filter(|job| job.run == of.name))
+            .map(|job| Runs {
+                name: &job.name,
+                role: &job.role,
+                when: job.when(),
+            })
+            .collect(),
     };
     operations.iter().map(show).collect()
 }
@@ -123,7 +145,13 @@ mod tests {
         let p = crate::operations::load(&shop).unwrap();
         let schema = p.schema.as_ref().unwrap();
         let matrix = crate::checks::matrix(schema);
-        let all = shown(&p.operations, schema, &matrix, &Rules::new(schema, &matrix));
+        let all = shown(
+            &p.operations,
+            &p.jobs,
+            schema,
+            &matrix,
+            &Rules::new(schema, &matrix),
+        );
         let of = &all[0];
         assert_eq!(of.operation.name, "Item.reserve");
         assert!(!of.who.is_empty(), "{of:?}");

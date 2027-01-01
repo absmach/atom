@@ -15,7 +15,7 @@ use crate::{
 /// Every operation, by its GraphQL name, and those on the records of an app by
 /// the name REST gives them (`appList`): each asks its own callout, from the
 /// service every API calls, and REST serves it too.
-pub const SHARED: [&str; 106] = [
+pub const SHARED: [&str; 108] = [
     "tenants",
     "tenant",
     "myTenantRoles",
@@ -122,6 +122,8 @@ pub const SHARED: [&str; 106] = [
     "appListMembers",
     "appExplain",
     "appAccess",
+    "appJobs",
+    "appRetryJob",
 ];
 
 /// `value`'s fields as GraphQL names them (`tenant_id` is `tenantId`),

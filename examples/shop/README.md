@@ -23,6 +23,12 @@ it in `examples/shop/.env` and `atom run` starts Atom again:
 APP_MAX_PER_RESERVATION=2
 ```
 
+What nobody pays for goes back to the stock. Ana marks a reservation as paid;
+a *job* looks at each one 15 minutes after it was made, and runs
+[operations/release.ts](operations/release.ts), which puts back what is not.
+To see it sooner, write `delay = "1m"` in `proton.toml`. In `server.rs`, the
+same file runs beside the operation in Rust.
+
 ```text
 schema/access.cedar       who may reserve, and what only reserving may change
 access.tests.toml         the same as questions, with their answers

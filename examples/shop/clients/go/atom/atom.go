@@ -541,6 +541,7 @@ type Reservation struct {
 	Item     ID      `json:"item"`
 	Note     *string `json:"note"`
 	Owner    ID      `json:"owner"`
+	Paid     bool    `json:"paid"`
 	Quantity int64   `json:"quantity"`
 	Shop     ID      `json:"shop"`
 	Total    int64   `json:"total"`
@@ -570,6 +571,7 @@ var ReservationFields = struct {
 	Item     RefOf[Reservation, Item]
 	Note     FieldOf[Reservation, string]
 	Owner    RefOf[Reservation, Human]
+	Paid     FieldOf[Reservation, bool]
 	Quantity FieldOf[Reservation, int64]
 	Shop     RefOf[Reservation, Shop]
 	Total    FieldOf[Reservation, int64]
@@ -578,17 +580,35 @@ var ReservationFields = struct {
 	Item:     ref[Reservation, Item]("item"),
 	Note:     field[Reservation, string]("note"),
 	Owner:    ref[Reservation, Human]("owner"),
+	Paid:     field[Reservation, bool]("paid"),
 	Quantity: field[Reservation, int64]("quantity"),
 	Shop:     ref[Reservation, Shop]("shop"),
 	Total:    field[Reservation, int64]("total"),
 }
 
+// ReservationUpdate is what a change of one takes: what is left out stays as it is.
+type ReservationUpdate struct {
+	Item     ChangeOf[ID]    `json:"item,omitzero"`
+	Note     MaybeOf[string] `json:"note,omitzero"`
+	Owner    ChangeOf[ID]    `json:"owner,omitzero"`
+	Paid     ChangeOf[bool]  `json:"paid,omitzero"`
+	Quantity Amount          `json:"quantity,omitzero"`
+	Total    Amount          `json:"total,omitzero"`
+}
+
 type reservationRecords struct {
 	reads[Reservation]
+	updates[ReservationUpdate]
 }
 
 func reservationRecordsOver(r records) reservationRecords {
-	return reservationRecords{reads[Reservation]{r}}
+	return reservationRecords{reads[Reservation]{r}, updates[ReservationUpdate]{r}}
+}
+
+// Release is the operation Reservation.release, on the Reservation with this id. It answers with
+// bool.
+func (r reservationRecords) Release(ctx context.Context, id ID, options ...WriteOption) (bool, error) {
+	return execute[bool](ctx, r.reads.of.conn, "Reservation.release", id, struct{}{}, options)
 }
 
 // Shop is a record of Shop. What the caller may not read is nil.

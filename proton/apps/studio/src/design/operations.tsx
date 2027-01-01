@@ -25,6 +25,8 @@ export type Operation = {
   tables: Record<string, string>;
   /** What the rules allow only while it runs. */
   opens: Opened[];
+  /** The jobs that run it, each with when, and as which platform role. */
+  jobs: { name: string; role: string; when: string }[];
 };
 
 type Opened = {
@@ -153,7 +155,11 @@ function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
         </dd>
         <dt className="text-muted-foreground">For</dt>
         <dd>
-          {of.who.length === 0 ? "nobody: no rule allows it to a person" : null}
+          {of.who.length > 0
+            ? null
+            : of.jobs.length > 0
+              ? "nobody: Atom runs it"
+              : "nobody: no rule allows it to a person"}
           {of.who.map(([role, when]) => (
             <p key={`${role} ${when}`}>
               {role}
@@ -163,6 +169,22 @@ function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
             </p>
           ))}
         </dd>
+        {of.jobs.length > 0 ? (
+          <>
+            <dt className="text-muted-foreground">Runs by itself</dt>
+            <dd>
+              {of.jobs.map((job) => (
+                <p key={job.name}>
+                  {job.when}
+                  <span className="text-muted-foreground">
+                    {" "}
+                    as {job.role}, job {job.name}
+                  </span>
+                </p>
+              ))}
+            </dd>
+          </>
+        ) : null}
         {of.opens.length > 0 ? (
           <>
             <dt className="text-muted-foreground">Only while it runs</dt>

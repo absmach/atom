@@ -70,15 +70,21 @@ when {
 
 @never("a member who is no admin reads somebody else's loan")
 @as("member")
-permit (principal, action == Action::"read", resource is Loan)
+permit (principal is Human, action == Action::"read", resource is Loan)
 when { resource.request.borrower != principal };
 
 @never("a member who is no admin marks a loan as returned")
 @as("member")
-permit (principal, action == Action::"update", resource is Loan);
+permit (principal is Human, action == Action::"update", resource is Loan);
+
+@never("a person marks a loan as overdue, an admin neither")
+permit (principal is Human, action == Action::"update.overdue", resource is Loan);
+
+@never("the job marks a loan as returned")
+permit (principal is ServiceAccount, action == Action::"update.returnedAt", resource is Loan);
 
 @never("a loan is returned at a time still to come")
-permit (principal, action == Action::"update", resource is Loan)
+permit (principal is Human, action == Action::"update", resource is Loan)
 when { resource has returnedAt && resource.returnedAt > context.now };
 
 @never("a loan changes its item or its period")

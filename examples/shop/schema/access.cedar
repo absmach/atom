@@ -23,5 +23,22 @@ permit (principal, action == Action::"create", resource is Reservation)
 when {
   context.operation == "Item.reserve" &&
   principal in resource.shop.member &&
-  resource.owner == principal
+  resource.owner == principal &&
+  !resource.paid
 };
+
+// An admin marks it as paid, and changes nothing else about it.
+permit (principal, action == Action::"update", resource is Reservation)
+when { principal in resource.shop.admin };
+forbid (principal, action in [Action::"update.item", Action::"update.owner", Action::"update.quantity", Action::"update.total", Action::"update.note"], resource is Reservation);
+
+// A job puts back what nobody paid for. It runs as a service that Atom keeps
+// for it, which holds the platform role `shop-jobs` and is in no shop.
+permit (principal is ServiceAccount, action in [Action::"read", Action::"release"], resource is Reservation)
+when { context.platform_roles.contains("shop-jobs") };
+permit (principal is ServiceAccount, action == Action::"delete", resource is Reservation)
+when { context.operation == "Reservation.release" && context.platform_roles.contains("shop-jobs") && !resource.paid };
+permit (principal is ServiceAccount, action == Action::"read", resource is Item)
+when { context.platform_roles.contains("shop-jobs") };
+permit (principal is ServiceAccount, action == Action::"update", resource is Item)
+when { context.operation == "Reservation.release" && context.platform_roles.contains("shop-jobs") };

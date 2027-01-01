@@ -63,7 +63,7 @@ pub fn check(p: &Project) -> Result<Option<Checked>> {
     for (name, text) in scripts(&p.root) {
         write(&name, &text)?;
     }
-    let types = proton_script::types(schema, &p.operations, &p.settings);
+    let types = proton_script::types(schema, &p.operations, &p.settings, &p.jobs);
     write(proton_script::TYPES_FILE, &types)?;
     let config = format!("{FOLDER}/tsconfig.json");
     let own = fs::read_to_string(p.root.join(&config));
