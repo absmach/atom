@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use atom_api::jobs::pass;
 use atom_app::jobs::account;
@@ -217,7 +217,7 @@ async fn order(State(lab): State<Arc<Lab>>, headers: HeaderMap, Json(of): Json<V
     if header("authorization") != "Bearer lab-key-123" {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let waits = of["kind"] == "gone";
+    let waits = of["kind"].as_str().is_some_and(|k| k.starts_with("slow"));
     lab.asked.lock().unwrap().push(("order".into(), of));
     if waits {
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -332,6 +332,13 @@ impl Clinic {
         asked.iter().filter(|(_, of)| of["kind"] == kind).count()
     }
 
+    /// Until the lab has an order of this kind.
+    async fn ordered(&self, kind: &str) {
+        while self.orders(kind) == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     async fn events(&self, visit: Uuid) -> Vec<Value> {
         let sql = "SELECT details FROM audit_logs WHERE event = 'app.operation.execute' AND target_id = $1 ORDER BY created_at, id";
         let all = query_scalar::<Value>(sql).bind(visit);
@@ -402,6 +409,14 @@ async fn a_function_calls_a_service_and_writes_what_came_of_it() {
     let (_, again) = of.post(&of.ada, "/app/execute", body).await;
     assert_eq!(again, first);
     assert_eq!((of.orders("blood"), of.is(visit).await.2), (1, 1));
+    // What the function was answered is not for who calls it, under any key.
+    let noted = json!({
+        "operation": "Visit.note", "tenant_id": of.id, "id": visit,
+        "input": { "reference": reference },
+        "retry_key": format!("{}:note", result["run"].as_str().expect("its id")),
+    });
+    let (status, said) = of.post(&of.ada, "/app/execute", noted).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
     // Another call under that key.
     let other = json!({
         "operation": "Visit.refer", "tenant_id": of.id, "id": visit, "input": { "then": "wait" },
@@ -522,20 +537,55 @@ async fn a_service_that_does_not_answer_holds_up_nobody() {
 #[ignore]
 async fn a_function_ends_without_its_caller() {
     let of = Clinic::open().await;
-    let visit = of.visit("gone").await;
+    let visit = of.visit("slow, and gone").await;
+    let body = json!({
+        "operation": "Visit.refer", "tenant_id": of.id, "id": visit, "input": {}, "retry_key": "b",
+    });
     // The lab has the order, and did not answer yet.
     tokio::select! {
-        _ = of.call(&of.ada, "Visit.refer", visit, json!({})) => panic!("it waits for the lab"),
-        _ = async {
-            while of.orders("gone") == 0 {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        } => {}
+        _ = of.post(&of.ada, "/app/execute", body.clone()) => panic!("it waits for the lab"),
+        _ = of.ordered("slow, and gone") => {}
     }
-    let until = Instant::now() + Duration::from_secs(5);
-    while of.is(visit).await.2 == 0 {
-        assert!(Instant::now() < until, "ordered, and never noted");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    // Who asks again gets what comes of it, and there is no other run.
+    let (status, said) = of.post(&of.ada, "/app/execute", body).await;
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!((of.orders("slow, and gone"), of.is(visit).await.2), (1, 1));
+    let events = of.events(visit).await;
+    let ran = |e: &&Value| e["operation"] == "Visit.refer" && e["run"] == said["result"]["run"];
+    assert_eq!(events.iter().filter(ran).count(), 1, "{events:?}");
+}
+
+/// A key is taken from when its call begins: another request under it is
+/// refused before it does anything. One that failed leaves it free.
+#[tokio::test]
+#[ignore]
+async fn a_key_is_of_one_call_while_it_is_under_way() {
+    let of = Clinic::open().await;
+    let visit = of.visit("slow, and twice").await;
+    let call = |input: Value| {
+        let body = json!({
+            "operation": "Visit.refer", "tenant_id": of.id, "id": visit, "input": input,
+            "retry_key": "c",
+        });
+        of.post(&of.ada, "/app/execute", body)
+    };
+    let other = async {
+        of.ordered("slow, and twice").await;
+        call(json!({ "then": "settle" })).await
+    };
+    let ((status, said), (refused, why)) = tokio::join!(call(json!({})), other);
+    assert_eq!(status, StatusCode::OK, "{said}");
+    assert_eq!(refused, StatusCode::CONFLICT, "{why}");
+    assert_eq!((of.orders("slow, and twice"), of.is(visit).await.2), (1, 1));
+
+    // Ada may not settle it, so it ends there. The same call is another try.
+    let failing = json!({
+        "operation": "Visit.refer", "tenant_id": of.id, "id": visit,
+        "input": { "then": "settle" }, "retry_key": "d",
+    });
+    for _ in 0..2 {
+        let (status, said) = of.post(&of.ada, "/app/execute", failing.clone()).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{said}");
     }
 }
 

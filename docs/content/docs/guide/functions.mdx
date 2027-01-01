@@ -190,7 +190,9 @@ A request to another service can be lost on the way there, or the answer on the 
    it was the first time, for a day.
 3. **If the service takes no key**, ask it first whether the thing was done, or write down that you are about to do it.
 
-A call that ended well is not run again under its `retry_key`: it is answered as before.
+A call that ended well is not run again under its `retry_key`: it is answered as before. Sent again while the first is
+still under way, it waits for that answer. Another call under the same key is a 409, before its code does anything. One
+that failed can be tried again.
 
 ## When something fails
 

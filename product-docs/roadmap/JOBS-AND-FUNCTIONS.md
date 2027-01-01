@@ -332,3 +332,16 @@ justify them.
     the database stops and loses a claim, the job is free again, as when a claim ends. What the job does is
     committed as any write. With both changes, 4,000 jobs of one tenant take 7 s where they took 23 to 34.
   - *Old failures are forgotten until none is left.* It was a thousand an hour, and more could fail than that.
+- **1 January 2027, a review.** Another agent read the last twelve commits. Each finding was tried with a test first.
+  - *An answer is for who got it, and the way they got it.* A rule may allow an operation only to a function. Its answer was kept
+    under a key that left the function out, so the caller could have it with the same call under the same key. That is a
+    409 now. What stays as decided: the same call of the same caller is answered for a day without asking the rule again.
+  - *A claim is looked at last, in the transaction of the write.* It was looked at before, for a server's writes and for those of a
+    function that a job runs. A write that began in time could then end after another server had the job.
+  - *A function takes its key before it does anything.* Two calls under one key could both order at the other service, and
+    the second learned of it afterwards. The key is taken in a write of its own, so no transaction waits for the service. One that stops
+    half way holds it for as long as a request may take and ten seconds more.
+  - *Who sends a call again waits for the first.* A 409 would have the typed clients, which send a call again by themselves, report
+    an error for something that went well.
+  - *The whole run goes on without its caller*, with its place among the 64, its entry in the history and its answer. Only the
+    code did, and the same call then ran again.

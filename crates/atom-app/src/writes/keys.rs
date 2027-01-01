@@ -1,7 +1,8 @@
 //! Retry keys: a caller names a group of writes, and may send it again under
 //! that name when the answer was lost. It is made once.
 
-use atom_core::db::{on_pool, on_tx, Database, DbTransaction};
+use atom_core::db::{on_pool, on_tx, At, Database, DbTransaction};
+use chrono::Utc;
 use proton_core::contract::AccessContext;
 use proton_core::list::Value;
 use proton_core::policy::{Action, Target};
@@ -68,20 +69,77 @@ fn answered<T: DeserializeOwned>(
     }
 }
 
-/// What [`begin`] finds, where no transaction makes the request.
-pub(crate) async fn find<T: DeserializeOwned>(
+/// What a key stands for when a call that no transaction makes asks for it.
+#[derive(Debug)]
+pub enum Begun<T> {
+    /// It is this call's from now on.
+    New,
+    /// The same call ended well before, with this.
+    Answered(T),
+    /// The same call is under way.
+    UnderWay,
+}
+
+/// What is kept of a call until it is answered.
+const NOTHING: &str = "[]";
+
+/// Take `key` for the call `request`, which no transaction makes, before it
+/// does anything. One that began before `over` has stopped half way.
+pub(crate) async fn take<T: DeserializeOwned>(
     db: &Database,
     caller: Uuid,
     key: &str,
     request: &str,
-) -> Result<Option<Vec<T>>, ListError> {
+    over: At,
+) -> Result<Begun<T>, ListError> {
     check(key)?;
+    let new = on_pool!(db, |pool| sqlx::query(
+        "INSERT INTO write_keys (caller_id, key, request, created_at) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (caller_id, key) DO UPDATE SET created_at = excluded.created_at
+         WHERE write_keys.request = excluded.request AND write_keys.records = $5
+           AND write_keys.created_at < $6"
+    )
+    .bind(caller)
+    .bind(key)
+    .bind(request)
+    .bind(At(Utc::now()))
+    .bind(NOTHING)
+    .bind(over)
+    .execute(pool)
+    .await
+    .map(|done| done.rows_affected() == 1))?;
+    if new {
+        return Ok(Begun::New);
+    }
     let made: Option<(String, String)> = on_pool!(db, |pool| sqlx::query_as(MADE)
         .bind(caller)
         .bind(key)
         .fetch_optional(pool)
         .await)?;
-    made.map(|made| answered(made, request)).transpose()
+    // None, when the other ended just now without an answer.
+    let made = made.map(|made| answered::<T>(made, request)).transpose()?;
+    let answer = made.and_then(|all| all.into_iter().next());
+    Ok(answer.map_or(Begun::UnderWay, Begun::Answered))
+}
+
+/// Give back a key that [`take`] took: nothing was answered.
+pub(crate) async fn free(
+    db: &Database,
+    caller: Uuid,
+    key: &str,
+    request: &str,
+) -> Result<(), sqlx::Error> {
+    on_pool!(db, |pool| sqlx::query(
+        "DELETE FROM write_keys
+         WHERE caller_id = $1 AND key = $2 AND request = $3 AND records = $4"
+    )
+    .bind(caller)
+    .bind(key)
+    .bind(request)
+    .bind(NOTHING)
+    .execute(pool)
+    .await
+    .map(drop))
 }
 
 /// Keep what the group answered with, for who asks again: the ids of the

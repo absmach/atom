@@ -1443,8 +1443,8 @@ paths:
         A function, which `GET /app/models` marks with `function`, is called in
         the same way. Its code can call other services, so it has no
         transaction: what it did stays when it fails later. Sent again under
-        its `retry_key`, one that ended well is answered as before. Another is
-        tried again, and gives the other services the same id as the first
+        its `retry_key`, one that ended well is answered as before, and one
+        under way is waited for. One that failed is tried again, and gives the other services the same id as the first
         time. It goes on to its end when its caller has gone.
       security:
         - bearerAuth: []

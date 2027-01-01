@@ -10,13 +10,16 @@
 //! end when its caller has gone.
 
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atom_app::functions::{Hook, Named, Outer, Outside, Request, Response, Run};
+use atom_app::functions::{Begun, Hook, Named, Outer, Outside, Request, Response, Run};
 use atom_app::jobs::{account, Taken};
 use atom_app::operations::{Call, Fault, Operation};
 use atom_app::App;
+use futures_util::FutureExt as _;
 use serde::de::DeserializeOwned;
 use serde_json::{json, Map, Value};
 use tokio::sync::Semaphore;
@@ -35,6 +38,8 @@ static CALLS: Semaphore = Semaphore::const_new(64);
 static HOOKS: Semaphore = Semaphore::const_new(16);
 /// How long a call waits for its turn.
 const TURN: Duration = Duration::from_secs(5);
+/// How often a call sent again looks whether the first one is answered.
+const AGAIN: Duration = Duration::from_millis(100);
 /// What is left to the code once another service did not answer in time: to
 /// write down that nobody knows.
 const LEFT: Duration = Duration::from_secs(2);
@@ -121,13 +126,11 @@ async fn run(
         outer: Arc::new(host),
     };
     let (handler, time) = (of.handler, of.time);
-    // On its own: who called may be gone before it is done.
-    let work = state.background_tasks.spawn(async move {
-        let done = tokio::time::timeout(time, code.call(&handler, run)).await;
-        done.unwrap_or(Err(Fault::TimedOut))
-    });
-    let done = work.await;
-    let done = done.unwrap_or_else(|e| Err(Fault::broken(format!("it stopped half way: {e}"))));
+    let code = AssertUnwindSafe(tokio::time::timeout(time, code.call(&handler, run)));
+    let done = match code.catch_unwind().await {
+        Ok(done) => done.unwrap_or(Err(Fault::TimedOut)),
+        Err(_) => Err(Fault::broken("it panicked")),
+    };
     metrics::record_function(
         &name,
         match &done {
@@ -169,72 +172,162 @@ pub(crate) async fn call(
         return Ok(Err(Fault::Refused(why)));
     }
     let allowed = app.may(state.pool(), app::who(auth)?, of, &call).await;
-    let event = |outcome, details| audit::AuditEvent {
-        outcome,
-        details,
-        ..app::executed(auth.entity_id, &call, call.target, app::EXECUTE)
-    };
-    let (db, enabled) = (state.pool(), state.config.events.enabled());
     let allowed = match allowed {
         Ok(allowed) => allowed,
         Err(e) => return Ok(Err(Fault::App(e))),
     };
     if !allowed {
-        let details = json!({ "operation": of.name });
-        audit::write(db, enabled, event(AuditOutcome::Deny, details)).await;
+        let event = audit::AuditEvent {
+            outcome: AuditOutcome::Deny,
+            details: json!({ "operation": of.name }),
+            ..app::executed(auth.entity_id, &call, call.target, app::EXECUTE)
+        };
+        audit::write(state.pool(), state.config.events.enabled(), event).await;
         return Ok(Err(Fault::Forbidden));
     }
-    let named = Named::of(auth.entity_id, &call);
-    if let Some(named) = &named {
-        if let Some(result) = named.answered(db).await.map_err(app::list_error)? {
-            return Ok(Ok(result));
-        }
-    }
-    // A server that calls it for its job is a caller as any other.
-    let run_by = call.job.filter(|_| call.ends);
-    let id = match (run_by, &named) {
-        (Some(job), _) => job.id(),
-        (None, Some(named)) => named.id(),
-        (None, None) => Uuid::new_v4(),
-    };
-    // Before it starts, so that nothing is half done. Jobs have room of their own.
-    let _turn = match run_by {
-        Some(_) => None,
-        None => Some(turn(&CALLS).await?),
-    };
-    let work = Work {
-        name: of.name.clone(),
-        handler: of.handler.to_string(),
+    let whole = Whole {
+        of,
         outside,
-        on: Some((call.target, call.tenant)),
-        given: Value::Object(call.input.clone()),
-        id,
+        tenant: call.tenant,
+        target: call.target,
+        input: call.input.clone(),
+        retry_key: call.retry_key.map(Into::into),
         job: call.job.cloned(),
-        time: match run_by {
-            Some(_) => atom_app::jobs::FUNCTION_TIME,
-            None => left(state, began),
-        },
+        ends: call.ends,
+        began,
     };
-    let done = run(state, auth, app, work).await.and_then(|result| {
-        let fits = atom_app::operations::fits(of, &result);
-        fits.map(|()| result)
-    });
-    let mut details = json!({ "operation": of.name, "run": id });
-    if let Some(job) = call.job {
-        app::for_job(&mut details, job);
-    }
-    let outcome = match &done {
-        Ok(_) => AuditOutcome::Allow,
-        Err(_) => AuditOutcome::Error,
-    };
-    audit::write(db, enabled, event(outcome, details)).await;
-    if let (Ok(result), Some(named)) = (&done, &named) {
-        // It is done all the same: sent again, it is another try.
-        if let Err(e) = named.answer(db, result).await {
-            tracing::warn!(function = of.name, "its answer is not kept: {e}");
+    let (own, auth) = (state.clone(), auth.clone());
+    to_its_end(state, async move { whole.run(&own, &auth, app).await }).await
+}
+
+/// Do all of `work`, also when who waits for it goes: what it has done by then
+/// cannot be undone, and is to be written down.
+async fn to_its_end<T: Send + 'static>(
+    state: &AppState,
+    work: impl Future<Output = Result<T, AppError>> + Send + 'static,
+) -> Result<T, AppError> {
+    let done = state.background_tasks.spawn(work).await;
+    done.unwrap_or_else(|e| Err(anyhow::anyhow!("it stopped half way: {e}").into()))
+}
+
+/// A call of a function that the rules allow, from taking its key and its turn
+/// to what the history and the next call under that key say of it.
+struct Whole {
+    of: &'static Operation,
+    outside: &'static Outside,
+    tenant: Option<Uuid>,
+    target: Uuid,
+    input: Map<String, Value>,
+    retry_key: Option<String>,
+    job: Option<Taken>,
+    ends: bool,
+    began: Instant,
+}
+
+impl Whole {
+    async fn run(
+        self,
+        state: &AppState,
+        auth: &AuthContext,
+        app: &'static App,
+    ) -> Result<Result<Value, Fault>, AppError> {
+        let call = Call {
+            operation: &self.of.name,
+            tenant: self.tenant,
+            target: self.target,
+            input: &self.input,
+            retry_key: self.retry_key.as_deref(),
+            job: self.job.as_ref(),
+            ends: self.ends,
+            function: None,
+        };
+        let db = state.pool();
+        let named = Named::of(auth.entity_id, &call);
+        if let Some(named) = &named {
+            // None takes longer than a request, and a moment for what follows.
+            let longest = state.config.http_server.request_timeout_secs + 10;
+            let begin = || named.begin(db, Duration::from_secs(longest));
+            loop {
+                match begin().await.map_err(app::list_error)? {
+                    Begun::New => break,
+                    Begun::Answered(result) => return Ok(Ok(result)),
+                    Begun::UnderWay if left(state, self.began).is_zero() => {
+                        return Err(AppError::ServiceUnavailable(
+                            "the same call is under way: ask again for its answer".into(),
+                        ))
+                    }
+                    Begun::UnderWay => tokio::time::sleep(AGAIN).await,
+                }
+            }
         }
+        // A server that calls it for its job is a caller as any other.
+        let run_by = self.job.as_ref().filter(|_| self.ends);
+        let id = match (run_by, &named) {
+            (Some(job), _) => job.id(),
+            (None, Some(named)) => named.id(),
+            (None, None) => Uuid::new_v4(),
+        };
+        // Before it starts, so that nothing is half done. Jobs have room of
+        // their own.
+        let turn = match run_by {
+            Some(_) => Ok(None),
+            None => turn(&CALLS).await.map(Some),
+        };
+        let done = match turn {
+            Ok(_turn) => Ok(self.code(state, auth, app, &call, id).await),
+            Err(e) => Err(e),
+        };
+        if let Some(named) = &named {
+            let answer = done.as_ref().ok().and_then(|done| done.as_ref().ok());
+            // It is done all the same: sent again, it is another try.
+            if let Err(e) = named.end(db, answer).await {
+                tracing::warn!(function = self.of.name, "its answer is not kept: {e}");
+            }
+        }
+        done
     }
-    Ok(done)
+
+    /// Run its code as run `id`, and have the history say so.
+    async fn code(
+        &self,
+        state: &AppState,
+        auth: &AuthContext,
+        app: &'static App,
+        call: &Call<'_>,
+        id: Uuid,
+    ) -> Result<Value, Fault> {
+        let work = Work {
+            name: self.of.name.clone(),
+            handler: self.of.handler.to_string(),
+            outside: self.outside,
+            on: Some((self.target, self.tenant)),
+            given: Value::Object(self.input.clone()),
+            id,
+            job: self.job.clone(),
+            time: match self.ends {
+                true => atom_app::jobs::FUNCTION_TIME,
+                false => left(state, self.began),
+            },
+        };
+        let done = run(state, auth, app, work).await.and_then(|result| {
+            let fits = atom_app::operations::fits(self.of, &result);
+            fits.map(|()| result)
+        });
+        let mut details = json!({ "operation": self.of.name, "run": id });
+        if let Some(job) = &self.job {
+            app::for_job(&mut details, job);
+        }
+        let event = audit::AuditEvent {
+            outcome: match &done {
+                Ok(_) => AuditOutcome::Allow,
+                Err(_) => AuditOutcome::Error,
+            },
+            details,
+            ..app::executed(auth.entity_id, call, self.target, app::EXECUTE)
+        };
+        audit::write(state.pool(), state.config.events.enabled(), event).await;
+        done
+    }
 }
 
 async fn turn(of: &'static Semaphore) -> Result<tokio::sync::SemaphorePermit<'static>, AppError> {
@@ -254,7 +347,7 @@ pub async fn heard(state: &AppState, name: &str, heard: Value) -> Result<Value, 
     let (app, began) = (app::app()?, Instant::now());
     let of: &'static Hook = (app.hooks().iter().find(|of| of.name == name))
         .ok_or_else(|| AppError::not_found("no such hook"))?;
-    let _turn = turn(&HOOKS).await?;
+    let turn = turn(&HOOKS).await?;
     let work = Work {
         name: of.name.clone(),
         handler: of.handler.to_string(),
@@ -265,8 +358,12 @@ pub async fn heard(state: &AppState, name: &str, heard: Value) -> Result<Value, 
         job: None,
         time: left(state, began),
     };
-    let done = run(state, &service(state, &of.role), app, work).await;
-    done.map_err(|e| told(name, e))
+    let (own, auth) = (state.clone(), service(state, &of.role));
+    let done = to_its_end(state, async move {
+        let _turn = turn;
+        Ok(run(&own, &auth, app, work).await)
+    });
+    done.await?.map_err(|e| told(name, e))
 }
 
 impl Outer for Host {

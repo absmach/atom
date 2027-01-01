@@ -13,8 +13,10 @@ use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
-use atom_core::db::{on_pool, Database};
+use atom_core::db::{on_pool, At, Database};
+use chrono::Utc;
 use proton_core::schema::{FieldType, Scalar, Scope};
 use serde_json::{Map, Value as Json};
 use uuid::Uuid;
@@ -22,6 +24,7 @@ use uuid::Uuid;
 pub use proton_core::functions::{Hook, Outside};
 
 use crate::operations::{self, Call, Fault, Operation, Operations};
+pub use crate::writes::keys::Begun;
 use crate::writes::{keys, Question};
 use crate::{jobs, App, ListError, Who};
 
@@ -96,21 +99,22 @@ impl<'a> Named<'a> {
         jobs::named(&format!("atom:call:{caller}:{key}:{request}"))
     }
 
-    /// What it was answered with, if it ended well before. One under way is not
-    /// waited for: this is another try of it then, with the same id.
-    pub async fn answered(&self, db: &Database) -> Result<Option<Json>, ListError> {
-        let made = keys::find(db, self.caller, self.key, &self.request).await?;
-        Ok(made.and_then(|all| all.into_iter().next()))
+    /// Take the key for this call, before it does anything: who sends it again
+    /// meanwhile waits, and another call under the key is refused. One that
+    /// began `longest` ago has stopped half way, and may be tried again.
+    pub async fn begin(&self, db: &Database, longest: Duration) -> Result<Begun<Json>, ListError> {
+        let over = At(Utc::now() - longest);
+        keys::take(db, self.caller, self.key, &self.request, over).await
     }
 
-    /// Keep what it is answered with, for a day.
-    pub async fn answer(&self, db: &Database, result: &Json) -> Result<(), ListError> {
+    /// Keep its `answer` for a day. Without one, the key is free again.
+    pub async fn end(&self, db: &Database, answer: Option<&Json>) -> Result<(), ListError> {
         let (caller, key) = (self.caller, self.key);
+        let Some(answer) = answer else {
+            return Ok(keys::free(db, caller, key, &self.request).await?);
+        };
         let mut tx = db.begin().await?;
-        let made = keys::begin::<Json>(&mut tx, caller, key, &self.request).await?;
-        if made.is_none() {
-            keys::keep(&mut tx, caller, key, std::slice::from_ref(result)).await?;
-        }
+        keys::keep(&mut tx, caller, key, std::slice::from_ref(answer)).await?;
         Ok(tx.commit().await?)
     }
 }
