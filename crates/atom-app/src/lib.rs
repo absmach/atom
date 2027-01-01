@@ -281,7 +281,7 @@ pub enum ListError {
     #[error("`retry_key` was used for another request, or with a token for something else")]
     KeyUsed,
     /// The write is made for a job that someone else has now, or nobody.
-    #[error("the job is not yours any more: its claim ended, or it was started again")]
+    #[error("the job is not yours any more: its claim ended, it was started again, or its record is gone")]
     Lost,
     #[error("`{0}` is not an id")]
     NotAnId(String),

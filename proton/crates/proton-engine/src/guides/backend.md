@@ -223,7 +223,8 @@ role = "report-worker"      # the platform role of who may take it
   send `job.run` to other services as their idempotency key, and name a file after its record.
 - In another language: `POST /app/jobs/take` with `{"jobs": ["render_report"], "wait": 20}`, `keep` each 30 seconds,
   then `done` or `fail`, each with the `claim` that came with the job. Send the claim as the header `atom-job` with each
-  write for the job. A `409` says that the job is not yours any more: stop.
+  write for the job. A `409` says that the job is not yours any more, or its record is deleted: stop. A job that deletes
+  its record does that last.
 - A job that only changes records or calls a service needs no server: give it `run`, an operation or a function.
 
 ## 9. Testing

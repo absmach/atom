@@ -381,6 +381,41 @@ async fn what_two_servers_write_for_a_job_counts_once() {
     assert_eq!(cuts().await, 22);
 }
 
+/// Who has the job of a record that is deleted does nothing more for it. Only
+/// what ends the job is heard: to delete the record may have been the job.
+#[tokio::test]
+#[ignore]
+async fn a_claim_ends_with_its_record() {
+    let of = Film::open().await;
+    for says in ["keep", "a write", "done", "fail"] {
+        let clip = of.clip().await;
+        let job = of.take(&of.one, &["encode"]).await;
+        let gone = json!({ "model": "Clip", "tenant_id": of.id, "id": clip });
+        let gone = of.post(&of.ada, "/app/delete", gone).await.0;
+        assert_eq!(gone, StatusCode::NO_CONTENT);
+        let (status, said) = match says {
+            "a write" => {
+                let claim = job["claim"].as_str().expect("a claim");
+                let new = Some(of.new_clip());
+                let sent = (of.w).send_for(claim, Method::POST, "/app/create", &of.one, new);
+                sent.await
+            }
+            "fail" => {
+                of.say(&of.one, says, &job, json!({ "error": "no clip" }))
+                    .await
+            }
+            _ => of.say(&of.one, says, &job, json!({})).await,
+        };
+        let expected = match says {
+            "done" | "fail" => StatusCode::NO_CONTENT,
+            _ => StatusCode::CONFLICT,
+        };
+        assert_eq!(status, expected, "{says}: {said}");
+        let left = of.jobs().await;
+        assert!(left.is_empty(), "{says}: {left:?}");
+    }
+}
+
 /// A server may lose its job while a write is under way. The write looks last
 /// whose job it is, and then nothing of it lasts.
 #[tokio::test]
@@ -461,9 +496,19 @@ async fn a_job_that_fails_is_kept() {
 
     of.now(&job).await;
     let job = of.take(&of.one, &["encode"]).await;
+    // That it failed and the event of it are kept together, or neither is.
+    let clip: Uuid = job["id"].as_str().expect("id").parse().expect("uuid");
     let why = json!({ "error": "this is no film", "again": false });
-    of.say(&of.one, "fail", &job, why).await;
+    of.w.refuse_events(of.id).await;
+    let (status, _) = of.say(&of.one, "fail", &job, why.clone()).await;
+    assert!(!status.is_success(), "{status}");
+    assert_eq!(of.jobs().await[0]["state"], "running");
+    of.w.accept_events(of.id).await;
+    let (status, _) = of.say(&of.one, "fail", &job, why).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
     assert_eq!(of.jobs().await[0]["state"], "failed");
+    let (who, _) = of.history("app.job.fail", clip).await;
+    assert_eq!(who, of.one_id);
 
     of.clip().await;
     for attempt in 1..=ATTEMPTS {

@@ -1680,7 +1680,7 @@ paths:
         "400": { description: "This is no claim" }
         "401": { description: "No caller" }
         "403": { description: "The caller may not take such a job any more" }
-        "409": { description: "The job is not the caller's any more: its claim ended, or it was started again" }
+        "409": { description: "The job is not the caller's any more: its claim ended, it was started again, or its record is gone" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
 

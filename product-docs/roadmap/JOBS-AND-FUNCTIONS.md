@@ -390,3 +390,8 @@ fewest running.
   - *A write that began in time may end after its claim*, if nobody else has the job by then. This is the one that stays. The next
     server sees what was written, and the same key tells it so. A check of the time would refuse finished work, and the time can pass
     between that check and the commit too.
+  - *A claim ends with its record*, when somebody deletes it while a server has the job. The server could go on for hours: its `keep`, and
+    what it wrote elsewhere for the job, still went through. Both are a 409 now. `done` and `fail` are heard: to delete the record may have
+    been the job. This is looked at as the call comes in, and not with a lock, so a write that is under way while the record goes may last.
+  - *That a job failed, and the event of it, are one commit*, also where Atom runs it itself. They were two: a stop between them
+    left a job that failed and nobody who was told.

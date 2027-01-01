@@ -120,7 +120,7 @@ began in time, but ends when the job is another's, leaves nothing behind.
 
 | The answer | Means |
 |---|---|
-| `409` | The job is not yours any more: its 90 seconds are over, or somebody started it again. Stop, and take another |
+| `409` | The job is not yours any more: its 90 seconds are over, somebody started it again, or its record is deleted. Stop, and take another |
 | `403` | Your account does not hold the role, your token does not read the model, or there is no such job |
 
 The claim is of no use to anybody but the account that took the job.
@@ -137,7 +137,8 @@ One that is done is an `app.job.done` in the history, with the account that did 
 
 - **One server at a time.** When two have had the same job, the writes of the first are refused, if it sent the
   header. What it did elsewhere is its own matter.
-- **A job ends with its record.** When somebody deletes the report, its job is gone, also for a server that has it. To
+- **A job ends with its record.** When somebody deletes the report, its job is gone, also for a server that has it: its
+  next `keep` or write gets a `409`. A server whose job is to delete the record does that last, and then says `done`. To
   clean up outside of Atom, listen to [the event](/guide/integrations#react-after-a-write) of the deletion.
 - **Jobs that start one another end**, also through servers, if they send the header: the tenth in a row fails.
 - **They come in the order of their time**, and there is no order among those that several servers do at once.

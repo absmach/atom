@@ -758,16 +758,17 @@ pub async fn drop_it(db: &Database, job: &Taken) -> Result<(), sqlx::Error> {
 }
 
 /// A job went wrong, `why`. It runs again after a pause, if it is to run
-/// `again` and has an attempt left. Whether it is given up.
+/// `again` and has an attempt left. Whether it is given up: `tx` then has
+/// to say so too.
 pub async fn went_wrong(
-    db: &Database,
+    tx: &mut DbTransaction<'_>,
     job: &Taken,
     why: &str,
     again: bool,
 ) -> Result<bool, sqlx::Error> {
     let over = !again || job.attempts >= ATTEMPTS;
     let why: String = why.chars().take(SAID).collect();
-    let mine = on_pool!(db, |pool| sqlx::query(
+    let mine = on_tx!(tx, |conn| sqlx::query(
         "UPDATE jobs SET claim_id = NULL, due_at = $4, error = $5, failed_at = $6
          WHERE name = $1 AND target_id = $2 AND claim_id = $3"
     )
@@ -777,7 +778,7 @@ pub async fn went_wrong(
     .bind(later(pause(job.attempts)))
     .bind(why)
     .bind(over.then(now))
-    .execute(pool)
+    .execute(conn)
     .await
     .map(|done| done.rows_affected() == 1))?;
     Ok(mine && over)
