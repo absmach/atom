@@ -61,6 +61,7 @@ you set this up: Atom itself runs on, and only the events are missing.
 | A set changes | `app.record.members` |
 | An [operation](/guide/code) runs | `app.operation.execute`, and one for each of its writes |
 | Atom gives up a [job](/guide/jobs), or somebody has it run again | `app.job.fail`, `app.job.retry` |
+| [Your own server](/guide/workers) has done a job | `app.job.done` |
 | A grant is made or taken back | `app.grant`, `app.revoke` |
 | A custom role is made or removed | `app.role.create`, `app.role.delete` |
 

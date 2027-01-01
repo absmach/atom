@@ -2,6 +2,7 @@
 //! one space for all names, so each is taken once ([`Names`]).
 
 use proton_core::api::{Kind, Shape, Value};
+use proton_core::jobs::Job;
 use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::policy::Action;
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,9 +16,11 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
+	"log/slog"
 	"maps"
 	mathrand "math/rand/v2"
 	"net/http"
@@ -25,6 +28,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 "#;
@@ -92,7 +96,7 @@ fn reserved() -> Names {
         let end = l.find(|c: char| !c.is_alphanumeric())?;
         (end > 0).then(|| &l[..end])
     });
-    Names::of(named.chain(["Atom"]))
+    Names::of(named.chain(["Atom", "JobHandlers"]))
 }
 
 /// `serial_number` and `serialNumber` as `SerialNumber`, `id` as `ID`.
@@ -245,7 +249,7 @@ impl Go {
     }
 }
 
-pub fn text(shapes: &[Shape], operations: &[Operation], package: &str) -> String {
+pub fn text(shapes: &[Shape], operations: &[Operation], jobs: &[&Job], package: &str) -> String {
     let mut go = Go {
         names: reserved(),
         enums: Vec::new(),
@@ -280,7 +284,38 @@ pub fn text(shapes: &[Shape], operations: &[Operation], package: &str) -> String
     }));
     columns(&mut atom, &lines);
     atom.push_str("\t}\n}\n");
-    head + &atom + &go.enum_types + &out + RUNTIME
+    head + &atom + &go.enum_types + &out + &handlers(jobs) + RUNTIME
+}
+
+/// The jobs that a server of the app's own does, for `Atom.Work`.
+fn handlers(jobs: &[&Job]) -> String {
+    let mut names = Names::of([]);
+    let named: Vec<(String, &&Job)> = (jobs.iter())
+        .map(|job| (names.take(exported(&job.name), "Job"), job))
+        .collect();
+    let mut out = String::from(
+        "\n// JobHandlers is the jobs that the app leaves to a server of its own, each with\n\
+         // what does it. One without is for another server.\ntype JobHandlers struct {\n",
+    );
+    for (name, job) in &named {
+        let _ = writeln!(
+            out,
+            "\t// On a {}.\n\t{name} func(ctx context.Context, job *TakenJob) error",
+            job.on
+        );
+    }
+    out.push_str(
+        "}\n\nfunc (h JobHandlers) all() map[string]func(context.Context, *TakenJob) error {\n\
+         \tall := map[string]func(context.Context, *TakenJob) error{}\n",
+    );
+    for (name, job) in &named {
+        let _ = writeln!(
+            out,
+            "\tif h.{name} != nil {{\n\t\tall[{:?}] = h.{name}\n\t}}",
+            job.name
+        );
+    }
+    out + "\treturn all\n}\n"
 }
 
 /// What an operation takes, which may be `left_out`, or answers with.

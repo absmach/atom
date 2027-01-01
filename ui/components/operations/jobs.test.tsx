@@ -9,6 +9,7 @@ vi.mock("@/lib/auth/session", () => ({ atomFetch: fetched }));
 
 const waits = {
   job: "sweep",
+  declared: true,
   operation: "Shop.sweep",
   tenant_id: null,
   id: null,
@@ -29,15 +30,27 @@ const failed = {
 const gone = {
   ...failed,
   job: "old",
+  declared: false,
   operation: null,
   attempts: 1,
   error: null,
 };
 
-let all = [failed, gone, waits];
+// Nobody has taken it yet.
+const taken = {
+  ...failed,
+  job: "print",
+  operation: null,
+  state: "waiting",
+  due_at: "2026-01-02T02:00:00Z",
+  attempts: 0,
+  error: null,
+};
+
+let all = [failed, gone, waits, taken];
 
 beforeEach(() => {
-  all = [failed, gone, waits];
+  all = [failed, gone, waits, taken];
   // Radix measures what jsdom does not lay out.
   vi.stubGlobal(
     "ResizeObserver",
@@ -84,6 +97,13 @@ it("says why a job failed and runs it again", async () => {
   expect(sent.map(([, init]) => JSON.parse(init.body))).toEqual([
     { job: "release", id: failed.id },
   ]);
+});
+
+it("shows the work of the app's own server", async () => {
+  open();
+  const row = (await screen.findByText("print")).closest("tr");
+  expect(row).toHaveTextContent("For a server of the app's own");
+  expect(row).toHaveTextContent("waiting since");
 });
 
 it("shows only those that failed", async () => {

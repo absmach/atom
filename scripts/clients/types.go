@@ -60,4 +60,11 @@ func main() {
 	_ = atom.Sum(loan.Until)                                               // refused
 	_ = atom.Min(item.Name)                                                // refused
 	_ = loan.Until.Lt("a")                                                 // refused
+
+	// A job for a server, and not one that Atom runs.
+	client.Work(ctx, atom.JobHandlers{Photograph: func(ctx context.Context, job *atom.TakenJob) error {
+		_, err := job.Atom.Item.Get(ctx, job.ID)
+		return err
+	}}, atom.WorkOptions{AtOnce: 4})
+	_ = atom.JobHandlers{MarkOverdue: nil} // refused
 }

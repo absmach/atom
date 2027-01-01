@@ -34,6 +34,10 @@ release on GitHub.
   every night in each tenant; or when your code says so with `jobs.enqueue` and `jobs.schedule`. Declare it under
   `[jobs]` in `proton.toml`, and name its platform role in the rules. No queue or broker to set up. What fails is tried
   again, and is under **Jobs** in the console, with the reason. See the guide, *Jobs*.
+- **Jobs for your own server.** With `on = "Report"` in place of `run`, a job waits for a server of yours: work of
+  minutes, or with a library. Atom gives each to one server at a time, and to another when that one stops. The clients in
+  TypeScript and Go do the rest: `atom.work({ render_report: async (job) => … })`. Other languages have four calls. See
+  the guide, *Jobs for your own server*.
 - **Functions and hooks.** The app's own code can call other services: take a payment, send mail, ask an AI. A
   function is called as an operation is, or by a job, and `[functions]` in `proton.toml` names the only hosts and secrets it
   gets. A hook, under `[hooks]`, is what another service calls, at `/app/hooks/<name>`. Both write through operations, and

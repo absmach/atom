@@ -87,7 +87,22 @@ impl World {
         token: &str,
         body: Option<Value>,
     ) -> (StatusCode, Value) {
+        self.send_for("", method, path, token, body).await
+    }
+
+    /// [`Self::send`], by a server that has the `claim` of a job.
+    pub async fn send_for(
+        &self,
+        claim: &str,
+        method: Method,
+        path: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
         let mut request = Request::builder().method(method).uri(path);
+        if !claim.is_empty() {
+            request = request.header("atom-job", claim);
+        }
         if !token.is_empty() {
             request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
         }

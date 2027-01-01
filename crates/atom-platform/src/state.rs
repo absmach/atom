@@ -84,8 +84,9 @@ pub struct AppState {
     pub callouts: CalloutService,
     /// The code of the app's operations, registered before Atom serves.
     pub operations: Arc<atom_app::operations::Operations>,
-    /// Wakes who runs the app's jobs: one was started that can run now.
-    pub jobs: Arc<tokio::sync::Notify>,
+    /// Wakes who runs the app's jobs, or waits for one: one was started that
+    /// can run now. It says `true` once Atom stops.
+    pub jobs: Arc<tokio::sync::watch::Sender<bool>>,
     /// Sends the requests of the app's functions and hooks.
     pub outbound: Arc<crate::outbound::Outbound>,
     /// `None` when caching is disabled or unconfigured — every call site

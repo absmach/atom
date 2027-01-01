@@ -20,7 +20,7 @@ Take the first that is enough:
 | True at a time, such as "open until Friday" | a rule or a filter that compares with the time, and no job |
 | Call another service: mail, a payment, an AI, and hear from it | **a function** and **a hook**: section 8 |
 | Tell systems of the person's own of each write | an event (AMQP), and a server that hears it |
-| Minutes of work, files, npm packages | a server of your own: the `backend` guide |
+| Minutes of work, files, npm packages | **a job** that waits for a server of your own: the `backend` guide, section 8 |
 
 Do not write an operation that only creates or updates one record with what it
 was given. Do not repeat a rule in code: the rules hold there too.
@@ -256,7 +256,15 @@ role = "lending-jobs"
 [jobs.publish]                  # neither: the code starts it
 run = "Post.publish"
 role = "blog-jobs"
+
+[jobs.render_report]            # on, and no run: a server of yours does it
+after = "Report.create"
+on = "Report"
+role = "report-worker"
 ```
+
+The last is for work of minutes or with a package, and only then: it needs a server that runs all the time. Read the
+`backend` guide, section 8. What follows is about those with `run`.
 
 - It runs as a service of Atom's with the platform role `role`, in no tenant. Declare the action
   with `principal: [ServiceAccount]`, and write its rules with `principal is ServiceAccount` and

@@ -3,6 +3,7 @@
 //! operations are the ones a UI needs; Atom's whole API is in its own file.
 
 use proton_core::api;
+use proton_core::jobs::Job;
 use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, GRANT};
 use proton_core::screens::Rules;
@@ -104,7 +105,13 @@ fn undescribed(field: &Value) -> Value {
 /// The same API for a server between the app's people and Atom, which answers
 /// at `url`. It calls with a token, a person's or its own, and may ask what
 /// someone else may do.
-pub fn for_server(schema: &Schema, rules: &Rules, operations: &[Operation], url: &str) -> String {
+pub fn for_server(
+    schema: &Schema,
+    rules: &Rules,
+    operations: &[Operation],
+    jobs: &[Job],
+    url: &str,
+) -> String {
     let mut d = document(schema, rules, operations);
     d["info"]["description"] = json!(
         "Written from the app's models. `The person` is whoever's token is \
@@ -124,10 +131,81 @@ pub fn for_server(schema: &Schema, rules: &Rules, operations: &[Operation], url:
         // Signing in with a cookie is for a browser.
         paths.retain(|path, _| !path.starts_with("/auth/"));
         paths.extend(about_others(&models));
+        let jobs = jobs.iter().filter(|job| job.run.is_none());
+        let jobs: Vec<&str> = jobs.map(|job| job.name.as_str()).collect();
+        if !jobs.is_empty() {
+            paths.extend(work(&jobs));
+        }
     }
     let mut s = serde_json::to_string_pretty(&d).unwrap_or_default();
     s.push('\n');
     s
+}
+
+/// Doing the `jobs` that the app leaves to a server.
+fn work(jobs: &[&str]) -> Map<String, Value> {
+    let uuid = json!({ "type": "string", "format": "uuid" });
+    let time = json!({ "type": "string", "format": "date-time" });
+    let maybe = json!({ "type": ["string", "null"], "format": "uuid" });
+    let claim = json!({ "type": "string", "description": "The `claim` that came with the job" });
+    let take = json!({ "type": "object", "additionalProperties": false, "required": ["jobs"], "properties": {
+        "jobs": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": jobs } },
+        "wait": { "type": "integer", "minimum": 0, "maximum": 20, "default": 0,
+            "description": "How many seconds to wait for a job when there is none" },
+        "tenant_id": uuid } });
+    let job = json!({ "type": ["object", "null"],
+        "required": ["job", "id", "tenant_id", "run", "attempt", "started_by", "claim", "expires_at"],
+        "properties": {
+            "job": { "type": "string", "enum": jobs },
+            "id": { "type": "string", "format": "uuid", "description": "The record it is for" },
+            "tenant_id": maybe,
+            "run": { "type": "string", "description": "The same each time this job is tried, and another once it is started anew: a `retry_key` for what must happen once" },
+            "attempt": { "type": "integer", "minimum": 1 },
+            "started_by": maybe,
+            "claim": { "type": "string", "description": "Shows that the job is yours, until `expires_at`. Send it as the header `atom-job` with each write that the job makes" },
+            "expires_at": time } });
+    let taken = json!({ "type": "object", "required": ["job"], "properties": { "job": job } });
+    let of = |more: Value| {
+        let mut body = json!({ "type": "object", "additionalProperties": false,
+            "required": ["claim"], "properties": { "claim": claim } });
+        for (name, of) in more.as_object().into_iter().flatten() {
+            body["properties"][name] = of.clone();
+        }
+        body
+    };
+    let kept = json!({ "type": "object", "required": ["expires_at"], "properties": { "expires_at": time } });
+    let mut fail = of(json!({
+        "error": { "type": "string", "description": "What went wrong, for who keeps the app" },
+        "again": { "type": "boolean", "default": true, "description": "`false`: another attempt is of no use" } }));
+    fail["required"] = json!(["claim", "error"]);
+    let says =
+        "Take a job to do, if there is one. It is yours for 90 seconds, and another's then, \
+        unless you keep it";
+    let calls = [
+        ("take", says, take, Some(("200", taken))),
+        (
+            "keep",
+            "Have a job for another 90 seconds",
+            of(json!({})),
+            Some(("200", kept)),
+        ),
+        ("done", "Say that a job is done", of(json!({})), None),
+        (
+            "fail",
+            "Say that a job went wrong. It is tried again after a pause",
+            fail,
+            None,
+        ),
+    ];
+    let paths = calls.into_iter().map(|(name, says, body, answer)| {
+        let mut call = operation(&format!("{name}Job"), says, Some(body), answer);
+        if name != "take" {
+            call["responses"]["409"] =
+                refused("The job is not yours any more: its claim ended, or it was started again");
+        }
+        (format!("/app/jobs/{name}"), json!({ "post": call }))
+    });
+    paths.collect()
 }
 
 /// What a check may say of the request, for a rule that asks for it.
@@ -1050,6 +1128,7 @@ mod tests {
         let served = for_server(
             &schema,
             &Rules::new(&schema, &matrix),
+            &[],
             &[],
             "https://atom.test",
         );

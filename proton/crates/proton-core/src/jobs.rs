@@ -1,5 +1,6 @@
 //! An app's jobs, declared in `proton.toml`: operations that Atom runs later,
-//! with nobody waiting for the answer.
+//! with nobody waiting for the answer, and work that it keeps for a server of
+//! the app's own.
 //!
 //! ```toml
 //! [jobs.release_hold]
@@ -13,13 +14,19 @@
 //! at = "02:00"
 //! run = "Company.mark_overdue"
 //! role = "lending-jobs"
+//!
+//! [jobs.render_report]
+//! after = "Report.create"
+//! on = "Report"
+//! role = "report-worker"
 //! ```
 //!
 //! A job follows what its `after` names, comes again at the times of `every`,
-//! in each tenant, or is started by the code of an operation. It runs as a
-//! service that holds the platform role `role`, and the rules decide for it as
-//! for everyone. This compiles the declaration; the runtime keeps the jobs
-//! that wait.
+//! in each tenant, or is started by the code of an operation. With `run`, Atom
+//! runs it as a service that holds the platform role `role`. With `on`, who
+//! holds that role takes it from Atom. The rules decide for either as for
+//! everyone. This compiles the declaration; the runtime keeps the jobs that
+//! wait.
 
 use serde::Serialize;
 use toml::{Table, Value};
@@ -43,9 +50,13 @@ const MONDAY: i64 = 4 * DAY;
 pub struct Job {
     /// `release_hold`
     pub name: String,
-    /// The operation it runs: `Reservation.release`.
-    pub run: String,
-    /// The platform role of the service it runs as.
+    /// The operation it runs: `Reservation.release`. `None` for a job that a
+    /// server of the app's own takes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run: Option<String>,
+    /// The model of the records it is on.
+    pub on: String,
+    /// The platform role of the service it runs as, or of who may take it.
     pub role: String,
     #[serde(flatten)]
     pub starts: Starts,
@@ -64,9 +75,12 @@ pub enum Starts {
 }
 
 impl Job {
-    /// The model of the records it runs on.
-    pub fn model(&self) -> &str {
-        self.run.split('.').next().unwrap_or_default()
+    /// What is done, in words: `runs Reservation.release`.
+    pub fn does(&self) -> String {
+        match &self.run {
+            Some(run) => format!("runs `{run}`"),
+            None => format!("gives a {} to a server of the app's own", self.on),
+        }
     }
 
     /// When it runs, in words: `15m after Reservation.create`.
@@ -196,7 +210,9 @@ pub fn parse(
 fn circle(jobs: &[Job]) -> Option<Vec<&str>> {
     fn from<'a>(jobs: &'a [Job], path: &mut Vec<&'a Job>) -> Option<Vec<&'a str>> {
         let last = *path.last()?;
-        for next in jobs.iter().filter(|j| j.follows(&last.run).is_some()) {
+        // What a server does, nobody follows by its name.
+        let run = last.run.as_deref()?;
+        for next in jobs.iter().filter(|j| j.follows(run).is_some()) {
             if let Some(at) = path.iter().position(|j| j.name == next.name) {
                 let round = path[at..].iter().chain([&next]);
                 return Some(round.map(|j| j.name.as_str()).collect());
@@ -225,7 +241,7 @@ fn job(
     let of = of
         .as_table()
         .ok_or_else(|| bad(format!("`{name}` is a table")))?;
-    const KEYS: [&str; 6] = ["run", "role", "after", "delay", "every", "at"];
+    const KEYS: [&str; 7] = ["run", "on", "role", "after", "delay", "every", "at"];
     if let Some(key) = of.keys().find(|k| !KEYS.contains(&k.as_str())) {
         return Err(
             bad(format!("a job has no `{key}`")).help(format!("it has {}", KEYS.join(", ")))
@@ -236,40 +252,18 @@ fn job(
         Some(Value::String(text)) => Ok(Some(text.as_str())),
         Some(_) => Err(bad(format!("`{key}` is text"))),
     };
-    let run = text("run")?.ok_or_else(|| {
-        bad("run says which operation it runs".into()).help("run = \"Reservation.release\"")
-    })?;
-    let names = || operations.iter().map(|of| of.name.as_str());
-    let Some(operation) = operations.iter().find(|of| of.name == run) else {
-        let d = Diagnostic::new("P0201", format!("`{run}` is no operation of this app"));
-        return Err(match closest(run, names()) {
-            Some(near) => d.help(format!("did you mean `{near}`?")),
-            None => d.help(format!("declare it: [operations.{run:?}]")),
-        });
-    };
-    if let Some((needs, _)) = operation.input.iter().find(|(_, of)| !of.optional) {
-        return Err(bad(format!(
-            "`{run}` needs `{needs}`, and a job gives an operation its record alone"
-        ))
-        .help("read what it needs from the record"));
-    }
-    let model = &operation.model;
     let role = role(of, "P0200")?;
-    let mut named = Default::default();
-    let rules = (schema.models.get(model)).and_then(|m| m.access.custom.get(&operation.action));
-    for of in rules.iter().flat_map(|r| &r.allow) {
-        of.platform_roles(&mut named);
-    }
-    if !named.contains(role) {
-        return Err(Diagnostic::new(
-            "P0203",
-            format!("no rule lets the platform role `{role}` do `{run}`"),
-        )
-        .help(format!(
-            "permit (principal, action == Action::{:?}, resource is {model}) when {{ context.platform_roles.contains({role:?}) }};",
-            operation.action
-        )));
-    }
+    let run = text("run")?;
+    let model = match (run, text("on")?) {
+        (Some(run), None) => runs(schema, operations, run, role)?,
+        (None, Some(model)) => taken(schema, model, role)?,
+        (Some(_), Some(_)) | (None, None) => {
+            return Err(bad("a job has `run` or `on`, one of them".into()).help(
+                "run = \"Reservation.release\", the operation that Atom runs, or on = \"Reservation\", \
+                 the record that a server of yours gets when it takes the job",
+            ));
+        }
+    };
     let time = |key: &str, least: i64| match text(key)? {
         None => Ok(None),
         Some(of) => match seconds(of).filter(|s| *s >= least) {
@@ -305,10 +299,10 @@ fn job(
             }
             if schema.tenant.as_ref() != Some(model) {
                 let d = bad(format!(
-                    "a job with `every` runs in each tenant, and `{run}` is not on the tenant"
+                    "a job with `every` runs in each tenant, and this one is on {model}"
                 ));
                 return Err(match &schema.tenant {
-                    Some(tenant) => d.help(format!("make it an operation of {tenant}")),
+                    Some(tenant) => d.help(format!("put it on {tenant}")),
                     None => d.help("without tenants, keep the time on a record: jobs.schedule"),
                 });
             }
@@ -327,10 +321,70 @@ fn job(
     }
     Ok(Job {
         name: name.into(),
-        run: run.into(),
+        run: run.map(Into::into),
+        on: model.clone(),
         role: role.into(),
         starts,
     })
+}
+
+/// The model that the operation `run` is on, which the rules let `role` run.
+fn runs<'a>(
+    schema: &Schema,
+    operations: &'a [Operation],
+    run: &str,
+    role: &str,
+) -> Result<&'a String, Diagnostic> {
+    let names = || operations.iter().map(|of| of.name.as_str());
+    let Some(operation) = operations.iter().find(|of| of.name == run) else {
+        let d = Diagnostic::new("P0201", format!("`{run}` is no operation of this app"));
+        return Err(match closest(run, names()) {
+            Some(near) => d.help(format!("did you mean `{near}`?")),
+            None => d.help(format!("declare it: [operations.{run:?}]")),
+        });
+    };
+    if let Some((needs, _)) = operation.input.iter().find(|(_, of)| !of.optional) {
+        let says =
+            format!("`{run}` needs `{needs}`, and a job gives an operation its record alone");
+        return Err(Diagnostic::new("P0200", says).help("read what it needs from the record"));
+    }
+    let model = &operation.model;
+    let mut named = Default::default();
+    let rules = (schema.models.get(model)).and_then(|m| m.access.custom.get(&operation.action));
+    for of in rules.iter().flat_map(|r| &r.allow) {
+        of.platform_roles(&mut named);
+    }
+    if !named.contains(role) {
+        return Err(Diagnostic::new(
+            "P0203",
+            format!("no rule lets the platform role `{role}` do `{run}`"),
+        )
+        .help(format!(
+            "permit (principal, action == Action::{:?}, resource is {model}) when {{ context.platform_roles.contains({role:?}) }};",
+            operation.action
+        )));
+    }
+    Ok(model)
+}
+
+/// The `model` that a server gets a record of, which some rule is for.
+fn taken<'a>(schema: &'a Schema, model: &str, role: &str) -> Result<&'a String, Diagnostic> {
+    let Some(of) = schema.models.get(model) else {
+        let d = Diagnostic::new("P0201", format!("`{model}` is no model of this app"));
+        let near = closest(model, schema.models.keys().map(String::as_str));
+        return Err(match near {
+            Some(near) => d.help(format!("did you mean `{near}`?")),
+            None => d,
+        });
+    };
+    if !schema.platform_roles().contains(role) {
+        return Err(
+            Diagnostic::new("P0203", format!("no rule names the platform role `{role}`")).help(
+                format!("permit (principal, action == Action::\"read\", resource is {model}) when {{ context.platform_roles.contains({role:?}) }};"),
+            ),
+        );
+    }
+    Ok(&of.name)
 }
 
 /// Refuse a job on records of `model` that follows `after`, where that gives
@@ -454,6 +508,10 @@ mod tests {
             [jobs.publish]
             run = "Post.publish"
             role = "jobs"
+            [jobs.print]
+            after = "Hold.release"
+            on = "Hold"
+            role = "jobs"
             [jobs.tidy]
             every = "1d"
             at = "02:30"
@@ -463,11 +521,16 @@ mod tests {
         )
         .expect("compiles");
         let of = |name: &str| jobs.iter().find(|j| j.name == name).expect(name);
-        assert_eq!(of("release_hold").model(), "Hold");
+        assert_eq!(of("release_hold").on, "Hold");
         assert_eq!(of("release_hold").follows("Hold.create"), Some(15 * 60));
         assert_eq!(of("release_hold").follows("Hold.pay"), None);
         assert_eq!(of("thank").follows("Hold.release"), Some(0));
         assert_eq!(of("publish").starts, Starts::Called {});
+        // A server of the app's own does this one.
+        assert_eq!(
+            (of("print").run.as_deref(), &*of("print").on),
+            (None, "Hold")
+        );
         assert_eq!(of("publish").next(0), None);
     }
 
@@ -475,7 +538,8 @@ mod tests {
     fn the_clock_keeps_to_its_times() {
         let every = |every, at| Job {
             name: "tidy".into(),
-            run: "Shop.tidy".into(),
+            run: Some("Shop.tidy".into()),
+            on: "Shop".into(),
             role: "jobs".into(),
             starts: Starts::Every { every, at },
         };
@@ -502,6 +566,11 @@ mod tests {
             ("P0200", job("run = \"Hold.release\"\ndelay = \"15m\"")),
             ("P0200", job("run = \"Hold.release\"\nat = \"02:00\"")),
             ("P0201", job("run = \"Hold.relaese\"")),
+            ("P0200", job("run = \"Hold.release\"\non = \"Hold\"")),
+            ("P0201", job("on = \"Hodl\"")),
+            ("P0201", job("on = \"Hold\"\nafter = \"Post.create\"")),
+            ("P0200", job("on = \"Hold\"\nevery = \"1d\"")),
+            ("P0203", "[jobs.a]\non = \"Hold\"\nrole = \"other\"".into()),
             (
                 "P0201",
                 job("run = \"Hold.release\"\nafter = \"Hold.delete\""),

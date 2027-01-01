@@ -67,6 +67,7 @@ fn authed_scoped(entity_id: Uuid, query: impl Into<String>) -> Request {
         credential_id: Some(Uuid::new_v4()),
         scoped: true,
         viewer: None,
+        claim: None,
         cache: None,
     })
 }

@@ -62,3 +62,14 @@ await atom.summary("Loan", { sum: ["until"] })
 await atom.summary("Item", { min: ["name"] })
 // @ts-expect-error not worked out
 await atom.summary("Loan", { min: ["until"], sort: { field: "max.until" } })
+
+// A job for a server, and not one that Atom runs.
+await atom.work({
+  async photograph(job) {
+    const name: "photograph" = job.name
+    const item = await job.atom.get("Item", job.id)
+    await job.atom.update("Item", job.id, { notes: name }, { revision: item!.version, retryKey: job.run })
+  },
+})
+// @ts-expect-error Atom runs it
+await atom.work({ mark_overdue: async () => {} })

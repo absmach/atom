@@ -1525,10 +1525,11 @@ paths:
       summary: The app's jobs that wait, run or failed
       description: >
         A job runs one of the app's operations later, as a service that Atom
-        keeps for it. The app declares its jobs in `proton.toml`. One that is
-        done is not listed: the audit log has it, as `app.operation.execute`
-        with the name of the `job`. One that failed is kept for 30 days. For
-        callers with the platform action `read_platform` or `manage_platform`.
+        keeps for it, or is the work of a server of the app's own. The app
+        declares its jobs in `proton.toml`. One that is done is not listed: the
+        audit log has it, as `app.operation.execute` with the name of the `job`,
+        or as `app.job.done`. One that failed is kept for 30 days. For callers
+        with the platform action `read_platform` or `manage_platform`.
       security:
         - bearerAuth: []
       parameters:
@@ -1549,10 +1550,11 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [job, state, due_at, attempts, created_at]
+                      required: [job, declared, state, due_at, attempts, created_at]
                       properties:
                         job: { type: string, example: release_hold }
-                        operation: { type: string, nullable: true, example: Reservation.release, description: "None when the app does not declare the job any more" }
+                        declared: { type: boolean, description: "Whether the app still has such a job" }
+                        operation: { type: string, nullable: true, example: Reservation.release, description: "What Atom runs. None for the work of a server of the app's own, and for a job that the app does not have any more" }
                         tenant_id: { type: string, format: uuid, nullable: true }
                         id: { type: string, format: uuid, nullable: true, description: "The record it is on. None for the clock of a job with `every`" }
                         state: { type: string, enum: [waiting, running, failed] }
@@ -1594,6 +1596,143 @@ paths:
         "401": { description: "No caller" }
         "403": { description: "The caller does not manage the platform" }
         "404": { description: "No such job has failed" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/jobs/take:
+    post:
+      tags: [Apps]
+      operationId: appTakeJob
+      summary: Take a job to do, as a server of the app's own
+      description: >
+        Gives the caller one job that is due, of those it names: jobs that have
+        `on` in `proton.toml`, and no `run`. Nobody else gets it for 90 seconds,
+        and another does after that, unless the caller keeps it. For callers who
+        hold the platform role of each of these jobs; a scoped token reads the
+        models that they are on. Send the `claim` as the header `atom-job` with
+        each write that is made for the job, over REST or GraphQL: the history
+        names the job then, and a write that comes after the job was lost is
+        refused with `409`.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [jobs]
+              properties:
+                jobs: { type: array, minItems: 1, items: { type: string }, example: [render_report] }
+                wait: { type: integer, minimum: 0, default: 0, description: "How many seconds to wait for a job when there is none, 20 at most" }
+                tenant_id: { type: string, format: uuid, description: "Only jobs of this tenant" }
+      responses:
+        "200":
+          description: The job, or none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [job]
+                properties:
+                  job:
+                    type: object
+                    nullable: true
+                    required: [job, id, tenant_id, run, attempt, started_by, claim, expires_at]
+                    properties:
+                      job: { type: string, example: render_report }
+                      id: { type: string, format: uuid, description: "The record it is for" }
+                      tenant_id: { type: string, format: uuid, nullable: true }
+                      run: { type: string, description: "The same each time this job is tried, and another once it is started anew: a `retry_key` for what must happen once" }
+                      attempt: { type: integer, minimum: 1 }
+                      started_by: { type: string, format: uuid, nullable: true, description: "Who made the write or the call that started it. None for the clock" }
+                      claim: { type: string, description: "Shows that the job is the caller's. Of no use to anybody else" }
+                      expires_at: { type: string, format: date-time }
+        "400": { description: "No job is named" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller may not take one of these jobs, or there is no such job" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/jobs/keep:
+    post:
+      tags: [Apps]
+      operationId: appKeepJob
+      summary: Have a job for another 90 seconds
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobClaim" }
+      responses:
+        "200":
+          description: It is the caller's until then
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [expires_at]
+                properties:
+                  expires_at: { type: string, format: date-time }
+        "400": { description: "This is no claim" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller may not take such a job any more" }
+        "409": { description: "The job is not the caller's any more: its claim ended, or it was started again" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/jobs/done:
+    post:
+      tags: [Apps]
+      operationId: appDoneJob
+      summary: Say that a job is done
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JobClaim" }
+      responses:
+        "204": { description: "It is over, and the history says so" }
+        "400": { description: "This is no claim" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller may not take such a job any more" }
+        "409": { description: "The job is not the caller's any more: its claim ended, or it was started again" }
+        "408":
+          $ref: "#/components/responses/RequestTimeout"
+
+  /app/jobs/fail:
+    post:
+      tags: [Apps]
+      operationId: appFailJob
+      summary: Say that a job went wrong
+      description: >
+        It is tried again after a pause, 12 times in about a day, and is then
+        kept as one that failed.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [claim, error]
+              properties:
+                claim: { type: string, description: "The `claim` that came with the job" }
+                error: { type: string, description: "What went wrong, for who keeps the app" }
+                again: { type: boolean, default: true, description: "`false` where another attempt is of no use" }
+      responses:
+        "204": { description: "It waits for another attempt, or for a person" }
+        "400": { description: "This is no claim" }
+        "401": { description: "No caller" }
+        "403": { description: "The caller may not take such a job any more" }
+        "409": { description: "The job is not the caller's any more: its claim ended, or it was started again" }
         "408":
           $ref: "#/components/responses/RequestTimeout"
 
@@ -6722,6 +6861,12 @@ components:
             format: byte
 
   schemas:
+    JobClaim:
+      type: object
+      additionalProperties: false
+      required: [claim]
+      properties:
+        claim: { type: string, description: "The `claim` that came with the job" }
     OAuthError:
       type: object
       additionalProperties: false

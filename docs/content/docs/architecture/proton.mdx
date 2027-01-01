@@ -508,6 +508,10 @@ together with its events.
 | POST /app/execute | app_execute | appExecute |
 | GET /app/jobs | app_jobs | appJobs |
 | POST /app/jobs/retry | app_retry_job | appRetryJob |
+| POST /app/jobs/take | | appTakeJob |
+| POST /app/jobs/keep | | appKeepJob |
+| POST /app/jobs/done | | appDoneJob |
+| POST /app/jobs/fail | | appFailJob |
 | POST /app/members | app_members | appMembers |
 | GET /app/members | app_list_members | appListMembers |
 | GET /app/grants | app_list_grants | appListGrants |
@@ -516,6 +520,9 @@ together with its events.
 | DELETE /app/grants/`{id}` | app_delete_grant | appDeleteGrant |
 | POST /app/roles | app_create_role | appCreateRole |
 | DELETE /app/roles/`{id}` | app_delete_role | appDeleteRole |
+
+The calls of a server that [does jobs](/guide/workers) are for programs that go on for days, and not for agents: MCP
+has none for them.
 
 An MCP tool takes the JSON of the REST body, with the arguments of the path and
 the query in it too. A field Atom does not know is refused, so a misspelled

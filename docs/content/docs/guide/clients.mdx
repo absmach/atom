@@ -98,8 +98,14 @@ without doing it twice. It tries twice more when Atom does not answer or is busy
 | `revision` is there | Somebody changed the record first |
 | Others | The `message` is written for the person |
 
-If your job may start again from the beginning, give the write a key of your
-own: `{ retryKey: job.id }`, or `atom.RetryKey(job.ID)`.
+If your program may start again from the beginning, give the write a key of your
+own: `{ retryKey: message.id }`, or `atom.RetryKey(message.ID)`.
+
+## Do the app's jobs
+
+A server takes the [jobs that the app leaves to it](/guide/workers) with
+`atom.work({ render_report: async (job) => … })`, or
+`client.Work(ctx, atom.JobHandlers{RenderReport: …}, …)`.
 
 ## Who calls
 

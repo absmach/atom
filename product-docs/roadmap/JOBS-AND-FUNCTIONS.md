@@ -1,11 +1,11 @@
 # Jobs and functions
 
-**Started on 1 January 2027**, in the order of work below. Status is kept in the
+**Done on 1 January 2027**, in the order of work below. Status is kept in the
 [roadmap](MASTER-PLAN.md#jobs-and-functions), and what was decided on the way in the [log](#log).
 
-Today an app's own code runs in Atom as an operation, in one transaction with no network access. An app that
-needs mail, a payment, a webhook, a reminder or a daily run has to write a server, with a queue and a clock of
-its own. The declaration of M89 below is a proposal.
+Before this, an app's own code ran in Atom only as an operation, in one transaction with no network access. An app that
+needed mail, a payment, a webhook, a reminder or a daily run had to write a server, with a queue and a clock of
+its own.
 
 **The apps here are only examples.** Shops, lending and posts show a shape. None of them gives Atom a name, a
 limit or a special case. What only one app needs stays in that app.
@@ -208,30 +208,33 @@ no other runtime. Atom knows no provider: what is special about one stays in the
 
 ## M89 · Jobs for your own server
 
+**Done on 1 January 2027.** [How to use them](../../docs/content/docs/guide/workers.mdx). What was decided is in the
+[log](#log).
+
 ```toml
-[jobs.render_report]             # no run: an external worker takes it
-after = "Report.request"
+[jobs.render_report]             # on, and no run: a server of the app's own takes it
+after = "Report.create"
+on = "Report"
 role = "report-worker"
 ```
 
-Reuse M87's table and claims. An external worker needs no public endpoint. It authenticates as itself, with the
-declared role. Check tenant, service permissions and token scope on every call.
+It uses M87's table and claims, and its table needed no change. The server needs no public endpoint. It authenticates as
+itself and holds the declared role. Atom asks for the role, the tenant and the scope of the token on every call.
 
-1. **Take.** `POST /app/jobs/take` can wait for work. Release the connection and transaction before waiting. Return a
-   stable job id, the target and tenant, a fresh claim id and its expiry. An external cleanup job may follow deletion if
-   the id alone suffices.
-2. **Keep or finish.** `keep`, `done` and `fail` require the same worker and live claim. An expired or replaced claim
-   cannot renew, complete or fail the new attempt. External workers can see the same job again and must reconcile
-   effects by job id, independently of the claim.
-3. **Carry the step.** Writes that name the job and its live claim count as caused by it, so that
-   [the limit on chains](#no-endless-loops) holds. Without them Atom sees an ordinary caller, and the guide says so.
-4. **Clients.** Provide the four calls in TypeScript and Go, which also send the job and claim with each write. Other
-   languages use REST. Document recovery, including a worker that loses its claim during external work.
+1. **Take.** `POST /app/jobs/take` answers with one job: its record and tenant, a `run` that stays the same for each
+   attempt, a claim and when that ends. It waits up to 20 seconds for one and holds no connection while it does.
+2. **Keep or finish.** `keep`, `done` and `fail` take the claim, from the same account only. One that ended or was replaced
+   gets a 409 from all three, and the next attempt is not touched. A server can see a job again, and makes its effects count
+   once by `run`.
+3. **Carry the step.** A write with the claim in the header `atom-job` counts as caused by the job: the history names it,
+   [the limit on chains](#no-endless-loops) holds, and a late one is refused. Without the header Atom sees an ordinary caller.
+4. **Clients.** In TypeScript and Go, `work` takes the jobs, keeps them, ends them and sends the header with what the job
+   writes. Other languages have the four calls, which `atom openapi` describes with the names of the app's jobs.
 
-**Exit tests.** Two small workers for unrelated apps, one in TypeScript and one in Go, and neither keeps a queue of its
-own. One handles a schedule that is kept in a record. Kill a worker, reassign the job and reject all three late calls
-from the first attempt. Stop a chain that goes through a worker. Revoke a worker's access and verify that an
-unauthorized caller cannot learn which jobs are waiting.
+**Proved by** `m89_workers.rs` on both databases, with an app that cuts films: a job goes on to another server and all late calls
+of the first are refused, a chain through servers ends at ten, a revoked role and an unauthorized caller learn nothing, and a
+time that the app's code gives. `scripts/clients.mjs` has a worker in each language print labels for the shop on a running
+Atom.
 
 ## Performance
 
@@ -305,3 +308,20 @@ justify them.
   - *The examples have no functions.* A secret that is not set would keep `atom run` from starting them. The guide shows a shop with
     a payment and a receipt, tried on a running Atom with a stand-in, and the tests have a clinic and its laboratory.
   - *`[[call]]` calls no function*, so that a test never sends a request to anybody.
+- **1 January 2027, jobs for your own server.**
+  - *`on` in place of `run`.* The proposal had neither, and then nothing said what record the server gets when the code or the clock
+    starts the job. A job has one of the two, so a forgotten `run` is still an error.
+  - *One claim, as text, for everything.* It is the body of `keep`, `done` and `fail` and the value of the header. Atom keeps only a
+    hash of it with the account, so it is of no use to another account, or to who reads the table.
+  - *Atom makes no account for these.* The server has one, with a token that its owner can replace.
+  - *Who waits stands in line, and only the first looks.* A hundred servers that wait ask the database once a second, and not a
+    hundred times. At first those who do not wait stood there too and were told "none" while there was work: 143 jobs a second on
+    PostgreSQL then, and about 1,050 now.
+  - *No job of this kind over MCP or GraphQL.* They are for a program that runs for days. An agent would pay for four more tools
+    in every conversation. A write over `/app/graphql` can carry the header.
+  - *A job ends with its record*, also for a server. The plan had thought of a cleanup job that follows the deletion. The event of the
+    deletion is there for that, and a job without a record would need rules of its own.
+  - *`done` is in the history*, as `app.job.done`. What Atom runs is there as the operation. Here the work itself is outside, and its
+    end is all that Atom sees.
+  - *The clients write no key by themselves.* The order of a job's writes can differ between attempts, and a key that fits another
+    write would hide it. The guide gives the `run` as the key.

@@ -186,6 +186,19 @@ worker of one process, four at once. An app that declares no jobs has no worker 
 - **One subquery for each job's tenant.** With `OR EXISTS`, PostgreSQL read all tenants each time it took a job: 174 a
   second in place of 615.
 
+### Jobs for your own server
+
+Measured on 1 January 2027, with `--only workers`: servers that take jobs over HTTP, in the same process.
+
+| | SQLite | PostgreSQL |
+| --- | ---: | ---: |
+| 100 servers that wait, share of one processor they add | 0.2 % | 0.2 % |
+| Connections to the database in use meanwhile, at most | 1 | 2 |
+| From the start of a job until a waiting server has it, p50 and p95 ms | 0.5, 0.9 | 2.1, 5.5 |
+| Jobs a second, taken and done by 16 servers | 1,636–1,695 | 1,028–1,085 |
+
+A waiting request holds no connection: the tests have servers wait on a pool of one while others write.
+
 ## Functions
 
 Measured on 1 January 2027, with `--only functions`: a function that asks a service on the same machine and then runs an

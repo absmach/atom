@@ -1,4 +1,5 @@
-//! The jobs that wait: operations that Atom runs later, on a record each.
+//! The jobs that wait, on a record each: operations that Atom runs later, and
+//! work for a server of the app's own, which takes it from here.
 //!
 //! A job starts in the transaction of what starts it, so it is there when that
 //! is, and gone with it. It ends in the transaction of its operation. Between
@@ -8,15 +9,18 @@
 //! Who runs a job takes it with a claim that ends by itself. Only the claim
 //! that is live can end the job, so what two do at once lasts once.
 
+use std::fmt;
+use std::str::FromStr;
 use std::time::Duration;
 
 use atom_core::db::{on_pool, on_tx, At, Database, DbTransaction};
 use chrono::{DateTime, Utc};
+use proton_core::contract::{Reach, Scope};
 pub use proton_core::jobs::Job;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::App;
+use crate::{App, ListError, Who};
 
 /// How often a job that goes wrong is tried, over about a day.
 pub const ATTEMPTS: i32 = 12;
@@ -28,7 +32,7 @@ const APART: i64 = 60;
 /// How long a function may take that a job runs.
 pub const FUNCTION_TIME: Duration = Duration::from_secs(60);
 /// How long who takes a job has for it: longer than an operation or a function
-/// runs.
+/// runs. A server asks for more in time.
 const CLAIM: Duration = Duration::from_secs(90);
 /// The record of a clock, which is on none.
 const CLOCK: Uuid = Uuid::nil();
@@ -72,6 +76,8 @@ pub struct Taken {
     pub attempts: i32,
     #[sqlx(rename = "claim_id")]
     claim: Uuid,
+    /// When the claim ends.
+    pub due_at: DateTime<Utc>,
     created_at: DateTime<Utc>,
 }
 
@@ -82,6 +88,66 @@ impl Taken {
         let begun = self.created_at.timestamp_micros();
         named(&format!("atom:job:{}:{}:{begun}", self.name, self.target))
     }
+}
+
+/// What a server shows for a job that it took: which, and that it is still the
+/// one. It is one text to the server, `render_report/<record>/<key>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Claim {
+    pub job: String,
+    pub target: Uuid,
+    key: Uuid,
+}
+
+impl Claim {
+    /// What the table has of it, for the server `who`: nobody else can use the
+    /// claim, and nobody reads it there.
+    fn kept(&self, who: Uuid) -> Uuid {
+        named(&format!("atom:claim:{who}:{}", self.key))
+    }
+}
+
+impl fmt::Display for Claim {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}/{}/{}", self.job, self.target, self.key)
+    }
+}
+
+impl FromStr for Claim {
+    type Err = &'static str;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let mut parts = text.split('/');
+        let mut id = || parts.next_back()?.parse().ok();
+        let (key, target) = (id(), id());
+        match (parts.next(), parts.next(), target, key) {
+            (Some(job), None, Some(target), Some(key)) => Ok(Self {
+                job: job.into(),
+                target,
+                key,
+            }),
+            _ => Err("this is no claim of a job"),
+        }
+    }
+}
+
+/// Who does a job.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Does {
+    /// Atom, running an operation.
+    Operation,
+    /// Atom, running a function.
+    Function,
+    /// A server of the app's own.
+    Server,
+}
+
+/// Which jobs a server asks for.
+pub struct Asks<'a> {
+    pub who: Uuid,
+    pub jobs: &'a [&'a Job],
+    /// Only in this tenant.
+    pub tenant: Option<Uuid>,
 }
 
 /// A job to start on record `target`, in so many seconds.
@@ -119,6 +185,9 @@ impl Cause<'_> {
 #[derive(Clone, Debug, Serialize)]
 pub struct Shown {
     pub job: String,
+    /// The app declares it.
+    pub declared: bool,
+    /// What Atom runs. `None` for the work of a server of the app's own.
     pub operation: Option<String>,
     pub tenant_id: Option<Uuid>,
     /// The record it is on; none for the clock of a job that comes again.
@@ -175,6 +244,10 @@ pub struct Filter {
     pub offset: Option<i64>,
 }
 
+/// The columns of a [`Taken`].
+const TAKEN: &str =
+    "name, target_id, tenant_id, actor_id, step, attempts, claim_id, due_at, created_at";
+
 fn now() -> At {
     At(Utc::now())
 }
@@ -206,19 +279,26 @@ impl App {
         names.join(", ")
     }
 
-    /// Whether `job` runs a function, and no operation.
-    fn calls_out(&self, job: &Job) -> bool {
-        (self.operations.iter()).any(|of| of.name == job.run && of.outside.is_some())
+    pub fn does(&self, job: &Job) -> Does {
+        let Some(run) = &job.run else {
+            return Does::Server;
+        };
+        let out = (self.operations.iter()).any(|of| of.name == *run && of.outside.is_some());
+        match out {
+            true => Does::Function,
+            false => Does::Operation,
+        }
     }
 
     /// Which of the jobs with these `names` may be taken: due, and not in a
-    /// tenant that is not active. `$1` is now, and `$2` the record of the
-    /// clocks.
+    /// tenant that is not active. `$1` is now, `$2` the record of the clocks,
+    /// and `$3` the only tenant to look in, if any.
     fn due(names: &str) -> String {
         // One tenant looked up for each job. With `OR EXISTS`, PostgreSQL
         // reads all tenants each time.
         format!(
             "j.failed_at IS NULL AND j.due_at <= $1 AND j.target_id <> $2 AND j.name IN ({names})
+             AND ($3 IS NULL OR j.tenant_id = $3)
              AND COALESCE((SELECT {ACTIVE} FROM tenants t WHERE t.id = j.tenant_id), j.tenant_id IS NULL)"
         )
     }
@@ -325,24 +405,79 @@ impl App {
         tx.commit().await
     }
 
-    /// Take up to `limit` jobs that are due, of those that run `functions` or of
-    /// those that do not. Asking takes no lock where there are none.
+    /// Take up to `limit` of the jobs that are due and that Atom does so.
     pub async fn take(
         &self,
         db: &Database,
-        functions: bool,
+        does: Does,
         limit: usize,
     ) -> Result<Vec<Taken>, sqlx::Error> {
-        let names = Self::job_names((self.jobs.iter()).filter(|j| self.calls_out(j) == functions));
+        let names = Self::job_names((self.jobs.iter()).filter(|j| self.does(j) == does));
+        Self::claim(db, &names, None, Uuid::new_v4(), limit).await
+    }
+
+    /// The job `name`, if servers of the app's own take it.
+    pub fn for_servers(&self, name: &str) -> Option<&Job> {
+        self.job(name).filter(|job| job.run.is_none())
+    }
+
+    /// Whether `who` may take all of these `jobs`, in `tenant` or in any: it
+    /// holds the platform role of each, and a scoped token reads their records.
+    pub async fn may_take(
+        &self,
+        db: &Database,
+        who: Who,
+        tenant: Option<Uuid>,
+        jobs: &[&Job],
+    ) -> Result<bool, ListError> {
+        let mut tx = db.read_snapshot().await?;
+        let ctx = crate::context(&mut tx, &self.schema, who, tenant).await?;
+        let read = Scope::target("read");
+        Ok(jobs.iter().all(|job| {
+            ctx.platform_roles.contains(&job.role) && ctx.reach(&job.on, &read) == Reach::All
+        }))
+    }
+
+    /// Take the job that a server asked for and that is due longest, with what
+    /// the server shows for it.
+    pub async fn take_for(
+        &self,
+        db: &Database,
+        asks: &Asks<'_>,
+    ) -> Result<Option<(Claim, Taken)>, sqlx::Error> {
+        let mut claim = Claim {
+            job: String::new(),
+            target: CLOCK,
+            key: Uuid::new_v4(),
+        };
+        let names = Self::job_names(asks.jobs.iter().copied());
+        let taken = Self::claim(db, &names, asks.tenant, claim.kept(asks.who), 1).await?;
+        Ok(taken.into_iter().next().map(|job| {
+            claim.job.clone_from(&job.name);
+            claim.target = job.target;
+            (claim, job)
+        }))
+    }
+
+    /// Take up to `limit` of the jobs with these `names` that are due, in
+    /// `tenant` or in any. Asking takes no lock where there are none.
+    async fn claim(
+        db: &Database,
+        names: &str,
+        tenant: Option<Uuid>,
+        key: Uuid,
+        limit: usize,
+    ) -> Result<Vec<Taken>, sqlx::Error> {
         if names.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
-        let due = Self::due(&names);
+        let due = Self::due(names);
         let any: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(&format!(
             "SELECT 1 FROM jobs j WHERE {due} LIMIT 1"
         ))
         .bind(now())
         .bind(CLOCK)
+        .bind(tenant)
         .fetch_optional(pool)
         .await)?;
         if any.is_none() {
@@ -352,22 +487,63 @@ impl App {
         let taken = on_tx!(&mut tx, |conn, locking| sqlx::query_as(&format!(
             "WITH due AS (
                SELECT j.name AS job, j.target_id AS target FROM jobs j WHERE {due}
-               ORDER BY j.due_at LIMIT $5 {})
-             UPDATE jobs SET claim_id = $3, due_at = $4, attempts = attempts + 1
+               ORDER BY j.due_at LIMIT $6 {})
+             UPDATE jobs SET claim_id = $4, due_at = $5, attempts = attempts + 1
              FROM due WHERE name = due.job AND target_id = due.target
-             RETURNING name, target_id, tenant_id, actor_id, step, attempts, claim_id, created_at",
+             RETURNING {TAKEN}",
             // What another process takes right now is passed over.
             locking("FOR UPDATE OF j SKIP LOCKED")
         ))
         .bind(now())
         .bind(CLOCK)
-        .bind(Uuid::new_v4())
+        .bind(tenant)
+        .bind(key)
         .bind(later(CLAIM))
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
         .fetch_all(conn)
         .await)?;
         tx.commit().await?;
         Ok(taken)
+    }
+
+    /// The job that `who` has the live `claim` of.
+    pub async fn held(
+        &self,
+        db: &Database,
+        who: Uuid,
+        claim: &Claim,
+    ) -> Result<Option<Taken>, sqlx::Error> {
+        on_pool!(db, |pool| sqlx::query_as(&format!(
+            "SELECT {TAKEN} FROM jobs
+             WHERE name = $1 AND target_id = $2 AND claim_id = $3 AND due_at > $4"
+        ))
+        .bind(&claim.job)
+        .bind(claim.target)
+        .bind(claim.kept(who))
+        .bind(now())
+        .fetch_optional(pool)
+        .await)
+    }
+
+    /// Have the live `claim` of `who` last from now on again: until when.
+    pub async fn keep(
+        &self,
+        db: &Database,
+        who: Uuid,
+        claim: &Claim,
+    ) -> Result<Option<DateTime<Utc>>, sqlx::Error> {
+        on_pool!(db, |pool| sqlx::query_scalar(
+            "UPDATE jobs SET due_at = $5
+             WHERE name = $1 AND target_id = $2 AND claim_id = $3 AND due_at > $4
+             RETURNING due_at"
+        )
+        .bind(&claim.job)
+        .bind(claim.target)
+        .bind(claim.kept(who))
+        .bind(now())
+        .bind(later(CLAIM))
+        .fetch_optional(pool)
+        .await)
     }
 
     /// For each clock that is due, start its job in each active tenant and set
@@ -465,7 +641,8 @@ impl App {
         let show = |row: Row| {
             let job = self.job(&row.name);
             Shown {
-                operation: job.map(|job| job.run.clone()),
+                declared: job.is_some(),
+                operation: job.and_then(|job| job.run.clone()),
                 state: match (job, row.failed_at, row.claim_id) {
                     (None, _, _) | (_, Some(_), _) => State::Failed,
                     (_, _, Some(_)) if row.due_at > now => State::Running,
@@ -530,7 +707,7 @@ impl App {
 /// End a job in the transaction of what it did, or alone when there is nothing
 /// to do. `false` when it is not `job`'s any more: it was started again, or its
 /// claim ended and another took it.
-pub(crate) async fn end(tx: &mut DbTransaction<'_>, job: &Taken) -> Result<bool, sqlx::Error> {
+pub async fn end(tx: &mut DbTransaction<'_>, job: &Taken) -> Result<bool, sqlx::Error> {
     on_tx!(tx, |conn| sqlx::query(
         "DELETE FROM jobs WHERE name = $1 AND target_id = $2 AND claim_id = $3"
     )

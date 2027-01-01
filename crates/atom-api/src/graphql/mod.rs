@@ -27,7 +27,8 @@ use serde::Deserialize;
 
 use crate::{
     auth::{
-        authenticate_token, require_trusted_origin, token_from_headers, AuthTokenSource, Caller,
+        authenticate_token, claim_of, require_trusted_origin, token_from_headers, AuthTokenSource,
+        Caller,
     },
     error::AppError,
     rate_limit,
@@ -82,7 +83,8 @@ pub(crate) async fn request(
                 require_trusted_origin(headers, &state.config)?;
             }
             match authenticate_token(state, token).await {
-                Ok(auth) => {
+                Ok(mut auth) => {
+                    auth.claim = claim_of(headers);
                     if source == AuthTokenSource::Cookie {
                         let caller = caller.map(|c| c.0).unwrap_or_default();
                         caller.check(headers, auth.entity_id)?;

@@ -338,9 +338,9 @@ pub async fn prepare_jobs(
     app: &atom_app::App,
 ) -> Result<()> {
     let hooks = app.hooks().iter().map(|hook| &hook.role);
-    let roles: std::collections::BTreeSet<_> = (app.jobs().iter().map(|job| &job.role))
-        .chain(hooks)
-        .collect();
+    // Who takes the others is an account of the app's own.
+    let runs = app.jobs().iter().filter(|job| job.run.is_some());
+    let roles: std::collections::BTreeSet<_> = runs.map(|job| &job.role).chain(hooks).collect();
     let account = |role: &String| BootstrapEntity {
         id: atom_app::jobs::account(role),
         kind: EntityKind::Service,

@@ -192,6 +192,40 @@ pub async fn retry_job(
     Ok(StatusCode::NO_CONTENT)
 }
 
+pub async fn take_job(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<jobs::TakeRequest>,
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(jobs::take_one(&state, &auth, req).await?))
+}
+
+pub async fn keep_job(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<jobs::ClaimRequest>,
+) -> Result<axum::Json<Value>, AppError> {
+    Ok(axum::Json(jobs::keep(&state, &auth, req).await?))
+}
+
+pub async fn job_done(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<jobs::ClaimRequest>,
+) -> Result<StatusCode, AppError> {
+    jobs::done(&state, &auth, req).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn job_failed(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(req): Json<jobs::FailRequest>,
+) -> Result<StatusCode, AppError> {
+    jobs::fail(&state, &auth, req).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// Text is answered as it is, for a service that asks for a word of its own.
 pub async fn hook(
     State(state): State<AppState>,

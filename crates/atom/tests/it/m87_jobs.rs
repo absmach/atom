@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use atom_api::jobs::pass;
-use atom_app::jobs::{account, ATTEMPTS, STEPS};
+use atom_app::jobs::{account, Does, ATTEMPTS, STEPS};
 use atom_app::operations::{Context, Fault, Input, Operations};
 use axum::http::{Method, StatusCode};
 use serde_json::{json, Value};
@@ -572,7 +572,7 @@ async fn a_late_result_is_undone() {
     // Atom stops after it took the job.
     let task = of.working("").await;
     let taken = app()
-        .take(of.w.state.pool(), false, 1)
+        .take(of.w.state.pool(), Does::Operation, 1)
         .await
         .expect("taken");
     assert_eq!(taken.len(), 1);

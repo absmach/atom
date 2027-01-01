@@ -61,3 +61,8 @@ handler = "native:Stock.look"
 [operations."Stock.put_script"]
 result = "Note"
 handler = "operations/load.ts#put"
+
+# For servers of the app's own.
+[jobs.index]
+on = "Note"
+role = "load-worker"

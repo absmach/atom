@@ -1752,7 +1752,7 @@ fn run(cli: Cli) -> Result<bool> {
             let rules = proton_core::screens::Rules::new(schema, &matrix);
             print!(
                 "{}",
-                ui::contract::for_server(schema, &rules, &p.operations, &server)
+                ui::contract::for_server(schema, &rules, &p.operations, &p.jobs, &server)
             );
             Ok(true)
         }

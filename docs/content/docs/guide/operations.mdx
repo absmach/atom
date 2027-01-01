@@ -41,6 +41,7 @@ Send the token with each call, as `Authorization: Bearer $token`.
 | Run [code of your own](/guide/code) | `POST /app/execute` | `app_execute` |
 | See the [jobs](/guide/jobs) that wait or failed | `GET /app/jobs` | `app_jobs` |
 | Run a job that failed again | `POST /app/jobs/retry` | `app_retry_job` |
+| Take a job, as [a server of your own](/guide/workers) | `POST /app/jobs/take`, then `keep`, `done` or `fail` | |
 | See who is in a set | `GET /app/members` | `app_list_members` |
 | Add to a set, or remove | `POST /app/members` | `app_members` |
 

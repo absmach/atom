@@ -22,11 +22,13 @@ pub struct Shown<'a> {
     pub jobs: Vec<Runs<'a>>,
 }
 
-/// A job, by the operation it runs.
+/// A job, by the operation it runs, or among those of a server.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Runs<'a> {
     pub name: &'a str,
-    /// The platform role of the service it runs as.
+    /// The model of the records it is on.
+    pub on: &'a str,
+    /// The platform role of the service it runs as, or of who may take it.
     pub role: &'a str,
     /// `15m after Reservation.create`
     pub when: String,
@@ -62,15 +64,22 @@ pub fn shown<'a>(
             .collect(),
         who: callers(&said, of),
         opens: opened(matrix, &of.name),
-        jobs: (jobs.iter().filter(|job| job.run == of.name))
-            .map(|job| Runs {
-                name: &job.name,
-                role: &job.role,
-                when: job.when(),
-            })
-            .collect(),
+        jobs: runs(jobs, Some(&of.name)),
     };
     operations.iter().map(show).collect()
+}
+
+/// Those of `jobs` that run `operation`. Without one, those that a server of
+/// the app's own takes.
+pub fn runs<'a>(jobs: &'a [Job], operation: Option<&str>) -> Vec<Runs<'a>> {
+    let all = jobs.iter().filter(|job| job.run.as_deref() == operation);
+    all.map(|job| Runs {
+        name: &job.name,
+        on: &job.on,
+        role: &job.role,
+        when: job.when(),
+    })
+    .collect()
 }
 
 fn opened<'a>(matrix: &'a Matrix, operation: &str) -> Vec<Opened<'a>> {

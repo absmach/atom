@@ -9,7 +9,7 @@ use atom::{
     jobs,
     state::AppState,
 };
-use atom_app::App;
+use atom_app::{jobs::Does, App};
 use chrono::{Duration, Utc};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
@@ -47,7 +47,7 @@ async fn looks(app: &App, db: &Database) -> anyhow::Result<f64> {
     for _ in 0..200 {
         let began = Instant::now();
         app.tick(db).await?;
-        app.take(db, false, 4).await?;
+        app.take(db, Does::Operation, 4).await?;
         took.push(began.elapsed());
     }
     took.sort_unstable();

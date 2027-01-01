@@ -27,3 +27,6 @@ when { context.platform_roles.contains("load-jobs") };
 
 permit (principal is ServiceAccount, action == Action::"sweep", resource is Tenant)
 when { context.platform_roles.contains("load-jobs") };
+
+permit (principal, action == Action::"read", resource is Note)
+when { context.platform_roles.contains("load-worker") };

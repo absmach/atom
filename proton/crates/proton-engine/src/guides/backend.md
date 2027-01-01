@@ -18,7 +18,8 @@ somebody?*
 
 | Atom | Your own database |
 |---|---|
-| tenants, members, roles, grants | jobs, queues, leases, counters, caches |
+| tenants, members, roles, grants | leases, counters, caches |
+| work that a record or the time starts (section 8) | work that only the server knows of |
 | records people own, share or find by their rights | logs and history the server writes and reads itself |
 | a setting that a rule reads | what must commit together with your own rows |
 
@@ -187,7 +188,45 @@ script that starts them.
   once: finish it before you save it, and tell the person what it adds.
   `atom run` waits for them to agree, with `--accept-services`.
 
-## 8. Testing
+## 8. Do the app's jobs
+
+Work of minutes, or with a library, that follows a write or comes at a time: do not poll a list for it, and do not add
+a queue. Atom keeps it as a job, in `proton.toml`:
+
+```toml
+[jobs.render_report]
+after = "Report.create"     # or every and at, or jobs.enqueue in an operation: see the operations guide
+on = "Report"               # the record it is for, in place of `run`
+role = "report-worker"      # the platform role of who may take it
+```
+
+- The server calls as an account of its own that holds this platform role. The role lets it take the job, and the rules
+  say what it may do: `context.platform_roles.contains("report-worker")` for `read` and for each write. Its token needs
+  `read` on the model in all tenants.
+- Proton's client does the rest. In TypeScript:
+
+  ```ts
+  await atom.work({
+    async render_report(job) {
+      const report = await job.atom.get("Report", job.id)
+      if (!report || report.state === "done") return      // look first: much can have changed
+      const url = await draw(report, job.signal)          // stop when it is aborted
+      await job.atom.update("Report", job.id, { state: "done", url }, { retryKey: job.run })
+    },
+  }, { atOnce: 4, signal })
+  ```
+
+  In Go: `client.Work(ctx, atom.JobHandlers{RenderReport: func(ctx, job *atom.TakenJob) error {…}}, atom.WorkOptions{AtOnce: 4})`.
+- A function that returns is done. One that throws is tried again for a day. `throw new GiveUp("why")`, in Go
+  `return atom.GiveUp(err)`, leaves it to a person, in `GET /app/jobs?failed=true`.
+- **It can run twice**: a server may stop after the work, before it said so. Write with `job.atom` and `retryKey: job.run`,
+  send `job.run` to other services as their idempotency key, and name a file after its record.
+- In another language: `POST /app/jobs/take` with `{"jobs": ["render_report"], "wait": 20}`, `keep` each 30 seconds,
+  then `done` or `fail`, each with the `claim` that came with the job. Send the claim as the header `atom-job` with each
+  write for the job. A `409` says that the job is not yours any more: stop.
+- A job that only changes records or calls a service needs no server: give it `run`, an operation or a function.
+
+## 9. Testing
 
 - Test the rules in the project (`access.tests.toml`), not again in the server.
 - A stand-in for Atom in the server's tests must not become a second set of
@@ -196,7 +235,7 @@ script that starts them.
 - Let the stand-in fail when it is asked inside a transaction, and let a test
   switch it off to see section 5.
 - Try with real Atom: two people at once, a person removed while a page is
-  open, Atom stopped and started again.
+  open, Atom stopped and started again, a server killed in the middle of a job.
 
 ## Moving an existing server to Atom
 

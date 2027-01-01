@@ -513,7 +513,11 @@ async fn operations(State(app): Shared) -> Answer {
         let (p, s) = compiled(&open)?;
         let matrix = app.matrix(&open)?;
         let shown = code::shown(&p.operations, &p.jobs, s, &matrix, &Rules::new(s, &matrix));
-        Ok(json!({ "operations": shown, "hooks": p.hooks, "settings": p.settings }))
+        Ok(json!({
+            "operations": shown, "hooks": p.hooks, "settings": p.settings,
+            // What a server of the app's own does.
+            "jobs": code::runs(&p.jobs, None),
+        }))
     })
     .await
 }

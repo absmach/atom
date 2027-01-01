@@ -120,6 +120,7 @@ export function Jobs() {
 
 function Row({ of }: { of: Job }) {
   const queryClient = useQueryClient();
+  const due = new Date(of.due_at);
   const retry = useMutation({
     mutationFn: () => retryJob(of),
     onSuccess: async () => {
@@ -133,7 +134,9 @@ function Row({ of }: { of: Job }) {
       <TableCell className="align-top">
         <p className="font-medium">{of.job}</p>
         <p className="text-muted-foreground">
-          {of.operation ?? "The app does not declare it any more"}
+          {of.declared
+            ? (of.operation ?? "For a server of the app's own")
+            : "The app does not declare it any more"}
         </p>
       </TableCell>
       <TableCell className="align-top">
@@ -145,14 +148,14 @@ function Row({ of }: { of: Job }) {
         </Badge>{" "}
         <span className="text-muted-foreground">
           {of.state === "waiting"
-            ? `until ${new Date(of.due_at).toLocaleString()}`
+            ? `${due > new Date() ? "until" : "since"} ${due.toLocaleString()}`
             : null}
           {of.attempts > 1 ? ` ${of.attempts} attempts` : null}
         </span>
         {of.error ? <p className="mt-1 break-words">{of.error}</p> : null}
       </TableCell>
       <TableCell className="text-right align-top">
-        {of.state === "failed" && of.operation ? (
+        {of.state === "failed" && of.declared ? (
           <Button
             size="sm"
             variant="outline"

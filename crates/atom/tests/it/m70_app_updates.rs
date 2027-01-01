@@ -169,6 +169,7 @@ async fn a_write_that_waited_for_another_runs_on_what_it_left() {
         let group = atom_app::Group {
             tenant: Some(market),
             retry_key: None,
+            job: None,
             writes: &[serde_json::from_value(write).unwrap()],
         };
         let written = app.write(&db, mia, group).await.expect("a write");

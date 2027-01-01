@@ -1,0 +1,150 @@
+---
+title: Jobs for your own server
+description: Let a server of your own take work from Atom, one job at a time, with no queue beside it.
+---
+
+A report takes minutes to draw, with a library that Atom does not have. That is work for a server of your own. Atom
+keeps the list of what is to be done, gives each job to one server at a time, and takes it back from one that stops.
+
+```toml
+# proton.toml
+[jobs.render_report]
+after = "Report.create"
+on = "Report"
+role = "report-worker"
+```
+
+It is a [job](/guide/jobs) with `on`, the model of its records, in place of `run`. What starts it is the same: `after`
+and `delay`, `every` and `at`, or `jobs.enqueue` and `jobs.schedule` in your code. It starts with the write, or not at all.
+
+## Say who may
+
+Your server calls Atom with an [account of its own](/guide/backend#as-whom-to-call) that holds the platform role `role`.
+The role lets it take the job. The rules say what it may do with the record:
+
+```cedar
+permit (principal, action in [Action::"read", Action::"update"], resource is Report)
+when { context.platform_roles.contains("report-worker") };
+```
+
+Give its access token `read` on the model and what else it writes, for all tenants. A token of one tenant takes the jobs
+of that tenant alone, if it names it. To try it in `atom run`, sign in as `admin` and give an account the role:
+`PUT /platform-roles/<id>/report-worker`.
+
+## Do the work
+
+A [typed client](/guide/clients) takes the jobs as they come:
+
+```ts
+import { connect, GiveUp } from "./atom"
+
+const atom = connect({ url: "http://atom:8080", token })
+const stop = new AbortController()
+process.on("SIGTERM", () => stop.abort())
+
+await atom.work(
+  {
+    async render_report(job) {
+      const report = await job.atom.get("Report", job.id)
+      if (!report || report.state === "done") return
+      if (report.rows === 0) throw new GiveUp("there is nothing to draw")
+      const url = await draw(report, job.signal)
+      await job.atom.update("Report", job.id, { state: "done", url }, { retryKey: job.run })
+    },
+  },
+  { atOnce: 4, signal: stop.signal },
+)
+```
+
+```go
+err := client.Work(ctx, atom.JobHandlers{
+	RenderReport: func(ctx context.Context, job *atom.TakenJob) error {
+		report, err := job.Atom.Report.Get(ctx, job.ID)
+		if err != nil || report == nil {
+			return err
+		}
+		url, err := draw(ctx, report)
+		if err != nil {
+			return err
+		}
+		_, err = job.Atom.Report.Update(ctx, job.ID, atom.ReportUpdate{URL: atom.Set(url)}, atom.RetryKey(job.Run))
+		return err
+	},
+}, atom.WorkOptions{AtOnce: 4})
+```
+
+- **It is done when the function returns**, and tried again after a pause when it throws: 12 times in about a day, as
+  any job. `GiveUp` says that another attempt is of no use.
+- **Use `job.atom` for what you write.** It is in the job's tenant, and Atom refuses its writes once the job is another
+  server's.
+- **Stop when `job.signal` is aborted**, in Go when `ctx` is done: the job is not yours any more.
+- Start as many servers as you like. They wait for work without asking over and over, and each job goes to one.
+
+## What can happen twice
+
+A server can stop after it did the work and before it said so. Atom then gives the job to another, 90 seconds later. So
+what it does twice must count once:
+
+| What you do | How it counts once |
+|---|---|
+| Write to Atom | Give the write `job.run` as its [`retry_key`](/guide/writes). It is the same each time the job is tried, and another when it is started anew |
+| Call another service | Send `job.run` as its idempotency key |
+| Write a file | Name it after the record, so that the second replaces the first |
+
+Look at the record first, too: much can have changed since the job started.
+
+## In another language
+
+Four calls, which `atom openapi` describes with the names of your jobs:
+
+| Call | Does |
+|---|---|
+| `POST /app/jobs/take` | Gives you a job that is due. `wait`, 20 seconds at most, lets Atom answer as soon as there is one |
+| `POST /app/jobs/keep` | It is yours for another 90 seconds. Call it each 30 |
+| `POST /app/jobs/done` | It is done |
+| `POST /app/jobs/fail` | It went wrong: `error` says how. With `"again": false` it is not tried again |
+
+```bash
+curl -fsS "$base/app/jobs/take" -H "Authorization: Bearer $token" \
+  -H 'Content-Type: application/json' -d '{"jobs": ["render_report"], "wait": 20}'
+```
+
+```json
+{"job": {"job": "render_report", "id": "018f…", "tenant_id": "018c…", "run": "9b1c…", "attempt": 1,
+  "started_by": "018e…", "claim": "render_report/018f…/5d0e…", "expires_at": "2027-01-01T12:01:30Z"}}
+```
+
+`job` is `null` when there is none. Send the `claim` with the other three calls, and as the header `atom-job` with each
+write that you make for the job. Then the history says what the write was for, and a late one is refused.
+
+| The answer | Means |
+|---|---|
+| `409` | The job is not yours any more: its 90 seconds are over, or somebody started it again. Stop, and take another |
+| `403` | Your account does not hold the role, your token does not read the model, or there is no such job |
+
+The claim is of no use to anybody but the account that took the job.
+
+## See what waits
+
+**Jobs** in Atom's console shows them with the others: since when one waits, why one failed, and a button that
+[runs it again](/guide/jobs#when-one-fails). If they pile up, no server takes them.
+
+One that is done is an `app.job.done` in the history, with the account that did it, and who started it. It is an
+[event](/guide/integrations#react-after-a-write) too. `atom_jobs_total{job, outcome}` counts them.
+
+## What holds
+
+- **One server at a time.** When two have had the same job, the writes of the first are refused, if it sent the
+  header. What it did elsewhere is its own matter.
+- **A job ends with its record.** When somebody deletes the report, its job is gone, also for a server that has it. To
+  clean up outside of Atom, listen to [the event](/guide/integrations#react-after-a-write) of the deletion.
+- **Jobs that start one another end**, also through servers, if they send the header: the tenth in a row fails.
+- **They come in the order of their time**, and there is no order among those that several servers do at once.
+
+## Or not at all
+
+| You need | Use |
+|---|---|
+| To change records, or to call another service | [A job that Atom runs](/guide/jobs). There is no server to run then |
+| To hear of every change, for a search index or a data warehouse | [Events](/guide/integrations#react-after-a-write). Each of your systems gets them all |
+| Thousands of jobs a second, or priorities | A message broker. One Atom gives out about 1,000 a second |

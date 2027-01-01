@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import {
+  appendFileSync,
   cpSync,
   mkdtempSync,
   readFileSync,
@@ -30,11 +31,35 @@ cpSync(join(root, "examples/shop"), project, {
 const edges = join(root, "scripts/clients/edges");
 cpSync(`${edges}.ts`, join(project, "clients/typescript/edges.ts"));
 cpSync(`${edges}.go`, join(project, "clients/go/edges/main.go"));
+const worker = join(root, "scripts/clients/worker");
+cpSync(`${worker}.ts`, join(project, "clients/typescript/worker.ts"));
+cpSync(`${worker}.go`, join(project, "clients/go/worker/main.go"));
 // A price may be beyond 2^53 here. Its column is the same.
 const models = join(project, "schema/app.cedarschema");
 const large = readFileSync(models, "utf8").replace("price: Long", '@type("bigint") price: Long');
 assert(large.includes("bigint"));
-writeFileSync(models, large);
+// Labels are printed by a server of the shop's own.
+writeFileSync(
+  models,
+  `${large}
+entity Label in [Shop] { shop: Shop, item: Item, copies: Long, text?: String };
+`,
+);
+appendFileSync(
+  join(project, "schema/access.cedar"),
+  `
+permit (principal, action in [Action::"read", Action::"create"], resource is Label)
+when { principal in resource.shop.admin };
+permit (principal, action in [Action::"read", Action::"update"], resource is Label)
+when { context.platform_roles.contains("label-printer") };
+permit (principal, action == Action::"read", resource is Item)
+when { context.platform_roles.contains("label-printer") };
+`,
+);
+appendFileSync(
+  join(project, "proton.toml"),
+  '\n[jobs.print_label]\nafter = "Label.create"\non = "Label"\nrole = "label-printer"\n',
+);
 // Ana is in more shops than a page holds.
 const more = Array.from({ length: 120 }, (_, i) => 1000 + i);
 writeFileSync(
@@ -44,6 +69,7 @@ Shop = [${more.map((id) => `{ id = ${id}, name = "Shop ${id}" }`).join(", ")}]
 Membership = [${more.map((id) => `{ id = ${id}, shop = ${id}, principal = "human:10", roles = ["admin"] }`).join(", ")}]
 `,
 );
+execFileSync(cli, ["migrate", project, "--dialect", "sqlite"], { stdio: ["ignore", "ignore", "inherit"] });
 const app = spawn(cli, ["run", project], { stdio: ["ignore", "pipe", "inherit"] });
 const ended = new Promise((done) => app.once("exit", done));
 
@@ -63,11 +89,31 @@ const address = () =>
     ended.then(() => failed(new Error(`atom run ended:\n${said}`)));
   });
 
+/** What Atom answers the person who runs it. */
+async function admin(url) {
+  const call = async (method, path, body, token) => {
+    const headers = { "content-type": "application/json", authorization: `Bearer ${token}` };
+    const answer = await fetch(url + path, { method, headers, body: body && JSON.stringify(body) });
+    assert(answer.ok, `${method} ${path}: ${answer.status}`);
+    return answer.json().catch(() => null);
+  };
+  const as = { identifier: "admin", secret: "atom-development" };
+  const { token } = await call("POST", "/auth/login", as);
+  return (method, path) => call(method, path, undefined, token);
+}
+
 try {
   const url = await address();
-  for (const [language, folder, program, main, edges] of [
-    ["TypeScript", "typescript", process.execPath, ["main.ts"], ["edges.ts"]],
-    ["Go", "go", "go", ["run", "."], ["run", "./edges"]],
+  const ask = await admin(url);
+  const ben = await fetch(`${url}/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ identifier: "Ben", secret: "atom-development" }),
+  });
+  await ask("PUT", `/platform-roles/${(await ben.json()).entity_id}/label-printer`);
+  for (const [language, folder, program, main, edges, worker] of [
+    ["TypeScript", "typescript", process.execPath, ["main.ts"], ["edges.ts"], ["worker.ts"]],
+    ["Go", "go", "go", ["run", "."], ["run", "./edges"], ["run", "./worker"]],
   ]) {
     const run = (args) =>
       execFileSync(program, [...args, url], {
@@ -86,8 +132,17 @@ try {
       assert(said.includes(`${line}\n`), `${language}: "${line}" is not in\n${said}`);
     }
     assert.equal(run(edges), "nothing changed, nothing left out\n");
+    assert.equal(run(worker), "4 labels printed, 1 given up\n");
     console.log(`ok   ${language}`);
   }
+  const { items } = await ask("GET", "/app/jobs?job=print_label");
+  assert.deepEqual(
+    items.map((job) => [job.state, job.error]),
+    Array(2).fill(["failed", "no copies"]),
+  );
+  // The history says what the writes were for.
+  const { items: wrote } = await ask("GET", "/audit-logs?event=app.record.update&limit=100");
+  assert.equal(wrote.filter((of) => of.details.job === "print_label").length, 8);
 } finally {
   app.kill("SIGTERM");
   await ended;

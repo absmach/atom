@@ -582,10 +582,10 @@ impl Context {
                 run.may_write()?;
                 // A job may be allowed more than who starts it: not on any
                 // record, then, but on one this caller has to do with.
-                if !run.knows(of.model(), target) {
+                if !run.knows(&of.on, target) {
                     return Err(Fault::broken(format!(
                         "the job `{job}` starts on a {} that the operation is called on, read or wrote, and {target} is none",
-                        of.model()
+                        of.on
                     )));
                 }
                 let job = of;
@@ -861,7 +861,7 @@ pub struct Call<'a> {
     /// The caller's own name for the call. Sent again under it, it is not run
     /// again.
     pub retry_key: Option<&'a str>,
-    /// The job that causes the call.
+    /// The job that the call is made for, by Atom or by a server.
     pub job: Option<&'a Taken>,
     /// The job ends with what the call does: it runs this operation.
     pub ends: bool,

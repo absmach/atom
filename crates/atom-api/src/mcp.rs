@@ -698,7 +698,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "app_jobs",
         title: "App jobs",
-        description: "List the app's jobs that wait, run or failed, each with its record and what went wrong last. A job runs one of the app's operations or functions later. Those that are done are in the audit log. Needs a platform role that reads Atom.",
+        description: "List the app's jobs that wait, run or failed, each with its record and what went wrong last. A job runs one of the app's operations or functions later, or is the work of a server of its own: it has no operation then. Those that are done are in the audit log. Needs a platform role that reads Atom.",
         input_schema: || {
             object_schema(
                 json!({

@@ -19,6 +19,7 @@
     "internal_observation": "Internal compatibility wrapper emits stdout observation with event publishing disabled."
   },
   "events": [
+    {"name":"app.job.done","targetKinds":["app_record"],"outcomeProfile":"allow_only","publicationProfile":"mutation"},
     {"name":"app.job.fail","targetKinds":["app_record"],"outcomeProfile":"error_only","publicationProfile":"audit"},
     {"name":"app.job.retry","targetKinds":["app_record"],"outcomeProfile":"allow_only","publicationProfile":"mutation"},
     {"name":"audit.retention_cleanup","targetKinds":[null],"outcomeProfile":"allow_only","publicationProfile":"cleanup"},
@@ -109,6 +110,7 @@
     {"name":"view_as.start","targetKinds":["entity"],"outcomeProfile":"allow_only","publicationProfile":"mutation"}
   ],
   "requiredDetails": {
+    "app.job.done": {"allow":["job","started_by","attempts"]},
     "app.job.fail": {"error":["job","started_by","attempts"]},
     "app.job.retry": {"allow":["job"]},
     "audit.retention_cleanup": {"allow":["deleted_rows","cutoff","retention_days","batch_size"]},

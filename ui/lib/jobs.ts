@@ -1,9 +1,11 @@
 import { atomFetch } from "@/lib/auth/session";
 
-/** One of the app's jobs: an operation that Atom runs later. */
+/** One of the app's jobs: an operation that Atom runs later, or work for a server. */
 export type Job = {
   job: string;
-  /** None when the app does not declare the job any more. */
+  /** The app has such a job. */
+  declared: boolean;
+  /** What Atom runs; none for what a server of the app's own does. */
   operation: string | null;
   tenant_id: string | null;
   /** The record it is on; none for the clock of a job that comes again. */

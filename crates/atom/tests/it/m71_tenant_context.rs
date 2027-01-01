@@ -298,6 +298,7 @@ async fn app_snapshots_need_only_one_connection() {
         let group = atom_app::Group {
             tenant: Some(tenant),
             retry_key: Some("once"),
+            job: None,
             writes: &[create],
         };
         let written = app.write(&db, owner, group).await.unwrap().unwrap();

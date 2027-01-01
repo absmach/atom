@@ -91,5 +91,6 @@ mod m86_member_rules;
 mod m87_jobs;
 #[cfg(feature = "scripts")]
 mod m88_functions;
+mod m89_workers;
 mod sqlite_operations;
 mod stateless_runtime;

@@ -41,6 +41,10 @@ pub const VIEW_COOKIE_NAME: &str = "atom_view";
 /// theirs, and what it does would be done as them.
 pub const CALLER_HEADER: HeaderName = HeaderName::from_static("atom-caller");
 
+/// The claim of the job that a server of the app's own does, on the calls that
+/// it makes for it.
+pub const JOB_HEADER: HeaderName = HeaderName::from_static("atom-job");
+
 /// The caller that a request's cookie named, once it is known.
 #[derive(Clone, Default)]
 pub struct Caller(Arc<OnceLock<Uuid>>);
@@ -102,6 +106,9 @@ pub struct AuthContext {
     pub scoped: bool,
     /// The superadmin who reads as `entity_id` ([`crate::view_as`]).
     pub viewer: Option<Uuid>,
+    /// The claim of the job that the request is made for, as it says itself
+    /// ([`JOB_HEADER`]).
+    pub claim: Option<String>,
     /// The cache backing this request's lookups (see `src/cache/mod.rs`).
     /// Carried here rather than threaded through every call site, since
     /// `AuthContext` is constructed in exactly a few places. `None` reproduces
@@ -920,8 +927,15 @@ fn credential_auth_context(
         credential_id: Some(cred_id),
         scoped: snapshot.scoped,
         viewer: None,
+        claim: None,
         cache: state.cache.clone(),
     }
+}
+
+/// What a request with `headers` says it is made for.
+pub fn claim_of(headers: &HeaderMap) -> Option<String> {
+    let claim = headers.get(JOB_HEADER)?;
+    Some(String::from_utf8_lossy(claim.as_bytes()).into_owned())
 }
 
 async fn auth_from_api_key(state: &AppState, key: &str) -> Result<AuthContext, AppError> {
@@ -1382,7 +1396,8 @@ where
             require_trusted_origin(&parts.headers, &app_state.config)?;
         }
 
-        let auth = auth_from_token(&app_state, token).await?;
+        let mut auth = auth_from_token(&app_state, token).await?;
+        auth.claim = claim_of(&parts.headers);
         if source == AuthTokenSource::Cookie {
             let caller = parts.extensions.get::<Caller>().cloned();
             (caller.unwrap_or_default()).check(&parts.headers, auth.entity_id)?;

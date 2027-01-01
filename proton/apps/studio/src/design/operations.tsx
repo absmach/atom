@@ -32,9 +32,12 @@ export type Operation = {
   tables: Record<string, string>;
   /** What the rules allow only while it runs. */
   opens: Opened[];
-  /** The jobs that run it, each with when, and as which platform role. */
-  jobs: { name: string; role: string; when: string }[];
+  /** The jobs that run it. */
+  jobs: Job[];
 };
+
+/** When a job starts, and as which platform role it runs or is taken. */
+type Job = { name: string; on: string; role: string; when: string };
 
 type Opened = {
   model: string;
@@ -59,7 +62,7 @@ type Setting = { name: string; type: string; default?: unknown };
 export type Code = { operations: Operation[]; hooks: Hook[] };
 
 export const useOperations = () =>
-  useRules<Code & { settings: Setting[] }>("operations");
+  useRules<Code & { settings: Setting[]; jobs: Job[] }>("operations");
 
 const called = (t: One) =>
   t.type === "Enum" ? t.name : t.type === "Record" ? t.model : t.type;
@@ -131,6 +134,19 @@ export function Operations({ onOpen }: { onOpen: (goal: Goal) => void }) {
           </dl>
         </section>
       ))}
+      {data.jobs.length > 0 ? (
+        <section className="grid gap-1.5" aria-label="Jobs for your server">
+          <h2 className="font-semibold">Jobs for your own server</h2>
+          {data.jobs.map((job) => (
+            <p key={job.name}>
+              <code>{job.name}</code> on {job.on}, {job.when}{" "}
+              <span className="text-muted-foreground">
+                for who holds the role {job.role}
+              </span>
+            </p>
+          ))}
+        </section>
+      ) : null}
       {data.settings.length > 0 ? (
         <section className="grid gap-1.5" aria-label="Settings">
           <h2 className="font-semibold">Settings of the code</h2>

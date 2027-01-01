@@ -106,10 +106,10 @@ first one first: others often follow from it.
 | `P0197` | `[clients]` names a language there is no client in, or a place that is not a file of the project |
 | `P0198` | The code of an operation has a type error, which TypeScript found. Atom would still run it |
 | `P0199` | The types of the code were not checked: there is no TypeScript, or it did not finish. `npm install -g typescript` installs it |
-| `P0200` | A [job](/guide/jobs) in `proton.toml` is not written right, or its operation needs an input, which a job does not give |
-| `P0201` | A job runs an operation that is not declared, or follows something that gives it no record of its operation's model |
+| `P0200` | A [job](/guide/jobs) in `proton.toml` is not written right, has both `run` and `on` or neither, or its operation needs an input, which a job does not give |
+| `P0201` | A job runs an operation or is `on` a model that there is none of, or follows something that gives it no record of its model |
 | `P0202` | Jobs that follow each other in a circle would never end |
-| `P0203` | No rule lets the job's platform role run its operation, or no rule names the role of a [hook](/guide/functions) |
+| `P0203` | No rule lets the job's platform role run its operation, or no rule names the role of a [hook](/guide/functions) or of a job for [your own server](/guide/workers) |
 | `P0204` | The hosts or secrets of a [function](/guide/functions), or a hook, are not written right, or a secret is in `[settings]` too |
 | `P0119` | `operation` and `function` are Atom's own names in `context`: an action cannot declare them |
 

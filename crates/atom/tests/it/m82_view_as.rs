@@ -186,7 +186,7 @@ pub(crate) fn operations() -> Vec<(Method, String)> {
 
 /// What other programs ask from any site: the same for everyone, or for what is
 /// in the request. None of it takes a session, so a viewing has no part in it.
-const OPEN: [&str; 7] = [
+const OPEN: [&str; 8] = [
     "/.well-known/jwks.json",
     "/.well-known/oauth-authorization-server",
     "/.well-known/openid-configuration",
@@ -194,6 +194,7 @@ const OPEN: [&str; 7] = [
     "/.well-known/oauth-protected-resource/mcp",
     "/oauth/token",
     "/oauth/revoke",
+    "/app/hooks/{name}",
 ];
 
 /// `/a/{b}` and `/a/:b`, both as `/a/*`.

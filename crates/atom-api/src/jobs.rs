@@ -5,11 +5,13 @@
 //! writes, events and history are those of any call. [`atom_app::jobs`] has
 //! how one is started, taken and ended.
 
+use std::collections::HashMap;
 use std::panic::AssertUnwindSafe;
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub use atom_app::jobs::Filter;
-use atom_app::jobs::{drop_it, went_wrong, Taken};
+use atom_app::jobs::{drop_it, end, went_wrong, Asks, Claim, Does, Job, Taken, ATTEMPTS};
 use atom_app::operations::{Call, Fault};
 use atom_app::{App, ListError};
 use futures_util::FutureExt as _;
@@ -30,6 +32,9 @@ use crate::{
 /// keep the database busy, and of those that run a function, which mostly wait
 /// for another service.
 const AT_ONCE: [usize; 2] = [4, 16];
+/// How long a server may wait for a job in one request. Less than what lies
+/// between, such as a proxy, lets a request take.
+const WAIT: Duration = Duration::from_secs(20);
 /// How soon a job is seen that nobody woke this process for: one whose time
 /// has come, or that another process started and did not run.
 const LOOK: Duration = Duration::from_secs(1);
@@ -48,6 +53,7 @@ fn project() -> Result<&'static App, AppError> {
 pub fn spawn_with_shutdown(state: AppState, stop: CancellationToken) -> Option<JoinHandle<()>> {
     let app = project().ok().filter(|app| !app.jobs().is_empty())?;
     let tasks = state.background_tasks.clone();
+    let mut woken = state.jobs.subscribe();
     Some(tasks.spawn(async move {
         let mut running = JoinSet::new();
         let mut busy = [0, 0];
@@ -87,7 +93,7 @@ pub fn spawn_with_shutdown(state: AppState, stop: CancellationToken) -> Option<J
                         tracing::error!("a job stopped half way");
                     }
                 }
-                _ = state.jobs.notified(), if busy != AT_ONCE => {}
+                Ok(()) = woken.changed(), if busy != AT_ONCE => {}
                 _ = tokio::time::sleep(wait) => {}
             }
         }
@@ -117,10 +123,14 @@ async fn take(
     app: &App,
     room: [usize; 2],
 ) -> Result<Vec<(usize, Taken)>, sqlx::Error> {
-    app.tick(state.pool()).await?;
+    if app.tick(state.pool()).await? {
+        // Servers of the app's own may wait for some of them.
+        state.jobs.send_modify(|_| {});
+    }
     let mut all = Vec::new();
     for (lane, room) in room.into_iter().enumerate() {
-        let taken = app.take(state.pool(), lane == 1, room).await?;
+        let does = [Does::Operation, Does::Function][lane];
+        let taken = app.take(state.pool(), does, room).await?;
         all.extend(taken.into_iter().map(|job| (lane, job)));
     }
     Ok(all)
@@ -164,7 +174,7 @@ async fn one(state: &AppState, app: &'static App, job: Taken) {
         Err(wrong) => {
             // A job ends with its record. What it was refused is not asked
             // about then.
-            let of = app.job(&job.name).map_or("", |of| of.model());
+            let of = app.job(&job.name).map_or("", |of| &of.on);
             let kept = match app.home(db, of, job.target).await {
                 Ok(None) => drop_it(db, &job).await.map(|()| "gone"),
                 Ok(Some(_)) => (went_wrong(db, &job, &wrong.why, wrong.again).await).map(|over| {
@@ -180,7 +190,7 @@ async fn one(state: &AppState, app: &'static App, job: Taken) {
             match &kept {
                 Ok("failed") => {
                     tracing::error!(job = job.name, record = %job.target, "the job failed: {why}");
-                    failed(state, &job).await;
+                    failed(state, &job, None).await;
                 }
                 Ok("gone") => {}
                 Ok(_) => {
@@ -196,12 +206,13 @@ async fn one(state: &AppState, app: &'static App, job: Taken) {
 }
 
 async fn run(state: &AppState, app: &'static App, job: &Taken) -> Result<(), Wrong> {
-    let of = app.job(&job.name).ok_or_else(|| Wrong {
+    let of = app.job(&job.name);
+    let (of, run) = (of.and_then(|of| Some((of, of.run.as_deref()?)))).ok_or_else(|| Wrong {
         why: "proton.toml declares no such job".into(),
         again: false,
     })?;
     // Whoever had it before did not come back to say what went wrong.
-    if job.attempts > atom_app::jobs::ATTEMPTS {
+    if job.attempts > ATTEMPTS {
         return Err(Wrong {
             why: "Atom stopped each time it ran".into(),
             again: false,
@@ -209,11 +220,11 @@ async fn run(state: &AppState, app: &'static App, job: &Taken) -> Result<(), Wro
     }
     let (auth, input) = (functions::service(state, &of.role), Map::new());
     callout(state, &auth, "appExecute", || {
-        json!({"input": {"operation": of.run, "tenant_id": job.tenant, "id": job.target, "input": input}})
+        json!({"input": {"operation": run, "tenant_id": job.tenant, "id": job.target, "input": input}})
     })
     .await?;
     let call = Call {
-        operation: &of.run,
+        operation: run,
         tenant: job.tenant,
         target: job.target,
         input: &input,
@@ -222,7 +233,7 @@ async fn run(state: &AppState, app: &'static App, job: &Taken) -> Result<(), Wro
         ends: true,
         function: None,
     };
-    let function = (app.operations().iter()).find(|o| o.name == of.run && o.outside.is_some());
+    let function = (app.operations().iter()).find(|o| o.name == run && o.outside.is_some());
     if let Some(function) = function {
         functions::call(state, &auth, function, call).await??;
         // What it did is done. One that started itself again keeps waiting.
@@ -233,10 +244,11 @@ async fn run(state: &AppState, app: &'static App, job: &Taken) -> Result<(), Wro
     Ok(())
 }
 
-/// Tell the history, and who listens to events, that nobody tries `job` again.
-async fn failed(state: &AppState, job: &Taken) {
+/// Tell the history, and who listens to events, that nobody tries `job` again,
+/// which the server `by` did.
+async fn failed(state: &AppState, job: &Taken, by: Option<Uuid>) {
     let event = audit::AuditEvent {
-        actor_entity_id: None,
+        actor_entity_id: by,
         tenant_id: job.tenant,
         target_kind: Some("app_record"),
         target_id: Some(job.target),
@@ -297,6 +309,249 @@ pub async fn retry(
         details: json!({ "job": req.job }),
     };
     audit::commit_with_audit(db, tx, state.config.events.enabled(), &event).await?;
-    state.jobs.notify_one();
+    state.jobs.send_modify(|_| {});
     Ok(())
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakeRequest {
+    /// The names of the jobs that the server does.
+    jobs: Vec<String>,
+    /// Only in this tenant. Without it, in any.
+    #[serde(default)]
+    tenant_id: Option<Uuid>,
+    /// How many seconds to wait for a job when there is none, 20 at most.
+    /// Without it, none.
+    #[serde(default)]
+    wait: u64,
+}
+
+/// Those who wait for the same jobs, one behind the other. Only the first goes
+/// on looking for one, however many they are.
+type Lines = Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>;
+static LINES: LazyLock<Lines> = LazyLock::new(Lines::default);
+
+fn line(name: String) -> Arc<tokio::sync::Mutex<()>> {
+    let mut all = LINES.lock().unwrap_or_else(PoisonError::into_inner);
+    // Without those that nobody stands in any more.
+    all.retain(|_, line| Arc::strong_count(line) > 1);
+    all.entry(name).or_default().clone()
+}
+
+/// `POST /app/jobs/take`: give a server of the app's own a job to do, one that
+/// is due, or wait a moment for it. Its claim ends by itself, and another gets
+/// the job then.
+pub async fn take_one(
+    state: &AppState,
+    auth: &AuthContext,
+    req: TakeRequest,
+) -> Result<Value, AppError> {
+    callout(state, auth, "appTakeJob", || json!({"input": &req})).await?;
+    let app = project()?;
+    if let (Some(own), Some(named)) = (auth.tenant_id, req.tenant_id) {
+        if own != named {
+            return Err(AppError::Forbidden);
+        }
+    }
+    let tenant = req.tenant_id.or(auth.tenant_id);
+    if req.jobs.is_empty() {
+        return Err(AppError::bad_request("jobs names those to take"));
+    }
+    let named = req.jobs.iter().map(|name| app.for_servers(name));
+    // Which jobs there are is not for everybody either.
+    let jobs: Vec<&Job> = named.collect::<Option<_>>().ok_or(AppError::Forbidden)?;
+    let may = async || match app
+        .may_take(state.pool(), app::who(auth)?, tenant, &jobs)
+        .await
+    {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(AppError::Forbidden),
+        Err(e) => Err(app::list_error(e)),
+    };
+    may().await?;
+    let until = tokio::time::Instant::now() + WAIT.min(Duration::from_secs(req.wait));
+    let none = || Ok(json!({ "job": null }));
+    let names: std::collections::BTreeSet<_> = req.jobs.iter().collect();
+    let line = line(format!("{tenant:?} {names:?}"));
+    let asks = Asks {
+        who: auth.entity_id,
+        jobs: &jobs,
+        tenant,
+    };
+    let mut woken = state.jobs.subscribe();
+    let mut first = None;
+    loop {
+        // Atom stops: what it gave now would be lost.
+        if *woken.borrow_and_update() {
+            return none();
+        }
+        if let Some((claim, job)) = next(state, app, &asks).await? {
+            return Ok(json!({ "job": {
+                "job": job.name, "id": job.target, "tenant_id": job.tenant, "run": job.id(),
+                "attempt": job.attempts, "started_by": job.actor,
+                "claim": claim.to_string(), "expires_at": job.due_at,
+            }}));
+        }
+        if until <= tokio::time::Instant::now() {
+            return none();
+        }
+        if first.is_some() {
+            tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(until) => return none(),
+                _ = woken.changed() => {}
+                _ = tokio::time::sleep(LOOK) => {}
+            }
+        } else {
+            first = Some(match tokio::time::timeout_at(until, line.lock()).await {
+                Ok(first) => first,
+                Err(_) => return none(),
+            });
+        }
+        // It may be allowed no more.
+        may().await?;
+    }
+}
+
+/// The next job that a server asked for and that there is still something to
+/// do for.
+async fn next(
+    state: &AppState,
+    app: &'static App,
+    asks: &Asks<'_>,
+) -> Result<Option<(Claim, Taken)>, AppError> {
+    let db = state.pool();
+    while let Some((claim, job)) = app.take_for(db, asks).await? {
+        let on = app.job(&job.name).map_or("", |of| &of.on);
+        if app.home(db, on, job.target).await?.is_none() {
+            drop_it(db, &job).await?;
+            metrics::record_job(&job.name, "gone");
+        } else if job.attempts > ATTEMPTS {
+            let why = "no server said that it was done, each time it was taken";
+            over(state, &job, why, false, None).await?;
+        } else {
+            return Ok(Some((claim, job)));
+        }
+    }
+    Ok(None)
+}
+
+/// A job of a server went wrong, `why`: it waits for another attempt, or is
+/// given up.
+async fn over(
+    state: &AppState,
+    job: &Taken,
+    why: &str,
+    again: bool,
+    by: Option<Uuid>,
+) -> Result<(), AppError> {
+    let over = went_wrong(state.pool(), job, why, again).await?;
+    if over {
+        tracing::error!(job = job.name, record = %job.target, "the job failed: {why}");
+        failed(state, job, by).await;
+    }
+    metrics::record_job(&job.name, if over { "failed" } else { "again" });
+    Ok(())
+}
+
+/// The job that `auth` shows the live `claim` of.
+pub(crate) async fn held(
+    state: &AppState,
+    auth: &AuthContext,
+    claim: &str,
+) -> Result<Taken, AppError> {
+    let claim: Claim = claim.parse().map_err(AppError::bad_request)?;
+    let held = project()?
+        .held(state.pool(), auth.entity_id, &claim)
+        .await?;
+    held.ok_or_else(lost)
+}
+
+fn lost() -> AppError {
+    AppError::conflict("the job is not yours any more: its claim ended, or it was started again")
+}
+
+/// [`held`], by who may still take it.
+async fn mine(state: &AppState, auth: &AuthContext, claim: &str) -> Result<Taken, AppError> {
+    let job = held(state, auth, claim).await?;
+    let app = project()?;
+    let Some(of) = app.for_servers(&job.name) else {
+        return Err(lost());
+    };
+    let who = app::who(auth)?;
+    let may = app.may_take(state.pool(), who, job.tenant, &[of]).await;
+    match may.map_err(app::list_error)? {
+        true => Ok(job),
+        false => Err(AppError::Forbidden),
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClaimRequest {
+    /// The `claim` that came with the job.
+    claim: String,
+}
+
+/// `POST /app/jobs/keep`: have the claim of a job last longer, for a server
+/// that is not done yet.
+pub async fn keep(
+    state: &AppState,
+    auth: &AuthContext,
+    req: ClaimRequest,
+) -> Result<Value, AppError> {
+    callout(state, auth, "appKeepJob", || json!({"input": &req})).await?;
+    mine(state, auth, &req.claim).await?;
+    let claim: Claim = req.claim.parse().map_err(AppError::bad_request)?;
+    let until = project()?
+        .keep(state.pool(), auth.entity_id, &claim)
+        .await?;
+    Ok(json!({ "expires_at": until.ok_or_else(lost)? }))
+}
+
+/// `POST /app/jobs/done`: a server has done a job.
+pub async fn done(state: &AppState, auth: &AuthContext, req: ClaimRequest) -> Result<(), AppError> {
+    callout(state, auth, "appDoneJob", || json!({"input": &req})).await?;
+    let job = mine(state, auth, &req.claim).await?;
+    let mut tx = state.pool().begin().await?;
+    if !end(&mut tx, &job).await? {
+        return Err(lost());
+    }
+    let event = audit::AuditEvent {
+        actor_entity_id: Some(auth.entity_id),
+        tenant_id: job.tenant,
+        target_kind: Some("app_record"),
+        target_id: Some(job.target),
+        event: "app.job.done",
+        outcome: AuditOutcome::Allow,
+        details: json!({ "job": job.name, "started_by": job.actor, "attempts": job.attempts }),
+    };
+    audit::commit_with_audit(state.pool(), tx, state.config.events.enabled(), &event).await?;
+    metrics::record_job(&job.name, "done");
+    Ok(())
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FailRequest {
+    /// The `claim` that came with the job.
+    claim: String,
+    /// What went wrong, for who keeps the app.
+    error: String,
+    /// `false` where another attempt is of no use: a person looks at it then.
+    #[serde(default = "yes")]
+    again: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// `POST /app/jobs/fail`: a server could not do a job. It is tried again after
+/// a pause, as one that Atom runs.
+pub async fn fail(state: &AppState, auth: &AuthContext, req: FailRequest) -> Result<(), AppError> {
+    callout(state, auth, "appFailJob", || json!({"input": &req})).await?;
+    let job = mine(state, auth, &req.claim).await?;
+    over(state, &job, &req.error, req.again, Some(auth.entity_id)).await
 }

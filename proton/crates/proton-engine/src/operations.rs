@@ -5,7 +5,7 @@ use crate::clients;
 use anyhow::{Context as _, Result};
 use proton_core::diag::Diagnostic;
 use proton_core::functions::Outside;
-use proton_core::jobs::Job;
+use proton_core::jobs::{self, Job};
 use proton_core::operations::{self, Handler, Operation};
 use proton_core::project::{self, Project};
 use proton_core::schema::Schema;
@@ -91,6 +91,12 @@ pub fn of(dir: &Path, schema: &Schema) -> Vec<Operation> {
     operations::parse(schema, &settings).unwrap_or_default()
 }
 
+/// Its jobs, likewise.
+pub fn jobs_of(dir: &Path, schema: &Schema, operations: &[Operation]) -> Vec<Job> {
+    let settings = fs::read_to_string(dir.join("proton.toml")).unwrap_or_default();
+    jobs::parse(schema, operations, &settings).unwrap_or_default()
+}
+
 /// What runs for each operation of a project, and for each hook, which has its
 /// name after [`HOOK`]. `None` where a script does not load. Without types and
 /// comments: those change nothing.
@@ -166,7 +172,7 @@ pub fn settings(was: &[Setting], now: &[Setting]) -> Vec<(String, String)> {
 /// How the jobs of the app differ from what they were.
 pub fn jobs(was: &[Job], now: &[Job]) -> Vec<String> {
     let says = |of: &Job| {
-        let says = format!("`{}` as `{}`, {}", of.run, of.role, of.when());
+        let says = format!("it {} as `{}`, {}", of.does(), of.role, of.when());
         (format!("the job `{}`", of.name), says)
     };
     differ(was.iter().map(says), now.iter().map(says))
@@ -369,7 +375,8 @@ mod tests {
     fn a_job_says_how_it_changed() {
         let of = |name: &str, starts: Starts| Job {
             name: name.into(),
-            run: "Shop.tidy".into(),
+            run: Some("Shop.tidy".into()),
+            on: "Shop".into(),
             role: "jobs".into(),
             starts,
         };
@@ -379,10 +386,10 @@ mod tests {
         assert_eq!(
             jobs(&was, &now),
             [
-                "the job `a` changed: `Shop.tidy` as `jobs`, every 1d at 01:30 UTC, in each tenant, \
-                 and before `Shop.tidy` as `jobs`, every 1d at 00:00 UTC, in each tenant",
-                "the job `c` is new: `Shop.tidy` as `jobs`, when the code of an operation starts it",
-                "the job `b` is gone: `Shop.tidy` as `jobs`, when the code of an operation starts it",
+                "the job `a` changed: it runs `Shop.tidy` as `jobs`, every 1d at 01:30 UTC, in each tenant, \
+                 and before it runs `Shop.tidy` as `jobs`, every 1d at 00:00 UTC, in each tenant",
+                "the job `c` is new: it runs `Shop.tidy` as `jobs`, when the code of an operation starts it",
+                "the job `b` is gone: it runs `Shop.tidy` as `jobs`, when the code of an operation starts it",
             ]
         );
         assert!(jobs(&now, &now).is_empty());

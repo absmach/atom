@@ -190,13 +190,15 @@ pub(crate) async fn call(
             return Ok(Ok(result));
         }
     }
-    let id = match (call.job, &named) {
+    // A server that calls it for its job is a caller as any other.
+    let run_by = call.job.filter(|_| call.ends);
+    let id = match (run_by, &named) {
         (Some(job), _) => job.id(),
         (None, Some(named)) => named.id(),
         (None, None) => Uuid::new_v4(),
     };
     // Before it starts, so that nothing is half done. Jobs have room of their own.
-    let _turn = match call.job {
+    let _turn = match run_by {
         Some(_) => None,
         None => Some(turn(&CALLS).await?),
     };
@@ -208,7 +210,7 @@ pub(crate) async fn call(
         given: Value::Object(call.input.clone()),
         id,
         job: call.job.cloned(),
-        time: match call.job {
+        time: match run_by {
             Some(_) => atom_app::jobs::FUNCTION_TIME,
             None => left(state, began),
         },
@@ -219,8 +221,7 @@ pub(crate) async fn call(
     });
     let mut details = json!({ "operation": of.name, "run": id });
     if let Some(job) = call.job {
-        details["job"] = json!(job.name);
-        details["started_by"] = json!(job.actor);
+        app::for_job(&mut details, job);
     }
     let outcome = match &done {
         Ok(_) => AuditOutcome::Allow,

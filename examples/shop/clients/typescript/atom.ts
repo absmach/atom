@@ -279,6 +279,10 @@ export interface Operations {
   }
 }
 
+/** The jobs that the app leaves to a server of its own, for `work`, each with the model of its records. */
+export interface Jobs {
+}
+
 /** The id of a record. */
 export type Id = string
 export type Model = keyof Models & string
@@ -453,6 +457,42 @@ type Named<O extends keyof Operations> = Operations[O]["input"]
 type Input<O extends keyof Operations> =
   Partial<Named<O>> extends Named<O> ? [input?: Named<O>, options?: Once] : [input: Named<O>, options?: Once]
 
+/** A job that the app leaves to a server of its own, and that this one has. */
+export interface Job<J extends keyof Jobs = keyof Jobs> {
+  name: J
+  /** The record it is for. */
+  id: Id
+  tenant: Id | null
+  /**
+   * The same each time this job is tried, and another once it is started anew:
+   * a name for what must happen once, such as the `retryKey` of a write.
+   */
+  run: string
+  /** 1 for the first. */
+  attempt: number
+  startedBy: Id | null
+  /**
+   * For what the job does: in its tenant, and as part of it. Atom refuses a
+   * write once the job is another server's.
+   */
+  atom: Atom
+  /** Aborted once the job is not this server's any more: stop then. */
+  signal: AbortSignal
+}
+export interface Working {
+  /** How many jobs to do at the same time: 1 without it. */
+  atOnce?: number
+  /** Take no more once it is aborted. Those under way are finished. */
+  signal?: AbortSignal
+  /** Told what went wrong, with the job if it was in one. Without it, the console is. */
+  onError?: (error: unknown, job?: Job) => void
+}
+interface Taken {
+  job: keyof Jobs; id: Id; tenant_id: Id | null; run: string; attempt: number; started_by: Id | null; claim: string
+}
+/** What a job throws that is of no use to try again: a person looks at it then. */
+export class GiveUp extends Error {}
+
 export interface Share { id: Id; grant: string | null; principal_id: Id | null; group_type: string | null; group_id: Id | null; expires_at: number | null }
 export interface Session { entityId: Id; tenantId: Id | null; expiresAt: string }
 
@@ -505,19 +545,23 @@ export function connect(options: Options): Atom {
 
 export class Atom {
   readonly #to: Options
+  /** What ends its calls, and the claim of the job that they are for. */
+  readonly #part: { signal?: AbortSignal | undefined; claim?: string }
 
-  constructor(options: Options) {
+  constructor(options: Options, part: { signal?: AbortSignal | undefined; claim?: string } = {}) {
     this.#to = options
+    this.#part = part
   }
 
   /** The same for a caller with another token. */
   as(token: NonNullable<Options["token"]>): Atom {
-    return new Atom({ ...this.#to, token })
+    // A job is this caller's.
+    return new Atom({ ...this.#to, token }, { signal: this.#part.signal })
   }
 
   /** The same in another tenant. */
   in(tenant: Id): Atom {
-    return new Atom({ ...this.#to, tenant })
+    return new Atom({ ...this.#to, tenant }, this.#part)
   }
 
   /**
@@ -652,6 +696,80 @@ export class Atom {
     await this.call("DELETE", `/app/grants/${share}${tenant ? `?tenant_id=${tenant}` : ""}`)
   }
 
+  /**
+   * Do the jobs that the app leaves to a server of its own, as they come, until
+   * `signal` is aborted:
+   *
+   *   await atom.work({ render_report: async (job) => { ... } }, { signal })
+   *
+   * A job is done once its function returns, and tried again after a pause when
+   * it throws. It may run again after it did its work, if nobody could say so:
+   * what it does twice must count once. Throws when the caller may not take one.
+   */
+  async work(jobs: { [J in keyof Jobs]?: (job: Job<J>) => Promise<unknown> }, options: Working = {}): Promise<void> {
+    const { atOnce = 1, signal, onError = (e, job) => console.error(job ? `${job.name} on ${job.id}:` : "no jobs from Atom:", e) } = options
+    const waiting = new Atom({ ...this.#to, timeout: 30_000 }, { signal })
+    const body = { jobs: Object.keys(jobs), wait: 20, tenant_id: this.#to.tenant }
+    const running = new Set<Promise<unknown>>()
+    let silent = 0
+    try {
+      while (!signal?.aborted) {
+        if (running.size >= atOnce) {
+          await Promise.race(running)
+          continue
+        }
+        try {
+          const { job } = await waiting.call<{ job: Taken | null }>("POST", "/app/jobs/take", body)
+          silent = 0
+          if (!job) continue
+          const run = jobs[job.job] as (job: Job) => Promise<unknown>
+          const one = this.#do(job, run, onError).finally(() => running.delete(one))
+          running.add(one)
+        } catch (e) {
+          if (signal?.aborted) break
+          if (!(e instanceof AtomError && e.passing)) throw e
+          onError(e)
+          await pause(e.retryAfter ?? Math.min(30, 2 ** silent++), signal)
+        }
+      }
+    } finally {
+      await Promise.all(running)
+    }
+  }
+
+  async #do(taken: Taken, run: (job: Job) => Promise<unknown>, onError: NonNullable<Working["onError"]>): Promise<void> {
+    const { id, tenant_id: tenant, claim } = taken
+    const lost = new AbortController()
+    const { tenant: _, ...to } = this.#to
+    const atom = new Atom(tenant ? { ...to, tenant } : to, { claim, signal: lost.signal })
+    const job = {
+      name: taken.job, id, tenant, run: taken.run, attempt: taken.attempt, startedBy: taken.started_by,
+      atom, signal: lost.signal,
+    }
+    const say = (what: string, more = {}) => this.call("POST", `/app/jobs/${what}`, { claim, ...more }, true)
+    // It is this server's for a minute and a half at a time.
+    let missed = 0
+    const keeps = setInterval(() => {
+      say("keep").then(
+        () => { missed = 0 },
+        (e) => { if (!(e instanceof AtomError && e.passing) || ++missed > 2) lost.abort(e) },
+      )
+    }, 30_000)
+    let end: () => Promise<unknown> = () => say("done")
+    try {
+      await run(job)
+    } catch (e) {
+      onError(e, job)
+      end = () => say("fail", { error: e instanceof Error ? e.message : String(e), again: !(e instanceof GiveUp) })
+    } finally {
+      clearInterval(keeps)
+    }
+    await end().catch((e) => {
+      // Another has it, or the answer to the same call before got lost.
+      if (!(e instanceof AtomError && e.status === 409)) onError(e, job)
+    })
+  }
+
   /** The tenants the caller may see. */
   async tenants(): Promise<{ id: Id; name: string; alias: string | null }[]> {
     const all: { id: Id; name: string; alias: string | null }[] = []
@@ -713,7 +831,7 @@ export class Atom {
       try {
         return (await this.#send(method, path, body)) as T
       } catch (e) {
-        if (!(e instanceof AtomError)) throw e
+        if (!(e instanceof AtomError) || this.#part.signal?.aborted) throw e
         if (e.status === 401 && !this.#to.token && !renewed && path !== "/auth/login") {
           renewed = true
           await this.#renew(e)
@@ -722,7 +840,7 @@ export class Atom {
         // Not longer than a person waits.
         const wait = e.retryAfter ?? 0.2 * 2 ** tries * (1 + Math.random())
         if (!again || !e.passing || tries >= (this.#to.retries ?? 2) || wait > 5) throw e
-        await new Promise((go) => setTimeout(go, wait * 1000))
+        await pause(wait, this.#part.signal)
       }
     }
   }
@@ -733,6 +851,8 @@ export class Atom {
     if (body !== undefined) headers["content-type"] = "application/json"
     const bearer = typeof token === "function" ? await token() : token
     if (bearer) headers["authorization"] = `Bearer ${bearer}`
+    const { claim, signal: ends } = this.#part
+    if (claim) headers["atom-job"] = claim
     const at = url.replace(/\/$/, "")
     // Whose cookie it is, unless a token says who calls, or this changes it.
     // Not on a server, which may pass on the cookies of many.
@@ -742,7 +862,8 @@ export class Atom {
     if (!bearer && changes) openedFor.delete(at)
     const mine = byCookie && openedFor.get(at)
     if (mine) headers["atom-caller"] = mine
-    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(timeout) }
+    const late = AbortSignal.timeout(timeout)
+    const init: RequestInit = { method, headers, signal: ends ? AbortSignal.any([late, ends]) : late }
     if (body !== undefined) init.body = written(body)
     let answer: Response
     let text: string
@@ -825,6 +946,20 @@ function written(body: unknown): string {
     return `${LARGE} ${value}`
   })
   return large ? text.replace(new RegExp(`"${LARGE} (-?\\d+)"`, "g"), "$1") : text
+}
+
+/** Wait some seconds, or until `signal` is aborted. */
+function pause(seconds: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((go) => {
+    if (signal?.aborted) return go()
+    const over = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener("abort", over)
+      go()
+    }
+    const timer = setTimeout(over, seconds * 1000)
+    signal?.addEventListener("abort", over)
+  })
 }
 
 function key(): string {

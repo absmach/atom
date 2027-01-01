@@ -16,6 +16,7 @@
 mod functions;
 mod jobs;
 mod statements;
+mod workers;
 mod world;
 
 use std::{
@@ -312,10 +313,15 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
         false => Value::Null,
     };
     println!("\njobs {jobs:#}");
+    let workers = match "workers".contains(&args.only) {
+        true => workers::measure(&state, &client).await?,
+        false => Value::Null,
+    };
+    println!("\nworkers {workers:#}");
     if let Some(path) = &args.json {
         let text = serde_json::to_string_pretty(&json!({
             "database": db.kind().as_str(), "records": args.records,
-            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "functions": functions, "jobs": jobs,
+            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "functions": functions, "jobs": jobs, "workers": workers,
         }))?;
         std::fs::write(path, text + "\n")?;
     }

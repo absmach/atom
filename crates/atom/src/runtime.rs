@@ -331,6 +331,8 @@ async fn serve_inner(
             None => Err(anyhow::anyhow!("Atom worker supervision ended unexpectedly")),
         },
     };
+    // Nobody waits for a job any longer.
+    state.jobs.send_replace(true);
     api_stop.cancel();
     jobs_stop.cancel();
 

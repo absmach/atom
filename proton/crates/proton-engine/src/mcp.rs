@@ -37,7 +37,7 @@ decides, or whose writes must all hold or none, is an operation: code in operati
 transaction under the rules, declared in proton.toml; read operations/atom.d.ts, which `check` writes, before you write it. A value that differs between installations \
 is a setting of that code: [settings] in proton.toml, which `check` lists, never a secret. What calls another service, such as a payment, mail or an AI, is a \
 function, and what such a service calls is a hook: [functions] and [hooks] there, each with the hosts and secrets it may use. What has to happen later or every night is a job, \
-[jobs] in proton.toml, which runs an operation or a function. When the person says that something waits in Studio, call \
+[jobs] in proton.toml, which runs an operation or a function, or waits for a server of the app's own when it takes minutes or a library (guide `backend`). When the person says that something waits in Studio, call \
 `tasks`, do what it gives, and call `task_done`. When a piece of work is whole and its checks pass, save it: read the guide \
 `cloud`, then `code`, `commit` and `push`.";
 

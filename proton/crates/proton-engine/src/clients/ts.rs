@@ -3,6 +3,7 @@
 //! the file, or the language, has a use for.
 
 use proton_core::api::{Kind, Shape, Value};
+use proton_core::jobs::Job;
 use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::policy::Action;
 use std::collections::BTreeMap;
@@ -19,7 +20,7 @@ const HEAD: &str = r#"// The client of this app's API, from its models: change t
 export interface Models {
 "#;
 
-pub fn text(shapes: &[Shape], operations: &[Operation]) -> String {
+pub fn text(shapes: &[Shape], operations: &[Operation], jobs: &[&Job]) -> String {
     let mut out = String::from(HEAD);
     for s in shapes {
         model(&mut out, s, shapes);
@@ -34,6 +35,13 @@ pub fn text(shapes: &[Shape], operations: &[Operation]) -> String {
             Answer::Fields(fields) => taken(fields),
         };
         let _ = writeln!(out, "    result: {result}\n  }}");
+    }
+    out.push_str(
+        "}\n\n/** The jobs that the app leaves to a server of its own, for `work`, each with \
+         the model of its records. */\nexport interface Jobs {\n",
+    );
+    for of in jobs {
+        let _ = writeln!(out, "  {}: {:?}", of.name, of.on);
     }
     out.push_str("}\n");
     out + RUNTIME

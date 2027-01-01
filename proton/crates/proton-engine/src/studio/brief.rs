@@ -148,9 +148,9 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
             for of in &p.jobs {
                 let _ = writeln!(
                     s,
-                    "Job {} runs {} as {}, {}",
+                    "Job {} {} as {}, {}",
                     of.name,
-                    of.run,
+                    of.does(),
                     of.role,
                     of.when()
                 );

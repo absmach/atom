@@ -37,7 +37,15 @@ try {
   cpSync(join(root, "examples/lending"), project, { recursive: true });
   appendFileSync(
     join(project, "proton.toml"),
-    '\n[clients]\ntypescript = "ts/atom.ts"\ngo = "go/atom/atom.go"\n',
+    `
+[clients]
+typescript = "ts/atom.ts"
+go = "go/atom/atom.go"
+
+[jobs.photograph]
+on = "Item"
+role = "lending-jobs"
+`,
   );
   // No example has a set.
   const models = join(project, "schema/app.cedarschema");

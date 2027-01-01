@@ -84,7 +84,8 @@ pub fn prepare(dir: &Path, schema: &Schema, matrix: &Matrix) -> Result<Vec<PathB
         starter::write(dir, &mut settings)?;
     }
     let (shape, client) = (dir.join(SHAPE), dir.join(CLIENT));
-    let api = clients::text(schema, &operations, Language::TypeScript, &client);
+    let jobs = operations::jobs_of(dir, schema, &operations);
+    let api = clients::text(schema, &operations, &jobs, Language::TypeScript, &client);
     fs::create_dir_all(dir.join("ui/src"))?;
     for (file, text) in [
         (&shape, shape::text(&plan, schema, &rules, &operations)),

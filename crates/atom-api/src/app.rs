@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::{
-    audit, auth::AuthContext, authz::proton, db::DbTransaction, error::AppError, functions,
+    audit, auth::AuthContext, authz::proton, db::DbTransaction, error::AppError, functions, jobs,
     models::enums::AuditOutcome, state::AppState,
 };
 
@@ -633,6 +633,15 @@ pub async fn delete(
     done.map(drop)
 }
 
+/// The job that a server of the app's own does, and that `auth` makes this
+/// request for. One that is another's now is a conflict.
+async fn job_of(state: &AppState, auth: &AuthContext) -> Result<Option<Taken>, AppError> {
+    match &auth.claim {
+        Some(claim) => jobs::held(state, auth, claim).await.map(Some),
+        None => Ok(None),
+    }
+}
+
 /// Make `write` alone, a group of one.
 async fn one(
     state: &AppState,
@@ -644,6 +653,7 @@ async fn one(
     let group = atom_app::Group {
         tenant: tenant_of(auth, tenant, Some(write.model()))?,
         retry_key: retry_key.as_deref(),
+        job: None,
         writes: &[write],
     };
     let made = make(state, auth, group).await;
@@ -741,6 +751,7 @@ pub async fn write(
     let group = atom_app::Group {
         tenant,
         retry_key: req.retry_key.as_deref(),
+        job: None,
         writes,
     };
     match make(state, auth, group).await {
@@ -760,9 +771,18 @@ async fn make(
     auth: &AuthContext,
     group: atom_app::Group<'_>,
 ) -> Result<Vec<Value>, (Option<usize>, AppError)> {
+    let whole = |e| (None, e);
+    let job = job_of(state, auth).await.map_err(whole)?;
+    let group = atom_app::Group {
+        job: job.as_ref(),
+        ..group
+    };
     let (tenant, writes) = (group.tenant, group.writes);
     let of = |write: &Write, target_id| {
-        let (_, event, details) = alone(write);
+        let (_, event, mut details) = alone(write);
+        if let Some(job) = &job {
+            for_job(&mut details, job);
+        }
         audit::AuditEvent {
             actor_entity_id: Some(auth.entity_id),
             tenant_id: tenant,
@@ -773,7 +793,6 @@ async fn make(
             details,
         }
     };
-    let whole = |e| (None, e);
     let (app, db) = (app().map_err(whole)?, state.pool());
     let enabled = state.config.events.enabled();
     let who = who(auth).map_err(whole)?;
@@ -813,7 +832,7 @@ async fn make(
         let done = audit::commit_all(db, tx, enabled, &events).await;
         done.map_err(whole)?;
         if starts {
-            state.jobs.notify_one();
+            state.jobs.send_modify(|_| {});
         }
     }
     let counted = |model: &str| app.schema().models.get(model)?.revision();
@@ -884,8 +903,8 @@ pub fn unready(state: &AppState) -> Result<(), String> {
     }
 }
 
-/// What makes a call, where that is no client.
-#[derive(Clone, Copy, Default)]
+/// What a call is made for, and by.
+#[derive(Clone, Copy)]
 pub(crate) struct By<'a> {
     /// The job that it is made for.
     pub job: Option<&'a Taken>,
@@ -901,7 +920,12 @@ pub async fn execute(
     auth: &AuthContext,
     req: ExecuteRequest,
 ) -> Result<Value, AppError> {
-    execute_for(state, auth, req, By::default()).await
+    let job = job_of(state, auth).await?;
+    let by = By {
+        job: job.as_ref(),
+        function: None,
+    };
+    execute_for(state, auth, req, by).await
 }
 
 /// [`execute`], made by the code of a function, or by a client.
@@ -952,6 +976,12 @@ pub(crate) async fn execute_for(
     }
 }
 
+/// Have the details of an event name the `job` that it came of.
+pub(crate) fn for_job(details: &mut Value, job: &Taken) {
+    details["job"] = json!(job.name);
+    details["started_by"] = json!(job.actor);
+}
+
 /// An event of `call`, about record `id`.
 pub(crate) fn executed<'a>(
     caller: Uuid,
@@ -995,8 +1025,7 @@ pub(crate) async fn run(
             .collect();
         let mut details = json!({ "operation": operation, "records": records });
         if let Some(job) = job {
-            details["job"] = json!(job.name);
-            details["started_by"] = json!(job.actor);
+            for_job(&mut details, job);
         }
         if let Some(function) = function {
             details["function"] = json!(function);
@@ -1009,7 +1038,7 @@ pub(crate) async fn run(
         }));
         audit::commit_all(db, tx, enabled, &events).await?;
         if done.starts {
-            state.jobs.notify_one();
+            state.jobs.send_modify(|_| {});
         }
     }
     Ok(Ok(done.result))

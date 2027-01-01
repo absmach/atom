@@ -27,6 +27,7 @@ There is nothing else to set up. Jobs are kept in Atom's own database, and each 
 | Key | Means |
 |---|---|
 | `run` | The operation, or a [function](/guide/functions#do-it-later), which can call other services. It gets its record alone, so it takes no input that it needs |
+| `on` | In place of `run`: the model of the records, for a job that [a server of your own](/guide/workers) does |
 | `role` | The [platform role](#say-who-may) it runs with |
 | `after` | What it follows: `<Model>.create`, or an operation that answers with one record |
 | `delay` | How long after that: `30s`, `15m`, `6h`, `2d`. At once without it |
@@ -191,4 +192,4 @@ in `atom run`.
 |---|---|
 | Something true at a time, such as "open until Friday" | A rule or a filter that compares with the time. No job has to change the record |
 | To tell your own systems of a write | [An event](/guide/integrations#react-after-a-write) and a server that hears it |
-| Work of minutes, files, a library | [Your own server](/guide/backend) |
+| Work of minutes, files, a library | [A job for your own server](/guide/workers) |

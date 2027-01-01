@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::keys;
 use super::plans::{retried, Record};
-use crate::jobs::Cause;
+use crate::jobs::{Cause, Taken};
 use crate::{App, ListError};
 
 /// The most writes one group takes.
@@ -90,6 +90,8 @@ pub struct Group<'a> {
     /// The caller's own name for them. Sent again under it, they are not made
     /// again.
     pub retry_key: Option<&'a str>,
+    /// The job of a server of the app's own that they are made for.
+    pub job: Option<&'a Taken>,
     pub writes: &'a [Write],
 }
 
@@ -191,7 +193,7 @@ impl App {
             let cause = Cause {
                 tenant,
                 caller: caller.caller,
-                job: None,
+                job: group.job,
                 wrote: true,
             };
             let starts = self.following(created);

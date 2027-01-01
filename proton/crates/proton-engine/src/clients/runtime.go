@@ -410,7 +410,11 @@ type Write struct{ body map[string]any }
 
 func (w Write) MarshalJSON() ([]byte, error) { return json.Marshal(w.body) }
 
-type conn struct{ to Config }
+type conn struct {
+	to Config
+	// Of the job that its calls are for.
+	claim string
+}
 
 type records struct {
 	conn  *conn
@@ -733,7 +737,7 @@ func (r shares) Unshare(ctx context.Context, share ID) error {
 }
 
 // New is the app's API for one caller.
-func New(config Config) *Atom { return over(&conn{config}) }
+func New(config Config) *Atom { return over(&conn{to: config}) }
 
 // As is the same for a caller with another token.
 func (a *Atom) As(token string) *Atom {
@@ -746,7 +750,7 @@ func (a *Atom) As(token string) *Atom {
 func (a *Atom) In(tenant ID) *Atom {
 	to := a.conn.to
 	to.Tenant = tenant
-	return New(to)
+	return over(&conn{to, a.conn.claim})
 }
 
 // Write makes several writes, in order: all of them, or none.
@@ -754,6 +758,171 @@ func (a *Atom) Write(ctx context.Context, writes []Write, options ...WriteOption
 	var made struct{ Items []Made }
 	err := a.conn.once(ctx, "/app/write", map[string]any{"writes": writes}, options, &made)
 	return made.Items, err
+}
+
+// TakenJob is a job that the app leaves to a server of its own, and that this
+// one has.
+type TakenJob struct {
+	Name string
+	// The record it is for.
+	ID     ID
+	Tenant ID
+	// The same each time this job is tried, and another once it is started
+	// anew: a name for what must happen once, such as the RetryKey of a write.
+	Run string
+	// 1 for the first.
+	Attempt int
+	// Empty for one that nobody started, but the clock.
+	StartedBy ID
+	// For what the job does: in its tenant, and as part of it. Atom refuses a
+	// write once the job is another server's.
+	Atom *Atom
+}
+
+// WorkOptions says how a server does its jobs.
+type WorkOptions struct {
+	// How many to do at the same time: 1 without it.
+	AtOnce int
+	// Told what went wrong, with the job if it was in one. Without it, the log
+	// is.
+	OnError func(err error, job *TakenJob)
+}
+
+func (o WorkOptions) wrong(err error, job *TakenJob) {
+	switch {
+	case o.OnError != nil:
+		o.OnError(err, job)
+	case job != nil:
+		slog.Error("a job went wrong", "job", job.Name, "id", job.ID, "error", err)
+	default:
+		slog.Error("no jobs from Atom", "error", err)
+	}
+}
+
+type gaveUp struct{ error }
+
+func (g gaveUp) Unwrap() error { return g.error }
+
+// GiveUp is what a job returns that is of no use to try again: a person looks
+// at it then.
+func GiveUp(err error) error { return gaveUp{err} }
+
+// Work does the jobs that the app leaves to a server of its own, as they come.
+// Once ctx is done it takes no more, and returns when those under way are
+// finished. It returns an error when the caller may not take one.
+//
+// A job is done once its function returns nil, and tried again after a pause
+// when that is an error. It may run again after it did its work, if nobody
+// could say so: what it does twice must count once. Its context ends when the
+// job is not this server's any more.
+func (a *Atom) Work(ctx context.Context, jobs JobHandlers, options WorkOptions) error {
+	do := jobs.all()
+	wait := 20
+	if client := a.conn.to.HTTP; client != nil && client.Timeout > 0 {
+		wait = min(wait, int(client.Timeout/(2*time.Second)))
+	}
+	body := map[string]any{"jobs": slices.Sorted(maps.Keys(do)), "wait": wait}
+	if a.conn.to.Tenant != "" {
+		body["tenant_id"] = a.conn.to.Tenant
+	}
+	free := make(chan struct{}, max(1, options.AtOnce))
+	var running sync.WaitGroup
+	defer running.Wait()
+	silent := 0
+	for {
+		select {
+		case free <- struct{}{}:
+		case <-ctx.Done():
+			return nil
+		}
+		var got struct {
+			Job *struct {
+				Job, Run, Claim string
+				ID              ID
+				Attempt         int
+				Tenant          ID `json:"tenant_id"`
+				StartedBy       ID `json:"started_by"`
+			}
+		}
+		err := a.conn.call(ctx, "POST", "/app/jobs/take", body, &got, false)
+		if err == nil && got.Job != nil {
+			silent = 0
+			of := got.Job
+			to := a.conn.to
+			to.Tenant = of.Tenant
+			job := &TakenJob{of.Job, of.ID, of.Tenant, of.Run, of.Attempt, of.StartedBy, over(&conn{to, of.Claim})}
+			running.Add(1)
+			go func() {
+				defer running.Done()
+				a.do(ctx, job, do[of.Job], options)
+				<-free
+			}()
+			continue
+		}
+		<-free
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err == nil {
+			silent = 0
+			continue
+		}
+		no, ok := err.(*Error)
+		if !ok || !no.Passing() {
+			return err
+		}
+		options.wrong(err, nil)
+		pause := min(30*time.Second, time.Second<<min(silent, 5))
+		silent++
+		select {
+		case <-ctx.Done():
+		case <-time.After(max(pause, no.RetryAfter)):
+		}
+	}
+}
+
+func (a *Atom) do(ctx context.Context, job *TakenJob, run func(context.Context, *TakenJob) error, options WorkOptions) {
+	// Who takes no more jobs finishes this one.
+	ctx = context.WithoutCancel(ctx)
+	say := func(what string, body map[string]any) error {
+		body["claim"] = job.Atom.conn.claim
+		return a.conn.call(ctx, "POST", "/app/jobs/"+what, body, nil, true)
+	}
+	mine, lost := context.WithCancel(ctx)
+	defer lost()
+	over := make(chan struct{})
+	go func() {
+		// It is this server's for a minute and a half at a time.
+		for missed := 0; missed < 3; {
+			select {
+			case <-over:
+				return
+			case <-time.After(30 * time.Second):
+			}
+			err := say("keep", map[string]any{})
+			if no, ok := err.(*Error); err == nil {
+				missed = 0
+			} else if ok && no.Passing() {
+				missed++
+			} else {
+				break
+			}
+		}
+		lost()
+	}()
+	err := run(mine, job)
+	close(over)
+	if err == nil {
+		err = say("done", map[string]any{})
+	} else {
+		options.wrong(err, job)
+		var last gaveUp
+		err = say("fail", map[string]any{"error": err.Error(), "again": !errors.As(err, &last)})
+	}
+	// Another has it, or the answer to the same call before got lost.
+	if no, ok := err.(*Error); err != nil && !(ok && no.Status == http.StatusConflict) {
+		options.wrong(err, job)
+	}
 }
 
 // OwnTenant is a tenant that the caller may see.
@@ -901,6 +1070,9 @@ func (c *conn) try(ctx context.Context, method, path string, sent []byte, into a
 	}
 	if c.to.Token != "" {
 		request.Header.Set("Authorization", "Bearer "+c.to.Token)
+	}
+	if c.claim != "" {
+		request.Header.Set("Atom-Job", c.claim)
 	}
 	client := c.to.HTTP
 	if client == nil {

@@ -114,6 +114,10 @@ pub fn create_router(state: AppState) -> Router {
         .route("/app/execute", post(crate::rest::app::execute))
         .route("/app/jobs", get(crate::rest::app::jobs))
         .route("/app/jobs/retry", post(crate::rest::app::retry_job))
+        .route("/app/jobs/take", post(crate::rest::app::take_job))
+        .route("/app/jobs/keep", post(crate::rest::app::keep_job))
+        .route("/app/jobs/done", post(crate::rest::app::job_done))
+        .route("/app/jobs/fail", post(crate::rest::app::job_failed))
         .route(
             "/app/members",
             get(crate::rest::app::list_members).post(crate::rest::app::members),

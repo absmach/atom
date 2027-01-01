@@ -1,0 +1,123 @@
+//! What servers that do the app's jobs cost: while there is nothing to do,
+//! until they get a job, and how many they do.
+
+use std::time::{Duration, Instant};
+
+use atom::{
+    db::{on_pool, At},
+    state::AppState,
+};
+use chrono::Utc;
+use serde_json::{json, Value};
+use tokio::task::JoinSet;
+
+use crate::Client;
+
+/// Who waits at the same time, and who works.
+const WAIT: usize = 100;
+const WORK: usize = 16;
+const JOBS: usize = 5_000;
+
+/// Start the job on `count` notes, `after` so many others, as a write does.
+async fn start(state: &AppState, count: usize, after: usize) -> anyhow::Result<()> {
+    on_pool!(state.pool(), |pool| sqlx::query(
+        "INSERT INTO jobs (name, target_id, tenant_id, due_at)
+         SELECT 'index', id, tenant_id, $1 FROM note ORDER BY id LIMIT $2 OFFSET $3"
+    )
+    .bind(At(Utc::now()))
+    .bind(count as i64)
+    .bind(after as i64)
+    .execute(pool)
+    .await
+    .map(drop))?;
+    state.jobs.send_modify(|_| {});
+    Ok(())
+}
+
+/// Seconds of a processor this process used so far.
+fn used() -> f64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let fields = stat.rsplit(") ").next().unwrap_or_default().split(' ');
+    let ticks = fields
+        .skip(11)
+        .take(2)
+        .filter_map(|n| n.parse::<f64>().ok());
+    ticks.sum::<f64>() / 100.0
+}
+
+async fn take(client: &Client, token: &str, wait: u64) -> Option<String> {
+    let body = json!({ "jobs": ["index"], "wait": wait });
+    let taken = client.post("/app/jobs/take", token, &body).await;
+    let (status, said) = taken.expect("an answer");
+    assert_eq!(status, 200, "{said}");
+    said["job"]["claim"].as_str().map(String::from)
+}
+
+async fn done(client: &Client, token: &str, claim: String) {
+    let body = json!({ "claim": claim });
+    let said = client.post("/app/jobs/done", token, &body);
+    assert_eq!(said.await.expect("an answer").0, 204);
+}
+
+pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value> {
+    let (worker, token) = client.person("load-worker").await?;
+    on_pool!(state.pool(), |pool| sqlx::query(
+        "INSERT INTO platform_roles (principal_id, role) VALUES ($1, 'load-worker')"
+    )
+    .bind(worker)
+    .execute(pool)
+    .await
+    .map(drop))?;
+
+    // Nothing to do, for five seconds: with nobody there, and with many.
+    let mut shares = Vec::new();
+    let mut busiest = 0;
+    let mut waiting = JoinSet::new();
+    for waiters in [0, WAIT] {
+        for _ in 0..waiters {
+            let (client, token) = (client.clone(), token.clone());
+            waiting.spawn(async move {
+                let claim = take(&client, &token, 20).await;
+                (claim.expect("a job"), Instant::now())
+            });
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let (began, before) = (Instant::now(), used());
+        while began.elapsed() < Duration::from_secs(5) {
+            let pool = state.pool();
+            busiest = busiest.max(pool.size() as usize - pool.num_idle());
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        shares.push((used() - before) / began.elapsed().as_secs_f64() * 100.0);
+    }
+    // Each of them gets one that starts now.
+    let mut woke = Vec::new();
+    for n in 0..WAIT {
+        let began = Instant::now();
+        start(state, 1, n).await?;
+        let (claim, at) = waiting.join_next().await.expect("one of them")?;
+        woke.push((at - began).as_secs_f64() * 1e3);
+        done(client, &token, claim).await;
+    }
+    woke.sort_by(f64::total_cmp);
+
+    start(state, JOBS, 0).await?;
+    let began = Instant::now();
+    let mut working = JoinSet::new();
+    for _ in 0..WORK {
+        let (client, token) = (client.clone(), token.clone());
+        working.spawn(async move {
+            while let Some(claim) = take(&client, &token, 0).await {
+                done(&client, &token, claim).await;
+            }
+        });
+    }
+    while let Some(one) = working.join_next().await {
+        one?;
+    }
+    Ok(json!({
+        "waiting": WAIT, "cpu_percent_idle_and_waiting": shares, "most_connections_in_use": busiest,
+        "given_p50_p95_ms": [woke[WAIT / 2], woke[WAIT * 95 / 100]],
+        "servers": WORK, "jobs_per_second": JOBS as f64 / began.elapsed().as_secs_f64(),
+    }))
+}

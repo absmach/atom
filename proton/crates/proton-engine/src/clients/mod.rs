@@ -16,6 +16,7 @@ mod ts;
 use anyhow::{bail, Context as _, Result};
 use proton_core::api::{shapes, Shape};
 use proton_core::diag::Diagnostic;
+use proton_core::jobs::Job;
 use proton_core::operations::Operation;
 use proton_core::project::Project;
 use proton_core::schema::Schema;
@@ -92,14 +93,22 @@ pub fn declared(dir: &Path) -> Result<Vec<(Language, PathBuf)>, Diagnostic> {
 }
 
 /// The client in `language`, for the package that its file `at` is in.
-pub fn text(schema: &Schema, operations: &[Operation], language: Language, at: &Path) -> String {
+pub fn text(
+    schema: &Schema,
+    operations: &[Operation],
+    jobs: &[Job],
+    language: Language,
+    at: &Path,
+) -> String {
     // Models that no rule is about answer nobody.
     let shapes: Vec<Shape> = (shapes(schema).into_iter())
         .filter(|s| !s.model.access.is_empty())
         .collect();
+    // Atom runs the others itself.
+    let jobs: Vec<&Job> = jobs.iter().filter(|job| job.run.is_none()).collect();
     let body = match language {
-        Language::TypeScript => ts::text(&shapes, operations),
-        Language::Go => go::text(&shapes, operations, &go::package(at)),
+        Language::TypeScript => ts::text(&shapes, operations, &jobs),
+        Language::Go => go::text(&shapes, operations, &jobs, &go::package(at)),
     };
     format!("{}\n{body}", language.mark())
 }
@@ -114,7 +123,7 @@ pub fn stale(p: &Project) -> Vec<(Language, PathBuf, String)> {
     };
     let all = declared(&p.root).unwrap_or_default().into_iter();
     all.map(|(of, path)| {
-        let text = text(schema, &p.operations, of, &p.root.join(&path));
+        let text = text(schema, &p.operations, &p.jobs, of, &p.root.join(&path));
         (of, path, text)
     })
     .filter(|(_, path, text)| !fs::read_to_string(p.root.join(path)).is_ok_and(|t| t == *text))
@@ -251,6 +260,7 @@ mod tests {
         let go = text(
             schema,
             &p.operations,
+            &p.jobs,
             Language::Go,
             Path::new("atom/atom.go"),
         );
@@ -270,6 +280,7 @@ mod tests {
         let ts = text(
             schema,
             &p.operations,
+            &p.jobs,
             Language::TypeScript,
             Path::new("a.ts"),
         );

@@ -39,7 +39,14 @@ const reserve: Operation = {
       except: ["price"],
     },
   ],
-  jobs: [{ name: "close_shop", role: "jobs", when: "every 1d at 02:00 UTC" }],
+  jobs: [
+    {
+      name: "close_shop",
+      on: "Shop",
+      role: "jobs",
+      when: "every 1d at 02:00 UTC",
+    },
+  ],
 };
 
 // What a select asks of a browser, and jsdom does not have.
@@ -90,7 +97,19 @@ async function trying(called: () => Promise<Made>) {
     },
   ];
   const answers: Record<string, unknown> = {
-    "/operations": { operations: [reserve], hooks: [], settings: [] },
+    "/operations": {
+      operations: [reserve],
+      hooks: [],
+      settings: [],
+      jobs: [
+        {
+          name: "render",
+          on: "Item",
+          role: "printers",
+          when: "right after Item.create",
+        },
+      ],
+    },
     "/run": { up: true, heard: { people } },
     "/operations/records": { items: [{ id: "item-1234", title: "Lamp" }] },
     "/project": project,
@@ -116,6 +135,8 @@ async function trying(called: () => Promise<Made>) {
   );
   await screen.findByText("update Item, but not its price");
   expect(screen.getByText(/as jobs, job close_shop/)).toBeTruthy();
+  const mine = screen.getByRole("region", { name: "Jobs for your server" });
+  expect(mine.textContent).toContain("render on Item, right after Item.create");
   await userEvent.click(screen.getByText("operations/reserve.ts"));
   expect(open).toHaveBeenCalledWith({
     file: "operations/reserve.ts",
@@ -315,7 +336,7 @@ test("a file is started with what it has to export", () => {
 test("a function and a hook say what they reach", async () => {
   server.ask.mockImplementation(async (path: string) =>
     path === "/operations"
-      ? { operations: [pay], hooks: [heard], settings: [] }
+      ? { operations: [pay], hooks: [heard], settings: [], jobs: [] }
       : project,
   );
   render(
