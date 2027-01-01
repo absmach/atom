@@ -1,6 +1,6 @@
 # Atom v2 roadmap
 
-This is the active plan for Atom and Proton, updated 29 December 2026, and the one place that says
+This is the active plan for Atom and Proton, updated 1 January 2027, and the one place that says
 what is done and what is next. For shipping behavior see the
 [product guide](../../docs/content/docs/index.mdx). The order gives priority and dependencies,
 without promising dates.
@@ -51,6 +51,10 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `atom release` does, and `--keep` turns a counterexample into a test |
 | Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `atom new` writes `examples/first-app` with a UI that works, and the guide goes through it. Trying it with someone new is left |
 | After First app | [Browser playground](#browser-playground-with-webassembly) | A visitor changes a rule and sees which records each person can read without installing Atom | Proton compiled the shop example and generated SQL in Wasm. Browser execution of SQL and the playground are planned |
+| Started | [Typed results and aggregates](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates) · Follow-up to M73–M75 | An operation can count or sum what its caller may see and return a typed answer in one request | After executable operation tests in M79. No code |
+| Started | [M87](JOBS-AND-FUNCTIONS.md#m87--jobs-that-run-operations) · Jobs that run operations | An operation can schedule work now or at a chosen time. A recurring job can finish a large tenant in batches | Designed, 1 January 2027. No code |
+| Started | [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) · Functions | An app takes a payment, sends mail and hears a webhook without a server of its own | Designed, 1 January 2027. No code. Needs typed results. Only background execution needs M87 |
+| Started | [M89](JOBS-AND-FUNCTIONS.md#m89--jobs-for-your-own-server) · Jobs for your own server | A server beside Atom takes its work from Atom, and needs no queue of its own | Designed, 1 January 2027. No code. Needs M87, not M88 |
 
 M72, safe writes, is done. So are the [shared core](archive/SHARED-CORE-PLAN.md) and the
 [hardening](archive/HARDENING-PLAN.md).
@@ -59,6 +63,9 @@ What comes next, in this order: M84, the rest of M82, calls to operations in tes
 ([M79](#m79--release-gate)), then the first app with someone new and the playground.
 M77 builds on M73, and takes how history names both people from M81. Larger scale runs and further
 optimization continue throughout.
+
+[Jobs and functions](#jobs-and-functions) were started on 1 January 2027, beside M84 and in an order of
+their own, which begins with calls to operations in tests.
 
 ## M84 · Ready for a stable release
 
@@ -148,7 +155,7 @@ Limits: a request reads 10,000 records at most, counted from its limits before e
 four steps in one direction. A superadmin who views as a user can read here and not write.
 
 Left for later: `related` in the TypeScript and Go clients, summaries and sharing in GraphQL, and
-subscriptions, which wait for [live updates](#candidates).
+subscriptions, which wait for [live updates](#left-until-something-needs-it).
 
 **Exit tests.** On both databases: a nested answer equals what separate lists give each caller, record by
 record, hidden fields, limits and order included. The number of statements stays the same for 1 and 200
@@ -495,6 +502,22 @@ those for running it.
 or after revocation. Rotating its credentials ends the old ones. Another agent cannot use the approval.
 Run it through MCP with each agent's own credentials.
 
+## Jobs and functions
+
+Started on 1 January 2027, with [a plan of its own](JOBS-AND-FUNCTIONS.md). An app's own code runs in Atom only as an operation:
+one transaction, no network, started by a caller. This adds work that starts later or on time, and work that calls other services.
+
+| The work | Runs as | Part |
+| --- | --- | --- |
+| Reads and writes records | An operation, started by a job | [M87](JOBS-AND-FUNCTIONS.md#m87--jobs-that-run-operations) |
+| Calls another service | A function, in TypeScript in Atom | [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) |
+| Takes more than a minute, or needs packages or other programs | Your own server, which takes jobs from Atom | [M89](JOBS-AND-FUNCTIONS.md#m89--jobs-for-your-own-server) |
+
+- **Jobs wait in Atom's database**, where they commit with the write that causes them, on SQLite too.
+  [FluxMQ](JOBS-AND-FUNCTIONS.md#atom-and-fluxmq) carries events to many readers, devices and live screens.
+- **Order:** calls in tests from [M79](#m79--release-gate), [typed results](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates), M87, M88, M89.
+- **Generic.** Each part is proved on two unrelated apps, and nothing of them goes into Atom.
+
 ## Work that continues throughout
 
 - **Correctness.** Run affected operations on both databases through REST, GraphQL and MCP, and gRPC
@@ -549,16 +572,29 @@ Run it through MCP with each agent's own credentials.
 
 In order. Show the need and compare with the simplest alternative before promoting a candidate.
 
-1. **Delivery without a broker.** Signed webhooks with retry, replay and duplicate suppression. Check at
-   delivery what the receiver may see.
-2. **Live updates.** A notice that something changed, which prompts an authorized read, compared with
-   polling. No records in it: every receiver's rules would have to be asked for each change. Test
-   revocation, deletion and reconnect.
-3. **Sign-in.** MFA, passkeys and recovery. Enterprise federation is separate.
-4. **Recurring work** through a scoped worker, before any scheduler of Atom's own.
-5. **Files and search.** Resumable transfer, full text and vectors under field and row rules.
-6. **Packaging.** Optional builds without PKI, files, broker auth or callouts. Deployment profiles. A
+1. **Webhooks to addresses that customers give.** Signed, with retry, replay and duplicate suppression. Check at
+   delivery what the receiver may see. [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) is for services that the app
+   itself names, and does not cover these.
+2. **Sign-in.** MFA, passkeys and recovery. Enterprise federation is separate.
+3. **Files and search.** Resumable transfer, full text and vectors under field and row rules.
+4. **Packaging.** Optional builds without PKI, files, broker auth or callouts. Deployment profiles. A
    verified move between databases. A release builds for Linux on ARM64 and for macOS already.
+
+### Transactional lifecycle checks
+
+Investigate after the jobs and functions work. An app that limits how many tenants a person may own can only ask a
+callout today, and a callout is asked before the transaction. Two requests at once can then both pass. A job
+after commit is too late to enforce the limit.
+
+First try existing constraints. If they fall short, test a narrow, database-only check inside Atom's
+tenant creation transaction. Serialize on the owner or allocation record and check authoritative usage
+and entitlement, including records hidden from the caller. Expose only the decision. Keep creation,
+membership, audit and events in Atom. Keep plan limits and ownership rules in the app.
+
+Race two requests for the last slot on separate PostgreSQL processes and on two connections in one
+SQLite process. Exactly one succeeds. Check restore, transfer and deletion wherever they affect usage.
+Repeat for a membership or device limit in a second app before proposing a shared interface. Leave a
+general lifecycle hook system out of scope.
 
 ### Is Atom worth its cost?
 
@@ -583,6 +619,15 @@ The [earlier comparison](research/atom-vs-supabase-v2.md) is from before operati
 
 - Hosting for customers, a workflow engine, who is online now, and clients in more languages. Each needs people to
   run and support it.
+- Live updates, [through FluxMQ](JOBS-AND-FUNCTIONS.md#atom-and-fluxmq) and not from Atom. A notice with ids only, which prompts an
+  authorized read: with records in it, every receiver's rules would have to be asked for each change. Atom would need a
+  topic for each record, where all events go to one address today. Compare with polling, and test revocation,
+  deletion and reconnect.
+- Arbitrary job payloads, configurable tenant quotas and a second queue provider. Revisit only with
+  evidence from unrelated apps and the [workload measurements](JOBS-AND-FUNCTIONS.md#performance).
+  npm packages, a second runtime and arbitrary HTTP routes are outside M88.
+- Queries that an app writes itself. Try [typed results and aggregates](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates)
+  and M74's existing projections first.
 - Splitting large files such as `identity/service.rs` for its own sake. Take a part out when what it does changes.
 - A second guard in PostgreSQL by row-level security. Decided against on 24 December 2026: a search for
   a rare word went from 2 ms to over 800 ms. The SQL is proved to be the rule instead.
