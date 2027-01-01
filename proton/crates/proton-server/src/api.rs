@@ -119,6 +119,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/operations/call", post(call))
         .route("/tests", get(tests))
         .route("/tests/answers", post(answers))
+        .route("/tests/calls", get(calls))
         .route("/tests/case", post(save_case))
         .route("/explain", post(explained))
         .route("/data", get(of_data))
@@ -624,12 +625,19 @@ async fn tests(State(app): Shared) -> Answer {
         Ok(json!({
             "ok": ok,
             "failing": run.failing(),
+            "calls": suite.calls.len(),
             "run": run,
             "callers": callers,
             "tenants": tenants,
         }))
     })
     .await
+}
+
+/// The calls of the tests, which Atom makes: apart from the cases, which need
+/// no container.
+async fn calls(State(app): Shared) -> Answer {
+    work(app, |app| Ok(json!(*app.calls(&app.open())?))).await
 }
 
 #[derive(Deserialize)]

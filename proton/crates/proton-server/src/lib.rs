@@ -20,7 +20,7 @@ mod turns;
 mod ui;
 
 use crate::kept::Kept;
-use anyhow::{Context as _, Result};
+use anyhow::{bail, Context as _, Result};
 use axum::extract::State;
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
@@ -28,6 +28,7 @@ use axum::{middleware, Router};
 use proton_core::project::Project;
 use proton_core::verify::{Finding, Matrix};
 use proton_core::Schema;
+use proton_engine::calls::{self, Calls};
 use proton_engine::db::Conn;
 use proton_engine::draft;
 use proton_engine::review::{self, Review};
@@ -109,6 +110,7 @@ struct App {
     review: Kept<Option<Review>>,
     proofs: Kept<(String, Vec<Finding>)>,
     cases: Kept<Option<checks::Run>>,
+    calls: Kept<Calls>,
     drifted: Kept<Option<Vec<proton_engine::drift::Finding>>>,
     types: Kept<typecheck::Checked>,
     /// The seeds' names and checksums, and what they were made of.
@@ -224,6 +226,16 @@ impl App {
         let (p, s) = api::compiled(open)?;
         let made = || Some(checks::cases(&self.dir, s, p.suite.clone()?));
         Ok(self.cases.get(open.version, made))
+    }
+
+    /// The calls of `access.tests.toml`, made by Atom. Those that could not be
+    /// made are tried again when somebody asks.
+    fn calls(&self, open: &Open) -> Result<Arc<Calls>> {
+        let p = api::compiled(open)?.0;
+        (self.calls).try_get(open.version, || match calls::run(p) {
+            all if all.not_run.is_some() => bail!("{}", all.wrong().unwrap_or_default()),
+            all => Ok(all),
+        })
     }
 
     /// What is wrong with the types of the app's code.
@@ -348,6 +360,7 @@ impl Server {
             review: Default::default(),
             proofs: Default::default(),
             cases: Default::default(),
+            calls: Default::default(),
             drifted: Default::default(),
             types: Default::default(),
             checking: Default::default(),

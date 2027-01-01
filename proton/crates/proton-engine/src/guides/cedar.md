@@ -336,6 +336,9 @@ expect = [100]         # every id found, in any order; [] for none
 why = "members find their projects by name"
 ```
 
+An operation is tested with a `[[call]]`, which Atom runs: see the guide
+`operations`.
+
 ## Migrations
 
 Tables reach the database through `migrations/<dialect>/NNNN_*.sql`. After a

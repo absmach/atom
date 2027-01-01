@@ -447,6 +447,21 @@ jobs:
           ATOM_IMAGE: atom:first-hour
         run: node scripts/redeploy.mjs
 
+      # The calls in the tests of the examples, which Atom makes. That a wrong
+      # one fails is tried too.
+      - name: Call the operations of the examples
+        env:
+          ATOM_IMAGE: atom:first-hour
+        run: |
+          for app in examples/shop examples/lending; do
+            proton/target/debug/atom test "$app" --json > "$RUNNER_TEMP/calls.json"
+            jq -e '.calls | .not_run == null and .of > 0 and .of == (.results | length)' "$RUNNER_TEMP/calls.json"
+          done
+          cp -r examples/shop "$RUNNER_TEMP/wrong"
+          sed -i 's/stock = 1, price/stock = 2, price/' "$RUNNER_TEMP/wrong/access.tests.toml"
+          ! proton/target/debug/atom test "$RUNNER_TEMP/wrong" > "$RUNNER_TEMP/wrong.log"
+          grep -q 'Item 100 has stock 1, not stock 2' "$RUNNER_TEMP/wrong.log"
+
       # First that they are as the models are: other commands write them.
       - name: Typed clients, in two languages
         env:

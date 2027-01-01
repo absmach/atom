@@ -174,9 +174,31 @@ seconds, 1000 reads and writes, of which 100 writes.
 2. `P0198` is a type error, such as a wrong field or a `1` for `1n`. `P0199` says
    that no TypeScript checked the types: ask to install it, or say that they were
    not checked.
-3. `test` and `prove`.
-4. Try the code; nothing above ran it. Write the migration first (`migrate`).
-   Then `atom run .` starts the app with its seeds and says its address. Everyone signs in with `atom-development`:
+3. Write a `[[call]]` in `access.tests.toml` for what it does, for each `fail`, and for
+   somebody who may not. Atom runs the code on the records of the tests, in
+   Docker, and keeps nothing:
+
+   ```toml
+   [[call]]
+   caller = "human:11"
+   tenant = 1
+   operation = "Item.reserve"
+   id = 100
+   input = { quantity = 2 }      # a record is its id of the tests
+   expect = "done"               # or 400, 403, 404, 409
+   # says = "only 3 left"        # words of a refusal
+   after = [                     # of what is done: the records then
+     { model = "Item", id = 100, has = { stock = 1 } },
+     { model = "Reservation", has = { item = 100, total = 9800 } },  # some record has these
+     # { model = "Item", id = 100, gone = true },
+   ]
+   ```
+
+   Put `now = 1700000000` at the top of the file when the code reads the time.
+4. `test` and `prove`. `calls_not_run` says why no call was made: Docker does
+   not run, or a migration is missing (`migrate`).
+5. What calls do not show is the app around it. `atom run .` starts it with its
+   seeds and says its address. Everyone signs in with `atom-development`:
 
    ```bash
    token=$(curl -fsS "$base/auth/login" -H 'Content-Type: application/json' \
@@ -186,12 +208,11 @@ seconds, 1000 reads and writes, of which 100 writes.
      -d '{"tenant_id":"…","operation":"Item.reserve","id":"…","input":{"quantity":2}}'
    ```
 
-   Try: that it works, each `fail`, somebody who may not, the same write through
-   `/app/update` (must be 403), and the same `retry_key` twice (once made). Read
-   the records after each. A 500 has its reason, with the line of the script, in
-   the output of `atom run`.
-5. Report which of these you ran. If the app could not be started, say that the
-   code has not run.
+   Try the same write through `/app/update` (must be 403), and the same
+   `retry_key` twice (once made). A 500 has its reason, with the line of the
+   script, in the output of `atom run`.
+6. Report which of these you ran. If the calls were not made, say that the code
+   has not run.
 
 ## 6. Call it from the app
 

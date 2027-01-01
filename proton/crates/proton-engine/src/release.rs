@@ -14,13 +14,13 @@ use crate::CLI;
 use crate::{checks, deploy, drift, migrations, operations, sandbox};
 use anyhow::{bail, Context as _, Result};
 use proton_core::migrate;
-use proton_core::operations::{Handler, Operation};
 use proton_core::project::{self, Project};
 use proton_core::sql::{self, Dialect};
 use proton_core::verify::{Finding, Status};
 use proton_core::Schema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Write as _;
@@ -377,6 +377,11 @@ fn checked(
             say("access tests", wrong, format!("{n} passed, on SQLite too"));
         }
     }
+    let calls = crate::calls::run(p);
+    if calls.of > 0 {
+        let fine = format!("{} made by Atom", calls.of);
+        say("calls to operations", calls.wrong(), fine);
+    }
     if let Some(types) = crate::operations::types(p) {
         let passed = "as the models are";
         match crate::typecheck::check(p) {
@@ -486,21 +491,15 @@ fn checked(
             finding: None,
         });
     }
-    let (native, scripts): (Vec<&Operation>, Vec<_>) =
-        (p.operations.iter()).partition(|of| matches!(of.handler, Handler::Native(_)));
-    let names = |of: &[&Operation]| {
-        let names = of.iter().map(|of| of.name.as_str());
-        names.collect::<Vec<_>>().join(", ")
-    };
-    if !scripts.is_empty() {
-        let scripts = names(&scripts);
+    let calls = p.suite.iter().flat_map(|suite| &suite.calls);
+    let called: BTreeSet<&str> = calls.map(|c| c.operation.as_str()).collect();
+    let names = p.operations.iter().map(|of| of.name.as_str());
+    let untried: Vec<&str> = names.filter(|name| !called.contains(name)).collect();
+    if !untried.is_empty() {
+        let untried = untried.join(", ");
         not_run.push(format!(
-            "{scripts}: the code loads, and nothing here calls it"
+            "{untried}: no `[[call]]` in access.tests.toml calls it"
         ));
-    }
-    if !native.is_empty() {
-        let native = names(&native);
-        not_run.push(format!("{native}: Rust, in the program that runs Atom"));
     }
     if !p.settings.is_empty() {
         not_run.push(

@@ -121,6 +121,11 @@ pub fn held_for(
                 .lists
                 .iter()
                 .filter(|c| !now.is_some_and(|n| n.lists.iter().any(|m| same(*c, m))))
+                .count()
+            + old
+                .calls
+                .iter()
+                .filter(|c| !now.is_some_and(|n| n.calls.iter().any(|m| same(*c, m))))
                 .count();
         if gone > 0 {
             held.push(Held::said(format!(
@@ -388,6 +393,20 @@ impl turn::Checks for Checks {
                     l.caller, l.model, l.listed, l.expected
                 ));
             }
+        }
+        // Without Docker they are not made, which is for a release to say.
+        for r in crate::calls::run(&now)
+            .results
+            .iter()
+            .filter(|r| !r.passed())
+        {
+            out.problems.push(format!(
+                "access.tests.toml: {} calls {} on {}: {}",
+                r.call.caller,
+                r.call.operation,
+                r.call.id,
+                r.wrong.join("; ")
+            ));
         }
         for d in [Dialect::Sqlite, Dialect::Postgres] {
             let report = match crate::drift::check(&self.dir, schema, d) {
