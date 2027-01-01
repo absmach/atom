@@ -27,6 +27,9 @@
 //!
 //! That is the whole of Atom, set up by the same environment, with the code of
 //! the app's operations in it. The `atom-server` program is this program with none.
+//!
+//! `atom test` starts it as `<program> test <file>`, on a SQLite database that
+//! it filled: it makes the calls of the app's `access.tests.toml` and ends.
 
 use std::future::Future;
 use std::time::Duration;
@@ -88,12 +91,35 @@ impl Atom {
         let executor = tokio::runtime::Builder::new_multi_thread()
             .enable_all()
             .build()?;
-        let result = executor.block_on(serve(self.operations));
+        let mut args = std::env::args().skip(1);
+        let result = match (args.next().as_deref(), args.next()) {
+            (Some("test"), Some(file)) => executor.block_on(test(self.operations, &file)),
+            _ => executor.block_on(serve(self.operations)),
+        };
         // Native HSM calls may outlive their request timeout. Do not hang forever
         // while Tokio waits for its blocking pool after the drain deadline expires.
         executor.shutdown_timeout(Duration::from_secs(1));
         result
     }
+}
+
+/// Make the calls of the app's tests on the database in `file`, and print what
+/// became of them as the one line of the output. The settings of the code have
+/// their defaults, so that a test says the same on every machine.
+async fn test(operations: Operations, file: &str) -> anyhow::Result<()> {
+    let app = atom_app::atom_project().map_err(|e| anyhow::anyhow!("Atom's Proton app: {e}"))?;
+    let dir = app.dir().context("ATOM_APP_DIR names no app")?;
+    let suite = proton_core::project::load(dir)?.suite.unwrap_or_default();
+    let env = |name: &str| match app.settings().iter().find(|of| of.name == name) {
+        Some(of) if of.default.is_some() => Err(std::env::VarError::NotPresent),
+        _ => std::env::var(name),
+    };
+    let operations = runtime::ready(app, operations, env).await?;
+    let pool = config::DbPoolConfig::default();
+    let db = crate::db::Database::connect(&format!("sqlite://{file}"), &pool).await?;
+    let results = app.calls(&db, &operations, suite).await?;
+    println!("{}", serde_json::to_string(&results)?);
+    Ok(())
 }
 
 async fn serve(operations: Operations) -> anyhow::Result<()> {

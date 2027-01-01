@@ -8,6 +8,7 @@
 //! checked.
 
 mod broker;
+pub mod calls;
 pub mod explore;
 mod grants;
 mod history;
