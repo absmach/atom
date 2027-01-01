@@ -27,6 +27,9 @@ export type Call = {
   why?: string;
 };
 
+/** What the operation answered with. */
+export type Made = { result: unknown };
+
 const KEPT = "proton-calls";
 const KNOWN = 23 * 60 * 60 * 1000;
 
@@ -82,7 +85,7 @@ export async function make(
   place: string,
   asked: Asked,
   words: string,
-): Promise<{ id: string }> {
+): Promise<Made> {
   const same = sameness(asked);
   const now = Date.now();
   const before = calls.find(
@@ -103,7 +106,7 @@ export async function make(
   // Before it is sent: the page may be left, or loaded again, meanwhile.
   change([...calls.filter((c) => c.key !== call.key), call]);
   try {
-    const made = await ask<{ id: string }>("/operations/call", {
+    const made = await ask<Made>("/operations/call", {
       body: { ...asked, retry_key: call.key },
     });
     waiting.delete(call.key);

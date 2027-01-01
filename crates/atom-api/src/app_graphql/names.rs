@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use indexmap::IndexMap;
 use proton_core::api::{shapes, Kind, Shape};
-use proton_core::operations::Operation;
+use proton_core::operations::{Answer, Operation};
 use proton_core::policy::Action;
 use proton_core::schema::{Schema, Scope};
 
@@ -139,7 +139,14 @@ pub struct Catalog<'a> {
     pub models: IndexMap<String, Of<'a>>,
     /// Each enum, by its name or by the field it is of.
     pub enums: IndexMap<String, OneOf<'a>>,
-    pub operations: Vec<(String, &'a Operation)>,
+    pub operations: Vec<Called<'a>>,
+}
+
+/// An operation: the mutation it is, and the type of a result with fields.
+pub struct Called<'a> {
+    pub name: String,
+    pub result: String,
+    pub of: &'a Operation,
 }
 
 impl<'a> Catalog<'a> {
@@ -255,7 +262,18 @@ impl<'a> Catalog<'a> {
         }
         let operations = (operations.iter())
             .filter(|o| models.contains_key(&o.model))
-            .map(|o| (format!("{}{}", models[&o.model].one, upper(&o.action)), o))
+            .map(|o| {
+                let action = upper(&o.action);
+                let result = format!("{}{action}Result", models[&o.model].ty);
+                Called {
+                    name: format!("{}{action}", models[&o.model].one),
+                    result: match o.result {
+                        Answer::Fields(_) => types.take(&result),
+                        Answer::One(_) => result,
+                    },
+                    of: o,
+                }
+            })
             .collect();
         Self {
             models,

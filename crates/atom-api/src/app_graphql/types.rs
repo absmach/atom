@@ -7,11 +7,11 @@ use async_graphql::dynamic::{
 };
 use async_graphql::Value;
 use proton_core::api::{Kind, Value as Described};
-use proton_core::operations::{InputType, Operation};
+use proton_core::operations::{Answer, InputType};
 
-use super::names::{upper, By, Catalog, Names, Of, Out};
+use super::names::{upper, By, Called, Catalog, Names, Of, Out};
 use super::read::{self, Args, Node, Page};
-use super::write::{self, Do, Written};
+use super::write::{self, Do, Results, Written};
 
 /// The schema of the app in `catalog`, before limits are set.
 pub fn build(catalog: &'static Catalog<'static>) -> Result<SchemaBuilder, SchemaError> {
@@ -27,8 +27,8 @@ pub fn build(catalog: &'static Catalog<'static>) -> Result<SchemaBuilder, Schema
         types.record(of);
         mutation = types.writes(mutation, of);
     }
-    for (name, operation) in &catalog.operations {
-        mutation = types.operation(mutation, name, operation);
+    for called in &catalog.operations {
+        mutation = types.operation(mutation, called);
     }
     if catalog.models.is_empty() {
         let none = Field::new("app", TypeRef::named("String"), |_| {
@@ -462,10 +462,34 @@ impl Types {
         to
     }
 
+    /// The type of a value that an operation takes.
+    fn taken(&self, ty: &InputType) -> &'static str {
+        match ty {
+            InputType::Long => "Long",
+            InputType::String => TypeRef::STRING,
+            InputType::Bool => TypeRef::BOOLEAN,
+            InputType::Record { .. } => TypeRef::ID,
+            InputType::Enum { name, .. } => {
+                (self.catalog.enum_of(Some(name), "", "")).map_or(TypeRef::STRING, |e| &e.ty)
+            }
+        }
+    }
+
+    /// The type of a value that an operation answers with. A record can be
+    /// read from it, as one that was written.
+    fn answered(&self, ty: &InputType) -> &'static str {
+        match ty {
+            InputType::Record { model } => {
+                (self.catalog.models.get(model)).map_or("Written", |of| &of.written)
+            }
+            _ => self.taken(ty),
+        }
+    }
+
     /// `itemReserve(id, quantity)`.
-    fn operation(&mut self, to: Object, name: &str, operation: &'static Operation) -> Object {
+    fn operation(&mut self, to: Object, called: &'static Called<'static>) -> Object {
+        let operation = called.of;
         let of = &self.catalog.models[&operation.model];
-        let answer = self.catalog.models.get(&operation.result);
         let mut names = Names::default();
         for own in ["id", "retryKey", "tenantId"] {
             names.take(own);
@@ -475,26 +499,37 @@ impl Types {
             .collect();
         // For as long as the schema, which is as long as the process.
         let args: &'static [(String, String)] = Vec::leak(args);
-        // What it answers is a record of another model, perhaps: it is read
-        // as one of that.
-        let ty = answer.map_or("Written", |of| &of.written);
+        let ty = match &operation.result {
+            Answer::One(ty) => self.answered(ty),
+            Answer::Fields(fields) => {
+                let mut result = Object::new(&called.result);
+                for (name, field) in fields {
+                    let (ty, of) = (self.answered(&field.ty), &field.ty);
+                    let ty = match field.optional {
+                        true => may(ty),
+                        false => must(ty),
+                    };
+                    result = result.field(Field::new(name, ty, move |ctx| {
+                        FieldFuture::new(async move {
+                            let all = ctx.parent_value.try_downcast_ref::<Results>()?;
+                            Ok(all.field(name, of))
+                        })
+                    }));
+                }
+                let says = format!("What `{}` answers with", operation.name);
+                self.all.push(Made::Object(result.description(says)));
+                &called.result
+            }
+        };
         let mut field = self
-            .mutation(of, name, ty, Do::Execute(operation, args))
+            .mutation(of, &called.name, ty, Do::Execute(operation, args))
             .argument(arg(
                 "id",
                 must(TypeRef::ID),
                 &format!("The {}", operation.model),
             ));
         for ((arg, _), input) in args.iter().zip(operation.input.values()) {
-            let ty = match &input.ty {
-                InputType::Long => "Long",
-                InputType::String => TypeRef::STRING,
-                InputType::Bool => TypeRef::BOOLEAN,
-                InputType::Record { .. } => TypeRef::ID,
-                InputType::Enum { name, .. } => {
-                    (self.catalog.enum_of(Some(name), "", "")).map_or(TypeRef::STRING, |e| &e.ty)
-                }
-            };
+            let ty = self.taken(&input.ty);
             field = field.argument(InputValue::new(
                 arg,
                 match input.optional {

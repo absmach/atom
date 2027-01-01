@@ -521,10 +521,17 @@ type ItemReserve struct {
 	Quantity int64           `json:"quantity"`
 }
 
-// Reserve is the operation Item.reserve, on the Item with this id. It answers with the
-// id of a Reservation.
-func (r itemRecords) Reserve(ctx context.Context, id ID, input ItemReserve, options ...WriteOption) (ID, error) {
-	return r.reads.of.conn.execute(ctx, "Item.reserve", id, input, options)
+// ItemReserveResult is what Item.reserve answers with.
+type ItemReserveResult struct {
+	Remaining   int64 `json:"remaining"`
+	Reservation ID    `json:"reservation"`
+	Total       int64 `json:"total"`
+}
+
+// Reserve is the operation Item.reserve, on the Item with this id. It answers with
+// ItemReserveResult.
+func (r itemRecords) Reserve(ctx context.Context, id ID, input ItemReserve, options ...WriteOption) (ItemReserveResult, error) {
+	return execute[ItemReserveResult](ctx, r.reads.of.conn, "Item.reserve", id, input, options)
 }
 
 // Reservation is a record of Reservation. What the caller may not read is nil.
@@ -1520,9 +1527,13 @@ func (c *conn) write(ctx context.Context, path string, body map[string]any, opti
 	return made, err
 }
 
-func (c *conn) execute(ctx context.Context, operation string, id ID, input any, options []WriteOption) (ID, error) {
-	made, err := c.write(ctx, "/app/execute", map[string]any{"operation": operation, "id": id, "input": input}, options)
-	return made.ID, err
+func execute[T any](ctx context.Context, c *conn, operation string, id ID, input any, options []WriteOption) (T, error) {
+	var done struct {
+		Result T `json:"result"`
+	}
+	body := map[string]any{"operation": operation, "id": id, "input": input}
+	err := c.once(ctx, "/app/execute", body, options, &done)
+	return done.Result, err
 }
 
 var patient = &http.Client{Timeout: 30 * time.Second}

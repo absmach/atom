@@ -1,9 +1,10 @@
 //! The types an app's operations are written against, from its schema.
 
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 use proton_core::api::{shapes, Kind, Value};
-use proton_core::operations::{InputType, Operation};
+use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::schema::Schema;
 use proton_core::settings::Setting;
 
@@ -41,14 +42,48 @@ export interface Present<F> {
   op: "is_null" | "not_null"
 }
 
-export interface List<F, Json = never> {
+/** Which records. All of them without it. */
+export interface Matching<F, Json = never> {
   /** All of them hold. */
   filters?: (Filter<F> | Present<Json>)[]
+  /** Words to find in the fields marked `@search`. */
+  search?: string
+}
+
+export interface List<F, Json = never> extends Matching<F, Json> {
   sort?: { field: F; desc?: boolean }
   /** At most 1000; 50 without it. */
   limit?: bigint | number
   /** Where the page before ended: its last record's value of the sort, and id. */
   after?: { sort?: string | bigint | boolean | null; id: Id }
+}
+
+/** The fields that hold numbers. A time is one too, but has no sum and no average. */
+type Numbers<M> = { [K in keyof M]-?: NonNullable<M[K]> extends bigint ? K : never }[keyof M] & string
+
+/** What to add up, in the groups `by`: one group of all without it. */
+export interface Summary<F, N, Json, B extends F, S extends N, A extends N, L extends N, H extends N>
+  extends Matching<F, Json> {
+  by?: B[]
+  sum?: S[]
+  avg?: A[]
+  min?: L[]
+  max?: H[]
+  sort?: {
+    field: "count" | B | `sum.${S & string}` | `avg.${A & string}` | `min.${L & string}` | `max.${H & string}`
+    desc?: boolean
+  }
+  limit?: bigint | number
+}
+
+/** What there is of `M` with the same `by`. A sum is null where there is nothing to add up. */
+export interface Group<M, B extends keyof M, S extends string, A extends string, L extends string, H extends string> {
+  by: Pick<M, B>
+  count: bigint
+  sum: Record<S, bigint | null>
+  avg: Record<A, number | null>
+  min: Record<L, bigint | null>
+  max: Record<H, bigint | null>
 }
 
 /** A model that counts its writes takes the revision you read with each change. */
@@ -73,6 +108,23 @@ export interface Records<
   /** The record. One that is not there, or not the caller's to read, ends the operation. */
   get(id: Id): Promise<M>
   list(of?: List<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<M[]>
+  /** Whether there is any that the caller may read. It stops at the first. */
+  exists(of?: Matching<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<boolean>
+  /**
+   * How many the caller may read, with what the operation wrote. What is hidden from the caller is
+   * not counted: for a limit over all records, keep the number in one that the operation writes.
+   */
+  count(of?: Matching<Exclude<keyof M & string, Json | Kinds>, Json>): Promise<bigint>
+  /** Those the caller may read, in groups: how many of each, and the sums, averages and ends asked for. */
+  summary<
+    B extends Exclude<keyof M & string, Json | Kinds> = never,
+    S extends Numbers<M> = never,
+    A extends Numbers<M> = never,
+    L extends Numbers<M> = never,
+    H extends Numbers<M> = never,
+  >(
+    of?: Summary<Exclude<keyof M & string, Json | Kinds>, Numbers<M>, Json, B, S, A, L, H>,
+  ): Promise<Group<M, B, S, A, L, H>[]>
   /**
    * Hold the record until the operation ends. When two hold the same one at once, the second runs
    * again after the first, on what that left: for a limit over several records, such as three loans
@@ -104,11 +156,14 @@ export interface Context {
   fail(why: string): never
 }
 
-/** The code of an operation. It answers with the id of the record that proton.toml names as `result`. */
+/**
+ * The code of an operation. It answers with the `result` that proton.toml declares. A record in it
+ * is one that the code read or wrote, by its id.
+ */
 export type Operation<Name extends keyof Operations> = (
   context: Context,
   input: Operations[Name],
-) => Promise<Id>
+) => Promise<Results[Name]>
 
 declare global {
   /** To Atom's log. */
@@ -121,15 +176,15 @@ pub fn types(schema: &Schema, operations: &[Operation], settings: &[Setting]) ->
     let mut out = String::from(HEAD);
     out.push_str("\n/** What each operation takes. */\nexport interface Operations {\n");
     for of in operations {
-        let _ = writeln!(out, "  {:?}: {{", of.name);
-        for (name, input) in &of.input {
-            let ty = written(&input.ty);
-            let _ = match input.optional {
-                true => writeln!(out, "    {name}?: {ty} | null"),
-                false => writeln!(out, "    {name}: {ty}"),
-            };
-        }
-        out.push_str("  }\n");
+        let _ = writeln!(out, "  {:?}: {}", of.name, fields(&of.input));
+    }
+    out.push_str("}\n\n/** What each operation answers with. */\nexport interface Results {\n");
+    for of in operations {
+        let ty = match &of.result {
+            Answer::One(ty) => written(ty),
+            Answer::Fields(all) => fields(all),
+        };
+        let _ = writeln!(out, "  {:?}: {ty}", of.name);
     }
     out.push_str("}\n\n/** The settings proton.toml declares. */\nexport interface Settings {\n");
     for of in settings {
@@ -179,6 +234,19 @@ pub fn types(schema: &Schema, operations: &[Operation], settings: &[Setting]) ->
         interface(&mut out, &format!("{name}Values"), "", &s.update);
     }
     out
+}
+
+/// An object of these values, inside another.
+fn fields(all: &BTreeMap<String, Input>) -> String {
+    let mut out = String::from("{\n");
+    for (name, of) in all {
+        let ty = written(&of.ty);
+        let _ = match of.optional {
+            true => writeln!(out, "    {name}?: {ty} | null"),
+            false => writeln!(out, "    {name}: {ty}"),
+        };
+    }
+    out + "  }"
 }
 
 fn written(ty: &InputType) -> String {

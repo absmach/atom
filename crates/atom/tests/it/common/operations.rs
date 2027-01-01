@@ -71,7 +71,7 @@ pub fn settings(code: impl Fn(&str) -> String) -> String {
 runtime = "atom"
 [operations."Item.reserve"]
 input = {{ quantity = "Long", "note?" = "String" }}
-result = "Reservation"
+result = {{ reservation = "Reservation", remaining = "Long", "note?" = "String" }}
 handler = "{reserve}"
 [operations."Draft.approve"]
 input = {{ revision = "Long" }}
@@ -207,7 +207,10 @@ pub async fn only_the_operation_changes_the_stock(shop: Shop) {
         .await;
     assert_eq!(status, StatusCode::OK, "{made}");
     assert_eq!(shop.now().await, (3, 1, events + 3));
-    let get = json!({ "model": "Reservation", "id": made["id"] });
+    let made = &made["result"];
+    let said = (&made["remaining"], &made["note"]);
+    assert_eq!(said, (&json!(3), &json!("by the window")));
+    let get = json!({ "model": "Reservation", "id": made["reservation"] });
     let (_, held) = shop.post(&shop.ben, "get", get).await;
     assert_eq!(
         (
@@ -304,7 +307,7 @@ pub async fn input_is_what_the_contract_says(shop: Shop) {
         .call("Item.reserve", of, json!({ "quantity": 2 }))
         .await;
     assert_eq!(status, StatusCode::OK, "{made}");
-    let get = json!({ "model": "Reservation", "id": made["id"] });
+    let get = json!({ "model": "Reservation", "id": made["result"]["reservation"] });
     let (_, held) = shop.post(&shop.ben, "get", get).await;
     assert_eq!(held["total"], json!(dear * 2));
     let (status, says) = shop
@@ -328,6 +331,25 @@ pub async fn input_is_what_the_contract_says(shop: Shop) {
         json!({ "type": "String", "optional": true })
     );
     assert_eq!(reserve.get("handler"), None);
+    let result = &reserve["result"];
+    assert_eq!(result["type"], "Fields");
+    assert_eq!(result["fields"]["remaining"], json!({ "type": "Long" }));
+}
+
+/// What code is told of many records at once is what their list says: with
+/// what it wrote itself, without what its caller may not read.
+pub async fn sums_are_those_of_the_records_read(shop: Shop) {
+    // Hers, which Ben does not see.
+    let hers = json!({ "operation": "Item.reserve", "id": shop.item, "input": { "quantity": 1 } });
+    assert_eq!(shop.post(&shop.ada, "execute", hers).await.0, 200);
+    let (status, mine) = shop.reserve(2, None).await;
+    assert_eq!(status, StatusCode::OK, "{mine}");
+    // There are two of his, one of them made as the code runs.
+    let (status, says) = shop
+        .call("Item.misbehave", shop.item, json!({ "how": "sums" }))
+        .await;
+    let expected = "2 2, in all 201 of 1 to 2, in 2 groups, large false 0, cost none";
+    assert_eq!((status.as_u16(), &says["error"]), (400, &json!(expected)));
 }
 
 /// Many call for the last ones: as many get one as there are.
@@ -389,7 +411,7 @@ pub async fn leaves_nothing(shop: &Shop, how: &str, status: StatusCode) {
 /// Code that catches its own mistake and answers as if all were well has made
 /// a reservation before: that does not last either.
 pub async fn a_caught_mistake_undoes_all(shop: Shop) {
-    for how in ["no_values", "no_change", "no_query"] {
+    for how in ["no_values", "no_change", "no_query", "no_count"] {
         leaves_nothing(&shop, how, StatusCode::INTERNAL_SERVER_ERROR).await;
     }
     // A record that is not there is an answer, and no mistake.
@@ -415,7 +437,7 @@ pub async fn code_deletes_and_makes_a_hundred_writes(shop: Shop) {
     let (status, made) = shop.call("Item.misbehave", shop.item, input).await;
     assert_eq!(status, StatusCode::OK, "{made}");
     assert_eq!(shop.now().await.1, 1, "the first one is gone");
-    let left = json!({ "model": "Reservation", "id": made["id"] });
+    let left = json!({ "model": "Reservation", "id": made["result"] });
     let (status, _) = shop.post(&shop.ben, "delete", left).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(shop.now().await.1, 1);
@@ -475,7 +497,8 @@ pub async fn a_limit_over_records_holds(shop: Shop) {
     let ada = json!({ "operation": "Item.reserve", "id": shop.item, "input": { "quantity": 1 } });
     let (status, hers) = shop.post(&shop.ada, "execute", ada).await;
     assert_eq!(status, StatusCode::OK, "{hers}");
-    let how = json!({ "how": format!("hold {}", hers["id"].as_str().expect("id")) });
+    let how =
+        json!({ "how": format!("hold {}", hers["result"]["reservation"].as_str().expect("id")) });
     let (status, made) = shop.call("Item.misbehave", shop.item, how).await;
     assert_eq!(status, StatusCode::OK, "{made}");
 }
@@ -587,7 +610,7 @@ pub async fn a_draft_is_approved_as_it_was_read(shop: Shop) {
         shop.post(&shop.ada, "execute", body).await.0,
         StatusCode::FORBIDDEN
     );
-    assert_eq!(approve(2).await, (StatusCode::OK, json!({ "id": id })));
+    assert_eq!(approve(2).await, (StatusCode::OK, json!({ "result": id })));
     assert_eq!(state().await, "approved");
     assert_eq!(approve(3).await.0, StatusCode::FORBIDDEN);
     let edit = json!({ "model": "Draft", "id": id, "expected_revision": 3, "values": { "text": "three" } });
@@ -651,17 +674,61 @@ pub async fn a_token_gains_nothing_from_an_operation(shop: Shop) {
     }
 }
 
-/// REST, GraphQL and MCP run the same thing.
+/// REST, GraphQL and MCP run the same thing, and tell the same of it.
 pub async fn every_interface_runs_it(shop: Shop) {
-    let input = json!({ "operation": "Item.reserve", "tenant_id": shop.id, "id": shop.item, "retry_key": "k", "input": { "quantity": 1 } });
-    let graphql = json!({ "query": "mutation($t: ID, $id: ID!) { itemReserve(tenantId: $t, id: $id, quantity: 1, retryKey: \"k\") { id } }", "variables": { "t": shop.id, "id": shop.item } });
-    let mcp = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "app_execute", "arguments": input } });
-    let (_, made) = shop.reserve(1, Some("k")).await;
-    let id = made["id"].as_str().expect("id");
-    for (path, body) in [("/app/graphql", graphql), ("/mcp", mcp)] {
-        let (status, answer) = shop.w.send(Method::POST, path, &shop.ben, Some(body)).await;
-        assert_eq!(status, StatusCode::OK, "{path}: {answer}");
-        assert!(answer.to_string().contains(id), "{path}: {answer}");
+    let draft = json!({ "author": shop.ada_id, "reviewer": shop.ben_id, "text": "one" });
+    let body = json!({ "model": "Draft", "values": draft });
+    let (_, draft) = shop.post(&shop.ada, "create", body).await;
+    for (name, id, input, graphql) in [
+        (
+            "Item.reserve",
+            json!(shop.item),
+            json!({ "quantity": 1 }),
+            "itemReserve(tenantId: $t, id: $id, quantity: 1, retryKey: \"k\") {
+                reservation { id record { id total } } remaining note }",
+        ),
+        (
+            "Draft.approve",
+            draft["id"].clone(),
+            json!({ "revision": 1 }),
+            "draftApprove(tenantId: $t, id: $id, revision: 1, retryKey: \"l\") { id record { id state } }",
+        ),
+    ] {
+        let key = if name == "Item.reserve" { "k" } else { "l" };
+        let call = json!({ "operation": name, "tenant_id": shop.id, "id": id, "retry_key": key, "input": input });
+        let (status, made) = shop.post(&shop.ben, "execute", call.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{name}: {made}");
+
+        let mcp = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "app_execute", "arguments": call } });
+        let (_, said) = (shop.w)
+            .send(Method::POST, "/mcp", &shop.ben, Some(mcp))
+            .await;
+        assert_eq!(said["result"]["structuredContent"], made, "{said}");
+
+        let query = format!("mutation($t: ID, $id: ID!) {{ done: {graphql} }}");
+        let body = json!({ "query": query, "variables": { "t": shop.id, "id": id } });
+        let (_, said) = (shop.w)
+            .send(Method::POST, "/app/graphql", &shop.ben, Some(body))
+            .await;
+        let (done, made) = (&said["data"]["done"], &made["result"]);
+        // The record comes along, read as the caller may.
+        let read = |one: &Value, id: &Value, field: &str, value: Value| {
+            let record = json!({ "id": id, field: value });
+            assert_eq!(*one, json!({ "id": id, "record": record }), "{said}");
+        };
+        match made.is_string() {
+            true => read(done, made, "state", json!("approved")),
+            false => {
+                read(
+                    &done["reservation"],
+                    &made["reservation"],
+                    "total",
+                    json!(100),
+                );
+                let rest = (&done["remaining"], &done["note"]);
+                assert_eq!(rest, (&json!(4), &Value::Null), "{said}");
+            }
+        }
     }
     assert_eq!(shop.now().await.0, 4);
 }

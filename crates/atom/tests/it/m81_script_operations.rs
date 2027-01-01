@@ -19,13 +19,14 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
   if (input.quantity <= 0n) fail("quantity must be more than 0")
   const item = await db.Item.get(target)
   await db.Item.update(target, { stock: { add: -input.quantity } }, item.version)
-  return db.Reservation.create({
+  const reservation = await db.Reservation.create({
     item: target,
     owner: caller.id,
     quantity: input.quantity,
     total: total(item.price, input.quantity),
     note: input.note,
   })
+  return { reservation, remaining: item.stock - input.quantity, note: input.note }
 }
 "#;
 
@@ -104,6 +105,26 @@ export const misbehave: Operation<"Item.misbehave"> = async (context: Context, {
     case "no_query":
       await caught(() => db.Item.list({ limit: "all" as any }))
       return made
+    case "no_count":
+      await caught(() => db.Item.count({ limit: 1 } as any))
+      return made
+    case "sums": {
+      const large = { filters: [{ field: "quantity" as const, op: "gt" as const, value: 2n }] }
+      const all = db.Reservation
+      const [one] = await all.summary({ sum: ["total"], min: ["quantity"], max: ["quantity"] })
+      const groups = await all.summary({ by: ["quantity"] })
+      const [{ sum }] = await db.Item.summary({ sum: ["cost"] })
+      if (!(await all.exists())) return made
+      const read = `${(await all.list()).length} ${await all.count()}`
+      const sums = `${one.sum.total} of ${one.min.quantity} to ${one.max.quantity}`
+      const none = `${await all.exists(large)} ${await all.count(large)}`
+      return fail(`${read}, in all ${sums}, in ${groups.length} groups, large ${none}, cost ${sum.cost ?? "none"}`)
+    }
+    // What it answers is not what it declares.
+    case "a_number":
+      return 5 as any
+    case "nothing":
+      return undefined as any
     case "too_large":
       await caught(() => db.Item.update(target, { stock: 2n ** 63n }, item.version))
       return made
@@ -249,6 +270,7 @@ holds!(
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,
+    sums_are_those_of_the_records_read,
     the_code_reads_its_settings,
 );
 
@@ -268,6 +290,8 @@ async fn a_script_that_runs_away_is_stopped() {
         ("hoard", 500, "internal error"),
         ("deep", 500, "internal error"),
         ("no_wait", 500, "internal error"),
+        ("a_number", 500, "internal error"),
+        ("nothing", 500, "internal error"),
         ("half", 400, "`stock` is not an integer"),
         ("caught", 400, "no"),
         ("half_a_word", 400, "no \u{fffd}"),
@@ -317,7 +341,7 @@ async fn a_script_loses_nothing_of_a_value() {
     let input = json!({ "how": "values" });
     let (status, made) = shop.call("Item.misbehave", shop.item, input).await;
     assert_eq!(status, 200, "{made}");
-    let get = json!({ "model": "Reservation", "id": made["id"] });
+    let get = json!({ "model": "Reservation", "id": made["result"] });
     let (_, held) = shop.post(&shop.ben, "get", get).await;
     // Half a character is no text: it is replaced, as JSON.stringify's reader does.
     assert_eq!(held["note"], json!("ab\u{fffd}"));
@@ -335,7 +359,7 @@ async fn a_key_outlives_the_code_that_answered() {
     assert_eq!(status, 200, "{first}");
     let now = shop.now().await;
 
-    let other = |_: Context, _: Input| async { Err(Fault::invalid("other code")) };
+    let other = |_: Context, _: Input| async { Err::<(), _>(Fault::invalid("other code")) };
     let names = ["reserve", "approve", "misbehave"];
     let code = names.into_iter().fold(Operations::new(), |all, name| {
         all.operation(&format!("operations/{name}.ts#{name}"), other)

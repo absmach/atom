@@ -8,6 +8,7 @@
 //! id = 100
 //! input = { quantity = 2 }
 //! expect = "done"
+//! result = { remaining = 8 }
 //! after = [{ model = "Item", id = 100, has = { stock = 8 } }]
 //! ```
 //!
@@ -18,7 +19,7 @@
 
 use crate::diag::{closest, Diagnostic};
 use crate::eval::{parse_principal, Val};
-use crate::operations::{InputType, Operation};
+use crate::operations::{Answer, InputType, Operation};
 use crate::schema::{FieldType, Model, Schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json};
@@ -42,6 +43,9 @@ pub struct Call {
     /// Words that the refusal has in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub says: Option<String>,
+    /// What it answers with: some of the fields, or the one value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Json>,
     /// Records there are, or are not, once it is done.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<After>,
@@ -156,9 +160,9 @@ fn resolved(schema: &Schema, operations: &[Operation], mut call: Call) -> Result
                 .help("expect \"done\", 400, 403, 404 or 409"))
         }
     };
-    if refused && !call.after.is_empty() {
+    if refused && !(call.after.is_empty() && call.result.is_none()) {
         return Err(wrong(
-            "a call that is refused changes nothing: leave out `after`".into(),
+            "a call that is refused changes nothing: leave out `after` and `result`".into(),
         ));
     }
     if !refused && call.says.is_some() {
@@ -167,11 +171,12 @@ fn resolved(schema: &Schema, operations: &[Operation], mut call: Call) -> Result
         ));
     }
     for (name, value) in &mut call.input {
-        let record =
-            (of.input.get(name)).is_some_and(|input| matches!(input.ty, InputType::Record { .. }));
-        if let (true, Some(id)) = (record, value.as_i64()) {
-            *value = uuid(id).into();
+        if let Some(input) = of.input.get(name) {
+            named(&input.ty, value);
         }
+    }
+    if let Some(result) = &mut call.result {
+        answered(&of.result, result).map_err(|why| wrong(format!("the result: {why}")))?;
     }
     for after in &mut call.after {
         let Some(m) = schema.models.get(&after.model) else {
@@ -188,6 +193,34 @@ fn resolved(schema: &Schema, operations: &[Operation], mut call: Call) -> Result
         }
     }
     Ok(call)
+}
+
+/// Give a record of the tests, in a `value` of type `ty`, its id of the database.
+fn named(ty: &InputType, value: &mut Json) {
+    if let (Some(_), Some(id)) = (ty.model(), value.as_i64()) {
+        *value = uuid(id).into();
+    }
+}
+
+/// `result` as an operation that declares `of` gives it, or why none does.
+fn answered(of: &Answer, result: &mut Json) -> Result<(), String> {
+    match (of, result) {
+        (Answer::One(ty), value) => {
+            named(ty, value);
+            of.check(value)
+        }
+        (Answer::Fields(fields), Json::Object(some)) => {
+            for (name, value) in some {
+                let of = (fields.get(name)).ok_or_else(|| format!("it has no `{name}`"))?;
+                named(&of.ty, value);
+                if !of.ty.holds(value) {
+                    return Err(format!("`{name}` is {}", of.ty.takes()));
+                }
+            }
+            Ok(())
+        }
+        (Answer::Fields(_), _) => Err("give some of its fields: { total = 1 }".into()),
+    }
 }
 
 /// `value` as a record of the database has it in `field`.
@@ -239,7 +272,7 @@ mod tests {
         let schema = schema
             .schema
             .unwrap_or_else(|| panic!("{:?}", schema.diagnostics));
-        let toml = "[operations.\"Item.reserve\"]\nresult = \"Hold\"\n\
+        let toml = "[operations.\"Item.reserve\"]\nresult = { hold = \"Hold\", left = \"Long\" }\n\
                     input = { other = \"Item\", n = \"Long\" }\nhandler = \"native:reserve\"\n";
         let operations = crate::operations::parse(&schema, toml).unwrap();
         (schema, operations)
@@ -252,7 +285,8 @@ mod tests {
     fn records_are_named_by_the_ids_of_the_tests() {
         let (schema, operations) = shop();
         let text = format!(
-            "{CALL}input = {{ other = 101, n = 101 }}\nexpect = \"done\"\nafter = [\n\
+            "{CALL}input = {{ other = 101, n = 101 }}\nexpect = \"done\"\n\
+             result = {{ hold = 9 }}\nafter = [\n\
              {{ model = \"Item\", id = 100, has = {{ stock = 8 }} }},\n\
              {{ model = \"Hold\", has = {{ item = 100, who = 11 }} }},\n\
              {{ model = \"Hold\", id = 7, gone = true }}]\n"
@@ -264,6 +298,7 @@ mod tests {
             "00000000-0000-4000-8000-000000000065"
         );
         assert_eq!(json["input"]["n"], 101);
+        assert_eq!(json["result"]["hold"], uuid(9));
         assert_eq!(json["after"][1]["has"]["item"], uuid(100));
         assert_eq!(json["after"][1]["has"]["who"], uuid(11));
         assert_eq!(json["expect"], "done");
@@ -287,6 +322,12 @@ mod tests {
                 "changes nothing",
             ),
             ("expect = \"done\"\nsays = \"no\"", "of a refusal"),
+            ("expect = 400\nresult = { left = 1 }", "changes nothing"),
+            ("expect = \"done\"\nresult = { lef = 1 }", "no `lef`"),
+            (
+                "expect = \"done\"\nresult = { left = \"1\" }",
+                "`left` is a whole number",
+            ),
             (
                 "expect = \"done\"\nafter = [{ model = \"Item\" }]",
                 "which Item?",

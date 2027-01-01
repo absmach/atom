@@ -77,6 +77,7 @@ operation = "Item.reserve"
 id = 100
 input = { quantity = 2, note = "for the hall" }
 expect = "done"
+result = { total = 9800, remaining = 1 }
 after = [
   { model = "Item", id = 100, has = { stock = 1, price = 4900 } },
   { model = "Reservation", has = { item = 100, owner = 11, quantity = 2, total = 9800 } },

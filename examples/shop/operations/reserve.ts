@@ -11,11 +11,13 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, s
   // With the version it was read at: when someone else came first, Atom runs
   // this again on what is there now, or says that it changed.
   await db.Item.update(target, { stock: { add: -input.quantity } }, item.version)
-  return db.Reservation.create({
+  const total = item.price * input.quantity
+  const reservation = await db.Reservation.create({
     item: target,
     owner: caller.id,
     quantity: input.quantity,
-    total: item.price * input.quantity,
+    total,
     note: input.note,
   })
+  return { reservation, total, remaining: item.stock - input.quantity }
 }

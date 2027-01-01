@@ -29,6 +29,21 @@ pub(crate) fn now() -> i64 {
     TIME.try_with(|time| *time).unwrap_or_else(|_| clock())
 }
 
+/// What of the `expected` result is not as an operation `gave` it.
+fn differs(expected: Option<&Json>, gave: &Json) -> Vec<String> {
+    let none = &Json::Null;
+    let other = |what: &str, want: &Json, is: &Json| {
+        (want != is).then(|| format!("{what} is {}, not {}", named(is), named(want)))
+    };
+    match expected {
+        None => Vec::new(),
+        Some(Json::Object(some)) => (some.iter())
+            .filter_map(|(f, want)| other(&format!("its {f}"), want, gave.get(f).unwrap_or(none)))
+            .collect(),
+        Some(one) => other("its result", one, gave).into_iter().collect(),
+    }
+}
+
 impl App {
     /// Make the calls of the `tests`, on a database that has the tables of the
     /// app and their records, at the time they name or else now. The database is
@@ -80,6 +95,7 @@ impl App {
         let mut wrong = Vec::new();
         let (got, answer) = match self.execute(db, code, caller, asked).await {
             Ok(done) => {
+                wrong.extend(differs(call.result.as_ref(), &done.result));
                 if let Some(mut tx) = done.tx {
                     for after in &call.after {
                         let found = self.after(&mut tx, after).await;

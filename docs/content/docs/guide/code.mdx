@@ -38,16 +38,20 @@ and the operation in `proton.toml`:
 ```toml
 [operations."Item.reserve"]
 input = { quantity = "Long", "note?" = "String" }
-result = "Reservation"
+result = { reservation = "Reservation", remaining = "Long" }
 handler = "operations/reserve.ts#reserve"
 ```
 
 | Key | Means |
 |---|---|
 | `input` | What the caller sends: `Long`, `String`, `Bool`, an enum that a model uses, or a model, for the id of a record. A `?` makes it optional |
-| `result` | The model of the record it answers with |
+| `result` | What it answers with, of the same types: one, as `"Reservation"` for the id of a record, or several by name |
 | `handler` | A file and its export, or `native:<name>` for Rust |
 | `requires_events` | `true` refuses to run it while events are off |
+
+A record in the `result` is one that the code read or wrote, by its id. Who gets the id may still read the
+record only where the rules let them. Atom checks the result before anything lasts: a value that is missing or of
+another type undoes the operation. It has 64 KB at most.
 
 ## Say who may
 
@@ -90,13 +94,14 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, f
   if (item.stock < input.quantity) fail(`only ${item.stock} left`)
 
   await db.Item.update(target, { stock: { add: -input.quantity } }, item.version)
-  return db.Reservation.create({
+  const reservation = await db.Reservation.create({
     item: target,
     owner: caller.id,
     quantity: input.quantity,
     total: item.price * input.quantity,
     note: input.note,
   })
+  return { reservation, remaining: item.stock - input.quantity }
 }
 ```
 
@@ -113,7 +118,7 @@ the app runs, **Try it** calls one as a person of your sample data.
 
 | It gets | Which is |
 |---|---|
-| `db.<Model>` | `get`, `list`, `hold`, `create`, `update`, `delete`, `addMember`, `removeMember`, as the caller |
+| `db.<Model>` | `get`, `list`, `exists`, `count`, `summary`, `hold`, `create`, `update`, `delete`, `addMember`, `removeMember`, as the caller |
 | `target` | The id of the record it was called on |
 | `caller.id`, `tenant` | Who called, and where. `db.Human.get(caller.id)` has their name |
 | `now` | The time, in seconds since 1970 |
@@ -129,6 +134,9 @@ the app runs, **Try it** calls one as a person of your sample data.
 - **A `list` leaves out** what the caller may not read, and does not say so. An
   operation that has to know that there is none, as "is it linked?", is only for
   callers who may read them all.
+- **Let the database count.** `db.Loan.count({ filters })`, `exists` and `summary`, with groups, sums and averages,
+  read no records into the code. They see what the operation wrote so far and leave out what the caller may not
+  read, as a `list` does.
 - **Hold a record** before you [count others](#a-limit-over-several-records).
 - **Wait for each read and write** with `await`.
 - **There is nothing else**: no files, network, packages or other variables of the
@@ -143,8 +151,8 @@ count two, and both make the third. So first hold a record that both know:
 ```ts
 export const borrow: Operation<"Item.borrow"> = async ({ db, target, caller, fail }) => {
   await db.Human.hold(caller.id)
-  const loans = await db.Loan.list({ filters: [{ field: "borrower", op: "eq", value: caller.id }] })
-  if (loans.length >= 3) fail("3 loans at a time")
+  const loans = await db.Loan.count({ filters: [{ field: "borrower", op: "eq", value: caller.id }] })
+  if (loans >= 3n) fail("3 loans at a time")
   return db.Loan.create({ item: target, borrower: caller.id })
 }
 ```
@@ -159,6 +167,8 @@ and counts what that made. In Rust it is `ctx.hold("Human", ctx.caller())`.
 - **It works among operations that hold it.** A rule that lets people create a
   `Loan` without the operation goes around the limit: allow it only where
   `context.operation == "Item.borrow"`.
+- **It counts what the caller may read.** For a limit over records that are hidden from them, such as all the seats
+  of an event, keep the number in a record that the operation writes, with a `@check`.
 - Callers may hold a record they may read, and themselves. It stays as it was:
   no new revision, and no event.
 
@@ -169,7 +179,7 @@ A limit on one record needs none of this: `@check("stock >= 0")` and
 
 ```rust
 use atom::program::{Atom, Context, Fault};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -178,7 +188,13 @@ struct Reserve {
     quantity: i64,
 }
 
-async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
+#[derive(Serialize)]
+struct Reserved {
+    reservation: Uuid,
+    remaining: i64,
+}
+
+async fn reserve(ctx: Context, input: Reserve) -> Result<Reserved, Fault> {
     if input.quantity <= 0 {
         return Err(Fault::invalid("quantity must be more than 0"));
     }
@@ -196,7 +212,10 @@ async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
         "item": ctx.target(), "owner": ctx.caller(),
         "quantity": input.quantity, "total": total,
     });
-    ctx.create("Reservation", &reservation).await
+    Ok(Reserved {
+        reservation: ctx.create("Reservation", &reservation).await?,
+        remaining: stock - input.quantity,
+    })
 }
 
 fn main() -> anyhow::Result<()> {
@@ -297,11 +316,11 @@ curl -fsS "$base/app/execute" -H "Authorization: Bearer $token" \
 ```
 
 ```json
-{"id": "018f…"}
+{"result": {"reservation": "018f…", "remaining": 1}}
 ```
 
 [GraphQL](/guide/graphql#write) has it as `itemReserve`, and MCP has `app_execute`. `GET /app/models` lists the
-operations with what they take, and the [typed clients](/guide/clients) have a
+operations with what they take and give, and the [typed clients](/guide/clients) have a
 call for each.
 
 | Answer | When |
@@ -325,7 +344,7 @@ A `[[call]]` in `access.tests.toml` runs the code on the records of your tests, 
   that. Only a `get` or `hold` that finds no record may be caught, and the code goes
   on.
 - **Once for each `retry_key`.** The same request under the same key is not run
-  again: it gets the id the first one got, while the caller is in the tenant and
+  again: it gets the result the first one got, as it was then, for a day, while the caller is in the tenant and
   their token may run the operation on that record. A field left out and one sent
   as `null` are two different requests.
 - **It may run more than once.** When another write came first, Atom runs it again

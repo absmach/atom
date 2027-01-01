@@ -22,6 +22,12 @@ handler = "native:Stock.keep"
 result = "Note"
 handler = "native:Stock.put"
 
+# Of many records at once, the way `how` says.
+[operations."Stock.look"]
+input = { how = "String" }
+result = "Long"
+handler = "native:Stock.look"
+
 [operations."Stock.put_script"]
 result = "Note"
 handler = "operations/load.ts#put"

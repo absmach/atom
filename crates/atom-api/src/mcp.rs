@@ -676,7 +676,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "app_execute",
         title: "App execute",
-        description: "Run one of the app's own operations on a record, such as Item.reserve: its code reads and writes several records, all of it or none. app_models lists the operations, with what each takes. Answers with the id of a record: read it with app_get.",
+        description: "Run one of the app's own operations on a record, such as Item.reserve: its code reads and writes several records, all of it or none. app_models lists the operations, with what each takes and its result. The ids of records in it are read with app_get.",
         input_schema: || {
             app_schema(
                 json!({

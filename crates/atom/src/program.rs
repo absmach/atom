@@ -35,10 +35,9 @@ use std::future::Future;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Serialize};
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
-use uuid::Uuid;
 
 pub use atom_app::operations::{Context, Fault, Input, Operations, Record};
 
@@ -60,12 +59,14 @@ impl Atom {
 
     /// `code` is the operation `proton.toml` gives the handler `native:<name>`.
     /// Atom calls it in a transaction, and again from its start when another's
-    /// write came first: it does nothing that a rollback does not undo.
-    pub fn operation<I, F, Fut>(mut self, name: &str, code: F) -> Self
+    /// write came first: it does nothing that a rollback does not undo. It
+    /// answers with the `result` that is declared there.
+    pub fn operation<I, O, F, Fut>(mut self, name: &str, code: F) -> Self
     where
         I: DeserializeOwned,
+        O: Serialize,
         F: Fn(Context, I) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<Uuid, Fault>> + Send + 'static,
+        Fut: Future<Output = Result<O, Fault>> + Send + 'static,
     {
         self.operations = self.operations.operation(name, code);
         self

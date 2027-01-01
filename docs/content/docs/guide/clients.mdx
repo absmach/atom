@@ -68,13 +68,14 @@ it.
 ```ts
 const { id } = await atom.create("Item", { name: "Mug", price: 900, stock: 5 })
 await atom.update("Item", id, { stock: { add: -1 } }, { revision: item.version })
-await atom.execute("Item.reserve", id, { quantity: 2 })
+const { remaining } = await atom.execute("Item.reserve", id, { quantity: 2 })
 ```
 
 ```go
 made, err := client.Item.Create(ctx, atom.ItemCreate{Name: "Mug", Price: 900, Stock: 5})
 _, err = client.Item.Update(ctx, made.ID, item.Version, atom.ItemUpdate{Stock: atom.Add(-1)})
-_, err = client.Item.Reserve(ctx, made.ID, atom.ItemReserve{Quantity: 2})
+reserved, err := client.Item.Reserve(ctx, made.ID, atom.ItemReserve{Quantity: 2})
+fmt.Println(reserved.Remaining)
 ```
 
 A model with `@revision` takes the one you read: without it, the code does not

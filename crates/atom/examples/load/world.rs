@@ -2,7 +2,7 @@
 //! counts statements.
 
 use atom::db::{on_pool, Database};
-use atom_app::operations::{Context, Input, Operations};
+use atom_app::operations::{Context, Fault, Input, Operations};
 use serde_json::json;
 use sqlx::QueryBuilder;
 use uuid::Uuid;
@@ -288,6 +288,14 @@ pub async fn operations() -> Operations {
                 .await?;
             let values = json!({ "title": stock.text("name")?, "made": 0, "owner": ctx.caller() });
             ctx.create("Note", &values).await
+        })
+        .operation("Stock.look", |ctx: Context, input: Input| async move {
+            let closed = json!({ "filters": [{ "field": "state", "op": "eq", "value": "closed" }] });
+            match input["how"].as_str() {
+                Some("exists") => ctx.exists("Ticket", &closed).await.map(i64::from),
+                Some("count") => ctx.count("Ticket", &closed).await,
+                how => Err(Fault::broken(format!("no way to look: {how:?}"))),
+            }
         });
     let keep = |model: &'static str, title: &'static str| {
         move |ctx: Context, _: Input| async move {
@@ -347,6 +355,14 @@ pub fn asks() -> Vec<Ask> {
             json!({ "tenant_id": w.tenant, "operation": operation, "id": pick(&w.notes, n),
                     "input": { "title": format!("changed {n}") } })
         }
+    };
+    let look = |name: &'static str, how: &'static str| Ask {
+        admin: true,
+        ..ask(
+            name,
+            "/app/execute",
+            move |w, _| json!({ "tenant_id": w.tenant, "operation": "Stock.look", "id": w.stock, "input": { "how": how } }),
+        )
     };
     let check = |id: Uuid, w: &World| json!({ "tenant_id": w.tenant, "model": "Document", "id": id, "action": "read" });
     vec![
@@ -443,6 +459,8 @@ pub fn asks() -> Vec<Ask> {
             "/app/execute",
             renew("Note.renew_script"),
         ),
+        look("operation: exists", "exists"),
+        look("operation: count", "count"),
         ask("writes: one record", "/app/write", |w, _| {
             let note = json!({ "title": "chairs", "made": 0, "owner": w.member });
             json!({ "tenant_id": w.tenant, "writes": [

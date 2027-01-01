@@ -923,7 +923,7 @@ pub async fn execute(
         let records: Vec<_> = (done.writes.iter())
             .map(|(write, id)| json!({ "event": alone(write).1, "model": write.model(), "id": id }))
             .collect();
-        let details = json!({ "operation": req.operation, "result": done.id, "records": records });
+        let details = json!({ "operation": req.operation, "records": records });
         let of = |name, id, details| event(name, "app_record", id, AuditOutcome::Allow, details);
         let call = of(EXECUTE, req.id, details);
         let mut events = vec![(call, true)];
@@ -934,7 +934,7 @@ pub async fn execute(
         }));
         audit::commit_all(db, tx, enabled, &events).await?;
     }
-    Ok(json!({ "id": done.id }))
+    Ok(json!({ "result": done.result }))
 }
 
 fn fault(operation: &str, e: Fault) -> AppError {

@@ -33,7 +33,7 @@ In `proton.toml`, named `<Model>.<action>`:
 ```toml
 [operations."Item.reserve"]
 input = { quantity = "Long", "note?" = "String" }
-result = "Reservation"
+result = { reservation = "Reservation", remaining = "Long" }
 handler = "operations/reserve.ts#reserve"
 ```
 
@@ -41,7 +41,10 @@ handler = "operations/reserve.ts#reserve"
   (the id of one of its records). `?` in the name makes it optional.
 - It is called on one record, the target. To start something new, call it on
   what it belongs to: `Shop.open_order` on the shop.
-- It answers with the id of a record it read or wrote, of the model in `result`.
+- `result` is what it answers with: one type (`result = "Reservation"`, the id of
+  a record), or named values of the same types. Give what the caller needs next
+  and would otherwise ask for again, as how many are left. A record in it is one
+  that the code read or wrote; its id lets nobody read it who may not.
 - Leave out what the server can find itself. Never take a price, a total, an
   owner or a status as input.
 
@@ -127,7 +130,7 @@ when { !(principal in resource.shop.admin) && context.operation != "Item.reserve
 
 Run `check` first: it writes `operations/atom.d.ts` from the models. **Read that
 file**: it has every model with its fields, what create and update take, and the
-input of each operation. Do not edit it, and commit it.
+input and the result of each operation. Do not edit it, and commit it.
 
 ```ts
 import type { Operation } from "./atom"
@@ -139,13 +142,14 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, s
   if (item.stock < input.quantity) fail(`only ${item.stock} left`)
 
   await db.Item.update(target, { stock: { add: -input.quantity } }, item.version)
-  return db.Reservation.create({
+  const reservation = await db.Reservation.create({
     item: target,
     owner: caller.id,
     quantity: input.quantity,
     total: item.price * input.quantity,
     note: input.note,
   })
+  return { reservation, remaining: item.stock - input.quantity }
 }
 ```
 
@@ -155,11 +159,12 @@ export const reserve: Operation<"Item.reserve"> = async ({ db, target, caller, s
 | `await` every call of `db`, one after another | They share one transaction. One left open fails the operation |
 | Pass the `@revision` you read as the last argument of `update`, `delete`, `addMember` and `removeMember`, and read again before the next change | On PostgreSQL a record you only read may change before you commit. A model with a revision refuses a change without it. A caller's own `revision` is Atom's, and takes no part |
 | Take with `{ add: -n }`, and hold the limit with `@check` in the model | Two at once then both count, and nobody takes what is not there |
-| For a limit over several records ("3 loans at a time"), first `await db.Human.hold(caller.id)`, or hold whatever the limit is for, then `list` and count | Two calls at once both count the same list, and both pass. Of two that hold one record, the second runs again after the first |
+| For a limit over several records ("3 loans at a time"), first `await db.Human.hold(caller.id)`, or hold whatever the limit is for, then `count` | Two calls at once both count the same, and both pass. Of two that hold one record, the second runs again after the first |
 | Hold the narrowest record, in every operation that counts, and allow the create only where `context.operation` names one of them | Calls that hold the same record take turns. A create outside of them goes around the limit |
 | `if (!card) return fail("…")` before you use what may be missing | TypeScript does not see that `fail` ends the function without `return` |
 | Say no with `fail("why")`, in words for the person | They read it, with 400. A thrown `Error` is a 500 that says nothing |
 | Keep nothing outside the function | It runs again from its start when another write came first |
+| Ask `exists`, `count` or `summary` (groups, sums) instead of reading a `list` to count it | The database does it, with what the operation wrote so far. Like a `list`, they leave out what the caller may not read: a limit over all records needs a number kept in one of them |
 | Page a `list`: at most 1000 records, 50 without `limit` | It says nothing when there are more |
 
 There is no `fetch`, `process.env` (use `settings`), `Date.now` to rely on (use `now`), `setTimeout`,
@@ -187,6 +192,7 @@ seconds, 1000 reads and writes, of which 100 writes.
    input = { quantity = 2 }      # a record is its id of the tests
    expect = "done"               # or 400, 403, 404, 409
    # says = "only 3 left"        # words of a refusal
+   result = { remaining = 1 }    # some of what it answers with
    after = [                     # of what is done: the records then
      { model = "Item", id = 100, has = { stock = 1 } },
      { model = "Reservation", has = { item = 100, total = 9800 } },  # some record has these
@@ -243,7 +249,11 @@ struct Settings {
     max_per_reservation: i64,
 }
 
-async fn reserve(ctx: Context, input: Reserve) -> Result<uuid::Uuid, Fault> {
+/// As `result` in proton.toml. For a single value, answer with that.
+#[derive(serde::Serialize)]
+struct Reserved { reservation: uuid::Uuid, remaining: i64 }
+
+async fn reserve(ctx: Context, input: Reserve) -> Result<Reserved, Fault> {
     if input.quantity <= 0 {
         return Err(Fault::invalid("quantity must be more than 0"));
     }
@@ -251,12 +261,14 @@ async fn reserve(ctx: Context, input: Reserve) -> Result<uuid::Uuid, Fault> {
         return Err(Fault::invalid("too many at a time"));
     }
     let item = ctx.get("Item", ctx.target()).await?;
-    if item.int("stock")? < input.quantity {
+    let remaining = item.int("stock")? - input.quantity;
+    if remaining < 0 {
         return Err(Fault::invalid("not enough left"));
     }
     let less = serde_json::json!({ "stock": { "add": -input.quantity } });
     ctx.update("Item", ctx.target(), &less, item.revision()).await?;
-    // … ctx.create("Reservation", &values).await
+    // … let reservation = ctx.create("Reservation", &values).await?;
+    Ok(Reserved { reservation, remaining })
 }
 
 fn main() -> anyhow::Result<()> {

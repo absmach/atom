@@ -125,7 +125,7 @@ pub fn brief(dir: &Path, project: Option<&Project>, database: Option<&str>) -> S
                     .collect();
                 let _ = writeln!(
                     s,
-                    "Operation {}({}) answers with a {}: {}",
+                    "Operation {}({}) answers with {}: {}",
                     of.name,
                     input.join(", "),
                     of.result,

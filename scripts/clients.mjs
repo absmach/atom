@@ -78,7 +78,7 @@ try {
     const said = run(main);
     for (const line of [
       "renamed twice at once: Blue Mug, 300 ml",
-      "reserved 2 of Blue Mug, 300 ml for 1800",
+      "reserved 2 of Blue Mug, 300 ml for 1800, 3 left",
       "4 more: only 3 left",
       "50 more: at most 5 at a time",
       "Ben deletes it: 403",

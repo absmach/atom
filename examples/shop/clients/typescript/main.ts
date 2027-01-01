@@ -45,9 +45,9 @@ await Promise.all([rename(ana, mug, (n) => `Blue ${n}`), rename(ana, mug, (n) =>
 console.log("renamed twice at once:", (await ana.get("Item", mug))?.name)
 
 // Ben may not write the stock, but he may reserve.
-const reservation = await ben.execute("Item.reserve", mug, { quantity: 2 })
+const { reservation, remaining } = await ben.execute("Item.reserve", mug, { quantity: 2 })
 const made = await ben.get("Reservation", reservation, { joins: ["item"] })
-console.log(`reserved ${made?.quantity} of ${made?.["item.name"]} for ${made?.total}`)
+console.log(`reserved ${made?.quantity} of ${made?.["item.name"]} for ${made?.total}, ${remaining} left`)
 
 // More than there is, and more than anyone may take at once.
 for (const quantity of [4, 50]) {

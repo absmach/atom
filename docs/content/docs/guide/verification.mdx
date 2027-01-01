@@ -79,6 +79,7 @@ operation = "Item.reserve"
 id = 100
 input = { quantity = 2 }
 expect = "done"
+result = { remaining = 1 }
 after = [
   { model = "Item", id = 100, has = { stock = 1 } },
   { model = "Reservation", has = { item = 100, owner = 11, total = 9800 } },
@@ -98,6 +99,7 @@ says = "only 3 left"
 |---|---|
 | `expect` | `"done"`, or the status of the refusal: 400, 403, 404 or 409 |
 | `says` | Words that the refusal has in it |
+| `result` | What it answers with: the one value, or some of the named ones |
 | `after` | The records afterwards, whoever may read them. Without an `id`, some record of the model `has` the values. `gone = true` says that there is none |
 | `input` | As `proton.toml` declares it. A record is its `id` of the tests |
 

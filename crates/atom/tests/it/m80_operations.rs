@@ -2,7 +2,7 @@
 //! must hold of them is in `common::operations`. On PostgreSQL and SQLite.
 
 use atom_app::operations::{Context, Fault, Operations};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -17,7 +17,14 @@ struct Reserve {
     note: Option<String>,
 }
 
-async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
+#[derive(Serialize)]
+struct Reserved {
+    reservation: Uuid,
+    remaining: i64,
+    note: Option<String>,
+}
+
+async fn reserve(ctx: Context, input: Reserve) -> Result<Reserved, Fault> {
     if input.quantity <= 0 {
         return Err(Fault::invalid("quantity must be more than 0"));
     }
@@ -31,7 +38,11 @@ async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
         "item": ctx.target(), "owner": ctx.caller(), "quantity": input.quantity,
         "total": total, "note": input.note,
     });
-    ctx.create("Reservation", made).await
+    Ok(Reserved {
+        reservation: ctx.create("Reservation", made).await?,
+        remaining: item.int("stock")? - input.quantity,
+        note: input.note,
+    })
 }
 
 #[derive(Deserialize)]
@@ -123,6 +134,37 @@ async fn misbehave(ctx: Context, input: Misbehave) -> Result<Uuid, Fault> {
             let query = json!({ "limit": "all" });
             assert!(ctx.list("Item", query).await.is_err());
             Ok(made)
+        }
+        "no_count" => {
+            let query = json!({ "limit": 1 });
+            assert!(ctx.count("Item", query).await.is_err());
+            Ok(made)
+        }
+        "sums" => {
+            let (all, no) = ("Reservation", json!({}));
+            let large = json!({ "filters": [{ "field": "quantity", "op": "gt", "value": 2 }] });
+            let asked = json!({ "sum": ["total"], "min": ["quantity"], "max": ["quantity"] });
+            let sums = ctx.summary(all, asked).await?;
+            let groups = ctx.summary(all, json!({ "by": ["quantity"] })).await?;
+            let cost = ctx.summary("Item", json!({ "sum": ["cost"] })).await?;
+            let none = if cost[0]["sum"]["cost"].is_null() {
+                "none"
+            } else {
+                "some"
+            };
+            let says = format!(
+                "{} {}, in all {} of {} to {}, in {} groups, large {} {}, cost {none}",
+                ctx.list(all, &no).await?.len(),
+                ctx.count(all, &no).await?,
+                sums[0]["sum"]["total"],
+                sums[0]["min"]["quantity"],
+                sums[0]["max"]["quantity"],
+                groups.len(),
+                ctx.exists(all, &large).await?,
+                ctx.count(all, &large).await?,
+            );
+            assert!(ctx.exists(all, &no).await?);
+            Err(Fault::invalid(says))
         }
         "not_there" => {
             let none = ctx.get("Item", Uuid::new_v4()).await;
@@ -233,6 +275,7 @@ holds!(
     a_draft_is_approved_as_it_was_read,
     a_token_gains_nothing_from_an_operation,
     every_interface_runs_it,
+    sums_are_those_of_the_records_read,
     the_code_reads_its_settings,
 );
 

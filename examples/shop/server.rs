@@ -9,7 +9,7 @@
 //! What a caller sends and gets is the same, and so are the rules.
 
 use atom::program::{Atom, Context, Fault};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -25,7 +25,15 @@ struct Settings {
     max_per_reservation: i64,
 }
 
-async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
+/// As `result` in proton.toml.
+#[derive(Serialize)]
+struct Reserved {
+    reservation: Uuid,
+    total: i64,
+    remaining: i64,
+}
+
+async fn reserve(ctx: Context, input: Reserve) -> Result<Reserved, Fault> {
     if input.quantity <= 0 {
         return Err(Fault::invalid("quantity must be more than 0"));
     }
@@ -51,7 +59,11 @@ async fn reserve(ctx: Context, input: Reserve) -> Result<Uuid, Fault> {
         "total": total,
         "note": input.note,
     });
-    ctx.create("Reservation", &reservation).await
+    Ok(Reserved {
+        reservation: ctx.create("Reservation", &reservation).await?,
+        total,
+        remaining: stock - input.quantity,
+    })
 }
 
 fn main() -> anyhow::Result<()> {

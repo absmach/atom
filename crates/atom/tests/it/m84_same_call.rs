@@ -102,12 +102,16 @@ impl Shop {
             .await;
         let text = |v: &Value| v.as_str().map(str::to_string);
         let (id, code, why) = match way {
-            "REST" => (text(&said["id"]), text(&said["code"]), text(&said["error"])),
+            "REST" => (
+                text(&said["result"]),
+                text(&said["code"]),
+                text(&said["error"]),
+            ),
             // An error is a text there, without a code.
             "MCP" => {
                 let of = &said["result"];
                 let why = text(&of["content"][0]["text"]).filter(|_| of["isError"] == true);
-                (text(&of["structuredContent"]["id"]), None, why)
+                (text(&of["structuredContent"]["result"]), None, why)
             }
             _ => {
                 let error = &said["errors"][0];

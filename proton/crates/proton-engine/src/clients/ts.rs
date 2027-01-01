@@ -3,8 +3,9 @@
 //! the file, or the language, has a use for.
 
 use proton_core::api::{Kind, Shape, Value};
-use proton_core::operations::{InputType, Operation};
+use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::policy::Action;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 const RUNTIME: &str = include_str!("runtime.ts");
@@ -27,25 +28,38 @@ pub fn text(shapes: &[Shape], operations: &[Operation]) -> String {
         "}\n\n/** The app's own operations, for `execute`. */\nexport interface Operations {\n",
     );
     for of in operations {
-        let _ = writeln!(out, "  {:?}: {{\n    input: {{", of.name);
-        for (name, input) in &of.input {
-            let ty = match &input.ty {
-                InputType::Long => "Long".into(),
-                InputType::String => "string".into(),
-                InputType::Bool => "boolean".into(),
-                InputType::Enum { values, .. } => one_of(values),
-                InputType::Record { .. } => "Id".into(),
-            };
-            let (left_out, null) = match input.optional {
-                true => ("?", " | null"),
-                false => ("", ""),
-            };
-            let _ = writeln!(out, "      {name}{left_out}: {ty}{null}");
-        }
-        let _ = writeln!(out, "    }}\n    result: {:?}\n  }}", of.result);
+        let _ = writeln!(out, "  {:?}: {{\n    input: {}", of.name, taken(&of.input));
+        let result = match &of.result {
+            Answer::One(ty) => value(ty),
+            Answer::Fields(fields) => taken(fields),
+        };
+        let _ = writeln!(out, "    result: {result}\n  }}");
     }
     out.push_str("}\n");
     out + RUNTIME
+}
+
+/// What an operation takes, or answers with, by name.
+fn taken(all: &BTreeMap<String, Input>) -> String {
+    let mut out = String::from("{\n");
+    for (name, of) in all {
+        let ty = value(&of.ty);
+        let _ = match of.optional {
+            true => writeln!(out, "      {name}?: {ty} | null"),
+            false => writeln!(out, "      {name}: {ty}"),
+        };
+    }
+    out + "    }"
+}
+
+fn value(ty: &InputType) -> String {
+    match ty {
+        InputType::Long => "Long".into(),
+        InputType::String => "string".into(),
+        InputType::Bool => "boolean".into(),
+        InputType::Enum { values, .. } => one_of(values),
+        InputType::Record { .. } => "Id".into(),
+    }
 }
 
 fn model(out: &mut String, s: &Shape, all: &[Shape]) {

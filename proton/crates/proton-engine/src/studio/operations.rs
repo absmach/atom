@@ -6,13 +6,14 @@ use proton_core::operations::Operation;
 use proton_core::screens::{either, Rules, Said};
 use proton_core::verify::{Cell, CellKind, Matrix};
 use proton_core::Schema;
+use std::collections::BTreeMap;
 
 #[derive(Debug, serde::Serialize)]
 pub struct Shown<'a> {
     #[serde(flatten)]
     pub operation: &'a Operation,
-    /// The table of what it answers with.
-    pub table: &'a str,
+    /// The tables of the records it answers with, by their models.
+    pub tables: BTreeMap<&'a str, &'a str>,
     /// The people who may call it, each with the condition.
     pub who: Vec<(String, Option<String>)>,
     pub opens: Vec<Opened<'a>>,
@@ -41,7 +42,9 @@ pub fn shown<'a>(
     let said = rules.said();
     let show = |of: &'a Operation| Shown {
         operation: of,
-        table: schema.models.get(&of.result).map_or("", |m| &m.table),
+        tables: (of.result.models().into_iter())
+            .filter_map(|model| Some((model, schema.models.get(model)?.table.as_str())))
+            .collect(),
         who: callers(&said, of),
         opens: opened(matrix, &of.name),
     };

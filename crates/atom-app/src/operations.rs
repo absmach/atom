@@ -1,8 +1,8 @@
 //! An app's own code: the operations its `proton.toml` declares, run by Atom.
 //!
 //! An operation is a function that gets a [`Context`] and its input, reads and
-//! writes the app's records through that context, and answers with the id of
-//! one. Atom calls it inside one transaction, as the caller, after the rules
+//! writes the app's records through that context, and answers with the result
+//! that is declared. Atom calls it inside one transaction, as the caller, after the rules
 //! allowed the call. Each read and write asks the rules again, which know what
 //! runs as `context.operation`. All of it lasts, or none.
 //!
@@ -23,7 +23,7 @@ use atom_core::error::is_write_conflict;
 use atom_core::metrics::AppTimer;
 use futures_util::FutureExt as _;
 use proton_core::contract::AccessContext;
-use proton_core::list::Value;
+use proton_core::list::{Summary, Value};
 pub use proton_core::operations::Operation;
 use proton_core::policy::{Target, OPERATION};
 use proton_core::settings::Setting;
@@ -38,6 +38,9 @@ use crate::{only, App, ListError, ListQuery, Who};
 
 /// The most reads and writes one run makes.
 pub const MAX_CALLS: usize = 1000;
+
+/// The most a result has, as JSON: with a retry key it is kept for a day.
+const MAX_RESULT: usize = 64 * 1024;
 
 /// How long an operation may take, its waiting and its retries with it.
 const TIME: Duration = Duration::from_secs(5);
@@ -237,6 +240,28 @@ struct Run {
     calls: usize,
 }
 
+impl Run {
+    /// Refuse a `result` that `proton.toml` does not declare, or that names a
+    /// record the code neither read nor wrote: its caller may not know of it.
+    fn may_answer(&self, of: &Operation, result: &Json) -> Result<(), Fault> {
+        let wrong = |why: String| Fault::broken(format!("its result: {why}"));
+        of.result.check(result).map_err(wrong)?;
+        for (model, id) in of.result.records(result) {
+            let known = id.parse().is_ok_and(|id: Uuid| {
+                self.seen.contains(&(model.to_string(), id))
+                    || (self.writes.iter()).any(|(w, wrote)| *wrote == id && w.model() == model)
+            });
+            if !known {
+                return Err(wrong(format!("{id} is no {model} it read or wrote")));
+            }
+        }
+        match result.to_string().len() > MAX_RESULT {
+            true => Err(wrong(format!("it has more than {MAX_RESULT} bytes"))),
+            false => Ok(()),
+        }
+    }
+}
+
 /// A read or write under way.
 type Doing<'a, T> = Pin<Box<dyn Future<Output = Result<T, Fault>> + Send + 'a>>;
 
@@ -344,12 +369,42 @@ impl Context {
     /// The records of `model` the caller may read, as `/app/list` has them:
     /// `of` is its request, such as `json!({ "filters": [...], "limit": 50 })`.
     pub async fn list(&self, model: &str, of: impl Serialize) -> Result<Vec<Record>, Fault> {
-        let q = object(of).and_then(|mut q| {
-            q.insert("model".into(), model.into());
-            let q = serde_json::from_value(Json::Object(q));
-            q.map_err(|e| Fault::broken(format!("the list of {model}: {e}")))
+        self.read(query("list", model, of), false).await
+    }
+
+    /// Whether the caller may read any record of `model` that matches `of`, its
+    /// `filters` and `search`. It stops at the first. As for [`Context::count`],
+    /// what the caller may not read is not seen.
+    pub async fn exists(&self, model: &str, of: impl Serialize) -> Result<bool, Fault> {
+        let q = matching("exists", model, of).map(|q| ListQuery {
+            fields: vec!["id".into()],
+            limit: Some(1),
+            ..q
         });
-        self.read(q, false).await
+        Ok(!self.read(q, false).await?.is_empty())
+    }
+
+    /// How many records of `model` the caller may read that match `of`, its
+    /// `filters` and `search`, with what the operation wrote. Records that are
+    /// hidden from the caller are not counted: for a limit over all of them,
+    /// keep the number in a record that the operation writes.
+    pub async fn count(&self, model: &str, of: impl Serialize) -> Result<i64, Fault> {
+        let q = matching("count", model, of);
+        self.in_run(|app, run| {
+            Box::pin(async move { Ok(app.count_in(&mut run.tx, &q?, &run.access).await?) })
+        })
+        .await
+    }
+
+    /// The records of `model` the caller may read in groups, as `/app/summary`
+    /// has them: `of` is its request, such as
+    /// `json!({ "by": ["status"], "sum": ["total"] })`.
+    pub async fn summary(&self, model: &str, of: impl Serialize) -> Result<Vec<Json>, Fault> {
+        let of = query::<Summary>("summary", model, of);
+        self.in_run(|app, run| {
+            Box::pin(async move { Ok(app.summary_in(&mut run.tx, &of?, &run.access).await?) })
+        })
+        .await
     }
 
     /// `q`, or why there is none: that ends the run as a failed read does. What
@@ -507,6 +562,25 @@ impl Context {
     }
 }
 
+/// The request `of` a read, for `model`.
+fn query<T: DeserializeOwned>(read: &str, model: &str, of: impl Serialize) -> Result<T, Fault> {
+    let mut of = object(of)?;
+    of.insert("model".into(), model.into());
+    serde_json::from_value(Json::Object(of))
+        .map_err(|e| Fault::broken(format!("the {read} of {model}: {e}")))
+}
+
+/// [`query`] for which records match, and nothing of how they come.
+fn matching(read: &str, model: &str, of: impl Serialize) -> Result<ListQuery, Fault> {
+    let of = object(of)?;
+    match (of.keys()).find(|name| !["filters", "search"].contains(&name.as_str())) {
+        Some(name) => Err(Fault::broken(format!(
+            "the {read} of {model} takes `filters` and `search`, and no `{name}`"
+        ))),
+        None => query(read, model, of),
+    }
+}
+
 /// `values` as a JSON object.
 fn object(values: impl Serialize) -> Result<Map<String, Json>, Fault> {
     match serde_json::to_value(values) {
@@ -520,7 +594,7 @@ fn object(values: impl Serialize) -> Result<Map<String, Json>, Fault> {
 /// The input of a call, by name.
 pub type Input = Map<String, Json>;
 
-type Answer = Pin<Box<dyn Future<Output = Result<Uuid, Fault>> + Send>>;
+type Answer = Pin<Box<dyn Future<Output = Result<Json, Fault>> + Send>>;
 
 /// The code of one operation, whatever it is written in.
 struct Code {
@@ -579,18 +653,26 @@ impl Operations {
     /// Operations::new().operation("Item.reserve", reserve)
     /// ```
     ///
+    /// It answers with what `proton.toml` declares as the `result`: an id, a
+    /// value, or a struct of them.
+    ///
     /// Atom calls it again from its start when another's write came first, so
     /// it does nothing that a rollback does not undo.
-    pub fn operation<I, F, Fut>(mut self, name: &str, code: F) -> Self
+    pub fn operation<I, O, F, Fut>(mut self, name: &str, code: F) -> Self
     where
         I: DeserializeOwned,
+        O: Serialize,
         F: Fn(Context, I) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<Uuid, Fault>> + Send + 'static,
+        Fut: Future<Output = Result<O, Fault>> + Send + 'static,
     {
+        let json = |result: O| {
+            serde_json::to_value(result)
+                .map_err(|e| Fault::broken(format!("its result is no JSON: {e}")))
+        };
         let read = |input| serde_json::from_value::<I>(Json::Object(input));
         let code = Code {
             run: Box::new(move |ctx, input| match read(input) {
-                Ok(input) => Box::pin(code(ctx, input)),
+                Ok(input) => Box::pin(code(ctx, input).map(move |done| done.and_then(json))),
                 Err(e) => {
                     let why = Fault::broken(format!("its input type does not take the input: {e}"));
                     Box::pin(std::future::ready(Err(why)))
@@ -702,11 +784,11 @@ pub struct Call<'a> {
     pub retry_key: Option<&'a str>,
 }
 
-/// What a call did: the record it answers with, and the writes it made with
-/// the transaction they are in, for the caller to commit. No transaction when
-/// it ran before, under its key.
+/// What a call did: the result it declares, and the writes it made with the
+/// transaction they are in, for the caller to commit. No transaction when it
+/// ran before, under its key.
 pub struct Executed {
-    pub id: Uuid,
+    pub result: Json,
     pub writes: Vec<(Write, Uuid)>,
     pub tx: Option<DbTransaction<'static>>,
 }
@@ -725,7 +807,7 @@ fn digest(call: &Call<'_>) -> String {
 
 /// The answer of `code`. A panic of it is a fault of its own, and not the end
 /// of the connection its caller waits on: what it held is only this run's.
-async fn unpanicked(code: &Code, ctx: Context, input: Input) -> Result<Uuid, Fault> {
+async fn unpanicked(code: &Code, ctx: Context, input: Input) -> Result<Json, Fault> {
     let run = AssertUnwindSafe(async { (code.run)(ctx, input).await });
     run.catch_unwind().await.unwrap_or_else(|panic| {
         let says = (panic.downcast_ref::<&str>().copied())
@@ -787,15 +869,15 @@ impl App {
         let mut tx = db.write_snapshot().await.map_err(ListError::from)?;
         let mut access = crate::context(&mut tx, self.schema(), caller, call.tenant).await?;
         if let Some(key) = call.retry_key {
-            if let Some(ids) = keys::begin(&mut tx, caller.caller, key, request).await? {
+            if let Some(results) = keys::begin(&mut tx, caller.caller, key, request).await? {
                 // As for a write asked again: the state it changed is not
                 // asked about, the tenant and the token are.
                 let on = Value::Text(call.target.to_string());
                 let may = self.admit(&access, &of.model).is_ok()
                     && access.covers(&of.model, &target, &on);
-                return match ids.first() {
-                    Some(id) if may => Ok(Executed {
-                        id: *id,
+                return match results.into_iter().next() {
+                    Some(result) if may => Ok(Executed {
+                        result,
                         writes: Vec::new(),
                         tx: None,
                     }),
@@ -836,8 +918,8 @@ impl App {
                 "it answered while a read or write was still under way: wait for each",
             ));
         };
-        let id = match (answer, run.failed.take()) {
-            (Ok(id), None) => id,
+        let result = match (answer, run.failed.take()) {
+            (Ok(result), None) => result,
             // Its own words stand, but not over a run that can be made again.
             (Err(e @ (Fault::Invalid(_) | Fault::Broken(_))), Some(failed)) if !failed.undone() => {
                 return Err(e)
@@ -845,19 +927,13 @@ impl App {
             (_, Some(failed)) => return Err(failed),
             (Err(e), None) => return Err(e),
         };
-        let known = run.seen.contains(&(of.result.clone(), id))
-            || (run.writes.iter()).any(|(w, wrote)| *wrote == id && w.model() == of.result);
-        if !known {
-            return Err(Fault::broken(format!(
-                "it answered with {id}, which is no {} it read or wrote",
-                of.result
-            )));
-        }
+        run.may_answer(of, &result)?;
         if let Some(key) = call.retry_key {
-            keys::keep(&mut run.tx, caller.caller, key, &[id]).await?;
+            let result = std::slice::from_ref(&result);
+            keys::keep(&mut run.tx, caller.caller, key, result).await?;
         }
         Ok(Executed {
-            id,
+            result,
             writes: run.writes,
             tx: Some(run.tx),
         })

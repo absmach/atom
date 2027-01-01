@@ -5,7 +5,7 @@
 
 Today an app's own code runs in Atom as an operation, in one transaction with no network access. An app that
 needs mail, a payment, a webhook, a reminder or a daily run has to write a server, with a queue and a clock of
-its own. The declarations below are proposals.
+its own. The declarations of M87 to M89 below are proposals.
 
 **The apps here are only examples.** Shops, lending and posts show a shape. None of them gives Atom a name, a
 limit or a special case. What only one app needs stays in that app.
@@ -51,6 +51,9 @@ reader (#746), competing consumers sharing an AMQP connection (#780), claims lon
 queue and delayed publication.
 
 ## Typed results and aggregates
+
+**Done on 1 January 2027.** [How to use them](../../docs/content/docs/guide/code.mdx). What was decided is in the
+[log](#log).
 
 Keep the simple record result. Also let an operation return a scalar or a small, declared set of fields. For
 example, a reservation can report how much stock remains, without a second request that races with the next buyer.
@@ -325,3 +328,12 @@ justify them.
 - **1 January 2027.** Designed and parked. Jobs wait in Atom's database and not in a broker. Functions run in Atom's own
   TypeScript engine: a second runtime beside it was considered and dropped. Atom gets a clock of its own, where the
   roadmap had wanted a worker outside it first. Started the same day, before M84 ships.
+- **1 January 2027, typed results.** `/app/execute` answers `{"result": …}` for every operation, where it had been the `id` of
+  one record: one shape for a value, several values and the answer of a function later. `write_keys` needed no
+  migration. It already keeps the answer as a JSON list, and the answer of an operation is a list of one, so keys from
+  before the change still hold. A result has 64 KB at most. `exists` is a list that stops at the first record: among
+  100,000 it adds [nothing that can be measured](../development/runtime-baseline.md). The history of a call names the records it wrote and no
+  longer its result, which may hold values that not everyone with access to the history may read.
+- **1 January 2027, a call sent again.** The caller must still belong to the tenant, and their token must still cover the
+  operation on that record. The rule itself is not asked again: most operations change the state that allowed
+  them, such as a draft that is approved once. They get what they were already given, for a day.

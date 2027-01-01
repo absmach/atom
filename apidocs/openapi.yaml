@@ -1423,7 +1423,7 @@ paths:
         An operation, such as `Item.reserve`, is code of the app that Atom runs
         in one transaction, as the caller: all that it writes lasts, or none.
         The app declares it in `proton.toml`, and `GET /app/models` lists them
-        under `operations` with the input each takes. The caller needs the
+        under `operations` with the input each takes and its result. The caller needs the
         operation's action on the record, and the app's rules hold for each
         read and write inside it. A scoped token needs the scopes for those
         too. A callout on it is asked before it runs.
@@ -1445,13 +1445,23 @@ paths:
                 retry_key: { type: string, minLength: 1, maxLength: 200, description: "The caller's own name for the request. Sent again under it within a day, it is answered as before and made once; another request under it is a 409" }
       responses:
         "200":
-          description: Done. The record it answers with, to read with `/app/get`
+          description: >
+            Done. `result` is what the app declares for the operation, as
+            `GET /app/models` says: a value or an object of them. A record in it
+            is an id, to read with `/app/get`
           content:
             application/json:
               schema:
                 type: object
+                required: [result]
                 properties:
-                  id: { type: string, format: uuid }
+                  result:
+                    oneOf:
+                      - { type: string }
+                      - { type: integer, format: int64 }
+                      - { type: boolean }
+                      - { type: object, additionalProperties: true }
+                example: { result: { reservation: 6f0ed02c-3f49-4b6f-a3a6-94b8a6b6f2a1, remaining: 3 } }
         "400": { description: "An input it does not take, or the operation says no, in `error`" }
         "401": { description: "No caller" }
         "403": { description: "The caller's rules do not allow it, or something it does" }

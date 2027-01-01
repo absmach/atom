@@ -720,12 +720,21 @@ impl App {
     ) -> Result<Vec<serde_json::Value>, ListError> {
         let mut tx = db.read_snapshot().await?;
         let ctx = context(&mut tx, self.schema(), caller, tenant).await?;
-        self.admit(&ctx, &of.model)?;
-        let (s, d) = (&self.schema, dialect(db.kind()));
-        let plan = AppTimer::start(db.kind(), "summary_plan")
-            .finish(contract::summary_plan_using(s, of, &ctx, d, self.lists))
+        self.summary_in(&mut tx, of, &ctx).await
+    }
+
+    async fn summary_in(
+        &self,
+        tx: &mut DbTransaction<'_>,
+        of: &Summary,
+        ctx: &AccessContext,
+    ) -> Result<Vec<serde_json::Value>, ListError> {
+        self.admit(ctx, &of.model)?;
+        let (s, d) = (&self.schema, dialect(tx.kind()));
+        let plan = AppTimer::start(tx.kind(), "summary_plan")
+            .finish(contract::summary_plan_using(s, of, ctx, d, self.lists))
             .map_err(ListError::Plan)?;
-        let rows = run(&mut tx, &plan, "summary_sql").await?;
+        let rows = run(tx, &plan, "summary_sql").await?;
         Ok(rows.into_iter().map(group).collect())
     }
 
@@ -740,7 +749,6 @@ impl App {
     ) -> Result<i64, ListError> {
         let mut tx = db.read_snapshot().await?;
         let ctx = context(&mut tx, self.schema(), caller.into(), tenant).await?;
-        self.admit(&ctx, &q.model)?;
         self.count_in(&mut tx, q, &ctx).await
     }
 
@@ -750,6 +758,7 @@ impl App {
         q: &ListQuery,
         ctx: &AccessContext,
     ) -> Result<i64, ListError> {
+        self.admit(ctx, &q.model)?;
         let plan = AppTimer::start(tx.kind(), "count_plan")
             .finish(contract::count_plan_using(
                 &self.schema,

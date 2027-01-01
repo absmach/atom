@@ -4,7 +4,7 @@ database = "sqlite"
 # Take some of an item from the stock, for the person who asks.
 [operations."Item.reserve"]
 input = { quantity = "Long", "note?" = "String" }
-result = "Reservation"
+result = { reservation = "Reservation", total = "Long", remaining = "Long" }
 handler = "operations/reserve.ts#reserve"
 
 # To run the same in Rust instead, from server.rs:

@@ -51,7 +51,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Beside 1 and 2 | [M79](#m79--release-gate) · Release gate | CI requires reviewed access changes and passing checks | `atom release` does. `--keep` turns a counterexample into a test, and tests call operations |
 | Beside 1 and 2 | [First app](#first-app-without-an-agent) | A new developer sees the effect of a policy change in five minutes | `atom new` writes `examples/first-app` with a UI that works, and the guide goes through it. Trying it with someone new is left |
 | After First app | [Browser playground](#browser-playground-with-webassembly) | A visitor changes a rule and sees which records each person can read without installing Atom | Proton compiled the shop example and generated SQL in Wasm. Browser execution of SQL and the playground are planned |
-| Started | [Typed results and aggregates](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates) · Follow-up to M73–M75 | An operation can count or sum what its caller may see and return a typed answer in one request | Next. No code |
+| Done | [Typed results and aggregates](JOBS-AND-FUNCTIONS.md#typed-results-and-aggregates) · Follow-up to M73–M75 | An operation can count or sum what its caller may see and return a typed answer in one request | Done, 1 January 2027: `result` takes named values, and operations have `exists`, `count` and `summary` |
 | Started | [M87](JOBS-AND-FUNCTIONS.md#m87--jobs-that-run-operations) · Jobs that run operations | An operation can schedule work now or at a chosen time. A recurring job can finish a large tenant in batches | Designed, 1 January 2027. No code |
 | Started | [M88](JOBS-AND-FUNCTIONS.md#m88--functions-that-call-other-services) · Functions | An app takes a payment, sends mail and hears a webhook without a server of its own | Designed, 1 January 2027. No code. Needs typed results. Only background execution needs M87 |
 | Started | [M89](JOBS-AND-FUNCTIONS.md#m89--jobs-for-your-own-server) · Jobs for your own server | A server beside Atom takes its work from Atom, and needs no queue of its own | Designed, 1 January 2027. No code. Needs M87, not M88 |
@@ -64,7 +64,7 @@ M77 builds on M73, and takes how history names both people from M81. Larger scal
 optimization continue throughout.
 
 [Jobs and functions](#jobs-and-functions) were started on 1 January 2027, beside M84 and in an order of
-their own. Calls to operations in tests ([M79](#m79--release-gate)), the first step, are done.
+their own. Calls to operations in tests ([M79](#m79--release-gate)) and typed results are done. M87 is next.
 
 ## M84 · Ready for a stable release
 

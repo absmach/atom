@@ -258,7 +258,11 @@ export interface Operations {
       note?: string | null
       quantity: Long
     }
-    result: "Reservation"
+    result: {
+      remaining: Long
+      reservation: Id
+      total: Long
+    }
   }
 }
 
@@ -574,10 +578,13 @@ export class Atom {
     return items
   }
 
-  /** Run one of the app's own operations on a record. It answers with the id of a record. */
-  async execute<O extends keyof Operations>(operation: O, id: Id, ...[input, options]: Input<O>): Promise<Id> {
-    const made = await this.#write<Made>("/app/execute", { operation, id, input: input ?? {} }, options)
-    return made.id
+  /** Run one of the app's own operations on a record. It answers with the operation's result. */
+  async execute<O extends keyof Operations>(
+    operation: O, id: Id, ...[input, options]: Input<O>
+  ): Promise<Operations[O]["result"]> {
+    type Done = { result: Operations[O]["result"] }
+    const { result } = await this.#write<Done>("/app/execute", { operation, id, input: input ?? {} }, options)
+    return result
   }
 
   /** Add to a set of a record. */

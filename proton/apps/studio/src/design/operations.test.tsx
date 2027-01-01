@@ -7,7 +7,7 @@ import { EditorState } from "@uiw/react-codemirror";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Project } from "../project";
 import { ServerError } from "../server";
-import { forgetCalls, placeOf } from "./calls";
+import { forgetCalls, type Made, placeOf } from "./calls";
 import { calls, place } from "./cedar";
 import { type Operation, Operations } from "./operations";
 import { script } from "./source";
@@ -20,10 +20,16 @@ const reserve: Operation = {
     quantity: { type: "Long" },
     note: { type: "String", optional: true },
   },
-  result: "Reservation",
+  result: {
+    type: "Fields",
+    fields: {
+      reservation: { type: "Record", model: "Reservation" },
+      remaining: { type: "Long" },
+    },
+  },
   handler: { script: { file: "operations/reserve.ts", export: "reserve" } },
   who: [["Everyone", null]],
-  table: "reservation",
+  tables: { Reservation: "reservation" },
   opens: [
     {
       model: "Item",
@@ -55,7 +61,7 @@ beforeEach(() => forgetCalls(placeOf(project)));
 afterEach(cleanup);
 
 /** The page with "Try it" open, and what Atom does with a call. */
-async function trying(called: () => Promise<{ id: string }>) {
+async function trying(called: () => Promise<Made>) {
   const people = [
     {
       identifier: "ben",
@@ -115,7 +121,7 @@ async function trying(called: () => Promise<{ id: string }>) {
 const lost = () => new ServerError("no answer, so it may have been done", 504);
 
 test("a call is tried as one of the app's people, once until it answers", async () => {
-  let answer = async (): Promise<{ id: string }> => {
+  let answer = async (): Promise<Made> => {
     throw lost();
   };
   const { call, bodies } = await trying(() => answer());
@@ -123,11 +129,12 @@ test("a call is tried as one of the app's people, once until it answers", async 
   await userEvent.type(screen.getByLabelText("quantity"), "9007199254740993");
   await call();
   await screen.findByText(/may have been done/);
-  answer = async () => ({ id: "made" });
+  answer = async () => ({ result: { reservation: "made", remaining: 3 } });
   await call();
   expect((await screen.findByText("made")).closest("a")?.href).toContain(
     "table=reservation&column=id&value=made",
   );
+  expect(screen.getByRole("status").textContent).toContain("remaining: 3");
   expect(screen.queryByText(/may have been done/)).toBeNull();
   await call();
   await vi.waitFor(() => expect(bodies()).toHaveLength(3));
@@ -153,7 +160,7 @@ test("a call without an answer is there after the page was left", async () => {
   cleanup();
 
   // It is refused for now, which says nothing of the first time.
-  let answer = async (): Promise<{ id: string }> => {
+  let answer = async (): Promise<Made> => {
     throw new ServerError("the app does not run", 400);
   };
   const { bodies } = await trying(() => answer());
@@ -161,7 +168,7 @@ test("a call without an answer is there after the page was left", async () => {
   screen.getByText("Ben in North, Lamp · 1234, quantity 2");
   await again();
   await screen.findByText("the app does not run");
-  answer = async () => ({ id: "made" });
+  answer = async () => ({ result: { reservation: "made" } });
   await again();
   await screen.findByText("made");
   expect(bodies()).toEqual([first, first]);
@@ -215,12 +222,12 @@ test("a refused call is a new one the next time", async () => {
 });
 
 test("what came of a call is not said of another", async () => {
-  const waits: ((made: { id: string }) => void)[] = [];
+  const waits: ((made: Made) => void)[] = [];
   const { call } = await trying(() => new Promise((done) => waits.push(done)));
   const quantity = screen.getByLabelText("quantity");
   await userEvent.type(quantity, "2");
   await call();
-  waits[0]({ id: "first" });
+  waits[0]({ result: { reservation: "first" } });
   await screen.findByText("first");
   await userEvent.type(quantity, "0");
   expect(screen.queryByText("first")).toBeNull();
@@ -230,7 +237,7 @@ test("what came of a call is not said of another", async () => {
   await userEvent.click(screen.getByRole("combobox", { name: "As" }));
   await userEvent.click(screen.getByRole("option", { name: /South/ }));
   screen.getByText("Waiting for the answer…");
-  waits[1]({ id: "late" });
+  waits[1]({ result: { reservation: "late" } });
   await vi.waitFor(() =>
     expect(screen.queryByText("Waiting for the answer…")).toBeNull(),
   );

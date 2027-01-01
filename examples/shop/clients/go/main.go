@@ -92,15 +92,15 @@ func morning(ctx context.Context, url string) error {
 	fmt.Println("renamed twice at once:", now.Name)
 
 	// Ben may not write the stock, but he may reserve.
-	id, err := ben.Item.Reserve(ctx, mug.ID, atom.ItemReserve{Quantity: 2})
+	reserved, err := ben.Item.Reserve(ctx, mug.ID, atom.ItemReserve{Quantity: 2})
 	if err != nil {
 		return err
 	}
-	made, err := ben.Reservation.Get(ctx, id, atom.ReservationFields.Item)
+	made, err := ben.Reservation.Get(ctx, reserved.Reservation, atom.ReservationFields.Item)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("reserved %d of %s for %d\n", made.Quantity, made.ItemRecord().Name, made.Total)
+	fmt.Printf("reserved %d of %s for %d, %d left\n", made.Quantity, made.ItemRecord().Name, made.Total, reserved.Remaining)
 
 	// More than there is, and more than anyone may take at once.
 	for _, quantity := range []int64{4, 50} {
@@ -118,9 +118,9 @@ func morning(ctx context.Context, url string) error {
 		}
 		fmt.Printf("%s: %d\n", i.Name, i.Stock)
 	}
-	reserved := atom.ReservationFields
+	fields := atom.ReservationFields
 	all, err := ana.Reservation.Summary(ctx, atom.SummaryOf[atom.Reservation]{
-		Of: []atom.Measure[atom.Reservation]{atom.Sum(reserved.Quantity), atom.Sum(reserved.Total)},
+		Of: []atom.Measure[atom.Reservation]{atom.Sum(fields.Quantity), atom.Sum(fields.Total)},
 	})
 	if err != nil {
 		return err

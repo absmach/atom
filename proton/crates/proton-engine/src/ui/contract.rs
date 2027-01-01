@@ -3,7 +3,7 @@
 //! operations are the ones a UI needs; Atom's whole API is in its own file.
 
 use proton_core::api;
-use proton_core::operations::{Input, InputType, Operation};
+use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::schema::{Field, FieldType, Model, Scalar, Schema, GRANT};
 use proton_core::screens::Rules;
 use serde::Serialize;
@@ -788,7 +788,7 @@ fn sharing(schema: &Schema, rules: &Rules) -> Map<String, Value> {
 /// The app's own operations: one shape for each, that `operation` names.
 fn execute(operations: &[Operation], tenant: &Value, retry_key: &Value) -> Value {
     let uuid = json!({ "type": "string", "format": "uuid" });
-    let takes = |input: &Input| {
+    let value = |input: &Input| {
         let mut takes = match &input.ty {
             InputType::Long => json!({ "type": "integer" }),
             InputType::String => json!({ "type": "string" }),
@@ -806,11 +806,15 @@ fn execute(operations: &[Operation], tenant: &Value, retry_key: &Value) -> Value
         }
         takes
     };
+    let values = |all: &BTreeMap<String, Input>| {
+        let fields = all.iter().map(|(name, i)| (name.clone(), value(i)));
+        let needed = all.iter().filter(|(_, i)| !i.optional);
+        let needed: Vec<String> = needed.map(|(name, _)| name.clone()).collect();
+        (object(fields.collect(), needed.clone()), needed)
+    };
     let shapes: Vec<Value> = (operations.iter())
         .map(|of| {
-            let fields = of.input.iter().map(|(name, i)| (name.clone(), takes(i)));
-            let needed = of.input.iter().filter(|(_, i)| !i.optional);
-            let needed: Vec<String> = needed.map(|(name, _)| name.clone()).collect();
+            let (input, needed) = values(&of.input);
             let mut asked = vec!["operation".to_string(), "id".into()];
             if !needed.is_empty() {
                 asked.push("input".into());
@@ -821,19 +825,43 @@ fn execute(operations: &[Operation], tenant: &Value, retry_key: &Value) -> Value
                 ("operation".into(), json!({ "const": of.name })),
                 ("tenant_id".into(), tenant.clone()),
                 ("id".into(), id),
-                ("input".into(), object(fields.collect(), needed)),
+                ("input".into(), input),
                 ("retry_key".into(), retry_key.clone()),
             ]);
             let mut shape = object(shape, asked);
-            shape["description"] = json!(format!("Answers with the id of a {}", of.result));
+            shape["description"] = json!(format!("Its result: {}", of.result));
             shape
         })
         .collect();
-    let answer = object(Map::from_iter([("id".into(), uuid)]), vec!["id".into()]);
+    let results: Vec<Value> = (operations.iter())
+        .map(|of| {
+            let mut result = match &of.result {
+                Answer::One(ty) => value(&Input {
+                    ty: ty.clone(),
+                    optional: false,
+                }),
+                Answer::Fields(fields) => values(fields).0,
+            };
+            result["title"] = json!(of.name);
+            result
+        })
+        .collect();
+    let results = Map::from_iter([("result".into(), json!({ "anyOf": results }))]);
+    let answer = object(results, vec!["result".into()]);
     let says =
         "Run one of the app's own operations on a record: all of what it does lasts, or none";
     let body = json!({ "oneOf": shapes });
     json!({ "post": operation("execute", says, Some(body), Some(("200", answer))) })
+}
+
+/// Whether who reads the result `was` can read `is` too: it has more fields.
+fn wider(was: &Answer, is: &Answer) -> bool {
+    match (was, is) {
+        (Answer::Fields(was), Answer::Fields(is)) => {
+            (was.iter()).all(|(name, then)| is.get(name) == Some(then))
+        }
+        _ => false,
+    }
 }
 
 /// How the operations changed for who calls them.
@@ -846,11 +874,8 @@ pub fn operations(old: &[Operation], new: &[Operation]) -> Vec<Change> {
             continue;
         };
         if is.result != was.result {
-            let text = format!(
-                "{} answers with a {}, not a {}",
-                is.name, is.result, was.result
-            );
-            say(true, text);
+            let text = format!("{} answers with {}, not {}", is.name, is.result, was.result);
+            say(!wider(&was.result, &is.result), text);
         }
         for (name, now) in &is.input {
             match was.input.get(name) {

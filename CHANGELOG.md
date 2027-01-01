@@ -24,6 +24,10 @@ release on GitHub.
   `deleteTenant`. Only `manage_platform` did until now, and still does. Check whom your rules give `delete` there. Nobody
   else brings a deleted tenant back.
 
+- `POST /app/execute` answers with `{"result": …}`, no longer with `{"id": …}`. For an operation whose `result` is a model it
+  is the id. Write the typed clients again with `atom check`. `execute` in them still gives that id.
+  The event `app.operation.execute` and its entry in the history name the `records` written, and no longer the `result`.
+
 ### New
 
 - **Sign in with Atom.** Atom can be the OAuth 2.1 and OpenID Connect provider of other apps: Claude and other agents
@@ -54,6 +58,11 @@ release on GitHub.
   refusal and its words, or the records afterwards. `atom test` has Atom itself run them, in Docker, and keeps
   nothing. `atom release` waits for them, and names the operations that no test calls.
   [How](docs/content/docs/guide/verification.mdx#call-an-operation)
+- **An operation answers with what you declare.** `result = { reservation = "Reservation", remaining = "Long" }` gives
+  several values, and `result = "Long"` one. REST, GraphQL, MCP and the typed clients have their types, and a call
+  sent again under its `retry_key` gets the same answer. [How](docs/content/docs/guide/code.mdx#declare-it)
+- **Operations count in the database.** `exists`, `count` and `summary` beside `list`, with what the operation wrote so
+  far, and without the records that its caller may not read.
 
 ### Faster
 

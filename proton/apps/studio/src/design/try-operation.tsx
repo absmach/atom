@@ -191,20 +191,40 @@ export function Try({ of }: { of: Operation }) {
         </p>
       ) : call.data ? (
         <output className="text-emerald-700 dark:text-emerald-400">
-          Done for {call.variables.words}: {of.result}{" "}
-          <Link
-            href={tableHref("/data", of.table, {
-              column: "id",
-              value: call.data.id,
-            })}
-            className="underline"
-          >
-            <code>{call.data.id}</code>
-          </Link>
+          Done for {call.variables.words}:{" "}
+          <Result of={of} result={call.data.result} />
         </output>
       ) : null}
     </form>
   );
+}
+
+/** What a call answered with, its records to open. */
+function Result({ of, result }: { of: Operation; result: unknown }) {
+  const shown = (model: string | undefined, value: unknown) =>
+    model && typeof value === "string" ? (
+      <>
+        {model}{" "}
+        <Link
+          href={tableHref("/data", of.tables[model], { column: "id", value })}
+          className="underline"
+        >
+          <code>{value}</code>
+        </Link>
+      </>
+    ) : (
+      <code>{value == null ? "none" : String(value)}</code>
+    );
+  const model = (t: { type: string; model?: string }) =>
+    t.type === "Record" ? t.model : undefined;
+  if (of.result.type !== "Fields") return shown(model(of.result), result);
+  const values = (result ?? {}) as Record<string, unknown>;
+  return Object.entries(of.result.fields).map(([name, t], n) => (
+    <React.Fragment key={name}>
+      {n > 0 ? ", " : null}
+      {name}: {shown(model(t), values[name])}
+    </React.Fragment>
+  ));
 }
 
 function Labelled({

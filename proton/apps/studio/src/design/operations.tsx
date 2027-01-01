@@ -6,11 +6,11 @@ import { useEmbedded } from "../embedded";
 import type { Goal } from "./source";
 import { Try } from "./try-operation";
 
-type Takes = { optional?: boolean } & (
+type One =
   | { type: "Long" | "String" | "Bool" }
   | { type: "Enum"; name: string; values: string[] }
-  | { type: "Record"; model: string }
-);
+  | { type: "Record"; model: string };
+type Takes = One & { optional?: boolean };
 
 /** One of the app's own operations. */
 export type Operation = {
@@ -18,12 +18,11 @@ export type Operation = {
   name: string;
   model: string;
   input: Record<string, Takes>;
-  /** The model of the record it answers with. */
-  result: string;
+  result: One | { type: "Fields"; fields: Record<string, Takes> };
   handler: { script: { file: string; export: string } } | { native: string };
   who: [role: string, when: string | null][];
-  /** The table of `result`. */
-  table: string;
+  /** The tables of the records in `result`, by their models. */
+  tables: Record<string, string>;
   /** What the rules allow only while it runs. */
   opens: Opened[];
 };
@@ -43,8 +42,11 @@ type Setting = { name: string; type: string; default?: unknown };
 export const useOperations = () =>
   useRules<{ operations: Operation[]; settings: Setting[] }>("operations");
 
-const called = (t: Takes) =>
+const called = (t: One) =>
   t.type === "Enum" ? t.name : t.type === "Record" ? t.model : t.type;
+
+const listed = (all: [string, Takes][]) =>
+  all.map(([k, t]) => `${k}${t.optional ? "?" : ""}: ${called(t)}`).join(", ");
 
 /** `create Reservation`, or a field: `update stock of Item`. */
 function opened({ model, target, except }: Opened) {
@@ -142,13 +144,13 @@ function One({ of, onOpen }: { of: Operation; onOpen: (goal: Goal) => void }) {
       </header>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
         <dt className="text-muted-foreground">Takes</dt>
-        <dd>
-          {input
-            .map(([k, t]) => `${k}${t.optional ? "?" : ""}: ${called(t)}`)
-            .join(", ") || "nothing"}
-        </dd>
+        <dd>{listed(input) || "nothing"}</dd>
         <dt className="text-muted-foreground">Gives</dt>
-        <dd>{of.result}</dd>
+        <dd>
+          {of.result.type === "Fields"
+            ? listed(Object.entries(of.result.fields))
+            : called(of.result)}
+        </dd>
         <dt className="text-muted-foreground">For</dt>
         <dd>
           {of.who.length === 0 ? "nobody: no rule allows it to a person" : null}

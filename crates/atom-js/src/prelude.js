@@ -71,9 +71,13 @@ export default (call, log, about, input) => {
   const db = {}
   for (const model of about.models) {
     const of = (method) => (...args) => ask(`db.${model}.${method}`, method, model, ...args)
+    const some = (method) => (query) => ask(`db.${model}.${method}`, method, model, query ?? {})
     db[model] = Object.freeze({
       get: of("get"),
-      list: (query) => ask(`db.${model}.list`, "list", model, query ?? {}),
+      list: some("list"),
+      exists: some("exists"),
+      count: some("count"),
+      summary: some("summary"),
       hold: of("hold"),
       create: of("create"),
       update: of("update"),
@@ -115,15 +119,14 @@ export default (call, log, about, input) => {
 
   return async (handler) => {
     try {
-      const id = await handler(context, input)
+      const result = await handler(context, input)
       if (refused) return { refused: refused.message }
       if (failed) return wrong(failed.error)
       if (open.size) {
         const [first] = open
         return { broken: `it answered before ${first.says} was done: write \`await\` before each read and write` }
       }
-      if (typeof id !== "string") return { broken: `it answered with a ${typeof id}, not the id of a record` }
-      return { id }
+      return { result: plain(result === undefined ? null : result, "its result") }
     } catch (e) {
       if (refused) return { refused: refused.message }
       return wrong(e)

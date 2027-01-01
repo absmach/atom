@@ -2,9 +2,9 @@
 //! REST makes, and its answer can read the record that was written.
 
 use async_graphql::dynamic::{FieldValue, ResolverContext};
-use async_graphql::{Error, SelectionField};
+use async_graphql::{Error, SelectionField, Value as Gql};
 use proton_core::api::{Kind, Value as Described};
-use proton_core::operations::Operation;
+use proton_core::operations::{Answer, InputType, Operation};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
@@ -36,6 +36,31 @@ pub struct Written {
     pub revision: Option<i64>,
     /// The tenant the request named.
     tenant: Option<Uuid>,
+}
+
+/// The result of an operation that answers with fields.
+pub struct Results {
+    values: Value,
+    tenant: Option<Uuid>,
+}
+
+impl Results {
+    pub fn field(&self, name: &str, ty: &InputType) -> Option<FieldValue<'static>> {
+        result(ty, self.values.get(name)?.clone(), self.tenant)
+    }
+}
+
+/// What an operation answered with, of type `ty`.
+fn result(ty: &InputType, value: Value, tenant: Option<Uuid>) -> Option<FieldValue<'static>> {
+    match (ty, value) {
+        (_, Value::Null) => None,
+        (InputType::Record { .. }, Value::String(id)) => Some(FieldValue::owned_any(Written {
+            id,
+            revision: None,
+            tenant,
+        })),
+        (_, value) => Gql::from_json(value).ok().map(FieldValue::value),
+    }
 }
 
 /// `values` with a list where one role was given for a list of one.
@@ -130,7 +155,15 @@ pub async fn write(
                 input,
                 retry_key,
             };
-            app::execute(state, auth, req).await
+            let done = app::execute(state, auth, req).await.map_err(gql_error)?;
+            let values = done["result"].clone();
+            return Ok(match &operation.result {
+                Answer::One(ty) => result(ty, values, tenant_id),
+                Answer::Fields(_) => Some(FieldValue::owned_any(Results {
+                    values,
+                    tenant: tenant_id,
+                })),
+            });
         }
     };
     let done = done.map_err(gql_error)?;

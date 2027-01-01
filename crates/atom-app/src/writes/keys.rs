@@ -5,6 +5,7 @@ use atom_core::db::{on_tx, DbTransaction};
 use proton_core::contract::AccessContext;
 use proton_core::list::Value;
 use proton_core::policy::{Action, Target};
+use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
 use super::group::Write;
@@ -14,14 +15,14 @@ use crate::{App, ListError};
 const LONGEST: usize = 200;
 
 /// Name the group `request` of `caller` by `key`, in the transaction that
-/// makes it: `None` to go on and make it, or the ids of the records of the
-/// same group, made before. Another one under way with this key is waited for.
-pub(crate) async fn begin(
+/// makes it: `None` to go on and make it, or what the same group answered with
+/// when it was made. Another one under way with this key is waited for.
+pub(crate) async fn begin<T: DeserializeOwned>(
     tx: &mut DbTransaction<'_>,
     caller: Uuid,
     key: &str,
     request: &str,
-) -> Result<Option<Vec<Uuid>>, ListError> {
+) -> Result<Option<Vec<T>>, ListError> {
     if key.is_empty() || key.len() > LONGEST {
         let says = format!("`retry_key` has 1 to {LONGEST} characters");
         return Err(ListError::Plan(says));
@@ -52,14 +53,15 @@ pub(crate) async fn begin(
     }
 }
 
-/// Keep the ids of the records the group wrote, for who asks again.
-pub(crate) async fn keep(
+/// Keep what the group answered with, for who asks again: the ids of the
+/// records it wrote, or the one result of an operation.
+pub(crate) async fn keep<T: Serialize>(
     tx: &mut DbTransaction<'_>,
     caller: Uuid,
     key: &str,
-    records: &[Uuid],
+    answer: &[T],
 ) -> Result<(), ListError> {
-    let records = serde_json::to_string(records).expect("ids serialize");
+    let records = serde_json::to_string(answer).expect("ids and JSON serialize");
     on_tx!(tx, |conn| sqlx::query(
         "UPDATE write_keys SET records = $3 WHERE caller_id = $1 AND key = $2"
     )

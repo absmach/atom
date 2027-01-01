@@ -2,9 +2,9 @@
 //! one space for all names, so each is taken once ([`Names`]).
 
 use proton_core::api::{Kind, Shape, Value};
-use proton_core::operations::{InputType, Operation};
+use proton_core::operations::{Answer, Input, InputType, Operation};
 use proton_core::policy::Action;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -283,6 +283,30 @@ pub fn text(shapes: &[Shape], operations: &[Operation], package: &str) -> String
     head + &atom + &go.enum_types + &out + RUNTIME
 }
 
+/// What an operation takes, which may be `left_out`, or answers with.
+fn passed(all: &BTreeMap<String, Input>, left_out: bool) -> Vec<Value<'_>> {
+    (all.iter())
+        .map(|(name, of)| Value {
+            name: name.clone(),
+            kind: kind(&of.ty),
+            null: of.optional,
+            optional: of.optional && left_out,
+            adds: false,
+            of: None,
+        })
+        .collect()
+}
+
+fn kind(ty: &InputType) -> Kind<'_> {
+    match ty {
+        InputType::Long => Kind::Number { large: true },
+        InputType::String => Kind::Text,
+        InputType::Bool => Kind::Bool,
+        InputType::Enum { name, values } => Kind::OneOf(Some(name), values),
+        InputType::Record { model } => Kind::Id(Some(model)),
+    }
+}
+
 /// The type of what is done with the records of `ty`.
 fn unexported(ty: &str) -> String {
     let first = ty
@@ -441,22 +465,7 @@ fn model(
 
     for op in operations.iter().filter(|o| o.model == *name) {
         let method = methods.take(exported(&op.action), "Operation");
-        let input: Vec<Value> = (op.input.iter())
-            .map(|(name, input)| Value {
-                name: name.clone(),
-                kind: match &input.ty {
-                    InputType::Long => Kind::Number { large: true },
-                    InputType::String => Kind::Text,
-                    InputType::Bool => Kind::Bool,
-                    InputType::Enum { name, values } => Kind::OneOf(Some(name), values),
-                    InputType::Record { model } => Kind::Id(Some(model)),
-                },
-                null: input.optional,
-                optional: input.optional,
-                adds: false,
-                of: None,
-            })
-            .collect();
+        let input = passed(&op.input, true);
         let (takes, sends) = match input.is_empty() {
             true => (String::new(), "struct{}{}"),
             false => {
@@ -474,12 +483,29 @@ fn model(
                 (format!(", input {takes}"), "input")
             }
         };
+        let (gives, what) = match &op.result {
+            Answer::One(one) => {
+                let gives = go.ty(kind(one), ty, &op.action);
+                let what = match one.model() {
+                    Some(model) => format!("the id of a {model}"),
+                    None => gives.clone(),
+                };
+                (gives, what)
+            }
+            Answer::Fields(fields) => {
+                let result = format!("{ty}{}Result", exported(&op.action));
+                let result = go.names.take(result, "Of");
+                let says = format!("is what {} answers with.", op.name);
+                go.values(out, (&result, &says), ty, &[], &passed(fields, false), &[]);
+                (result.clone(), result)
+            }
+        };
         let _ = writeln!(
             out,
-            "\n// {method} is the operation {}, on the {name} with this id. It answers with the\n\
-             // id of a {}.\nfunc (r {of}) {method}(ctx context.Context, id ID{takes}, options ...WriteOption) (ID, error) {{\n\
-             \treturn r.reads.of.conn.execute(ctx, {:?}, id, {sends}, options)\n}}",
-            op.name, op.result, op.name
+            "\n// {method} is the operation {}, on the {name} with this id. It answers with\n\
+             // {what}.\nfunc (r {of}) {method}(ctx context.Context, id ID{takes}, options ...WriteOption) ({gives}, error) {{\n\
+             \treturn execute[{gives}](ctx, r.reads.of.conn, {:?}, id, {sends}, options)\n}}",
+            op.name, op.name
         );
     }
 }

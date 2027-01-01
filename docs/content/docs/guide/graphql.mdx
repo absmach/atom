@@ -98,7 +98,7 @@ mutation {
   updateStock(id: "…", add: { left: -2 }) { id }
   updateNote(id: "…", revision: 3, set: { title: "Newer" }) { revision }
   addToNoteTags(id: "…", member: "…") { id }
-  itemReserve(id: "…", quantity: 2, retryKey: "order-17") { id record { total } }
+  itemReserve(id: "…", quantity: 2, retryKey: "order-17") { remaining reservation { id record { total } } }
 }
 ```
 
@@ -106,7 +106,8 @@ mutation {
 one you read, and `retryKey` makes [a repeat](/guide/writes#send-it-again) safe.
 `record` reads what was written, as you may read it then. An
 [operation](/guide/code) is named after its model and its action: `Item.reserve`
-is `itemReserve`.
+is `itemReserve`. It answers with the `result` that the operation declares, and a
+record in it is read the same way.
 
 A value whose variable you do not send stays as it is; one that you send as
 `null` is cleared. An operation gets both as you sent them. A mutation that is

@@ -127,7 +127,7 @@ struct Job {
     input: Input,
     stop: Stop,
     span: tracing::Span,
-    answer: oneshot::Sender<Result<Uuid, Fault>>,
+    answer: oneshot::Sender<Result<Json, Fault>>,
 }
 
 impl Engines {
@@ -137,7 +137,7 @@ impl Engines {
         entry: Entry,
         app: Context,
         input: Input,
-    ) -> Result<Uuid, Fault> {
+    ) -> Result<Json, Fault> {
         let stop = Stop::default();
         let _until = Until(stop.clone());
         let (answer, done) = oneshot::channel();
@@ -228,7 +228,7 @@ impl Code {
         app: Context,
         input: Input,
         stop: &Stop,
-    ) -> Result<Uuid, Fault> {
+    ) -> Result<Json, Fault> {
         until(&context, stop).await;
         let work = context.async_with(async |ctx| {
             let done = outcome(&ctx, entry, app, input, &self.models).await;
@@ -239,13 +239,11 @@ impl Code {
             // A call under way is let go of: what it holds, it frees.
             _ = stop.0 .1.notified() => return Err(Fault::TimedOut),
         };
-        let done = done.map_err(|e| Fault::broken(self.scripts.placed(&e)))?;
-        let text = |name: &str| done[name].as_str().map(str::to_string);
-        if let Some(id) = text("id") {
-            return id
-                .parse()
-                .map_err(|_| Fault::broken(format!("it answered with {id:?}, which is no id")));
+        let mut done = done.map_err(|e| Fault::broken(self.scripts.placed(&e)))?;
+        if let Some(result) = done.get_mut("result") {
+            return Ok(result.take());
         }
+        let text = |name: &str| done[name].as_str().map(str::to_string);
         if let Some(why) = text("refused") {
             return Err(Fault::Invalid(why));
         }
@@ -352,6 +350,9 @@ async fn host(app: &Context, method: &str, args: Json) -> Result<Json, Fault> {
             let all = app.list(model, &args[1]).await?;
             all.into_iter().map(|r| Json::Object(r.fields)).collect()
         }
+        "exists" => json!(app.exists(model, &args[1]).await?),
+        "count" => json!(app.count(model, &args[1]).await?),
+        "summary" => app.summary(model, &args[1]).await?.into(),
         "hold" => {
             app.hold(model, id(1)?).await?;
             Json::Null

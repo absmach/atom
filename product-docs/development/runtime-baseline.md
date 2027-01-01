@@ -1,7 +1,8 @@
 # How fast Atom answers
 
-Measured on 27 December 2026 with the load tool of this repository, and `a page and actions` on 31 December. Use the figures to see what a
-change costs, on one machine. They are not a promise for another one.
+Measured on 27 December 2026 with the load tool of this repository, `a page and actions` on 31 December, and
+`operation: exists` and `count` on 1 January 2027. Use the figures to see what a change costs, on one machine. They are
+not a promise for another one.
 
 ```sh
 cargo run --release -p atom --example load                       # SQLite
@@ -48,6 +49,8 @@ another, 16 do so at once.
 | writes: apart | 6 |  | 0.7 | 0.9 | 1374 | 6.0 | 8.3 | 1927 |
 | operation: Rust | 9 | 0.02 | 0.9 | 1.1 | 1052 | 8.5 | 10.7 | 1356 |
 | operation: script | 9 | 0.02 | 1.2 | 1.5 | 781 | 11.7 | 13.9 | 993 |
+| operation: exists | 5 | 0.02 | 0.6 | 0.8 | 1628 | 4.5 | 7.8 | 2660 |
+| operation: count | 5 |  | 3.6 | 4.1 | 272 | 36.6 | 38.8 | 303 |
 | writes: one record | 6 |  | 0.7 | 0.9 | 1333 | 6.1 | 8.1 | 1930 |
 | Rust: one record | 9 | 0.01 | 1.0 | 1.2 | 1009 | 8.5 | 9.7 | 1369 |
 | script: one record | 9 | 0.01 | 1.2 | 1.5 | 787 | 11.4 | 13.1 | 1019 |
@@ -77,6 +80,8 @@ another, 16 do so at once.
 | writes: apart | 6 |  | 2.9 | 3.4 | 354 | 6.4 | 7.4 | 2473 |
 | operation: Rust | 9 | 0.02 | 2.9 | 3.8 | 330 | 8.0 | 9.4 | 1950 |
 | operation: script | 9 | 0.02 | 3.7 | 4.5 | 266 | 8.9 | 10.6 | 1786 |
+| operation: exists | 5 | 0.02 | 1.5 | 1.7 | 679 | 4.6 | 5.5 | 3457 |
+| operation: count | 5 |  | 8.5 | 9.3 | 117 | 22.1 | 26.0 | 724 |
 | writes: one record | 6 |  | 2.8 | 3.4 | 356 | 35.9 | 38.0 | 445 |
 | Rust: one record | 9 | 0.02 | 3.1 | 3.8 | 319 | 41.6 | 43.8 | 383 |
 | script: one record | 9 | 0.02 | 3.5 | 4.2 | 283 | 47.8 | 50.7 | 332 |
@@ -96,8 +101,8 @@ another, 16 do so at once.
 
 ## Code of an app's own
 
-Measured on 28 December 2026, on the same machine and data. The last six rows of each table above are
-from then; the others were measured again and stayed within what differs from run to run.
+Measured on 28 December 2026, on the same machine and data. The rows from `operation: Rust` on are
+from then, but for `exists` and `count`; the others were measured again and stayed within what differs from run to run.
 
 `writes` is `/app/write` with an update and a create. `operation` does the same and reads the record
 first, in Rust and as a script. It takes three statements more: whether the caller may run it, that
@@ -138,6 +143,10 @@ and creates another, beside one that changes the record in place of holding it. 
 | One record for all | 1195 | 1575 | 351 | 407 |
 
 No request was refused. It takes 7 statements, and the change 9.
+
+**Asking about records.** `operation: exists` and `operation: count` are one question of an operation about 100,000
+records, with the answer in its result. `exists` is a list that stops at the first record, and takes no longer than
+the operation around it: it needs no SQL of its own. `count` reads them all.
 
 What was decided from this:
 
