@@ -18,7 +18,7 @@
 //! that could disagree with the real one.
 
 use crate::diag::{closest, Diagnostic};
-use crate::eval::{parse_principal, Val};
+use crate::eval::{parse_principal, Val, World};
 use crate::operations::{Answer, InputType, Operation};
 use crate::schema::{FieldType, Model, Schema};
 use serde::{Deserialize, Serialize};
@@ -110,10 +110,12 @@ pub fn uuid(id: i64) -> String {
     format!("00000000-0000-4000-8000-{low:012x}")
 }
 
-/// The calls that the tests in `text` make to `operations`. Ids become those of
+/// The calls that the tests in `text` make to `operations`, as callers of their
+/// `world`, which is `None` while the fixtures are wrong. Ids become those of
 /// the database, in the input and in what the records have.
 pub fn parse(
     schema: &Schema,
+    world: Option<&World>,
     operations: &[Operation],
     text: &str,
 ) -> Result<Vec<Call>, Vec<Diagnostic>> {
@@ -126,7 +128,7 @@ pub fn parse(
     for (i, call) in all.into_iter().flatten().enumerate() {
         match (call.clone().try_into::<Call>())
             .map_err(|e| Diagnostic::new("P0413", e.message().to_string()))
-            .and_then(|call| resolved(schema, operations, call))
+            .and_then(|call| resolved(schema, world, operations, call))
         {
             Ok(call) => calls.push(call),
             Err(d) => wrong.push(d.in_file(FILE).at(format!("call[{i}]"))),
@@ -138,7 +140,12 @@ pub fn parse(
     }
 }
 
-fn resolved(schema: &Schema, operations: &[Operation], mut call: Call) -> Result<Call, Diagnostic> {
+fn resolved(
+    schema: &Schema,
+    world: Option<&World>,
+    operations: &[Operation],
+    mut call: Call,
+) -> Result<Call, Diagnostic> {
     let wrong = |why: String| Diagnostic::new("P0413", why);
     let Some(of) = operations.iter().find(|of| of.name == call.operation) else {
         let d = wrong(format!("there is no operation `{}`", call.operation));
@@ -157,9 +164,23 @@ fn resolved(schema: &Schema, operations: &[Operation], mut call: Call) -> Result
             "call the operations that it writes through, and ask for the function in a [[case]]",
         ));
     }
-    if parse_principal(schema, &call.caller).is_none() {
-        return Err(wrong(format!("`{}` is no caller", call.caller))
-            .help("name one of the fixtures by its kind and id: \"human:11\""));
+    let is = |model: &str, id| {
+        world.is_none_or(|w| (w.records.get(model)).is_some_and(|all| all.contains_key(&id)))
+    };
+    let caller = parse_principal(schema, &call.caller);
+    if !caller.as_ref().is_some_and(|c| is(&c.model, c.id)) {
+        // Atom knows a caller by the id alone, and would take another kind.
+        let meant = caller.and_then(|c| {
+            let of = schema.principal_models().find(|m| is(&m.name, c.id))?;
+            Some(format!(
+                "did you mean `{}:{}`?",
+                of.principal.as_ref()?.as_str(),
+                c.id
+            ))
+        });
+        let help = meant
+            .unwrap_or_else(|| "name one of the fixtures by its kind and id: \"human:11\"".into());
+        return Err(wrong(format!("no fixture is the caller `{}`", call.caller)).help(help));
     }
     let refused = match call.expect {
         Expect::Done => false,
@@ -300,7 +321,7 @@ mod tests {
              {{ model = \"Hold\", has = {{ item = 100, who = 11 }} }},\n\
              {{ model = \"Hold\", id = 7, gone = true }}]\n"
         );
-        let calls = parse(&schema, &operations, &text).unwrap();
+        let calls = parse(&schema, None, &operations, &text).unwrap();
         let json = serde_json::to_value(&calls[0]).unwrap();
         assert_eq!(
             json["input"]["other"],
@@ -320,7 +341,7 @@ mod tests {
     fn a_call_that_cannot_be_is_told_why() {
         let (schema, operations) = shop();
         let told = |more: &str| {
-            let d = parse(&schema, &operations, &format!("{CALL}{more}")).unwrap_err();
+            let d = parse(&schema, None, &operations, &format!("{CALL}{more}")).unwrap_err();
             format!("{} {}", d[0].message, d[0].help.clone().unwrap_or_default())
         };
         for (more, says) in [
@@ -353,7 +374,28 @@ mod tests {
             assert!(told(more).contains(says), "{more}: {}", told(more));
         }
         let other = CALL.replace("Item.reserve", "Item.reserv");
-        let d = parse(&schema, &operations, &format!("{other}expect = 400")).unwrap_err();
+        let d = parse(&schema, None, &operations, &format!("{other}expect = 400")).unwrap_err();
         assert_eq!(d[0].help.as_deref(), Some("did you mean `Item.reserve`?"));
+
+        // Atom would take the one that has the id, whatever its kind.
+        let fixtures = "[fixtures]\nHuman = [{ id = 11 }]\nServiceAccount = [{ id = 12 }]\n";
+        let world = crate::cases::parse(&schema, FILE, fixtures).unwrap().world;
+        for (caller, help) in [
+            ("human:11", None),
+            ("service:12", None),
+            ("service:11", Some("did you mean `human:11`?")),
+            ("human:12", Some("did you mean `service:12`?")),
+            ("human:13", Some("name one of the fixtures")),
+            ("robot:11", Some("name one of the fixtures")),
+        ] {
+            let text = format!("{}expect = 400", CALL.replace("human:11", caller));
+            let told = parse(&schema, Some(&world), &operations, &text);
+            let told = told.err().and_then(|d| d[0].help.clone());
+            assert_eq!(told.is_some(), help.is_some(), "{caller}: {told:?}");
+            assert!(
+                told.unwrap_or_default().contains(help.unwrap_or_default()),
+                "{caller}"
+            );
+        }
     }
 }

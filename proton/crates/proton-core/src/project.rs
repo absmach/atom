@@ -171,7 +171,8 @@ pub fn load(dir: &Path) -> std::io::Result<Project> {
             Err(d) => p.diagnostics.extend(d),
         }
         let tests = read("access.tests.toml").unwrap_or_default();
-        match calls::parse(schema, &p.operations, &tests) {
+        let world = p.suite.as_ref().map(|suite| &suite.world);
+        match calls::parse(schema, world, &p.operations, &tests) {
             Ok(all) => {
                 if let Some(suite) = &mut p.suite {
                     suite.calls = all;
