@@ -16,11 +16,9 @@ fn main() {
     let mut add = |slug: &str, section: &str| {
         let file = docs.join(format!("{slug}.mdx"));
         println!("cargo:rerun-if-changed={}", file.display());
-        let file = file
-            .canonicalize()
-            .unwrap_or_else(|e| panic!("{slug}: {e}"));
+        // Shared target directories can outlive the checkout that generated this index.
         entries.push_str(&format!(
-            "    ({slug:?}, {section:?}, include_str!({file:?})),\n"
+            "    ({slug:?}, {section:?}, include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/\", {file:?}))),\n"
         ));
     };
 

@@ -1,6 +1,6 @@
 {
   "name": "atom",
-  "description": "Build Atom apps: models and policies in Cedar, operations in TypeScript or Rust, and proofs of what the policies allow with Proton's MCP tools",
+  "description": "Build Atom apps: models and policies in Cedar, operations in TypeScript or Rust, jobs, functions, hooks, and proofs of what the policies allow with Proton's MCP tools",
   "author": { "name": "Abstract Machines" },
   "repository": "https://github.com/absmach/atom",
   "license": "Apache-2.0"

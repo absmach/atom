@@ -38,49 +38,14 @@ tenants, callers and memberships, and Atom runs the app's plans.
 Cedar's engine decides nothing while Atom runs: the database does, from SQL that
 Proton wrote. [From a rule to SQL](/guide/database) follows one rule through all of it.
 
-## The whole picture
+## Build and run
 
-<Mermaid chart={`flowchart LR
-  subgraph author[Authoring: Proton tools]
-    studio[Atom Studio]
-    cli[atom CLI]
-    agent[Coding agent over MCP]
-  end
-
-  subgraph app[App folder: the input]
-    toml[proton.toml<br/>runtime = atom]
-    cschema[schema/*.cedarschema<br/>models, tenant, roles]
-    policies[schema/*.cedar<br/>access rules]
-    checks[access.tests.toml<br/>access.props.cedar]
-    migs[migrations/postgres<br/>migrations/sqlite<br/>NNNN_name.sql + schema.json]
-  end
-
-  subgraph atom[Atom process]
-    core[proton-core<br/>compiler]
-    atomapp[atom-app<br/>load, migrate, plan, run]
-    api[atom-api<br/>/app: lists, checks, writes, grants;<br/>GraphQL, REST]
-    domain[atom-domain<br/>identity, tenants, credentials]
-  end
-
-  db[(PostgreSQL)]
-
-  studio --> app
-  cli --> app
-  agent --> app
-  cli -- atom migrate --> migs
-  app -- ATOM_APP_DIR --> atomapp
-  atomapp --> core
-  atomapp -- app migrations, entities view --> db
-  domain -- Atom migrations --> db
-  api --> atomapp
-  api --> domain
-  atomapp -- the plan SQL --> db`} />
-
-Two moments matter:
+The [architecture diagram](/architecture) shows how app requests, scheduled jobs,
+external workers and events fit together.
 
 1. **Authoring.** You edit the app folder in Studio (or with the CLI, or an
-   agent does). Proton compiles it on every change, runs the tests and proofs,
-   and `atom migrate` writes the next SQL migration into the folder. The
+   agent does). Use Proton to check the project, run the tests and prove properties.
+   Then `atom migrate` writes the next SQL migration into the folder. The
    migrations are files in the repository: reviewed, edited if needed,
    committed.
 2. **Running.** Atom compiles the same folder at startup with its copy of

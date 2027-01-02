@@ -172,7 +172,12 @@ type Call = {
 /** The calls to the app's operations. They take a container of Atom, so they
  * come after the rest. */
 function Calls({ of }: { of: number }) {
-  const { data, error } = useRules<{ results: Call[] }>("tests/calls");
+  const {
+    data: response,
+    error,
+    isFetching,
+  } = useRules<{ results: Call[] }>("tests/calls");
+  const data = error || isFetching ? undefined : response;
   const results = data?.results ?? [];
   const failing = results.filter((r) => r.wrong.length > 0).length;
   return (
@@ -181,7 +186,11 @@ function Calls({ of }: { of: number }) {
         Calls to operations
         {data ? (
           <Badge variant={failing ? "destructive" : "secondary"}>
-            {failing ? `${failing} fail` : `${of} pass`}
+            {results.length !== of
+              ? `${results.length} of ${of} results · ${failing} fail`
+              : failing
+                ? `${failing} fail`
+                : `${results.length} pass`}
           </Badge>
         ) : null}
       </h2>

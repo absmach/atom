@@ -61,6 +61,11 @@ for in Studio.
    codex mcp add proton -- atom mcp .
    ```
 
+   The skills tell the agent which guide to read. The `atom` executable serving
+   MCP supplies the guide text. After updating the CLI, restart the MCP server.
+   If the agent still sees older instructions, check which executable its host
+   launches. A plugin update alone does not replace the CLI.
+
 2. At the top of **Agents**, choose **My own terminal** in place of the agent. What you
    type there, and every button in the table above, now goes on a list.
 3. Start the agent in the project's folder and tell it **Do what waits in
@@ -118,7 +123,16 @@ files back when told. Rows in a database are never undone.
 
 ## Your agent without Studio
 
-`atom mcp .` gives the same tools to any MCP client: `check`, `prove`,
+`atom mcp .` offers project tools to MCP clients. Ask for `tools/list` to see
+the complete set for your installation. Start with `guide` and choose
+`new-app`, `cedar`, `operations` (including jobs, functions and hooks),
+`backend` (including workers) or `cloud`.
+
+When `test` returns a reason in `calls_not_run`, the operation calls remain
+unverified even if `calls_failed` is zero. Resolve the reported issue and run
+the tests again.
+
+The project tools include `check`, `prove`,
 `diff`, `matrix`, `explain`, `test`, `list`, `advise`, `migrate`, `rls`,
 `materialize`, `cedar`, `ui_check`, `ui_prepare` and `ui_test`, and `tasks` and
 `task_done` for what was asked for in Studio. With `code`, `commit` and `push`, the

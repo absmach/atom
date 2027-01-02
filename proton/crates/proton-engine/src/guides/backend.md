@@ -221,6 +221,8 @@ role = "report-worker"      # the platform role of who may take it
   `return atom.GiveUp(err)`, leaves it to a person, in `GET /app/jobs?failed=true`.
 - **It can run twice**: a server may stop after the work, before it said so. Write with `job.atom` and `retryKey: job.run`,
   send `job.run` to other services as their idempotency key, and name a file after its record.
+  For multiple writes, use a distinct stable key per step, such as `${job.run}:publish`. Reuse it when another worker
+  takes over or someone retries the same run.
 - In another language: `POST /app/jobs/take` with `{"jobs": ["render_report"], "wait": 20}`, `keep` each 30 seconds,
   then `done` or `fail`, each with the `claim` that came with the job. Send the claim as the header `atom-job` with each
   write for the job. A `409` says that the job is not yours any more, or its record is deleted: stop. A job that deletes

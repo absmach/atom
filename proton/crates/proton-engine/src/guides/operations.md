@@ -208,7 +208,8 @@ seconds, 1000 reads and writes, of which 100 writes.
 
    Put `now = 1700000000` at the top of the file when the code reads the time.
 4. `test` and `prove`. `calls_not_run` says why no call was made: Docker does
-   not run, or a migration is missing (`migrate`).
+   not run, or a migration is missing (`migrate`). Report these calls as unverified even if no failures appear.
+   The CLI exits unsuccessfully on skipped calls. `atom test --no-calls` explicitly skips this check.
 5. What calls do not show is the app around it. `atom run .` starts it with its
    seeds and says its address. Everyone signs in with `atom-development`:
 
@@ -279,6 +280,7 @@ The last is for work of minutes or with a package, and only then: it needs a ser
   the tenant, filter the `list` so that what is done does not come again.
 - A `fail`, or a rule that says no, is not tried again: it waits in `GET /app/jobs?failed=true` for a person. An error
   or a conflict is tried again for a day. So do not `fail` where there is nothing to do.
+- In the running app, use the MCP tools `app_jobs` to inspect runs and `app_retry_job` to retry a failure. Proton’s local MCP server handles authoring.
 - Test the operation with a `[[call]]` as the service: `caller = "service:20"` from a `ServiceAccount` fixture,
   `platform_roles = ["shop-jobs"]`, `expect = "done"`, and once more on a record where it does nothing. Write also a case
   that a person may not call it, and a property that only the job does what it does.

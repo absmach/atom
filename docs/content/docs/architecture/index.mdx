@@ -5,45 +5,21 @@ description: System design, module structure, and core design decisions.
 
 Atom is a Rust service backed by PostgreSQL or SQLite. It runs [apps compiled by Proton](/architecture/proton) and manages identity, credentials, tenant membership, certificates and audit history.
 
-## System Diagram
+import { Architecture } from '@/components/architecture';
 
-<Mermaid chart={`flowchart LR
-  subgraph callers[Callers]
-    ui[Atom UI]
-    api[Admin or App API]
-    runtime[Runtime services such as FluxMQ]
-    mtls[mTLS clients]
-  end
+## From Cedar to a running app
 
-  subgraph atom[Atom service]
-    http[HTTP and GraphQL]
-    grpc[gRPC runtime API]
-    identity[Identity and credentials]
-    authz[Proton plans]
-    certs[Certificate service]
-    audit[Audit writer]
-  end
+Follow the steps from top to bottom. Select any part to open its guide.
+At startup Atom loads the project and applies its migrations. A read ends
+with the authorized result. A write can also start background work.
 
-  subgraph storage[State]
-    db[(PostgreSQL or SQLite)]
-    hsm[Optional PKCS11 HSM]
-  end
+<Architecture />
 
-  ui --> http
-  api --> http
-  runtime --> grpc
-  mtls --> runtime
-  http --> identity
-  http --> authz
-  http --> certs
-  grpc --> authz
-  grpc --> certs
-  identity --> db
-  authz --> db
-  certs --> db
-  certs --> hsm
-  audit --> db
-`} />
+For example, an order operation can reserve stock and schedule a reminder
+in one transaction. A [function](/guide/functions) can later send the reminder
+through a mail provider. External calls happen outside the database transaction.
+Use a stable idempotency key so a retry cannot send a second message when the
+provider supports deduplication. A hook can receive the provider’s reply.
 
 Clients use REST, GraphQL or MCP for application operations. Runtime
 integrations can use gRPC. Atom keeps application records, identity,
