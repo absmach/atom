@@ -37,7 +37,7 @@ change, reproduce the affected case directly. No example app sets a runtime limi
 | Order | Milestone | True when it is done | State |
 | --- | --- | --- | --- |
 | Done | [M83](#m83--graphql-for-each-app) · GraphQL for each app | A nested screen is one typed request, made from the app's own models, and the generic `appList` kind of GraphQL is gone | Done, 29 December 2026: `POST /app/graphql`, made from the models, and `related` in `/app/list` and `/app/get`. [How it works](../../docs/content/docs/guide/graphql.mdx) |
-| Next | [M84](#m84--ready-for-a-stable-release) · Ready for a stable release | The same call means the same over every API, a redeployed rule is the one that runs, nothing untested is published, and an upgrade and a restore of the exact candidate were rehearsed | Its nine steps are written. What is left needs a candidate: a tag whose tests fail, and the list before the release |
+| Next | [M84](#m84--ready-for-a-stable-release) · Ready for a stable release | The same call means the same over every API, a redeployed rule is the one that runs, nothing untested is published, and an upgrade and a restore of the exact candidate were rehearsed | Its nine steps are done, and rc.9 is the candidate. Of the list before the release a part is left |
 | After M84 | [M82](#m82--know-who-acted-and-see-it-at-once) · Know who acted | Studio and an app's pages never show or do something as another person than they say, and a changed rule runs in about a second | Its first three steps, which a stable release waited for, and the sixth, a changed rule within 1.5 s, are done |
 | Done | [M80](#m80--try-the-app-as-anyone) · Try the app as anyone | A developer opens the running app as any sample person in two clicks, and the canvas shows every screen of the app | Done, 28 December 2026: a Run tab with the people and the log, and every screen on the canvas |
 | Done | [M81](#m81--view-as-a-user-in-production) · View as a user in production | A superadmin (`atom-admin`) sees what a user sees for a few minutes, can change nothing, and history names both | Done, 29 December 2026: `POST /auth/view-as`, off by default, and **View as** in the console. [How it works](../../docs/content/docs/operations/view-as.mdx) |
@@ -81,9 +81,9 @@ for all of them.
 3. **A redeployed rule runs.** Done. `atom deploy` writes a digest of what Atom reads as it starts (models, rules,
    `proton.toml`, code, migrations) as a label of the service, so Docker Compose starts Atom anew when it is
    another. `/health/ready` and the console's system status say the same digest.
-4. **Nothing is published untested.** Written, and not tried on a tag. One job publishes, and it waits for the Rust,
-   frontend and contract workflows; the images are built beside them and handed to it. Try it once with a test
-   that fails.
+4. **Nothing is published untested.** Done. One job publishes, and it waits for the Rust, frontend and contract
+   workflows; the images are built beside them and handed to it. The tag `v2.0.0-rc.8` had a test that failed: no
+   release and no image came of it.
 5. **The tests run as anyone would run them.** Done. CI runs `cargo test` without a database, and compiles the
    integration tests without the feature `scripts`.
 6. **Two fields never want one column.** Done: `P0180` names both fields, also where one is the compiler's own.
@@ -132,6 +132,17 @@ records and both databases. Each of it is to be done again on the candidate.
   decisions and a million writes, and none differed.
 - *Speed.* The same as rc.7 for the same requests, and SQLite's writes with 16 clients are faster.
   [Figures](../development/runtime-baseline.md#against-the-release-before)
+
+**On 2.0.0-rc.9**, of the same day, commit `fbd39a46`, with the server of the published image:
+
+- *Upgrade and restore* went as above on both databases, this time with up to 640 jobs in the copy. A backup beside writes took
+  0.55 s on PostgreSQL and 0.15 s on SQLite, and the restored one was ready in 0.2 to 0.5 s.
+- *A first app* was made and proved with the published `atom`. Its 7 pages, for each role, opened in Chrome without a problem.
+- *The installer*, by its public line on a fresh Ubuntu 24.04 in a container: `atom` and Studio are rc.9, and a new app is proved.
+  Docker did not run there, so no app did, and Studio's window was not opened. Ubuntu's `npm` brings several hundred packages and
+  a Node.js 18 that is too old for an app's UI: the setup should not install it.
+- *Still open:* Studio on a clean machine, and two people side by side in a browser.
+- *Speed and fuzzing* were not repeated: what runs in the server is the same as in the commit that was measured.
 
 **Exit tests.** One table of calls, with inputs left out, null and given, answers alike over REST, GraphQL and MCP
 on both databases: result, error code, one change and one set of events for a repeat. (`m84_same_call`; MCP says
