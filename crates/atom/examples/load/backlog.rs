@@ -22,9 +22,10 @@ use crate::{
     Client,
 };
 
-/// Start `job` on `count` notes of the large tenant.
-async fn start(state: &AppState, job: &str, count: usize) -> anyhow::Result<()> {
-    on_pool!(state.pool(), |pool| {
+/// Start `job` on `count` notes of the large tenant, or on all if it has fewer.
+/// How many that were.
+async fn start(state: &AppState, job: &str, count: usize) -> anyhow::Result<usize> {
+    let started = on_pool!(state.pool(), |pool| {
         sqlx::query(
         "INSERT INTO jobs (name, target_id, tenant_id, due_at)
          SELECT $1, id, tenant_id, $2 FROM note
@@ -36,10 +37,10 @@ async fn start(state: &AppState, job: &str, count: usize) -> anyhow::Result<()> 
     .bind(count as i64)
     .execute(pool)
     .await
-    .map(drop)
+    .map(|done| done.rows_affected())
     })?;
     state.jobs.send_modify(|_| {});
-    Ok(())
+    Ok(started as usize)
 }
 
 async fn number(db: &Database, sql: &str) -> Result<i64, sqlx::Error> {
@@ -96,7 +97,7 @@ async fn behind(
     others: &[(Uuid, Uuid)],
 ) -> anyhow::Result<Value> {
     let (db, stop) = (state.pool(), CancellationToken::new());
-    start(state, job, count).await?;
+    let count = start(state, job, count).await?;
     let began = Instant::now();
     let worker = jobs::spawn_with_shutdown(state.clone(), stop.clone());
     let (mut waiting, mut took) = (HashMap::new(), Vec::new());
@@ -200,7 +201,7 @@ pub async fn measure(
 
     let before = bytes(db).await?;
     let operations = behind(state, "stamp", 5_000, &others).await?;
-    let grew = (bytes(db).await? - before) / 5_000;
+    let grew = (bytes(db).await? - before) / operations["jobs_of_one_tenant"].as_i64().unwrap_or(1);
     let functions = behind(state, "tell", 800, &others).await?;
 
     // In each of twenty tenants, a job that makes 100 records, which each
@@ -219,9 +220,9 @@ pub async fn measure(
 
     // A worker that is stopped in the middle: what it had waits for the end of its
     // claim, and the next does the rest at once.
-    start(state, "stamp", 3_000).await?;
+    let begun = start(state, "stamp", 3_000).await?;
     let worker = jobs::spawn_with_shutdown(state.clone(), CancellationToken::new());
-    while number(db, LEFT).await? > 1_500 {
+    while number(db, LEFT).await? > begun as i64 / 2 {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     if let Some(worker) = worker {
@@ -234,7 +235,7 @@ pub async fn measure(
     plain(db, "DELETE FROM jobs WHERE name = 'stamp'").await?;
 
     // Each fails, and waits for its next attempt.
-    start(state, "break", 2_000).await?;
+    let broken = start(state, "break", 2_000).await?;
     let fresh = "SELECT COUNT(*) FROM jobs WHERE name = 'break' AND attempts = 0";
     let failing = drained(state, person, fresh).await?;
     plain(db, "DELETE FROM jobs WHERE name = 'break'").await?;
@@ -275,8 +276,8 @@ pub async fn measure(
         "operations_behind_a_backlog": operations, "database_bytes_for_each_job": grew,
         "functions_of_200_ms_behind_a_backlog": functions,
         "twenty_jobs_start_100_each": fan,
-        "stopped_with": claimed, "rest_after_stop": rest,
-        "failing_2000": failing, "look_after_all_this_ms": churned,
+        "stopped_after_half_of": begun, "stopped_with": claimed, "rest_after_stop": rest,
+        "failing_jobs": broken, "failing": failing, "look_after_all_this_ms": churned,
         "failed_long_ago": old, "bytes_each": each, "look_with_them_ms": with_old,
         "list_failed_ms": listed, "forgotten_at_once": forgotten, "in_seconds": forgetting,
     }))

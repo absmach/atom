@@ -27,9 +27,10 @@ const WAIT: usize = 100;
 const WORK: usize = 16;
 const JOBS: usize = 5_000;
 
-/// Start the job on `count` notes, `after` so many others, as a write does.
-async fn start(state: &AppState, count: usize, after: usize) -> anyhow::Result<()> {
-    on_pool!(state.pool(), |pool| sqlx::query(
+/// Start the job on `count` notes, `after` so many others, as a write does. How
+/// many that were: there may be fewer.
+async fn start(state: &AppState, count: usize, after: usize) -> anyhow::Result<usize> {
+    let started = on_pool!(state.pool(), |pool| sqlx::query(
         "INSERT INTO jobs (name, target_id, tenant_id, due_at)
          SELECT 'index', id, tenant_id, $1 FROM note ORDER BY id LIMIT $2 OFFSET $3"
     )
@@ -38,9 +39,9 @@ async fn start(state: &AppState, count: usize, after: usize) -> anyhow::Result<(
     .bind(after as i64)
     .execute(pool)
     .await
-    .map(drop))?;
+    .map(|done| done.rows_affected()))?;
     state.jobs.send_modify(|_| {});
-    Ok(())
+    Ok(started as usize)
 }
 
 /// Seconds of a processor the threads of this process used so far. Not from
@@ -70,8 +71,8 @@ async fn done(client: &Client, token: &str, claim: String) {
 
 /// Milliseconds of one look for a tenant that has no jobs, when all notes of
 /// others have one that is due: at first, as the database knows the table from
-/// before, and once it was analysed.
-async fn look_beside(state: &AppState) -> anyhow::Result<[f64; 2]> {
+/// before, and once it was analysed. With how many those are.
+async fn look_beside(state: &AppState) -> anyhow::Result<([f64; 2], usize)> {
     let app = atom_app::atom_project().map_err(|e| anyhow::anyhow!("{e}"))?;
     let db = state.pool();
     let run =
@@ -79,8 +80,8 @@ async fn look_beside(state: &AppState) -> anyhow::Result<[f64; 2]> {
     if let Database::Postgres(_) = db {
         run("ALTER TABLE jobs SET (autovacuum_enabled = off)").await?;
     }
-    // A thousand that wait for later are all that it knows of.
-    start(state, 1_000, 0).await?;
+    // A few that wait for later are all that it knows of.
+    start(state, 100, 0).await?;
     let later = At(Utc::now() + Duration::from_secs(3600));
     on_pool!(db, |pool| sqlx::query("UPDATE jobs SET due_at = $1")
         .bind(later)
@@ -88,7 +89,7 @@ async fn look_beside(state: &AppState) -> anyhow::Result<[f64; 2]> {
         .await
         .map(drop))?;
     run("ANALYZE").await?;
-    start(state, 1_000_000, 1_000).await?;
+    let others = start(state, 1_000_000, 100).await?;
     let asks = Asks {
         who: Uuid::new_v4(),
         jobs: &[app.job("index").context("the job")?],
@@ -110,7 +111,10 @@ async fn look_beside(state: &AppState) -> anyhow::Result<[f64; 2]> {
         *look = took[took.len() / 2];
     }
     run("DELETE FROM jobs").await?;
-    Ok(both)
+    if let Database::Postgres(_) = db {
+        run("ALTER TABLE jobs RESET (autovacuum_enabled)").await?;
+    }
+    Ok((both, others))
 }
 
 pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value> {
@@ -155,7 +159,7 @@ pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value>
     }
     woke.sort_by(f64::total_cmp);
 
-    start(state, JOBS, 0).await?;
+    let jobs = start(state, JOBS, 0).await?;
     let began = Instant::now();
     let mut working = JoinSet::new();
     let (ended, nothing) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
@@ -164,7 +168,7 @@ pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value>
         let (ended, nothing) = (ended.clone(), nothing.clone());
         working.spawn(async move {
             // Nobody leaves before all is done, whatever it is told.
-            while ended.load(Ordering::Relaxed) < JOBS {
+            while ended.load(Ordering::Relaxed) < jobs {
                 match take(&client, &token, 0).await {
                     Some(claim) => {
                         done(&client, &token, claim).await;
@@ -178,13 +182,13 @@ pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value>
     while let Some(one) = working.join_next().await {
         one?;
     }
-    let rate = JOBS as f64 / began.elapsed().as_secs_f64();
-    let look = look_beside(state).await?;
+    let rate = jobs as f64 / began.elapsed().as_secs_f64();
+    let (look, others) = look_beside(state).await?;
     Ok(json!({
-        "look_for_one_tenant_ms_old_and_new_statistics": look,
+        "look_for_one_tenant_ms_old_and_new_statistics": look, "beside_jobs_of_others": others,
         "waiting": WAIT, "cpu_percent_idle_and_waiting": shares, "most_connections_in_use": busiest,
         "given_p50_p95_ms": [woke[WAIT / 2], woke[WAIT * 95 / 100]],
         "told_there_is_nothing": nothing.load(Ordering::Relaxed),
-        "servers": WORK, "jobs_per_second": rate,
+        "servers": WORK, "jobs": jobs, "jobs_per_second": rate,
     }))
 }
