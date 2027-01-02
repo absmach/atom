@@ -38,7 +38,8 @@ export interface Model {
   shares: string[]
   /** The forms of records that are kept on another one's page. */
   forms: Screen[]
-  operations: Record<string, { result: string; input: Record<string, Field> }>
+  /** A `result` that is one record names its `model`. */
+  operations: Record<string, { result: { model?: unknown }; input: Record<string, Field> }>
 }
 interface Plan {
   /** The model whose data is kept apart. */

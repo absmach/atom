@@ -69,7 +69,7 @@ export function Operation({ of, row, action, done }: { of: string; row: Row; act
     const given = Object.entries(input).filter(([f]) => typed[f])
     const values = Object.fromEntries(given.map(([f, field]) => [f, parsed(field, typed[f]!)]))
     const made = await byName(me).execute(`${of}.${action}`, row.id, values)
-    const page = plan.screens.find((s) => s.kind === "detail" && s.model === result)
+    const page = plan.screens.find((s) => s.kind === "detail" && s.model === result.model)
     setAsking(false)
     if (made !== row.id && page) go(`/${page.id}/${made}`)
     else done()
