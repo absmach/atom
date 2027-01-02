@@ -614,6 +614,31 @@ async fn a_key_is_of_one_call_while_it_is_under_way() {
     }
 }
 
+/// What a function did may have changed what allowed it. The same call is still
+/// told what came of it, and another one is refused.
+#[tokio::test]
+#[ignore]
+async fn an_answer_is_kept_for_who_may_no_longer_ask() {
+    let of = Clinic::open().await;
+    let visit = of.visit("quick").await;
+    let call = |key: &str| {
+        let body = json!({
+            "operation": "Visit.refer", "tenant_id": of.id, "id": visit,
+            "input": {}, "retry_key": key,
+        });
+        of.post(&of.ada, "/app/execute", body)
+    };
+    let first = call("a").await;
+    assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+    let (cleo, _) = of.w.person("cleo").await;
+    of.w.join(of.id, cleo, "member").await;
+    let given = query("UPDATE visit SET owner_id = $1 WHERE id = $2").bind(cleo);
+    (given.bind(visit).execute(of.w.state.pool()).await).expect("given away");
+    assert_eq!(call("a").await, first);
+    assert_eq!(call("b").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(of.orders("quick"), 1);
+}
+
 /// Without a secret that its code needs, Atom does not start.
 #[tokio::test]
 #[ignore]

@@ -10,7 +10,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use uuid::Uuid;
 
 use super::group::Write;
-use crate::jobs::{self, Taken};
+use crate::jobs::Taken;
 use crate::{App, ListError};
 
 /// The longest key taken.
@@ -26,12 +26,11 @@ pub(crate) fn check(key: &str) -> Result<(), ListError> {
     }
 }
 
-/// Whose a key is: that of who sends it, or of the `job` it is sent for. The
-/// next server that has the job may sign in as another, and does the same.
+/// Whose a key is: that of who sends it, or of the run of the `job` it is sent
+/// for. The next server that has the job may sign in as another, and does the
+/// same. The keys of a run are kept as long as it can be tried again.
 pub(crate) fn owner(caller: Uuid, job: Option<&Taken>) -> Uuid {
-    job.map_or(caller, |job| {
-        jobs::named(&format!("atom:job:{}:{}", job.name, job.target))
-    })
+    job.map_or(caller, |job| job.run)
 }
 
 /// Name the group `request` of `owner` by `key`, in the transaction that
@@ -120,15 +119,37 @@ pub(crate) async fn take<T: DeserializeOwned>(
     if new {
         return Ok(Begun::New);
     }
-    let made: Option<(String, String)> = on_pool!(db, |pool| sqlx::query_as(MADE)
-        .bind(owner)
-        .bind(key)
-        .fetch_optional(pool)
-        .await)?;
     // None, when the other ended just now without an answer.
+    Ok(asked(db, owner, key, request, over)
+        .await?
+        .unwrap_or(Begun::UnderWay))
+}
+
+/// What became of the call `request` under `key`, if it was made: [`take`]
+/// without making it.
+pub(crate) async fn asked<T: DeserializeOwned>(
+    db: &Database,
+    owner: Uuid,
+    key: &str,
+    request: &str,
+    over: At,
+) -> Result<Option<Begun<T>>, ListError> {
+    let made: Option<(String, String)> = on_pool!(db, |pool| sqlx::query_as(
+        "SELECT request, records FROM write_keys
+         WHERE owner_id = $1 AND key = $2 AND (records <> $3 OR created_at >= $4)"
+    )
+    .bind(owner)
+    .bind(key)
+    .bind(NOTHING)
+    .bind(over)
+    .fetch_optional(pool)
+    .await)?;
     let made = made.map(|made| answered::<T>(made, request)).transpose()?;
-    let answer = made.and_then(|all| all.into_iter().next());
-    Ok(answer.map_or(Begun::UnderWay, Begun::Answered))
+    Ok(made.map(|all| {
+        all.into_iter()
+            .next()
+            .map_or(Begun::UnderWay, Begun::Answered)
+    }))
 }
 
 /// Give back a key that [`take`] took: nothing was answered.

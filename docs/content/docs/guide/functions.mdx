@@ -187,11 +187,12 @@ A request to another service can be lost on the way there, or the answer on the 
    thing once for a key. The `id` is the same each time a job tries again, and when a caller sends a call again under its
    `retry_key`, which the typed clients do by themselves.
 2. **Give `run` a key too**, ``{ key: `${id}:paid` }``, where the operation should not happen twice. It is then answered as
-   it was the first time, for a day.
+   it was the first time, for a day, and in a job for as long as that can be tried again.
 3. **If the service takes no key**, ask it first whether the thing was done, or write down that you are about to do it.
 
 A call that ended well is not run again under its `retry_key`: it is answered as before. Sent again while the first is
-still under way, it waits for that answer. Another call under the same key is a 409, before its code does anything. One
+still under way, it waits for that answer. Both hold also when what the call did, such as paying, means that the rules no
+longer allow it. Another call under the same key is a 409, before its code does anything. One
 that failed can be tried again.
 
 ## When something fails

@@ -398,7 +398,8 @@ async fn write_and_enqueue(
     tx.commit().await.map_err(crate::error::AppError::Database)
 }
 
-/// Deletes the retry keys of writes (`write_keys`) made more than a day ago.
+/// Deletes the retry keys of writes (`write_keys`) made more than a day ago,
+/// but for those of jobs that can still be tried again.
 pub async fn forget_write_keys(pool: &Database) -> Result<u64, crate::error::AppError> {
     repository::forget_write_keys(pool, Utc::now() - Duration::days(1)).await
 }

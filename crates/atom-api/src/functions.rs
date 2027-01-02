@@ -15,7 +15,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use atom_app::functions::{Begun, Hook, Named, Outer, Outside, Request, Response, Run};
+use atom_app::functions::{Begun, Hook, May, Named, Outer, Outside, Request, Response, Run};
 use atom_app::jobs::{account, Taken};
 use atom_app::operations::{Call, Fault, Operation};
 use atom_app::App;
@@ -171,23 +171,19 @@ pub(crate) async fn call(
     if let Err(why) = of.check(call.input) {
         return Ok(Err(Fault::Refused(why)));
     }
-    let request = app.may(state.pool(), app::who(auth)?, of, &call).await;
-    let request = match request {
-        Ok(request) => request,
+    let may = match app.may(state.pool(), app::who(auth)?, of, &call).await {
+        Ok(may) => may,
         Err(e) => return Ok(Err(Fault::App(e))),
     };
-    let Some(request) = request else {
-        let event = audit::AuditEvent {
-            outcome: AuditOutcome::Deny,
-            details: json!({ "operation": of.name }),
-            ..app::executed(auth.entity_id, &call, call.target, app::EXECUTE)
-        };
-        audit::write(state.pool(), state.config.events.enabled(), event).await;
-        return Ok(Err(Fault::Forbidden));
+    let (request, allowed) = match may {
+        May::Call(request) => (request, true),
+        May::Again(request) => (request, false),
+        May::No => return Ok(Err(refused(state, auth, &call).await)),
     };
     let whole = Whole {
         of,
         request,
+        allowed,
         outside,
         tenant: call.tenant,
         target: call.target,
@@ -217,6 +213,9 @@ struct Whole {
     of: &'static Operation,
     /// The digest of the call.
     request: String,
+    /// The rules allow it now. If not, it may only be told what became of the
+    /// same call before.
+    allowed: bool,
     outside: &'static Outside,
     tenant: Option<Uuid>,
     target: Uuid,
@@ -249,9 +248,16 @@ impl Whole {
         if let Some(named) = &named {
             // None takes longer than a request, and a moment for what follows.
             let longest = state.config.http_server.request_timeout_secs + 10;
-            let begin = || named.begin(db, Duration::from_secs(longest));
+            let longest = Duration::from_secs(longest);
+            let begin = async || match self.allowed {
+                true => named.begin(db, longest).await.map(Some),
+                false => named.asked(db, longest).await,
+            };
             loop {
-                match begin().await.map_err(app::list_error)? {
+                let Some(begun) = begin().await.map_err(app::list_error)? else {
+                    return Ok(Err(refused(state, auth, &call).await));
+                };
+                match begun {
                     Begun::New => break,
                     Begun::Answered(result) => return Ok(Ok(result)),
                     Begun::UnderWay if left(state, self.began).is_zero() => {
@@ -331,6 +337,17 @@ impl Whole {
         audit::write(state.pool(), state.config.events.enabled(), event).await;
         done
     }
+}
+
+/// The rules refuse the `call`, which the history says.
+async fn refused(state: &AppState, auth: &AuthContext, call: &Call<'_>) -> Fault {
+    let event = audit::AuditEvent {
+        outcome: AuditOutcome::Deny,
+        details: json!({ "operation": call.operation }),
+        ..app::executed(auth.entity_id, call, call.target, app::EXECUTE)
+    };
+    audit::write(state.pool(), state.config.events.enabled(), event).await;
+    Fault::Forbidden
 }
 
 async fn turn(of: &'static Semaphore) -> Result<tokio::sync::SemaphorePermit<'static>, AppError> {

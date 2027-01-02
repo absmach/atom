@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use atom_core::db::{on_pool, At, Database};
 use chrono::Utc;
+use proton_core::list::Value;
 use proton_core::policy::Target;
 use proton_core::schema::{FieldType, Scalar, Scope};
 use serde_json::{Map, Value as Json};
@@ -72,6 +73,15 @@ pub struct Run {
 /// The code of a function or a hook, whatever it is written in.
 pub type Code = Box<dyn Fn(Run) -> Doing<'static, Json> + Send + Sync>;
 
+/// What the rules say to a call of a function, with the digest of the call.
+pub enum May {
+    Call(String),
+    /// Not now. What the same call did before may have changed the record: it
+    /// gets that answer, if there is one, and is not made.
+    Again(String),
+    No,
+}
+
 /// A call of a function that its caller may send again.
 pub struct Named<'a> {
     owner: Uuid,
@@ -108,6 +118,16 @@ impl<'a> Named<'a> {
         keys::take(db, self.owner, self.key, &self.request, over).await
     }
 
+    /// What became of it, if it was made: [`Named::begin`] without making it.
+    pub async fn asked(
+        &self,
+        db: &Database,
+        longest: Duration,
+    ) -> Result<Option<Begun<Json>>, ListError> {
+        let over = At(Utc::now() - longest);
+        keys::asked(db, self.owner, self.key, &self.request, over).await
+    }
+
     /// Keep its `answer` for a day. Without one, the key is free again.
     pub async fn end(&self, db: &Database, answer: Option<&Json>) -> Result<(), ListError> {
         let (owner, key) = (self.owner, self.key);
@@ -121,23 +141,34 @@ impl<'a> Named<'a> {
 }
 
 impl App {
-    /// The digest of `call`, of the function `of`, as `who` makes it. `None`
-    /// when the rules do not let them.
+    /// Whether the rules let `who` make the `call` of the function `of`. To one
+    /// asked again they say as little as to an operation: the tenant and the
+    /// token have to hold still.
     pub async fn may(
         &self,
         db: &Database,
         who: Who,
         of: &Operation,
         call: &Call<'_>,
-    ) -> Result<Option<String>, ListError> {
+    ) -> Result<May, ListError> {
         let mut tx = db.read_snapshot().await?;
         let access = match crate::context(&mut tx, self.schema(), who, call.tenant).await {
-            Err(ListError::UnknownCaller | ListError::Inactive) => return Ok(None),
+            Err(ListError::UnknownCaller | ListError::Inactive) => return Ok(May::No),
             access => access?,
         };
         let target = Target::Custom(of.action.clone());
-        let may = self.holds(&mut tx, &access, &of.model, call.target, &target);
-        Ok(may.await?.then(|| operations::digest(call, &access)))
+        let request = operations::digest(call, &access);
+        if (self.holds(&mut tx, &access, &of.model, call.target, &target)).await? {
+            return Ok(May::Call(request));
+        }
+        let on = Value::Text(call.target.to_string());
+        let again = call.retry_key.is_some()
+            && self.admit(&access, &of.model).is_ok()
+            && access.covers(&of.model, &target, &on);
+        Ok(match again {
+            true => May::Again(request),
+            false => May::No,
+        })
     }
 
     /// What other services call.

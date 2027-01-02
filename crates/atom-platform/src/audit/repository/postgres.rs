@@ -42,10 +42,14 @@ pub(super) async fn forget_write_keys(
     pool: &Database,
     before: DateTime<Utc>,
 ) -> Result<u64, AppError> {
-    sqlx::query("DELETE FROM write_keys WHERE created_at < $1")
-        .bind(before)
-        .execute(pool)
-        .await
-        .map(|done| done.rows_affected())
-        .map_err(db_err)
+    // Those of a job are its run's, and last as long as that.
+    sqlx::query(
+        "DELETE FROM write_keys
+         WHERE created_at < $1 AND owner_id NOT IN (SELECT run_id FROM jobs)",
+    )
+    .bind(before)
+    .execute(pool)
+    .await
+    .map(|done| done.rows_affected())
+    .map_err(db_err)
 }
