@@ -42,10 +42,12 @@ pub(super) async fn forget_write_keys(
     pool: &Database,
     before: DateTime<Utc>,
 ) -> Result<u64, AppError> {
-    // Those of a job are its run's, and last as long as that.
+    // Those of a job are its run's, and last as long as that. With `NOT IN`,
+    // PostgreSQL goes through all jobs again for each key, once they are too
+    // many for its memory.
     sqlx::query(
         "DELETE FROM write_keys
-         WHERE created_at < $1 AND owner_id NOT IN (SELECT run_id FROM jobs)",
+         WHERE created_at < $1 AND NOT EXISTS (SELECT 1 FROM jobs WHERE run_id = owner_id)",
     )
     .bind(before)
     .execute(pool)

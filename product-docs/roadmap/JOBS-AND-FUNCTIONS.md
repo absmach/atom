@@ -422,3 +422,13 @@ fewest running.
     them out on purpose.
   - *The look for one tenant's jobs leaves PostgreSQL one index.* With statistics from before a backlog it took the other and passed by
     the jobs of all tenants, 12 to 22 ms beside 100,000, until they were renewed. A partial index did not change that.
+- **2 January 2027, a fourth review**, of the corrections after the third. It found four mistakes, and each is fixed with a test, or a
+  look at the query plan.
+  - *A time that is refused ends the operation*, as any refusal. It was looked at too early: code in Rust that went on after it kept what it had
+    written.
+  - *Of two starts of one job on one record the last counts.* One at the end of a chain that the code then moved to later was told as
+    failed, and was not.
+  - *Another request under the key of a call that stopped half way* is a 409 again. It was taken for the same call, and waited for.
+  - *The keys of jobs are looked up in one pass.* With 250,000 jobs, PostgreSQL went through all of them for each old key: 6.7 s for 128 keys,
+    and 33 ms now. An index on the run was left out. It would make each start and claim of a job write more, for a
+    cleanup that has the time. SQLite keeps its own query, which reads the jobs once.

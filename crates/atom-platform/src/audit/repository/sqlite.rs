@@ -42,7 +42,8 @@ pub(super) async fn forget_write_keys(
     pool: &Database,
     before: DateTime<Utc>,
 ) -> Result<u64, AppError> {
-    // Those of a job are its run's, and last as long as that.
+    // Those of a job are its run's, and last as long as that. SQLite reads the
+    // jobs once for `NOT IN`, and for each key with `NOT EXISTS`.
     sqlx::query(
         "DELETE FROM write_keys
          WHERE created_at < $1 AND owner_id NOT IN (SELECT run_id FROM jobs)",

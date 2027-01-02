@@ -2,7 +2,7 @@
 //! that name when the answer was lost. It is made once.
 
 use atom_core::db::{on_pool, on_tx, At, Database, DbTransaction};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use proton_core::contract::AccessContext;
 use proton_core::list::Value;
 use proton_core::policy::{Action, Target};
@@ -134,22 +134,22 @@ pub(crate) async fn asked<T: DeserializeOwned>(
     request: &str,
     over: At,
 ) -> Result<Option<Begun<T>>, ListError> {
-    let made: Option<(String, String)> = on_pool!(db, |pool| sqlx::query_as(
-        "SELECT request, records FROM write_keys
-         WHERE owner_id = $1 AND key = $2 AND (records <> $3 OR created_at >= $4)"
+    let made: Option<(String, String, DateTime<Utc>)> = on_pool!(db, |pool| sqlx::query_as(
+        "SELECT request, records, created_at FROM write_keys WHERE owner_id = $1 AND key = $2"
     )
     .bind(owner)
     .bind(key)
-    .bind(NOTHING)
-    .bind(over)
     .fetch_optional(pool)
     .await)?;
-    let made = made.map(|made| answered::<T>(made, request)).transpose()?;
-    Ok(made.map(|all| {
-        all.into_iter()
-            .next()
-            .map_or(Begun::UnderWay, Begun::Answered)
-    }))
+    let Some((made, records, began)) = made else {
+        return Ok(None);
+    };
+    // Another request first: that is refused, also where this one stopped.
+    let all = answered::<T>((made, records), request)?;
+    Ok(match all.into_iter().next() {
+        Some(answer) => Some(Begun::Answered(answer)),
+        None => (began >= over.0).then_some(Begun::UnderWay),
+    })
 }
 
 /// Give back a key that [`take`] took: nothing was answered.

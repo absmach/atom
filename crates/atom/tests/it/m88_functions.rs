@@ -630,6 +630,17 @@ async fn an_answer_is_kept_for_who_may_no_longer_ask() {
     };
     let first = call("a").await;
     assert_eq!(first.0, StatusCode::OK, "{}", first.1);
+
+    // Another call had this key, and Atom stopped while it was under way.
+    let stopped = "INSERT INTO write_keys (owner_id, key, request, records, created_at)
+                   SELECT $1, 'c', 'another', '[]', created_at FROM tenants WHERE id = $2";
+    let stopped = query(stopped).bind(of.ada_id).bind(of.id);
+    stopped.execute(of.w.state.pool()).await.expect("stopped");
+    let long_ago = "UPDATE write_keys SET created_at = $1 WHERE key = 'c'";
+    let long_ago = query(long_ago).bind(chrono::Utc::now() - Duration::from_secs(3600));
+    long_ago.execute(of.w.state.pool()).await.expect("long ago");
+    assert_eq!(call("c").await.0, StatusCode::CONFLICT);
+
     let (cleo, _) = of.w.person("cleo").await;
     of.w.join(of.id, cleo, "member").await;
     let given = query("UPDATE visit SET owner_id = $1 WHERE id = $2").bind(cleo);

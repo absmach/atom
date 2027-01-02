@@ -563,24 +563,18 @@ impl Context {
     /// wrote. It runs once the operation has ended, and not at all if nothing
     /// of that lasts. One that waits for the record already is moved.
     pub async fn enqueue(&self, job: &str, id: Uuid) -> Result<(), Fault> {
-        self.start(job, id, 0).await
+        self.start(job, id, None).await
     }
 
     /// [`Context::enqueue`], to run `at` that time, in seconds since 1970, or at
     /// once when it has passed.
     pub async fn schedule(&self, job: &str, id: Uuid, at: i64) -> Result<(), Fault> {
-        // Milliseconds, mostly. SQLite keeps times as text, where the year
-        // 10000 comes before this one.
-        if at > LAST {
-            return Err(Fault::broken(format!(
-                "the job `{job}` at {at}: the time is in seconds since 1970"
-            )));
-        }
-        self.start(job, id, at.saturating_sub(self.now())).await
+        self.start(job, id, Some(at)).await
     }
 
-    async fn start(&self, job: &str, target: Uuid, wait: i64) -> Result<(), Fault> {
+    async fn start(&self, job: &str, target: Uuid, at: Option<i64>) -> Result<(), Fault> {
         let job = job.to_string();
+        let wait = at.map_or(0, |at| at.saturating_sub(self.now()));
         self.in_run(|app, run| {
             Box::pin(async move {
                 let found: Option<&Job> = app.job(&job);
@@ -594,6 +588,13 @@ impl Context {
                     return Err(Fault::broken(format!(
                         "the job `{job}` starts on a {} that the operation is called on, read or wrote, and {target} is none",
                         of.on
+                    )));
+                }
+                // Milliseconds, mostly. SQLite keeps times as text, where the
+                // year 10000 comes before this one.
+                if let Some(at) = at.filter(|at| *at > LAST) {
+                    return Err(Fault::broken(format!(
+                        "the job `{job}` at {at}: the time is in seconds since 1970"
                     )));
                 }
                 let job = of;

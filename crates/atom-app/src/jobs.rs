@@ -352,7 +352,8 @@ impl App {
         starts
     }
 
-    /// Start jobs in the transaction of their `cause`.
+    /// Start jobs in the transaction of their `cause`. Of two starts of one job
+    /// on one record the last counts, and nothing is told of the other.
     pub(crate) async fn start(
         &self,
         tx: &mut DbTransaction<'_>,
@@ -360,9 +361,13 @@ impl App {
         starts: Vec<Start<'_>>,
     ) -> Result<Started, sqlx::Error> {
         let mut started = Started::default();
-        for start in starts {
+        for (n, start) in starts.iter().enumerate() {
+            let same = |of: &Start<'_>| of.job.name == start.job.name && of.target == start.target;
+            if starts[n + 1..].iter().any(same) {
+                continue;
+            }
             let wait = start.wait.max(0);
-            let step = cause.step(&start);
+            let step = cause.step(start);
             let over = cause.job.filter(|_| step > STEPS).map(|by| {
                 format!(
                     "{STEPS} jobs started one another without a pause, the last of them `{}`",

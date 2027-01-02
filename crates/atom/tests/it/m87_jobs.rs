@@ -128,6 +128,13 @@ async fn work(ctx: Context, _: Input) -> Result<Uuid, Fault> {
         }
         // Started again at once by what it starts, without end.
         "circle" => ctx.enqueue("close", id).await?,
+        // Does not look whether the job was started.
+        "careless" => drop(ctx.schedule("close", id, ctx.now() * 1000).await),
+        // Thinks better of it.
+        "patient" => {
+            ctx.enqueue("close", id).await?;
+            ctx.schedule("close", id, ctx.now() + 3600).await?;
+        }
         // Every hour, without end.
         "hourly" => ctx.schedule("work", id, ctx.now() + 3600).await?,
         _ => {}
@@ -569,6 +576,25 @@ async fn a_time_is_in_seconds() {
         assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     }
     assert_eq!((of.run().await, of.runs(task).await), (0, 0));
+
+    // As any refusal, it ends the whole, also where the code goes on.
+    let task = of.working("careless").await;
+    assert_eq!((of.run().await, of.runs(task).await), (1, 0));
+}
+
+/// Of two starts of one job the last counts, and the history tells of no other.
+#[tokio::test]
+#[ignore]
+async fn a_start_that_is_moved_has_not_failed() {
+    let of = Office::open().await;
+    let task = of.working("patient").await;
+    of.set("step = 10", "work", task).await;
+    assert_eq!(of.run().await, 1);
+    let all = of.jobs("?job=close").await;
+    assert_eq!((all.len(), &all[0]["state"]), (1, &json!("waiting")));
+    let said = "SELECT COUNT(*) FROM audit_logs WHERE event = 'app.job.fail' AND target_id = $1";
+    let said = query_scalar::<i64>(said).bind(task);
+    assert_eq!(said.fetch_one(of.w.state.pool()).await.expect("said"), 0);
 }
 
 /// However many look for jobs, each job runs once.
