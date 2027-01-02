@@ -43,6 +43,8 @@ Proton wrote. [From a rule to SQL](/guide/database) follows one rule through all
 The [architecture diagram](/architecture) shows how app requests, scheduled jobs,
 external workers and events fit together.
 
+Proton does its work at two moments:
+
 1. **Authoring.** You edit the app folder in Studio (or with the CLI, or an
    agent does). Use Proton to check the project, run the tests and prove properties.
    Then `atom migrate` writes the next SQL migration into the folder. The

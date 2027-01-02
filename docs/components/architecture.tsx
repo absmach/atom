@@ -31,7 +31,7 @@ export function Architecture() {
           <div className={styles.nodes}>
             {nodes.map(([name, detail, page]) => (
               <Link href={`/guide/${page}`} key={page}>
-                <strong>{name} <span aria-hidden="true">↗</span></strong>
+                <strong>{name} <span aria-hidden="true">→</span></strong>
                 {detail}
               </Link>
             ))}

@@ -2,6 +2,7 @@
   container-type: inline-size;
   margin: 1.5rem 0;
   --accent: #087067;
+  --arrow: var(--accent);
   --paper: #f0f8f6;
   --line: #b3d6ce;
   --ink: #153431;
@@ -29,7 +30,7 @@
   transform: translateX(-50%);
   font-size: 1.25rem;
   line-height: 1.6rem;
-  color: var(--accent);
+  color: var(--arrow);
 }
 .title {
   display: flex;
