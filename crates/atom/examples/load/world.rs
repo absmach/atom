@@ -468,6 +468,24 @@ pub fn asks() -> Vec<Ask> {
             "/app/get",
             move |w, n| json!({ "tenant_id": w.tenant, "model": "Document", "id": pick(&w.shared, n) }),
         ),
+        // The same as above, with the fields that the models have.
+        ask("GraphQL: owned, a page", "/app/graphql", |w, _| {
+            json!({ "variables": { "t": w.tenant }, "query": "query($t: ID) {
+                notes(tenantId: $t, first: 20, sort: { field: made, desc: true }) {
+                  nodes { id title made ownerId } next } }" })
+        }),
+        Ask {
+            admin: true,
+            ..ask("GraphQL: broad, and total", "/app/graphql", |w, _| {
+                json!({ "variables": { "t": w.tenant }, "query": "query($t: ID) {
+                    tickets(tenantId: $t, first: 20, sort: { field: made, desc: true }) {
+                      nodes { id title state made } next total } }" })
+            })
+        },
+        ask("GraphQL: one record", "/app/graphql", move |w, n| {
+            json!({ "variables": { "t": w.tenant, "id": pick(&w.shared, n) }, "query": "query($t: ID, $id: ID!) {
+                document(tenantId: $t, id: $id) { id title made } }" })
+        }),
         ask("decision: allowed", "/app/check", move |w, n| {
             check(pick(&w.shared, n), w)
         }),

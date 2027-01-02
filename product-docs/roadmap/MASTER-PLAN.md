@@ -1,6 +1,6 @@
 # Atom v2 roadmap
 
-This is the active plan for Atom and Proton, updated 1 January 2027, and the one place that says
+This is the active plan for Atom and Proton, updated 2 January 2027, and the one place that says
 what is done and what is next. For shipping behavior see the
 [product guide](../../docs/content/docs/index.mdx). The order gives priority and dependencies,
 without promising dates.
@@ -65,7 +65,7 @@ optimization continue throughout.
 
 [Jobs and functions](#jobs-and-functions) were built on 1 January 2027, beside M84 and in an order of
 their own. Calls to operations in tests ([M79](#m79--release-gate)) and typed results are done. M87, M88 and M89 are implemented and
-being qualified: reviewed twice and measured, and no real app has run on them yet. [What is not shown](JOBS-AND-FUNCTIONS.md).
+being qualified: reviewed in several rounds and measured, and no real app has run on them yet. [What is not shown](JOBS-AND-FUNCTIONS.md).
 
 ## M84 · Ready for a stable release
 
@@ -104,16 +104,34 @@ Before the release, on the exact candidate, with a record of its commit, image a
 - [ ] Rust, Proton, frontend and contract checks, `atom fuzz` and both databases pass.
 - [ ] On a clean machine, the installer, `atom`, Studio and the image are one version. An app is made, run, queried
       over its typed GraphQL, and an operation called.
-- [ ] A filled rc.4 is upgraded: sign-in, tenants, records, retry keys, files and rules are as before. An
-      upgrade that fails can be undone.
-- [ ] A filled backup is restored: every file is there, and events that waited are sent. Time, and the last write
-      that was kept, are written down.
+- [ ] A filled rc.7, the release before, is upgraded: sign-in, tenants, records, retry keys, files and rules are as
+      before, and jobs start with the project that declares them. An upgrade that fails can be undone.
+- [ ] A filled backup is restored: every file is there, and events that waited are sent. Jobs that waited or were
+      under way are done once, and those that failed wait for a person. Time, and the last write that was kept, are
+      written down.
 - [ ] Speed in a release build against the last tag, for the same REST requests, and typed GraphQL against the same
-      over REST. The [baseline](../development/runtime-baseline.md) is older than GraphQL for each app.
+      over REST.
 - [ ] The first app, and two people side by side, in a browser with the packaged programs.
 - [ ] The notes say what goes: the generic GraphQL fields, custom endpoints with their tables, JSON sent as
-      text. They name only the platforms and integrations that were tried: Redis, AMQP, object stores, PKI with
+      text, and since rc.7 the answer of an operation that returns a record: `{"result": "…"}`, and not `{"id": "…"}`. They name only the platforms and integrations that were tried: Redis, AMQP, object stores, PKI with
       hardware keys, both architectures, macOS.
+
+**Tried on 2 January 2027, before there is a candidate,** at `63e317d4` with the programs of rc.7 as they were published, 20,000
+records and both databases. Each of it is to be done again on the candidate.
+
+- *Upgrade.* Everyone saw what they saw before, with the sign-ins and tokens of rc.7. 200 calls sent again under
+  their keys got their old answer and wrote nothing. Ready in 0.3 to 0.4 s. Killed 28 times on the way, it went on
+  at the next start. rc.7 refuses the upgraded database, and runs on the backup made before.
+- *Restore.* With up to 300 jobs in the copy, one of them under way and one that had failed: each of the others
+  ran once, and the failed one waited. Each write that was answered before the backup began is in it, and each of
+  about 21,000 events that waited was sent.
+- *It found a mistake in the guide.* `.backup` of SQLite starts over with each write, and beside an app in use it did
+  not end. In a transaction that reads first it takes as long as alone. Both pages say so now.
+
+- *Access.* `atom fuzz` drew 60 worlds on SQLite and 25 on PostgreSQL for each of the 11 example apps: over 7 million
+  decisions and a million writes, and none differed.
+- *Speed.* The same as rc.7 for the same requests, and SQLite's writes with 16 clients are faster.
+  [Figures](../development/runtime-baseline.md#against-the-release-before)
 
 **Exit tests.** One table of calls, with inputs left out, null and given, answers alike over REST, GraphQL and MCP
 on both databases: result, error code, one change and one set of events for a repeat. (`m84_same_call`; MCP says
@@ -548,6 +566,9 @@ one transaction, no network, started by a caller. This adds work that starts lat
 
 ## Waiting for a decision
 
+- **How long the jobs of one tenant may wait behind those of another.** They run in the order of their time, so
+  behind 5,000 operations of one tenant others waited up to 9 s on PostgreSQL and 57 s on SQLite. Sharing by turns
+  costs every look for the next job something. Decide the longest wait that is fine, with an app that has such tenants.
 - **Limits on sharing.** Whether someone who may share a record can be limited in which grants they
   give out. Proposed: an optional `grant_access` action that sees the template. Open: must an app
   declare it, at least where owners share their own records?

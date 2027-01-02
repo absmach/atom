@@ -97,8 +97,12 @@ Take a consistent backup with SQLite's own tooling, which is safe while Atom is
 running:
 
 ```bash
-sqlite3 /var/lib/atom/atom.db ".backup '/backups/atom-$(date +%F).db'"
+sqlite3 /var/lib/atom/atom.db "BEGIN" "SELECT 1 FROM tenants LIMIT 1" ".backup '/backups/atom-$(date +%F).db'"
 ```
+
+`BEGIN` and the read hold the database as it is at that moment, so that the copy
+ends while the app is in use. With `.backup` alone, each write makes it start
+over.
 
 `VACUUM INTO` makes a smaller copy, but only in a tool that has a `REGEXP`
 function, as the `sqlite3` shell does. Many language libraries do not.

@@ -252,7 +252,12 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
             let counting = statements::Count::start();
             let (status, answer) = client.post(ask.path, token, &(ask.body)(&world, n)).await?;
             statements = statements.min(counting.end());
-            ensure!(status == ask.status, "{}: {status} {answer}", ask.name);
+            // GraphQL says with a 200 what went wrong.
+            ensure!(
+                status == ask.status && answer.get("errors").is_none(),
+                "{}: {status} {answer}",
+                ask.name
+            );
         }
         for &clients in &args.clients {
             let next = Arc::new(AtomicUsize::new(12));

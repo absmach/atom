@@ -3,7 +3,7 @@
 **Built on 1 January 2027**, in the order of work below. Status is kept in the
 [roadmap](MASTER-PLAN.md#jobs-and-functions), and what was decided on the way in the [log](#log).
 
-Implemented, and being qualified: reviewed three times and [measured](../development/runtime-baseline.md#jobs) on both databases. Not shown yet:
+Implemented, and being qualified: reviewed in several rounds and [measured](../development/runtime-baseline.md#jobs) on both databases. Not shown yet:
 
 - A day of real work: nothing ran for longer than some minutes.
 - A real payment or mail service. The tests have one of their own that is slow, fails or hangs up.

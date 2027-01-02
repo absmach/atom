@@ -109,9 +109,12 @@ added in between is then spare, and none is missing:
 
 ```bash
 pg_dump -Fc -f atom.dump "$DATABASE_URL"                 # PostgreSQL
-sqlite3 /var/lib/atom/atom.db ".backup 'atom.db'"        # SQLite
+sqlite3 /var/lib/atom/atom.db "BEGIN" "SELECT 1 FROM tenants LIMIT 1" ".backup 'atom.db'"   # SQLite
 cp -R "$ATOM_STORAGE_LOCAL_PATH" files                   # with local storage
 ```
+
+On SQLite, `BEGIN` and a read hold the database as it is at that moment. With `.backup` alone each
+write makes the copy start over, and beside an app that is in use it may never end.
 
 A file that was replaced or deleted in between is in the copy too, because Atom
 keeps its bytes for an hour. When both copies take longer than that together,

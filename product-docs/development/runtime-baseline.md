@@ -334,6 +334,36 @@ after each step. No data was lost: a killed migration leaves nothing behind.
 SQLite copies the table to change a check. That took 19.0 s before migrations had a 64 MB page
 cache: the random ids are written all over their index.
 
+The upgrade from rc.7 to the code of 2 January 2027 was tried with 20,000 records, 200 retry keys and 21,000 events that
+waited. It is [in the roadmap](../roadmap/MASTER-PLAN.md#m84--ready-for-a-stable-release).
+
+## Against the release before
+
+On 2 January 2027, rc.7 and the code after it, in turns on the same machine, with 100,000 records of each large model.
+
+| | rc.7 | Now |
+| --- | ---: | ---: |
+| PostgreSQL, a page of nested records, p50 ms | 2.3 to 2.4 | 2.4 |
+| PostgreSQL, a page of what a role sees, p50 ms | 1.1 | 1.1 |
+| The same with its total | 8.1 to 8.4 | 7.3 to 8.4 |
+| PostgreSQL, an update, p50 ms | 4.9 to 5.2 | 5.0 to 5.1 |
+| SQLite, creates a second by one client | 173 to 179 | 163 to 174 |
+| SQLite, creates a second by 16 | 110 to 135 | 182 to 188 |
+| and their p95 ms | 220 to 224 | 97 to 100 |
+
+**Take turns, and change the order.** All cases in one long run had PostgreSQL's reads 5 to 26 % slower than rc.7. Single cases
+in changing order did not differ. In the long run, planning was slower by as much, which asks no database.
+
+GraphQL costs the time to read the request and to check it against the schema, 0.1 to 0.4 ms. On the same records over REST and
+GraphQL, p50 in ms with one client:
+
+| | REST | GraphQL |
+| --- | ---: | ---: |
+| SQLite, a page of own records | 0.4 | 0.6 |
+| SQLite, one record | 0.5 | 0.5 |
+| PostgreSQL, a page of own records | 1.1 | 1.4 |
+| PostgreSQL, a page and its total | 8.0 | 8.2 |
+
 ## Studio and the console, on a large app
 
 Measured in headless Chrome against release builds: a project of 60 models with two rules each, on
