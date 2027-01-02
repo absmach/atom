@@ -19,6 +19,7 @@ mod jobs;
 mod statements;
 mod workers;
 mod world;
+mod writers;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -330,10 +331,15 @@ async fn run(args: &Args, dir: &std::path::Path) -> anyhow::Result<()> {
         false => Value::Null,
     };
     println!("\nworkers {workers:#}");
+    let writers = match args.wants("writers") {
+        true => writers::measure(state.pool()).await?,
+        false => Value::Null,
+    };
+    println!("\nwriters {writers:#}");
     if let Some(path) = &args.json {
         let text = serde_json::to_string_pretty(&json!({
             "database": db.kind().as_str(), "records": args.records,
-            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "functions": functions, "jobs": jobs, "backlog": backlog, "workers": workers,
+            "seconds": args.time.as_secs_f64(), "machine": machine(), "sizes": sizes, "figures": figures, "functions": functions, "jobs": jobs, "backlog": backlog, "workers": workers, "writers": writers,
         }))?;
         std::fs::write(path, text + "\n")?;
     }

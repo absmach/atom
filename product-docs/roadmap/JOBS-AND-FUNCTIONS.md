@@ -432,3 +432,7 @@ fewest running.
   - *The keys of jobs are looked up in one pass.* With 250,000 jobs, PostgreSQL went through all of them for each old key: 6.7 s for 128 keys,
     and 33 ms now. An index on the run was left out. It would make each start and claim of a job write more, for a
     cleanup that has the time. SQLite keeps its own query, which reads the jobs once.
+- **2 January 2027, measured on mains power.** The corrections of the last reviews made nothing slower. It showed one more fault, older than
+  they are: with 500,000 failures that PostgreSQL had not counted yet, each look for a job that is due read the whole table, 50 ms. It asks
+  in the order of the index now, 0.6 ms. The load tool measures the long waits of writers as well: on SQLite 186 ms at most in
+  30 seconds, beside four who write without a pause.

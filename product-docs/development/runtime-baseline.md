@@ -203,19 +203,24 @@ With `--only backlog`. One tenant starts many jobs at once, and others start one
 
 | | SQLite | PostgreSQL |
 | --- | ---: | ---: |
-| 5,000 operations of one tenant, until all are done | 58 s | 15 s |
-| The longest that a job of another tenant waited meanwhile | 58 s | 14 s |
+| 5,000 operations of one tenant, until all are done | 58 s | 9.8 s |
+| The longest that a job of another tenant waited meanwhile | 57 s | 9.3 s |
 | 800 functions of 200 ms of one tenant, until all are done | 16 s | 11 s |
-| The longest that a job of another tenant waited meanwhile | 15 s | 11 s |
-| 20 jobs that each start 100 more, until all are done | 43 s | 8 s |
-| A person's write beside them, p50 and p95 ms | 17, 27 | 4.8, 6.6 |
-| The worker stopped with 1,500 jobs left, and another one started, until all are done | 26 s | 6 s |
-| 2,000 jobs that fail for good | 36 s | 8 s |
-| One job in the database, with its indexes | 1.3 KB | 1.3 KB |
+| The longest that a job of another tenant waited meanwhile | 16 s | 11 s |
+| 20 jobs that each start 100 more, until all are done | 34 s | 4.3 s |
+| A person's write beside them, p50 and p95 ms | 16, 21 | 4.8, 7.6 |
+| The worker stopped with 1,500 jobs left, and another one started, until all are done | 26 s | 3.3 s |
+| 2,000 jobs that fail for good | 33 s | 4.3 s |
+| One job in the database, with its indexes | 1.3 KB | 1.7 KB |
 | One look beside 500,000 old failures | 0.1 ms | 0.6 ms |
-| The list of those that failed | 111 ms | 273 ms |
-| 1,000 old failures forgotten | 14 ms | 11 ms |
+| The list of those that failed | 110 ms | 108 ms |
+| 1,000 old failures forgotten | 14 ms | 32 ms |
 
+Measured again on 2 January 2027. PostgreSQL varies from run to run, by up to a third. In eight runs in turns, the code from before
+the last reviews took 9.5 to 12.6 s for the 5,000 operations, and that of now 9.7 to 9.8 s.
+
+- **A look does not depend on when PostgreSQL last counted the jobs.** It took 50 ms in every second run, old code or new: when many
+  jobs failed since the last count, PostgreSQL read the whole table. It is asked in the order of the index now.
 - **One tenant's backlog holds up the jobs of all others.** They run in the order of their time. People who write hardly
   notice. There are no quotas: how to share is a decision for when an app has such tenants.
 - **After a stop, the rest goes on at once.** What was claimed is free again after its claim ends. This measures the worker
@@ -232,7 +237,7 @@ With `--only workers`: servers that take jobs over HTTP, in the same process.
 | Connections to the database in use meanwhile, at most | 0 | 1 |
 | From the start of a job until a waiting server has it, p50 and p95 ms | 12, 14 | 6.7, 8.2 |
 | Jobs a second, taken and done by 16 servers | 93 | 1,067 |
-| One look for a tenant without jobs, beside 100,000 due ones of another | 0.4 ms | 1.9 ms |
+| One look for a tenant without jobs, beside 100,000 due ones of others | 0.1 ms | 0.4 ms |
 | The same when it has 10,000 failed ones itself | 9.5 ms | 4.0 ms |
 
 A waiting request holds no connection: the tests have servers wait on a pool of one while others write.
@@ -252,6 +257,19 @@ wait of each kind of write, and the median read, in milliseconds:
 | Looks each millisecond | 279 | 173 | 7.9 |
 | Waits in a queue, if it is a transaction | 259 | 3,141 | 0.2 |
 | **Both** | 100 | 108 | 0.2 |
+
+With `--only writers`, of 2 January 2027: the same four beside one that does each in turn for 30 seconds, in milliseconds.
+
+| | Times | p50 | p95 | p99 | Longest |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| SQLite, in a transaction | 774 | 26 | 30 | 32 | 39 |
+| SQLite, outside one | 774 | 5 | 52 | 109 | 186 |
+| SQLite, a read | 774 | 0.2 | 0.5 | 0.7 | 1.0 |
+| PostgreSQL, in a transaction | 3,126 | 4.4 | 5.1 | 5.5 | 11 |
+| PostgreSQL, outside one | 3,126 | 4.8 | 5.5 | 5.9 | 8.8 |
+| PostgreSQL, a read | 3,126 | 0.4 | 0.4 | 0.5 | 1.3 |
+
+A write outside a transaction has no place in the queue, so now and then it waits for several others. None waited for seconds.
 
 With 16 clients, the p95 of an operation went from 254 to 114 ms, and functions from 28 to 49 a second.
 

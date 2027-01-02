@@ -522,8 +522,11 @@ impl App {
             return Ok(Vec::new());
         }
         let due = Self::due(&Self::job_names(jobs.iter().copied()), tenant.is_some());
+        // In the order of the index, or the database may read the whole table for
+        // the first that matches: PostgreSQL does when many jobs failed since it
+        // last counted them.
         let any: Option<i32> = on_pool!(db, |pool| sqlx::query_scalar(&format!(
-            "SELECT 1 FROM jobs j WHERE {due} LIMIT 1"
+            "SELECT 1 FROM jobs j WHERE {due} ORDER BY j.name, j.due_at LIMIT 1"
         ))
         .bind(now())
         .bind(CLOCK)

@@ -9,13 +9,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use anyhow::Context as _;
 use atom::{
-    db::{on_pool, At},
+    db::{on_pool, At, Database},
     state::AppState,
 };
+use atom_app::jobs::Asks;
 use chrono::Utc;
 use serde_json::{json, Value};
 use tokio::task::JoinSet;
+use uuid::Uuid;
 
 use crate::Client;
 
@@ -63,6 +66,51 @@ async fn done(client: &Client, token: &str, claim: String) {
     let body = json!({ "claim": claim });
     let said = client.post("/app/jobs/done", token, &body);
     assert_eq!(said.await.expect("an answer").0, 204);
+}
+
+/// Milliseconds of one look for a tenant that has no jobs, when all notes of
+/// others have one that is due: at first, as the database knows the table from
+/// before, and once it was analysed.
+async fn look_beside(state: &AppState) -> anyhow::Result<[f64; 2]> {
+    let app = atom_app::atom_project().map_err(|e| anyhow::anyhow!("{e}"))?;
+    let db = state.pool();
+    let run =
+        async |sql: &str| on_pool!(db, |pool| sqlx::raw_sql(sql).execute(pool).await.map(drop));
+    if let Database::Postgres(_) = db {
+        run("ALTER TABLE jobs SET (autovacuum_enabled = off)").await?;
+    }
+    // A thousand that wait for later are all that it knows of.
+    start(state, 1_000, 0).await?;
+    let later = At(Utc::now() + Duration::from_secs(3600));
+    on_pool!(db, |pool| sqlx::query("UPDATE jobs SET due_at = $1")
+        .bind(later)
+        .execute(pool)
+        .await
+        .map(drop))?;
+    run("ANALYZE").await?;
+    start(state, 1_000_000, 1_000).await?;
+    let asks = Asks {
+        who: Uuid::new_v4(),
+        jobs: &[app.job("index").context("the job")?],
+        tenant: Some(Uuid::new_v4()),
+    };
+    let mut both = [0.0; 2];
+    for (n, look) in both.iter_mut().enumerate() {
+        if n == 1 {
+            run("ANALYZE").await?;
+        }
+        let mut took = Vec::new();
+        for _ in 0..50 {
+            let began = Instant::now();
+            let found = app.take_for(db, &asks).await?;
+            anyhow::ensure!(found.is_none(), "a job of another tenant");
+            took.push(began.elapsed().as_secs_f64() * 1e3);
+        }
+        took.sort_by(f64::total_cmp);
+        *look = took[took.len() / 2];
+    }
+    run("DELETE FROM jobs").await?;
+    Ok(both)
 }
 
 pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value> {
@@ -130,10 +178,13 @@ pub async fn measure(state: &AppState, client: &Client) -> anyhow::Result<Value>
     while let Some(one) = working.join_next().await {
         one?;
     }
+    let rate = JOBS as f64 / began.elapsed().as_secs_f64();
+    let look = look_beside(state).await?;
     Ok(json!({
+        "look_for_one_tenant_ms_old_and_new_statistics": look,
         "waiting": WAIT, "cpu_percent_idle_and_waiting": shares, "most_connections_in_use": busiest,
         "given_p50_p95_ms": [woke[WAIT / 2], woke[WAIT * 95 / 100]],
         "told_there_is_nothing": nothing.load(Ordering::Relaxed),
-        "servers": WORK, "jobs_per_second": JOBS as f64 / began.elapsed().as_secs_f64(),
+        "servers": WORK, "jobs_per_second": rate,
     }))
 }
