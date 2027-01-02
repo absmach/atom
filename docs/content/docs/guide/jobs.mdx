@@ -102,6 +102,7 @@ In Rust they are `ctx.enqueue("publish", id)` and `ctx.schedule("publish", id, a
   day, call `schedule` again, and there is nothing to cancel.
 - **`after` starts it at each call** of that operation, also of one that found nothing to do. Where that matters, as for a
   mail, start it in code.
+- The time is in seconds since 1970. One in milliseconds is an error.
 - It starts on the record the operation was called on, or on one that it read or wrote.
 - Each start counts as one of the 100 writes of an operation.
 

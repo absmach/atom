@@ -87,7 +87,7 @@ what it does twice must count once:
 
 | What you do | How it counts once |
 |---|---|
-| Write to Atom | Give the write `job.run` as its [`retry_key`](/guide/writes). It is the same each time the job is tried, and another when it is started anew. With `job.atom` the key is the job's and not your account's, so your servers may each have an account of their own |
+| Write to Atom | Give the write `job.run` as its [`retry_key`](/guide/writes). It is the same each time the job is tried, and another when it is started anew. With `job.atom` the key is the job's and not your account's, so your servers may each have an account of their own. It holds for as long as the job can be tried or run again |
 | Call another service | Send `job.run` as its idempotency key |
 | Write a file | Name it after the record, so that the second replaces the first |
 
@@ -138,7 +138,8 @@ One that is done is an `app.job.done` in the history, with the account that did 
 - **One server at a time.** When two have had the same job, the writes of the first are refused, if it sent the
   header. What it did elsewhere is its own matter.
 - **A job ends with its record.** When somebody deletes the report, its job is gone, also for a server that has it: its
-  next `keep` or write gets a `409`. A server whose job is to delete the record does that last, and then says `done`. To
+  next `keep` or write gets a `409`. A server whose job is to delete the record does that last, and then says `done`. If the
+  answer to the deletion gets lost and it is sent again, that is a `409` too: the record and the job are gone, as they should be. To
   clean up outside of Atom, listen to [the event](/guide/integrations#react-after-a-write) of the deletion.
 - **Jobs that start one another end**, also through servers, if they send the header: the tenth in a row fails.
 - **They come in the order of their time**, and there is no order among those that several servers do at once.

@@ -34,7 +34,7 @@ use tokio::sync::{Mutex, Semaphore};
 use uuid::Uuid;
 
 use crate::functions;
-use crate::jobs::{self, Cause, Job, Start, Taken};
+use crate::jobs::{self, Cause, Job, Start, Started, Taken};
 use crate::writes::{keys, retried, Made, Named, Write, MAX_WRITES};
 use crate::{only, App, ListError, ListQuery, Who};
 
@@ -569,6 +569,13 @@ impl Context {
     /// [`Context::enqueue`], to run `at` that time, in seconds since 1970, or at
     /// once when it has passed.
     pub async fn schedule(&self, job: &str, id: Uuid, at: i64) -> Result<(), Fault> {
+        // Milliseconds, mostly. SQLite keeps times as text, where the year
+        // 10000 comes before this one.
+        if at > LAST {
+            return Err(Fault::broken(format!(
+                "the job `{job}` at {at}: the time is in seconds since 1970"
+            )));
+        }
         self.start(job, id, at.saturating_sub(self.now())).await
     }
 
@@ -880,14 +887,17 @@ pub fn fits(of: &Operation, result: &Json) -> Result<(), Fault> {
     }
 }
 
+/// The last second of the year 9999.
+const LAST: i64 = 253_402_300_799;
+
 /// What a call did: the result it declares, and the writes it made with the
 /// transaction they are in, for the caller to commit. No transaction when it
 /// ran before, under its key.
 pub struct Executed {
     pub result: Json,
     pub writes: Vec<(Write, Uuid)>,
-    /// It started a job that can run as soon as this is committed.
-    pub starts: bool,
+    /// The jobs that it started.
+    pub started: Started,
     pub tx: Option<DbTransaction<'static>>,
 }
 
@@ -992,7 +1002,7 @@ impl App {
                     Some(result) if may => Ok(Executed {
                         result,
                         writes: Vec::new(),
-                        starts: false,
+                        started: Started::default(),
                         tx: None,
                     }),
                     _ => Err(Fault::Forbidden),
@@ -1060,19 +1070,19 @@ impl App {
                 return Err(ListError::Lost.into());
             }
         }
-        let starts = self.start_after(of, call, caller.caller, &mut run, &result);
-        let starts = starts.await.map_err(ListError::from)?;
+        let started = self.start_after(of, call, caller.caller, &mut run, &result);
+        let started = started.await.map_err(ListError::from)?;
         Ok(Executed {
             result,
             writes: run.writes,
-            starts,
+            started,
             tx: Some(run.tx),
         })
     }
 
     /// Start the jobs that follow what `run` created, then those that follow
     /// its operation, then those its code asked for, which so have the last
-    /// word. Whether one can run at once.
+    /// word.
     async fn start_after(
         &'static self,
         of: &Operation,
@@ -1080,9 +1090,9 @@ impl App {
         caller: Uuid,
         run: &mut Run,
         result: &Json,
-    ) -> Result<bool, sqlx::Error> {
+    ) -> Result<Started, sqlx::Error> {
         if self.jobs().is_empty() {
-            return Ok(false);
+            return Ok(Started::default());
         }
         let cause = Cause {
             tenant: call.tenant,

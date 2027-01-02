@@ -7,11 +7,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use atom::config::DbPoolConfig;
+use atom::db::on_tx;
 use atom_api::jobs::pass;
 use atom_app::jobs::{Asks, ATTEMPTS, STEPS};
 use atom_app::operations::{Call, Context, Fault, Input, Operations};
 use atom_app::{Group, ListError, Write};
 use axum::http::{Method, StatusCode};
+use chrono::Utc;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -368,6 +370,13 @@ async fn what_two_servers_write_for_a_job_counts_once() {
     };
     let first = of.take(&of.one, &["encode"]).await;
     let told = wrote(&of.one, &first, &first["run"]).await;
+    // Its attempts take longer than a day, and who keeps Atom may have it run
+    // again weeks later.
+    let db = of.w.state.pool();
+    let old = Utc::now() - Duration::from_secs(2 * 24 * 3600);
+    let aged = query("UPDATE write_keys SET created_at = $1").bind(old);
+    aged.execute(db).await.expect("old keys");
+    (atom::audit::forget_write_keys(db).await).expect("those of nobody are forgotten");
     of.now(&first).await;
     let second = of.take(&of.two, &["encode"]).await;
     assert_eq!(second["run"], first["run"]);
@@ -414,6 +423,71 @@ async fn a_claim_ends_with_its_record() {
         let left = of.jobs().await;
         assert!(left.is_empty(), "{says}: {left:?}");
     }
+}
+
+/// A job whose declaration or tenant is gone waits until that is back, also
+/// when the server that has it goes on.
+#[tokio::test]
+#[ignore]
+async fn a_job_outlives_its_declaration_and_waits_for_its_tenant() {
+    let of = Film::open().await;
+    let db = of.w.state.pool();
+    of.holds(of.one_id, "library").await;
+    of.clip().await;
+    let mut job = of.take(&of.one, &["encode"]).await;
+    let former = "UPDATE jobs SET name = 'former' WHERE name = 'encode'";
+    query(former).execute(db).await.expect("renamed");
+    let claim = job["claim"].as_str().expect("a claim");
+    job["claim"] = json!(claim.replace("encode/", "former/"));
+    for status in [
+        of.write(&of.one, &job, "late").await.0,
+        of.say(&of.one, "keep", &job, json!({})).await.0,
+        of.done(&of.one, &job).await,
+    ] {
+        assert_eq!(status, StatusCode::CONFLICT);
+    }
+    let left = of.jobs().await;
+    assert!(left.iter().any(|job| job["job"] == "former"), "{left:?}");
+
+    let due = "INSERT INTO jobs (name, target_id, tenant_id, due_at)
+               SELECT 'archive', id, id, created_at FROM tenants WHERE id = $1";
+    query(due).bind(of.id).execute(db).await.expect("due");
+    let job = of.take(&of.one, &["archive"]).await;
+    let deleted = "UPDATE tenants SET deleted_at = created_at WHERE id = $1";
+    query(deleted).bind(of.id).execute(db).await.expect("gone");
+    let (status, _) = of.write(&of.one, &job, "late").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let left = of.jobs().await;
+    assert!(left.iter().any(|job| job["job"] == "archive"), "{left:?}");
+}
+
+/// Who says that a job failed, while another starts it anew, hears that it is
+/// not theirs any more. The new one is not touched.
+#[tokio::test]
+#[ignore]
+async fn a_late_failure_is_refused() {
+    let of = Film::open().await;
+    of.clip().await;
+    let job = of.take(&of.one, &["encode"]).await;
+    let few = DbPoolConfig::default();
+    let more = of.w.state.pool().with_max_connections(1, &few).await;
+    let mut anew = more.expect("a pool").begin().await.expect("begun");
+    on_tx!(&mut anew, |conn| sqlx::query(
+        "UPDATE jobs SET claim_id = NULL, attempts = 0, due_at = created_at WHERE name = 'encode'"
+    )
+    .execute(conn)
+    .await
+    .map(drop))
+    .expect("started again");
+    let commit = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        anew.commit().await.expect("committed");
+    };
+    let late = of.say(&of.one, "fail", &job, json!({ "error": "late" }));
+    let ((status, said), ()) = tokio::join!(late, commit);
+    assert_eq!(status, StatusCode::CONFLICT, "{said}");
+    let job = of.take(&of.one, &["encode"]).await;
+    assert_eq!(job["attempt"], 1);
 }
 
 /// A server may lose its job while a write is under way. The write looks last

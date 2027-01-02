@@ -17,6 +17,7 @@ use atom_core::db::{on_pool, on_tx, At, Database, DbTransaction};
 use chrono::{DateTime, Utc};
 use proton_core::contract::{Reach, Scope};
 pub use proton_core::jobs::Job;
+use proton_core::schema;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -149,6 +150,38 @@ pub(crate) struct Start<'a> {
     pub job: &'a Job,
     pub target: Uuid,
     pub wait: i64,
+}
+
+/// A job that nobody tries again by itself. The transaction in which that came
+/// about has to say so too.
+#[derive(Clone, Debug)]
+pub struct Failed {
+    pub name: String,
+    pub target: Uuid,
+    pub tenant: Option<Uuid>,
+    /// Who made the write or the call that started it.
+    pub actor: Option<Uuid>,
+    pub attempts: i32,
+    pub why: String,
+}
+
+/// What became of the jobs that a write or a run of an operation starts.
+#[derive(Debug, Default)]
+pub struct Started {
+    /// One can run as soon as the transaction is committed.
+    pub soon: bool,
+    /// Those at the end of a chain that is too long.
+    pub failed: Vec<Failed>,
+}
+
+/// What became of a job that went wrong.
+#[derive(Debug)]
+pub enum Outcome {
+    Failed(Failed),
+    /// It runs again after a pause.
+    Again,
+    /// It was not that one's any more: nothing changed.
+    Lost,
 }
 
 /// What starts jobs: a write, or a run of an operation.
@@ -288,16 +321,18 @@ impl App {
     /// tenant that is not active. `$1` is now, `$2` the record of the clocks,
     /// and `$3` the only tenant to look in, if `one` is.
     fn due(names: &str, one: bool) -> String {
-        // Said only where there is one: behind an `OR` no index helps.
-        let tenant = if one {
-            "j.tenant_id = $3"
-        } else {
-            "$3 IS NULL"
+        // Said only where there is one: behind an `OR` no index helps. For one
+        // tenant, `IS TRUE` keeps PostgreSQL from the index of what has not
+        // failed: with statistics from before a backlog, it takes that and
+        // passes by the jobs of all others.
+        let (waits, tenant) = match one {
+            true => ("(j.failed_at IS NULL) IS TRUE", "j.tenant_id = $3"),
+            false => ("j.failed_at IS NULL", "$3 IS NULL"),
         };
         // One tenant looked up for each job. With `OR EXISTS`, PostgreSQL
         // reads all tenants each time.
         format!(
-            "j.failed_at IS NULL AND j.due_at <= $1 AND j.target_id <> $2 AND j.name IN ({names})
+            "{waits} AND j.due_at <= $1 AND j.target_id <> $2 AND j.name IN ({names})
              AND {tenant}
              AND COALESCE((SELECT {ACTIVE} FROM tenants t WHERE t.id = j.tenant_id), j.tenant_id IS NULL)"
         )
@@ -317,15 +352,14 @@ impl App {
         starts
     }
 
-    /// Start jobs in the transaction of their `cause`. Whether any can run as
-    /// soon as that is committed.
+    /// Start jobs in the transaction of their `cause`.
     pub(crate) async fn start(
         &self,
         tx: &mut DbTransaction<'_>,
         cause: &Cause<'_>,
         starts: Vec<Start<'_>>,
-    ) -> Result<bool, sqlx::Error> {
-        let mut at_once = false;
+    ) -> Result<Started, sqlx::Error> {
+        let mut started = Started::default();
         for start in starts {
             let wait = start.wait.max(0);
             let step = cause.step(&start);
@@ -335,7 +369,8 @@ impl App {
                     by.name
                 )
             });
-            at_once |= wait == 0 && over.is_none();
+            started.soon |= wait == 0 && over.is_none();
+            let actor = cause.job.map_or(Some(cause.caller), |by| by.actor);
             let due = later(Duration::from_secs(wait.unsigned_abs()));
             on_tx!(&mut *tx, |conn| sqlx::query(
                 "INSERT INTO jobs
@@ -351,7 +386,7 @@ impl App {
             .bind(&start.job.name)
             .bind(start.target)
             .bind(cause.tenant)
-            .bind(cause.job.map_or(Some(cause.caller), |by| by.actor))
+            .bind(actor)
             .bind(step)
             .bind(due)
             .bind(&over)
@@ -359,8 +394,16 @@ impl App {
             .execute(conn)
             .await
             .map(drop))?;
+            started.failed.extend(over.map(|why| Failed {
+                name: start.job.name.clone(),
+                target: start.target,
+                tenant: cause.tenant,
+                actor,
+                attempts: 0,
+                why,
+            }));
         }
-        Ok(at_once)
+        Ok(started)
     }
 
     /// Have the clocks of the jobs that come again be those the project
@@ -706,14 +749,33 @@ impl App {
         .await)
     }
 
+    /// Whether the record of `job` is gone, so that there is nothing left to do.
+    /// Not where the app declares no such job: that waits for the app. Nor for a
+    /// job on a tenant: the tenant can be brought back, and its purge takes its
+    /// jobs along.
+    pub async fn gone(&self, db: &Database, job: &Taken) -> Result<bool, sqlx::Error> {
+        let Some(of) = self.job(&job.name) else {
+            return Ok(false);
+        };
+        let model = self.schema.models.get(&of.on);
+        if model.is_none_or(|m| matches!(m.scope, schema::Scope::TenantRoot)) {
+            return Ok(false);
+        }
+        Ok(self.home(db, &of.on, job.target).await?.is_none())
+    }
+
     /// Forget what failed long ago, and what no longer is a job, up to a
     /// number at once. Whether there may be more.
     pub async fn forget(&self, db: &Database) -> Result<bool, sqlx::Error> {
-        let sql = format!(
-            "DELETE FROM jobs WHERE (name, target_id) IN (
-               SELECT name, target_id FROM jobs
-               WHERE failed_at < $1 OR (due_at < $1 AND name NOT IN ({})) LIMIT $2)",
+        let old = format!(
+            "(failed_at < $1 OR (due_at < $1 AND name NOT IN ({})))",
             Self::job_names(self.jobs.iter())
+        );
+        // Asked twice: PostgreSQL waits for who starts one of them again right
+        // now, and then looks only at the outer condition.
+        let sql = format!(
+            "DELETE FROM jobs WHERE {old} AND (name, target_id) IN (
+               SELECT name, target_id FROM jobs WHERE {old} LIMIT $2)"
         );
         let before = At(Utc::now() - KEPT);
         on_pool!(db, |pool| sqlx::query(&sql)
@@ -764,14 +826,13 @@ pub async fn drop_it(db: &Database, job: &Taken) -> Result<(), sqlx::Error> {
 }
 
 /// A job went wrong, `why`. It runs again after a pause, if it is to run
-/// `again` and has an attempt left. Whether it is given up: `tx` then has
-/// to say so too.
+/// `again` and has an attempt left.
 pub async fn went_wrong(
     tx: &mut DbTransaction<'_>,
     job: &Taken,
     why: &str,
     again: bool,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Outcome, sqlx::Error> {
     let over = !again || job.attempts >= ATTEMPTS;
     let why: String = why.chars().take(SAID).collect();
     let mine = on_tx!(tx, |conn| sqlx::query(
@@ -782,10 +843,21 @@ pub async fn went_wrong(
     .bind(job.target)
     .bind(job.claim)
     .bind(later(pause(job.attempts)))
-    .bind(why)
+    .bind(&why)
     .bind(over.then(now))
     .execute(conn)
     .await
     .map(|done| done.rows_affected() == 1))?;
-    Ok(mine && over)
+    Ok(match (mine, over) {
+        (false, _) => Outcome::Lost,
+        (true, false) => Outcome::Again,
+        (true, true) => Outcome::Failed(Failed {
+            name: job.name.clone(),
+            target: job.target,
+            tenant: job.tenant,
+            actor: job.actor,
+            attempts: job.attempts,
+            why,
+        }),
+    })
 }

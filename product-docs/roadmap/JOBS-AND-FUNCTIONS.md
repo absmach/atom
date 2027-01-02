@@ -3,7 +3,7 @@
 **Built on 1 January 2027**, in the order of work below. Status is kept in the
 [roadmap](MASTER-PLAN.md#jobs-and-functions), and what was decided on the way in the [log](#log).
 
-Implemented, and being qualified: reviewed twice and [measured](../development/runtime-baseline.md#jobs) on both databases. Not shown yet:
+Implemented, and being qualified: reviewed three times and [measured](../development/runtime-baseline.md#jobs) on both databases. Not shown yet:
 
 - A day of real work: nothing ran for longer than some minutes.
 - A real payment or mail service. The tests have one of their own that is slow, fails or hangs up.
@@ -406,3 +406,19 @@ fewest running.
     process that went on, so that its transactions were undone in good order. The test starts a process of its own with the
     worker, kills it three times between what a job writes and its end, and starts it again. Whole jobs alone were there after each kill, and
     in the end each of 60 had run once, with one event, on both databases.
+- **2 January 2027, a third review**, of the corrections after the second. Each finding was tried on both databases first.
+  - *The keys of a job are its run's, and last as long as it.* They were forgotten after a day, as all keys. The attempts of a job take
+    27 hours, and who keeps Atom may have it run again for 30 days, so a write counted twice. Now they go when the job does. This
+    takes back that a key of the server's own holds from one run to the next: a job that is started anew is to be done anew.
+  - *What ends a job is decided in one place*, `atom-app/src/jobs.rs`, which tells failed, tried again and lost apart. Four
+    mistakes came of deciding it in several. A server's write dropped a job that the app no longer declared, or that was on a deleted
+    tenant: both wait, as planned. A chain that ends at its limit failed without an event. `fail` from a server that had lost the job was
+    answered as if it had been heard, and is a 409 now. On PostgreSQL, the cleanup of old failures could delete one that
+    somebody was starting again at that moment.
+  - *A function called again is answered like an operation*, also when what it did means that the rules allow it no more. It was a 403. The
+    tenant and the token are asked, and nothing is run.
+  - *A time after the year 9999 is refused.* That is a time in milliseconds, which SQLite, where times are text, took for one long ago.
+  - *`atom test` fails when the calls could not be made.* It said so and ended well, and a script does not read. `--no-calls` leaves
+    them out on purpose.
+  - *The look for one tenant's jobs leaves PostgreSQL one index.* With statistics from before a backlog it took the other and passed by
+    the jobs of all tenants, 12 to 22 ms beside 100,000, until they were renewed. A partial index did not change that.

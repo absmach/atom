@@ -7,11 +7,13 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use atom::config::DbPoolConfig;
 use atom::db::{testing, Database};
 use atom_api::jobs::pass;
 use atom_app::jobs::{account, Does, ATTEMPTS, STEPS};
 use atom_app::operations::{Context, Fault, Input, Operations};
 use axum::http::{Method, StatusCode};
+use chrono::Utc;
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -521,12 +523,52 @@ async fn a_circle_in_the_code_ends() {
     let why = failed[0]["error"].as_str().expect("why");
     assert!(why.contains("started one another"), "{why}");
     assert_eq!(of.runs(task).await, i64::from(STEPS) / 2);
+    let said = "SELECT COUNT(*) FROM audit_logs WHERE event = 'app.job.fail' AND target_id = $1";
+    let said = query_scalar::<i64>(said).bind(task);
+    assert_eq!(said.fetch_one(of.w.state.pool()).await.expect("said"), 1);
 
     let task = of.working("hourly").await;
     for n in 1..=i64::from(STEPS) + 2 {
         assert_eq!((of.run().await, of.runs(task).await), (1, n));
         of.now("work", task).await;
     }
+}
+
+/// A job that failed long ago is forgotten, but not when somebody starts it
+/// again at that moment.
+#[tokio::test]
+#[ignore]
+async fn an_old_failure_that_runs_again_is_not_forgotten() {
+    let of = Office::open().await;
+    let task = of.working("").await;
+    let db = of.w.state.pool();
+    let old = Utc::now() - Duration::from_secs(31 * 24 * 3600);
+    let failed = "UPDATE jobs SET failed_at = $1, due_at = $1 WHERE name = 'work'";
+    query(failed).bind(old).execute(db).await.expect("failed");
+    let more = (db.with_max_connections(1, &DbPoolConfig::default()).await).expect("a pool");
+    let mut again = more.begin().await.expect("begun");
+    let found = app().run_again(&mut again, "work", task).await;
+    assert!(found.expect("started").is_some());
+    let commit = async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        again.commit().await.expect("committed");
+    };
+    let (forgotten, ()) = tokio::join!(app().forget(db), commit);
+    forgotten.expect("forgotten");
+    assert_eq!((of.run().await, of.runs(task).await), (1, 1));
+}
+
+/// A time in milliseconds is refused, and not taken for one long ago or never.
+#[tokio::test]
+#[ignore]
+async fn a_time_is_in_seconds() {
+    let of = Office::open().await;
+    let task = of.add("").await;
+    for at in [Utc::now().timestamp_millis(), i64::MAX] {
+        let (status, _) = of.plan(task, "work", "itself", Some(at)).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    assert_eq!((of.run().await, of.runs(task).await), (0, 0));
 }
 
 /// However many look for jobs, each job runs once.

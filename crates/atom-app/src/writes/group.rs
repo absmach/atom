@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::keys;
 use super::plans::{retried, Record};
-use crate::jobs::{self, Cause, Taken};
+use crate::jobs::{self, Cause, Started, Taken};
 use crate::{App, ListError};
 
 /// The most writes one group takes.
@@ -99,8 +99,8 @@ pub struct Group<'a> {
 /// transaction it is in. `None` when it was made before, under its key.
 pub struct Written {
     pub ids: Vec<Uuid>,
-    /// They started a job that can run as soon as this is committed.
-    pub starts: bool,
+    /// The jobs that they started.
+    pub started: Started,
     pub tx: Option<DbTransaction<'static>>,
 }
 
@@ -168,10 +168,9 @@ impl App {
             if let Some((key, request)) = &named {
                 if let Some(ids) = keys::begin(&mut tx, owner, key, request).await? {
                     let may = self.may_ask_again(&ctx, writes, &ids);
-                    let starts = false;
                     return Ok(may.then_some(Written {
                         ids,
-                        starts,
+                        started: Started::default(),
                         tx: None,
                     }));
                 }
@@ -203,10 +202,10 @@ impl App {
                 wrote: true,
             };
             let starts = self.following(created);
-            let starts = self.start(&mut tx, &cause, starts).await?;
+            let started = self.start(&mut tx, &cause, starts).await?;
             Ok(Some(Written {
                 ids,
-                starts,
+                started,
                 tx: Some(tx),
             }))
         })

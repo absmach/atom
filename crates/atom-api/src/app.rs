@@ -799,7 +799,7 @@ async fn make(
     let enabled = state.config.events.enabled();
     let who = who(auth).map_err(whole)?;
     let made = app.write(db, who, group).await;
-    let atom_app::Written { ids, starts, tx } = match made.map_err(|e| whole(list_error(e)))? {
+    let atom_app::Written { ids, started, tx } = match made.map_err(|e| whole(list_error(e)))? {
         Ok(made) => made,
         Err(Unmade { at, why: None }) => {
             let id = match &writes[at] {
@@ -826,16 +826,16 @@ async fn make(
     };
     // Made before under its key: with its events, then.
     if let Some(tx) = tx {
+        let failed = started.failed.iter();
         let events: Vec<_> = writes
             .iter()
             .zip(&ids)
             .map(|(write, id)| (of(write, Some(*id)), !write.is_create()))
+            .chain(failed.map(|job| (jobs::failed(job, None), true)))
             .collect();
         let done = audit::commit_all(db, tx, enabled, &events).await;
         done.map_err(whole)?;
-        if starts {
-            state.jobs.send_modify(|_| {});
-        }
+        jobs::committed(state, &started);
     }
     let counted = |model: &str| app.schema().models.get(model)?.revision();
     let items: Vec<Value> = writes
@@ -1038,10 +1038,10 @@ pub(crate) async fn run(
             details["operation"] = json!(operation);
             (of(*id, name, details), !write.is_create())
         }));
+        let failed = done.started.failed.iter();
+        events.extend(failed.map(|job| (jobs::failed(job, None), true)));
         audit::commit_all(db, tx, enabled, &events).await?;
-        if done.starts {
-            state.jobs.send_modify(|_| {});
-        }
+        jobs::committed(state, &done.started);
     }
     Ok(Ok(done.result))
 }

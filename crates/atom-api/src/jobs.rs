@@ -11,7 +11,9 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 pub use atom_app::jobs::Filter;
-use atom_app::jobs::{drop_it, end, went_wrong, Asks, Claim, Does, Job, Taken, ATTEMPTS};
+use atom_app::jobs::{
+    drop_it, end, went_wrong, Asks, Claim, Does, Failed, Job, Outcome, Started, Taken, ATTEMPTS,
+};
 use atom_app::operations::{Call, Fault};
 use atom_app::{App, ListError};
 use futures_util::FutureExt as _;
@@ -173,11 +175,16 @@ async fn one(state: &AppState, app: &'static App, job: Taken) {
     let Err(wrong) = run(state, app, &job).await else {
         return metrics::record_job(&job.name, "done");
     };
-    // Its claim ends, and it is taken again.
-    if let Err(e) = over(state, app, &job, &wrong, None).await {
-        let why = &wrong.why;
-        tracing::error!(job = job.name, record = %job.target, "{why}; and {e}");
-        metrics::record_job(&job.name, "again");
+    match over(state, app, &job, &wrong, None).await {
+        Ok(true) => {}
+        // It was started again meanwhile.
+        Ok(false) => metrics::record_job(&job.name, "again"),
+        // Its claim ends, and it is taken again.
+        Err(e) => {
+            let why = &wrong.why;
+            tracing::error!(job = job.name, record = %job.target, "{why}; and {e}");
+            metrics::record_job(&job.name, "again");
+        }
     }
 }
 
@@ -402,45 +409,66 @@ async fn next(
 /// A job went wrong. It waits for another attempt, or nobody tries it again,
 /// which the history and who listens to events are told in the same
 /// transaction. One whose record is gone ends. The server `by` says so, if one
-/// had it.
+/// had it. `false` when the job was not that one's any more.
 async fn over(
     state: &AppState,
     app: &App,
     job: &Taken,
     wrong: &Wrong,
     by: Option<Uuid>,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     let (db, why) = (state.pool(), &wrong.why);
     if ended(state, app, job).await? {
-        return Ok(());
+        return Ok(true);
     }
     let mut tx = db.begin().await?;
-    let outcome = if went_wrong(&mut tx, job, why, wrong.again).await? {
-        let event = audit::AuditEvent {
-            actor_entity_id: by,
-            tenant_id: job.tenant,
-            target_kind: Some("app_record"),
-            target_id: Some(job.target),
-            event: "app.job.fail",
-            outcome: AuditOutcome::Error,
-            details: json!({ "job": job.name, "started_by": job.actor, "attempts": job.attempts }),
-        };
-        audit::commit_with_audit(db, tx, state.config.events.enabled(), &event).await?;
-        tracing::error!(job = job.name, record = %job.target, "the job failed: {why}");
-        "failed"
-    } else {
-        tx.commit().await?;
-        tracing::warn!(job = job.name, record = %job.target, "the job is tried again: {why}");
-        "again"
-    };
-    metrics::record_job(&job.name, outcome);
-    Ok(())
+    match went_wrong(&mut tx, job, why, wrong.again).await? {
+        Outcome::Lost => return Ok(false),
+        Outcome::Again => {
+            tx.commit().await?;
+            tracing::warn!(job = job.name, record = %job.target, "the job is tried again: {why}");
+            metrics::record_job(&job.name, "again");
+        }
+        Outcome::Failed(job) => {
+            let event = failed(&job, by);
+            audit::commit_with_audit(db, tx, state.config.events.enabled(), &event).await?;
+            note(&job);
+        }
+    }
+    Ok(true)
+}
+
+/// What the history says of a job that nobody tries again. The server `by` said
+/// so, if one had it.
+pub(crate) fn failed<'a>(job: &Failed, by: Option<Uuid>) -> audit::AuditEvent<'a> {
+    audit::AuditEvent {
+        actor_entity_id: by,
+        tenant_id: job.tenant,
+        target_kind: Some("app_record"),
+        target_id: Some(job.target),
+        event: "app.job.fail",
+        outcome: AuditOutcome::Error,
+        details: json!({ "job": job.name, "started_by": job.actor, "attempts": job.attempts }),
+    }
+}
+
+/// The same for who watches Atom, once it is committed.
+fn note(job: &Failed) {
+    tracing::error!(job = job.name, record = %job.target, "the job failed: {}", job.why);
+    metrics::record_job(&job.name, "failed");
+}
+
+/// What a write or an operation `started` is committed.
+pub(crate) fn committed(state: &AppState, started: &Started) {
+    if started.soon {
+        state.jobs.send_modify(|_| {});
+    }
+    started.failed.iter().for_each(note);
 }
 
 /// Whether the record of `job` is gone. The job ends then.
 async fn ended(state: &AppState, app: &App, job: &Taken) -> Result<bool, AppError> {
-    let on = app.job(&job.name).map_or("", |of| &of.on);
-    let gone = app.home(state.pool(), on, job.target).await?.is_none();
+    let gone = app.gone(state.pool(), job).await?;
     if gone {
         drop_it(state.pool(), job).await?;
         metrics::record_job(&job.name, "gone");
@@ -462,12 +490,13 @@ pub(crate) async fn held(
     }
 }
 
-/// The job that `auth` shows the live `claim` of, if only to end it.
+/// The job that `auth` shows the live `claim` of, if only to end it. Not one
+/// that the app no longer has servers do: that waits for the app.
 async fn claimed(state: &AppState, auth: &AuthContext, claim: &str) -> Result<Taken, AppError> {
     let claim: Claim = claim.parse().map_err(AppError::bad_request)?;
-    let held = project()?
-        .held(state.pool(), auth.entity_id, &claim)
-        .await?;
+    let app = project()?;
+    app.for_servers(&claim.job).ok_or_else(lost)?;
+    let held = app.held(state.pool(), auth.entity_id, &claim).await?;
     held.ok_or_else(lost)
 }
 
@@ -479,9 +508,7 @@ fn lost() -> AppError {
 async fn mine(state: &AppState, auth: &AuthContext, claim: &str) -> Result<Taken, AppError> {
     let job = claimed(state, auth, claim).await?;
     let app = project()?;
-    let Some(of) = app.for_servers(&job.name) else {
-        return Err(lost());
-    };
+    let of = app.for_servers(&job.name).ok_or_else(lost)?;
     let who = app::who(auth)?;
     let may = app.may_take(state.pool(), who, job.tenant, &[of]).await;
     match may.map_err(app::list_error)? {
@@ -564,5 +591,8 @@ pub async fn fail(state: &AppState, auth: &AuthContext, req: FailRequest) -> Res
         why: req.error,
         again: req.again,
     };
-    over(state, project()?, &job, &wrong, Some(auth.entity_id)).await
+    match over(state, project()?, &job, &wrong, Some(auth.entity_id)).await? {
+        true => Ok(()),
+        false => Err(lost()),
+    }
 }
