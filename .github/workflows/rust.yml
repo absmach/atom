@@ -345,8 +345,9 @@ jobs:
             # Its rules, for every record and caller. `projects` is there to show
             # proofs that fail.
             if [ "$app" != examples/projects ]; then target/debug/atom prove "$app"; fi
-            # Its own test records, also through row-level security.
-            if [ -f "$app/access.tests.toml" ]; then target/debug/atom test "$app" --pg; fi
+            # Its own test records, also through row-level security. Another job
+            # has the image of Atom that makes the calls.
+            if [ -f "$app/access.tests.toml" ]; then target/debug/atom test "$app" --pg --no-calls; fi
           done
 
       - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10

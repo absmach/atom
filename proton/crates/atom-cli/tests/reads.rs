@@ -83,3 +83,19 @@ fn tests_run_on_each_database_named() {
     }
     assert!(out.status.success(), "{said}");
 }
+
+/// Calls that nobody made have not passed, unless they were left out on purpose.
+#[test]
+fn tests_fail_without_their_calls() {
+    let shop = example("shop", "calls");
+    let run = |more: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_atom"));
+        command.args([&["test", "--json"][..], more].concat());
+        command.env("ATOM_IMAGE", "localhost:1/none");
+        command.current_dir(&shop.0).output().unwrap()
+    };
+    let out = run(&[]);
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success() && said.contains("not_run"), "{said}");
+    done(run(&["--no-calls"]));
+}

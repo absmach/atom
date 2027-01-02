@@ -272,6 +272,10 @@ enum Cmd {
         pg: bool,
         #[arg(long, value_name = "URL")]
         pg_url: Option<String>,
+        /// Leave out the calls to operations. Otherwise they fail where Docker
+        /// or the image of Atom is missing.
+        #[arg(long)]
+        no_calls: bool,
         /// Show the decision trace of every case.
         #[arg(long, short)]
         verbose: bool,
@@ -2099,6 +2103,7 @@ fn run(cli: Cli) -> Result<bool> {
             sql,
             pg,
             pg_url,
+            no_calls,
             verbose,
             json,
         } => {
@@ -2130,11 +2135,14 @@ fn run(cli: Cli) -> Result<bool> {
                     url,
                 )?);
             }
-            let calls = proton_engine::calls::run(&p);
+            let calls = match no_calls {
+                true => Default::default(),
+                false => proton_engine::calls::run(&p),
+            };
             let passed = lists_ok
                 && results.iter().all(|r| r.passed)
                 && on.iter().all(|d| d.passed)
-                && calls.failing() == 0;
+                && calls.wrong().is_none();
             if json {
                 let out = serde_json::json!({
                     "passed": passed,

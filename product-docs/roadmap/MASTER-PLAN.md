@@ -431,8 +431,8 @@ covers one change against one baseline. What does not hold, nobody can approve.
     calls `App::execute` on a SQLite database that Proton filled, looks at the records in the transaction it
     gets back, and drops it. A Rust program with Atom inside tests its operations the same way.
   - They run at the `now` of the file, with the defaults of the settings.
-  - Without Docker the calls are reported as not run, and `atom release` is blocked while some were not. It
-    names the operations that no test calls.
+  - Without Docker the calls are reported as not run, and `atom test` and `atom release` fail while some were
+    not. The latter names the operations that no test calls.
   - Left: calls at once and repeated retry keys, so that a limit kept with `hold` can be tested. They need
     commits, and mean something only on PostgreSQL.
 - `atom deploy` still runs no tests or proofs. The guide puts `atom release` before it.

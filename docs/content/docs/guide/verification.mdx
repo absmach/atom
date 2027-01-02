@@ -108,7 +108,8 @@ call starts from those records, and nothing it writes stays. With `now` in the f
 Settings have their defaults; one without a default comes from `.env`. To test operations in Rust, name the image
 of your program in `ATOM_IMAGE`.
 
-Without Docker the calls are not made, and `atom test` says so. `atom release` does not let that through.
+Without Docker the calls are not made. `atom test` says so and fails, as `atom release` does: nobody knows whether they pass.
+`atom test --no-calls` leaves them out.
 
 ### Keep a counterexample as a test
 
