@@ -3,10 +3,17 @@
 What a release changes for those who use Atom, newest first. The section of a version is the text of its
 release on GitHub.
 
-## Not released yet
+## 2.0.0-rc.8
 
 ### When you upgrade
 
+- **Make a backup first.** An older Atom does not start on a database that this one has upgraded.
+- **Change how you back up SQLite**, if you took the command from the guide. Beside an app in use, `.backup` alone starts over with
+  each write and may never end. In a transaction that reads first it ends:
+  `sqlite3 atom.db "BEGIN" "SELECT 1 FROM tenants LIMIT 1" ".backup 'copy.db'"`.
+- **`POST /app/execute` answers with `{"result": …}`**, no longer with `{"id": …}`. For an operation whose `result` is a model it
+  is the id. Write the typed clients again with `atom check`. `execute` in them still gives that id.
+  The event `app.operation.execute` and its entry in the history name the `records` written, and no longer the `result`.
 - An access token with scopes can no longer accept or decline an invitation. That takes the person, signed in.
 - An access token with scopes no longer reads what is its owner's own but no record: their invitations, their
   access tokens, their sessions and their platform roles. It reads a tenant only with a scope for that, `Tenant:read`, also one its owner is in.
@@ -23,17 +30,15 @@ release on GitHub.
 - A rule that permits `delete` on the tenant now lets those people delete it, with `DELETE /tenants/{id}` and
   `deleteTenant`. Only `manage_platform` did until now, and still does. Check whom your rules give `delete` there. Nobody
   else brings a deleted tenant back.
-
-- `POST /app/execute` answers with `{"result": …}`, no longer with `{"id": …}`. For an operation whose `result` is a model it
-  is the id. Write the typed clients again with `atom check`. `execute` in them still gives that id.
-  The event `app.operation.execute` and its entry in the history name the `records` written, and no longer the `result`.
+- A `retry_key` sent again with a token that is for something else answers 409. It gave the answer that the first token had got.
 
 ### New
 
 - **Jobs.** Atom runs an operation later: after a record is created or another operation ran, at once or after a delay;
   every night in each tenant; or when your code says so with `jobs.enqueue` and `jobs.schedule`. Declare it under
   `[jobs]` in `proton.toml`, and name its platform role in the rules. No queue or broker to set up. What fails is tried
-  again, and is under **Jobs** in the console, with the reason. See the guide, *Jobs*.
+  again, and is under **Jobs** in the console, with the reason. Jobs run in the order of their time, so many of one tenant
+  hold up those of others. See the guide, *Jobs*.
 - **Jobs for your own server.** With `on = "Report"` in place of `run`, a job waits for a server of yours: work of
   minutes, or with a library. Atom gives each to one server at a time, and to another when that one stops. The clients in
   TypeScript and Go do the rest: `atom.work({ render_report: async (job) => … })`. Other languages have four calls. See
@@ -65,16 +70,18 @@ release on GitHub.
   `allowed(actions: [UPDATE, DELETE])`, also a related one.
 - **A list brings who is in a set.** `sets: ["tags"]` in `/app/list`, `/app/get` and `related` gives each record the ids
   of the members, 100 of each set at most.
-
 - **Tests call your operations.** A `[[call]]` in `access.tests.toml` says who calls what, and what comes of it: the
   refusal and its words, or the records afterwards. `atom test` has Atom itself run them, in Docker, and keeps
-  nothing. `atom release` waits for them, and names the operations that no test calls.
+  nothing. Where Atom cannot make the calls `atom test` fails, and `--no-calls` leaves them out. `atom release` waits for
+  them, and names the operations that no test calls.
   [How](docs/content/docs/guide/verification.mdx#call-an-operation)
 - **An operation answers with what you declare.** `result = { reservation = "Reservation", remaining = "Long" }` gives
   several values, and `result = "Long"` one. REST, GraphQL, MCP and the typed clients have their types, and a call
   sent again under its `retry_key` gets the same answer. [How](docs/content/docs/guide/code.mdx#declare-it)
 - **Operations count in the database.** `exists`, `count` and `summary` beside `list`, with what the operation wrote so
   far, and without the records that its caller may not read.
+- `atom advise` also names references without an index, and indexes that can go. `atom completions` completes the commands
+  in bash, fish and zsh.
 
 ### Faster
 
@@ -84,6 +91,10 @@ release on GitHub.
   `atom` in `compose.yaml` waits for other services.
 - Atom keeps twelve indexes less, which others covered, and deletes sessions, sign-ins and codes sent by email
   a day after they ran out.
+- Writers to SQLite take turns. Beside others that write without a pause one waited up to 5.6 seconds. Now the
+  longest wait that we measured is 0.2 seconds.
+  With 16 clients, creates went from about 120 to 185 a second. A request that gets no connection in time answers 503, no longer 500.
+- An open connection takes 3.5 MB less.
 
 ### Fixed
 
@@ -91,6 +102,7 @@ release on GitHub.
   asked for it.
 - Studio reads `compose.yaml` in the project's folder. `${PWD}` in it, and the `PWD` of an agent, were the folder
   that Studio was started in.
+- An update right after another one could be refused, as if that one was still running.
 
 ## 2.0.0-rc.7
 

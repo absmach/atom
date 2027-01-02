@@ -53,7 +53,7 @@ Where the person's token comes from:
   and the browser keeps the session in a cookie.
 - **Your app is on another site, or is not yours alone to run:** send the person to Atom with
   OAuth, and never ask for their Atom password. Atom has to run with
-  `ATOM_OAUTH_PROVIDER_ENABLED=true`, and be newer than 2.0.0-rc.7. Whoever
+  `ATOM_OAUTH_PROVIDER_ENABLED=true`, and be 2.0.0-rc.8 or newer. Whoever
   manages the platform registers the app in the console, under **Sign-in apps**.
   Use an OpenID Connect library, not code of your own: it needs the issuer
   (Atom's address), the client ID and the secret, with PKCE on and `ES256` for ID
