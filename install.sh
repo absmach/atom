@@ -149,7 +149,9 @@ has_library() {
 	PATH=$PATH:/sbin:/usr/sbin ldconfig -p 2>/dev/null | grep -q "$1"
 }
 
-# The package manager, and the names of what Atom needs in it.
+# The package manager, and the names of what Atom needs in it. Debian's and
+# Ubuntu's npm brings hundreds of packages, and often a Node.js that is too old:
+# there it comes from nodejs.org.
 packages() {
 	pm=
 	if [ "$os" = macos ]; then
@@ -164,7 +166,7 @@ packages() {
 	fi
 	case "$pm" in
 	apt-get)
-		webkit=libwebkit2gtk-4.1-0 docker=docker.io node="nodejs npm"
+		webkit=libwebkit2gtk-4.1-0 docker=docker.io node=nodejs.org
 		# Ubuntu's docker-compose is the first, which Docker does not know.
 		if grep -qE '^ID(_LIKE)?=.*ubuntu' /etc/os-release; then
 			compose="docker-compose-v2 docker-buildx"
@@ -195,6 +197,28 @@ install_packages() {
 	zypper) root zypper --non-interactive install "$@" ;;
 	brew) brew install "$@" ;;
 	esac
+}
+
+# Node.js from nodejs.org, beside atom. Each step only after the one before:
+# `set -e` does not count in what is called with `||`.
+install_node() {
+	case "$arch" in x86_64) cpu=x64 ;; aarch64) cpu=arm64 ;; *) return 1 ;; esac
+	site=https://nodejs.org/dist/latest-v24.x
+	at=$(mktemp -d) || return 1
+	step "Downloading Node.js"
+	curl -fsSL "$site/SHASUMS256.txt" -o "$at/all" &&
+		grep "linux-$cpu.tar.gz\$" "$at/all" >"$at/sum" &&
+		file=$(sed 's/.* //' "$at/sum") &&
+		curl -fSL -# "$site/$file" -o "$at/$file" &&
+		(cd "$at" && sha256sum -c sum) &&
+		mkdir -p "$prefix" &&
+		tar -xzf "$at/$file" -C "$prefix" --no-same-owner --strip-components=1 \
+			"${file%.tar.gz}/bin" "${file%.tar.gz}/lib" &&
+		"$prefix/bin/node" --version
+	ended=$?
+	rm -f "$at/all" "$at/sum" "$at/${file:-all}"
+	rmdir "$at"
+	return $ended
 }
 
 # Docker as this user, or as root while this user is not in its group yet.
@@ -241,6 +265,7 @@ setup() {
 	done
 	[ "$pm" = apt-get ] && [ ! -d /etc/ssl/certs ] && want="$want ca-certificates"
 	new_docker=false
+	new_node=false
 	if ! has docker; then
 		if [ -n "$docker" ] && agree "Install Docker, which runs PostgreSQL and Atom?"; then
 			want="$want $docker $compose"
@@ -255,9 +280,13 @@ setup() {
 			later="$later\n  Docker Compose, which starts them: https://docs.docker.com/compose/install/"
 		fi
 	fi
-	if ! has node; then
+	if ! has node && [ ! -x "$prefix/bin/node" ]; then
 		if [ -n "$node" ] && agree "Install Node.js, which builds and serves an app's own UI?"; then
-			want="$want $node"
+			if [ "$node" = nodejs.org ]; then
+				new_node=true
+			else
+				want="$want $node"
+			fi
 		else
 			later="$later\n  Node.js 20 or newer, for an app's own UI: https://nodejs.org"
 		fi
@@ -279,6 +308,12 @@ setup() {
 		fi
 	fi
 
+	if $new_node; then
+		install_node || later="$later\n  Node.js 20 or newer, for an app's own UI: https://nodejs.org. It failed here"
+	fi
+	# It may be there, and on PATH only in the next session.
+	path=$PATH
+	PATH=$prefix/bin:$PATH
 	if has node; then
 		major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
 		[ "$major" -ge 20 ] ||
@@ -290,6 +325,7 @@ setup() {
 		npm install -g --silent --prefix "$prefix" typescript ||
 			later="$later\n  npm install -g typescript: it failed here"
 	fi
+	PATH=$path
 
 	if local_bin; then
 		install_studio

@@ -54,8 +54,9 @@ window needs (WebKitGTK 4.1), Docker with Compose, which runs PostgreSQL and
 Atom, Node.js, which agents check an app's own UI with, and TypeScript, which
 checks the types of an app's own code, asking first; then Studio from the
 release, and pulls the images of PostgreSQL, Atom and Node.js (`ATOM_IMAGE` and
-`PROTON_PG_IMAGE` name others of the first two). It says what is left to do by hand, such as
-signing in again to be in Docker's group:
+`PROTON_PG_IMAGE` name others of the first two). On Debian and Ubuntu, Node.js
+comes from nodejs.org, into the folder that `atom` is in. It says what is left
+to do by hand, such as signing in again to be in Docker's group:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/absmach/atom/v2/install.sh | sh -s -- --setup

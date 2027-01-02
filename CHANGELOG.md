@@ -3,6 +3,13 @@
 What a release changes for those who use Atom, newest first. The section of a version is the text of its
 release on GitHub.
 
+## Not released yet
+
+### Faster
+
+- On Debian and Ubuntu, the setup takes Node.js from nodejs.org into the folder that `atom` is in. Their own package brought
+  hundreds of others, and on Ubuntu 24.04 a version that is too old for an app's UI.
+
 ## 2.0.0-rc.9
 
 There is no release 2.0.0-rc.8: a test failed for its tag, so nothing was published.
