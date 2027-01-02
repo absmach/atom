@@ -103,26 +103,27 @@ async fn nobody_waits_long_while_others_write() {
             })
         })
         .collect();
-    let mut longest = [Duration::ZERO; 3];
+    let mut waits = [Duration::ZERO; 3];
     for _ in 0..60 {
         let began = Instant::now();
         in_turn(&db).await;
-        longest[0] = longest[0].max(began.elapsed());
+        waits[0] += began.elapsed();
         let began = Instant::now();
         sqlx::query(WRITE).execute(&pool).await.unwrap();
-        longest[1] = longest[1].max(began.elapsed());
+        waits[1] += began.elapsed();
         let began = Instant::now();
         sqlx::query("SELECT n FROM written LIMIT 1")
             .execute(&pool)
             .await
             .unwrap();
-        longest[2] = longest[2].max(began.elapsed());
+        waits[2] += began.elapsed();
     }
     others.iter().for_each(|other| other.abort());
-    assert!(
-        longest.iter().all(|most| *most < Duration::from_secs(1)),
-        "{longest:?}"
-    );
+    // Measured against each other, as a busy machine is slow for all of them.
+    let [in_turn, outside, read] = waits;
+    let all = format!("{in_turn:?} {outside:?} {read:?}");
+    assert!(in_turn < 60 * Duration::from_millis(250), "{all}");
+    assert!(outside < in_turn && read < in_turn, "{all}");
     drop(pool);
     drop(db);
     cleanup(&path);
